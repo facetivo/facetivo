@@ -61,8 +61,8 @@ export function catalogColumns(fields: CatalogField[], membershipSupported: bool
 
 export function fieldsForRole(
   fields: CatalogField[], role: ColumnRole, matches: (field: CatalogField) => boolean,
-): (CatalogField & { count: number })[] {
-  const project = (field: CatalogField, parentMatches: boolean): (CatalogField & { count: number })[] => {
+): CatalogField[] {
+  const project = (field: CatalogField, parentMatches: boolean): CatalogField[] => {
     const match = parentMatches || matches(field)
     const children = field.children.flatMap((child) => project(child, match))
     const declared = field.array
@@ -71,8 +71,7 @@ export function fieldsForRole(
       ? mapHasRole(field.lookup.value, role, (node) => match || children.length > 0 || matches({ ...field, node }))
       : allFieldNodes([field.node]).some((node) => node.role !== 'key' && node.column[role] && (match || matches({ ...field, node })))
     if (!declared && !children.length) return []
-    const count = children.reduce((total, child) => total + child.count, 0)
-    return [{ ...field, children, count: count || 1 }]
+    return [{ ...field, children }]
   }
   return fields.flatMap((field) => project(field, false))
 }

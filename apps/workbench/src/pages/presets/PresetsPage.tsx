@@ -46,7 +46,6 @@ export function PresetsPage() {
     getNextPageParam: nextPage,
   })
   const items = useLoaded(presetsQuery.data)
-  const total = presetsQuery.data?.pages.at(-1)?.total ?? 0
   const detail = useQuery({
     queryKey: ['preset', homeKey, routedKey],
     queryFn: () => api.namedPreset(routedKey!, homeKey),
@@ -75,8 +74,8 @@ export function PresetsPage() {
         head={creating || editing ? null : <h1 className="wb-page-title">{t('presets.title')}</h1>}
         listAction={!creating ? <Button variant={routedKey ? 'secondary' : 'primary'} size="sm" iconLabel={t('presets.new')} icon={<PlusIcon size={16} />} onClick={openNewPreset} /> : null}
         panel={
-          <ResourceDirectory label={t('presets.title')} columns={{ name: t('presets.name'), detail: t('presets.kind'), meta: t('presets.key') }}
-            count={total} placeholder={t('presets.search')}
+          <ResourceDirectory columns={{ name: t('presets.name'), detail: t('presets.kind'), meta: t('presets.key') }}
+            placeholder={t('presets.search')}
             search={search} onSearch={setSearch} pending={presetsQuery.isPending}
             error={presetsQuery.isError ? errorText(presetsQuery.error) : undefined} onRetry={() => void presetsQuery.refetch()}
             empty={!items.length ? t(query ? 'presets.emptyFiltered' : 'presets.emptyTitle') : undefined}>

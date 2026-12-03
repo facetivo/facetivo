@@ -59,15 +59,14 @@ export function DatasetSQLFields({ dataset, insertName }: { dataset: DatasetShap
       })}
     </ul> : null}
     {!showsColumns && !measures.length && !definitions.length ? <p className="muted">{t('common.nothingMatches')}</p> : null}
-    {selection ? <DatasetFieldDrawer {...selection} defaultLocale={dataset.defaultLocale} onClose={() => setSelection(undefined)}>
-      {selection.node?.sql || selection.measure || selection.definition ? <Button size="sm" type="button"
+    {selection ? <DatasetFieldDrawer {...selection} defaultLocale={dataset.defaultLocale} onClose={() => setSelection(undefined)}
+      footer={selection.node?.sql || selection.measure || selection.definition ? <Button size="sm" type="button"
         aria-label={t('sql.insertField', { name: selection.node?.path ?? selection.measure?.name ?? ('@' + selection.definition?.name) })}
         icon={<PlusIcon size={13} />} onClick={() => {
           if (selection.node) insertColumn(selection.node)
           if (selection.measure) insertName(selection.measure.name)
           if (selection.definition) insertName(definitionReference(selection.definition), true)
           setSelection(undefined)
-        }}>{t('sql.insertReference')}</Button> : null}
-    </DatasetFieldDrawer> : null}
+        }}>{t('sql.insertReference')}</Button> : null} /> : null}
   </section>
 }

@@ -358,21 +358,25 @@ describe('responsive style regressions', () => {
   const directory = dirname(fileURLToPath(import.meta.url))
   const shared = postcss.parse(readFileSync(resolve(directory, '../styles.css'), 'utf8'))
   const workbench = postcss.parse(readFileSync(resolve(directory, '../../../../apps/workbench/src/app.css'), 'utf8'))
+  const dashboard = postcss.parse(readFileSync(resolve(directory, '../../../../apps/workbench/src/pages/dashboards/board/dashboard-content.css'), 'utf8'))
 
-  it('mobile Dashboard uses content-sized rows and Explore hides unselected panels', () => {
+  it('narrow dashboard canvases use content-sized rows and Explore hides unselected panels', () => {
     const mobileGrid: string[] = []
     const mobileExplore: string[] = []
     const hidden: string[] = []
-    workbench.walkRules((rule) => {
-      if (rule.selector === '.wb-dashboard-grid' && rule.parent instanceof postcss.AtRule && rule.parent.params.includes('max-width')) {
-        rule.walkDecls('grid-auto-rows', (decl) => { mobileGrid.push(`${decl.value}:${decl.important}`) })
+    dashboard.walkRules((rule) => {
+      if (rule.selector === '.wb-dashboard-content .wb-dashboard-grid' && rule.parent instanceof postcss.AtRule &&
+        rule.parent.name === 'container' && rule.parent.params.startsWith('dashboard-canvas')) {
+        rule.walkDecls('grid-auto-rows', (decl) => { mobileGrid.push(decl.value) })
       }
+    })
+    workbench.walkRules((rule) => {
       if (rule.selector === '.wb-explore-body' && rule.parent instanceof postcss.AtRule && rule.parent.params === '(max-width: 767px)') {
         rule.walkDecls('display', (decl) => { mobileExplore.push(decl.value) })
       }
       if (rule.selector === '.wb-explore-body > [hidden]') rule.walkDecls('display', (decl) => { hidden.push(decl.value) })
     })
-    expect(mobileGrid).toEqual(['auto:true'])
+    expect(mobileGrid).toEqual(['auto'])
     expect(mobileExplore).toEqual(['flex'])
     expect(hidden).toEqual(['none'])
   })

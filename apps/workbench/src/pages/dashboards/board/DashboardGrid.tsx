@@ -1,7 +1,7 @@
-import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { useI18n } from '@console/i18n'
 import { Menu, type MenuItem } from '@console/components/ui'
-import { CopyIcon, DownloadIcon, FolderIcon, PencilIcon, RefreshIcon, TrashIcon } from '@console/components/icons'
+import { CopyIcon, DownloadIcon, FolderIcon, MoreIcon, PencilIcon, RefreshIcon, TrashIcon } from '@console/components/icons'
 import type { DashboardPanel, DashboardSection } from '@console/types'
 import type { ChartChrome } from '../../../chart-spec/render/ChartCard'
 import { pickText } from '../../../chart-spec/model/text'
@@ -119,10 +119,10 @@ export function DashboardGrid({
       data-editable={editable || undefined}
       data-dragging={drag ? drag.mode : undefined}
       style={{
-        gridTemplateColumns: `repeat(${grid.columns}, minmax(0, 1fr))`,
-        gridAutoRows: `${grid.rowHeight}px`,
+        '--dashboard-columns': grid.columns,
+        '--dashboard-row-height': `${grid.rowHeight}px`,
         gap: `${grid.gap}px`,
-      }}
+      } as CSSProperties}
     >
       {arranged.map((panel) => {
         const moves = sections.filter((section) => canMoveToSection(panel, section.id))
@@ -167,9 +167,9 @@ export function DashboardGrid({
             data-active={preview?.id === panel.id ? '' : undefined}
             data-dragging={preview?.id === panel.id ? '' : undefined}
             style={{
-              gridColumn: `${shown.x + 1} / span ${shown.w}`,
-              gridRow: `${Math.max(1, shown.y - yOffset + 1)} / span ${shown.h}`,
-            }}
+              '--dashboard-card-column': `${shown.x + 1} / span ${shown.w}`,
+              '--dashboard-card-row': `${Math.max(1, shown.y - yOffset + 1)} / span ${shown.h}`,
+            } as CSSProperties}
           >
             <header
               className="wb-dashboard-card-head"
@@ -183,17 +183,17 @@ export function DashboardGrid({
               {/* The name is text, not a button: the whole strip is the handle a card is dragged
                   by, and a button inside it turns every drag into a click on release. */}
               <span className="wb-dashboard-card-title" title={title}>{title}</span>
-              {editable ? <span className="wb-dashboard-card-placement" aria-hidden="true">{shown.w} × {shown.h}</span> : null}
-              <span className="wb-dashboard-card-tools">
+              {preview?.id === panel.id ? <span className="wb-dashboard-card-placement" aria-hidden="true">{shown.w} × {shown.h}</span> : null}
+              {editable || menu.length ? <span className="wb-dashboard-card-tools">
                 {editable ? <button type="button" className="wb-dashboard-card-act"
                   aria-label={t('dashboards.editPanel')} title={t('dashboards.editPanel')} onClick={() => onOpen(panel)}>
                   <PencilIcon size={13} />
                 </button> : null}
                 {menu.length ? <Menu label={t('dashboards.panelActions', { name: title || t('dashboards.textPanel') })}
-                  panelWidth={220} trigger={<button type="button" className="wb-dashboard-card-act">⋯</button>}
+                  panelWidth={220} trigger={<button type="button" className="wb-dashboard-card-act"><MoreIcon size={15} /></button>}
                   header={chromeOf?.refreshing ? t('workbench.chartReading') : chromeOf?.elapsedMs === undefined ? undefined : `${chromeOf.elapsedMs} ms`}
                   items={menu} /> : null}
-              </span>
+              </span> : null}
             </header>
             <div className="wb-dashboard-card-body" data-kind={shown.viz.kind}>
               {renderPanel(panel, (next) =>

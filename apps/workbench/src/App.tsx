@@ -5,7 +5,7 @@ import { Spinner } from '@console/components/ui'
 import { useAuth } from '@console/state/auth'
 import { FirstPasswordPage } from './pages/FirstPassword'
 import { LoginPage } from './pages/Login'
-import { RequireUser, Shell, safeReturnTo } from './pages/shell/Shell'
+import { RequireUser, Shell, safeReturnTo, useShell } from './pages/shell/Shell'
 import { LegacyRedirect, PERSONAL_SPACE, SpaceHome, SpaceProvider, rememberedSpace, spaceHref, useSpace } from './state/space'
 
 const ConversationHistoryPage = lazy(() => import('./pages/chat/ConversationHistory').then((module) => ({ default: module.ConversationHistoryPage })))
@@ -45,6 +45,21 @@ function PersonalConnectorsPage() {
       search: location.search,
       hash: location.hash,
     }} state={location.state} replace />
+}
+
+function DashboardExploreRoute() {
+  const { phone } = useShell()
+  const space = useSpace()
+  const { id = '' } = useParams()
+  const location = useLocation()
+  if (!phone) return page(<ExplorePage />)
+  const params = new URLSearchParams(location.search)
+  params.delete('section')
+  return <Navigate replace to={{
+    pathname: space.href(`/dashboard/${encodeURIComponent(id)}`),
+    search: params.size ? `?${params}` : '',
+    hash: location.hash,
+  }} />
 }
 
 export function App() {
@@ -91,8 +106,8 @@ export function App() {
               workspace a panel is made in — a statement and the drawing it becomes. */}
           <Route path="dashboard" element={page(<DashboardPage />)} />
           <Route path="dashboard/:id" element={page(<DashboardPage />)} />
-          <Route path="dashboard/:id/explore" element={page(<ExplorePage />)} />
-          <Route path="dashboard/:id/explore/:panelId" element={page(<ExplorePage />)} />
+          <Route path="dashboard/:id/explore" element={<DashboardExploreRoute />} />
+          <Route path="dashboard/:id/explore/:panelId" element={<DashboardExploreRoute />} />
           {/* A preset is edited where the list points at: `presets/:key`. */}
           <Route path="presets" element={page(<PresetsPage />)} />
           <Route path="presets/:key" element={page(<PresetsPage />)} />

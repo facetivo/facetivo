@@ -292,51 +292,42 @@ try {
     check('Keyboard cancels danger dialog without deletion', await page.locator('#preset-title').isVisible())
   })
 
-  for (const width of [1440, 1024, 390]) {
+  for (const width of [1440, 1024]) {
     await test(`Dashboard Explore draft ${width}`, async () => {
-      await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 })
+      await page.setViewportSize({ width, height: 1000 })
       await go(`/s/${spaceA}/dashboard/${dashboard.id}`)
       await ready('.wb-dashboard-name')
+      const boardPath = new URL(page.url()).pathname
       const boardName = page.locator('.wb-dashboard-name')
       const original = await boardName.inputValue()
       const boardDraft = `${prefix} Browser dashboard ${width}`
       await boardName.fill(boardDraft)
-      await page.getByRole('button', { name: 'Add panel', exact: true }).click()
-      await page.waitForURL(`**/dashboard/${dashboard.id}/explore`)
+      await page.getByRole('button', { name: 'Add to dashboard', exact: true }).click()
+      await page.getByRole('menuitem', { name: 'Data panel', exact: true }).click()
+      await page.waitForURL((url) => url.pathname === boardPath + '/explore')
       await ready('.wb-explore-title')
       if (await page.getByRole('dialog').count()) {
         await page.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true }).click()
         await page.getByRole('dialog').waitFor({ state: 'hidden' })
-      }
-      if (width === 390) {
-        const tabs = page.locator('.wb-explore-mobile-tabs [role=tab]')
-        check('Phone Explore has exactly three accessible tabs', await tabs.count() === 3)
-        for (const [index, id] of ['fields', 'preview', 'config'].entries()) {
-          await tabs.nth(index).click()
-          await ready(`#wb-explore-${id}`)
-          const visibility = await page.locator('.wb-explore-body > aside, .wb-explore-body > section').evaluateAll(nodes => nodes.map(node => ({ id: node.id, visible: !!node.getBoundingClientRect().width && !node.hidden, inert: node.inert })))
-          check(`Phone Explore ${id} tab isolates its accessible pane`, visibility.filter(one => one.visible).length === 1 && visibility.find(one => one.id === `wb-explore-${id}`)?.visible, visibility)
-        }
       }
       await page.getByRole('tab', { name: 'Content', exact: true }).click()
       const field = page.locator('#wb-explore-config input').first()
       await field.waitFor()
       const panelDraft = `${prefix} Browser panel ${width}`
       await field.fill(panelDraft)
-      if (width === 390) await screenshot('mobile')
       await page.getByRole('button', { name: 'All dashboards', exact: true }).click()
       await ready('[role="dialog"]')
       await page.getByRole('dialog').getByRole('button', { name: 'Leave and keep draft', exact: true }).click()
-      await page.waitForURL(`**/dashboard/${dashboard.id}`)
+      await page.waitForURL((url) => url.pathname === boardPath)
       await ready('.wb-dashboard-name')
       check(`${width}px Explore Back preserves dashboard dirty name`, await boardName.inputValue() === boardDraft)
-      await page.getByRole('button', { name: 'Add panel', exact: true }).click()
+      await page.getByRole('button', { name: 'Add to dashboard', exact: true }).click()
+      await page.getByRole('menuitem', { name: 'Data panel', exact: true }).click()
       await ready('.wb-explore-title')
       if (await page.getByRole('dialog').count()) {
         await page.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true }).click()
         await page.getByRole('dialog').waitFor({ state: 'hidden' })
       }
-      if (width === 390) await page.getByRole('tab', { name: 'Panel settings', exact: true }).click()
       await page.getByRole('tab', { name: 'Content', exact: true }).click()
       await ready('#wb-explore-config input')
       check(`${width}px reentering Explore restores panel draft`, await field.inputValue() === panelDraft)
@@ -347,6 +338,18 @@ try {
       await boardName.fill(original)
     })
   }
+
+  await test('Phones open document and dashboard editor links in the reader', async () => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await go(`/s/${spaceA}/dashboard/${dashboard.id}/explore`)
+    await ready('.wb-dashboard-flow[data-reading-phone]')
+    check('Dashboard reader excludes editing and retains export', await page.locator('.wb-explore-title, .wb-dashboard-name').count() === 0 &&
+      await page.getByRole('button', { name: 'Export', exact: true }).isVisible())
+    await go(`/s/${spaceA}/doc/${document.id}?edit=1`)
+    await ready('.wb-doc-reading-text')
+    check('Document reader excludes editing and strips the edit flag', await page.locator('.wb-doc-mode, .wb-document-toolbar, .monaco-editor').count() === 0 &&
+      !new URL(page.url()).searchParams.has('edit'))
+  })
 
   await test('Conversation artifact route and maximized auxiliary pane', async () => {
     const provider = fixture.providers.find(one => one.name === `${prefix} Provider`)

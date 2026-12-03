@@ -133,9 +133,6 @@ export function ProvidersPage() {
                     {provider.slug !== provider.name ? <code className="admin-resource-slug" title={provider.slug}>{provider.slug}</code> : null}
                   </span>
                   {!provider.enabled ? <span className="access-chip">{t('providers.disabled')}</span> : null}
-                  <span className="access-row-meta admin-resource-kind">
-                    {t('providers.modelsCount', { count: provider.models.length })}
-                  </span>
                   <span className="access-row-meta admin-resource-endpoint" title={provider.kind === 'bedrock' ? provider.region : provider.baseUrl}>
                     {provider.kind === 'bedrock'
                       ? provider.region

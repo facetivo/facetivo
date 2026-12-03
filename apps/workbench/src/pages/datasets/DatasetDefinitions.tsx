@@ -114,7 +114,6 @@ export function DatasetDefinitions({ home, dataset, defaultLocale, canEdit }: {
     <div className="wb-dataset-field-toolbar wb-definition-toolbar">
       <PanelSearch value={search} inputRef={searchInput} onChange={setSearch}
         placeholder={t('datasets.dataDefinitionSearch')} icon={<SearchIcon size={15} />} />
-      {listing.data ? <span className="wb-definition-count">{shown.length} / {definitions.length}</span> : null}
       {canEdit && listing.data ? <Button ref={newButton} size="sm" variant="primary" iconLabel={t('datasets.dataDefinitionNew')}
         icon={<PlusIcon size={16} />} onClick={() => openEditor(newDefinition)} /> : null}
     </div>

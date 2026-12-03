@@ -11,12 +11,13 @@ import { useSpace } from '../../../state/space'
 import { workspaceRouteID } from '../../../routing/workspaceUrl'
 import { dashboardDrafts } from '../../../state/dashboardDraft'
 import { PageHead, useUnsavedNavigation, usePaneOpen, useContainerWidth, usePanelResize, PanelResize, PanelSearch, PANEL_HANDLE_WIDTH } from '../../shell/Pane'
-import { useShell } from '../../shell/Shell'
 import { ConfigurationDrawer } from '../../../components/ConfigurationDrawer'
 import { Button, Combobox, Field, IconButton, InfoTip, Input, Menu, Modal, Select, Spinner, type MenuItem } from '@console/components/ui'
 import { languageValue, LocalizedTextField, trimLocalizedValue } from '@console/components/LocalizedContent'
 import {
   EyeIcon,
+  CheckIcon,
+  CloseIcon,
   ChevronLeftIcon,
   SchemaIcon,
   SearchIcon,
@@ -30,6 +31,7 @@ import {
   PanelLeftIcon,
   PanelRightIcon,
   PencilIcon,
+  PlusIcon,
 } from '@console/components/icons'
 import type { DashboardPanel, DatasetDefinition, DatasetShape, DatasetMeasure, PanelFilter } from '@console/types'
 import { definitionReference, fieldDescription, fieldDisplayName, fieldTooltip, fieldUsageLabels, measureFromShape, type DatasetFieldNode } from '@console/components/dataset/fields/fieldMetadata'
@@ -66,7 +68,7 @@ import {
   type PanelForm,
   editorSlots,
 } from '../model/dashboard'
-import { CompareSection, CURRENCIES, FieldsSection, StyleSection } from './PanelSettings'
+import { CompareSection, CURRENCIES, FieldsSection, Group, StyleSection } from './PanelSettings'
 import { buildFieldCatalog, catalogColumns, COLUMN_ROLES, fieldsForRole, type CatalogField, type ColumnRole } from './panelFields'
 import { MapKeyEditor } from './MapKeyEditor'
 
@@ -142,7 +144,7 @@ function ConditionEditor({
   label,
   t,
   onChange,
-  onRemove,
+  editing,
   onSave,
   onClose,
 }: {
@@ -152,7 +154,7 @@ function ConditionEditor({
   label: (name: string) => string
   t: ReturnType<typeof useI18n>['t']
   onChange: (next: Partial<PanelFilter>) => void
-  onRemove?: () => void
+  editing: boolean
   onSave: () => void
   onClose: () => void
 }) {
@@ -200,10 +202,9 @@ function ConditionEditor({
       }} />
   )
 
-  return <ConfigurationDrawer onClose={onClose} title={t(onRemove ? 'dashboards.editCondition' : 'dashboards.addCondition')}
+  return <ConfigurationDrawer onClose={onClose} title={t(editing ? 'dashboards.editCondition' : 'dashboards.addCondition')}
     initialFocusRef={columnSelect} dirty={Boolean(entry.trim()) || JSON.stringify(one) !== JSON.stringify(initial)}
-    canSave={valid && !(multiple && entry.trim())} saveLabel={t('dashboards.apply')} onSave={onSave}
-    secondaryAction={onRemove ? <Button type="button" variant="ghost" onClick={onRemove}>{t('dashboards.removeCondition')}</Button> : null}>
+    canSave={valid && !(multiple && entry.trim())} saveLabel={t('dashboards.apply')} onSave={onSave}>
       <Field label={t('dashboards.filterColumn')}>
         <Select
           ref={columnSelect}
@@ -312,18 +313,17 @@ type FieldGroup = ColumnRole | 'measure' | 'definitions'
 
 const fieldGroupIcons = { dimension: SchemaIcon, filterable: FunnelIcon, aggregatable: PulseIcon, measure: StarIcon, definitions: NotePenIcon }
 
-function FieldSection({ kind, label, count, expanded, onToggle, children }: {
-  kind: FieldGroup; label: string; count: number; expanded: boolean; onToggle: () => void; children: ReactNode
+function FieldSection({ kind, label, hasFields, expanded, onToggle, children }: {
+  kind: FieldGroup; label: string; hasFields: boolean; expanded: boolean; onToggle: () => void; children: ReactNode
 }) {
   const titleId = useId()
-  if (!count) return null
+  if (!hasFields) return null
   const Icon = fieldGroupIcons[kind]
   return <section className="wb-explore-field-section" role="group" aria-labelledby={titleId}>
     <h2 className="wb-explore-group-heading">
       <button type="button" className="wb-explore-group" aria-expanded={expanded} onClick={onToggle}>
         <Icon size={15} />
         <span id={titleId} className="wb-explore-group-label">{label}</span>
-        <span className="wb-explore-count">{count}</span>
         <ChevronDownIcon size={13} />
       </button>
     </h2>
@@ -384,13 +384,12 @@ export function ExplorePage() {
   const [problem, setProblem] = useState('')
   const [sourceOpen, setSourceOpen] = useState(false)
   const [sourceDraft, setSourceDraft] = useState('')
-  const { phone } = useShell()
   const [mobileTab, setMobileTab] = useState<'fields' | 'preview' | 'config'>('preview')
   const { ref: mainRef, width: containerWidth } = useContainerWidth<HTMLElement>()
   const [fieldsOpen, setFieldsOpen] = usePaneOpen('explore.fields', true)
   const [configOpen, setConfigOpen] = usePaneOpen('explore.config', true)
   const [focused, setFocused] = useState(false)
-  const compact = phone || containerWidth < 900
+  const compact = containerWidth < 900
   const singlePane = compact && !focused
   const fieldsVisible = !focused && (compact ? mobileTab === 'fields' : fieldsOpen)
   const configVisible = !focused && (compact ? mobileTab === 'config' : configOpen)
@@ -537,10 +536,8 @@ export function ExplorePage() {
 
   const [tab, setTab] = useState<'chart' | 'content' | 'style'>('chart')
 
-  // How a field gets into a slot, in order of how deliberate it is: the plus opens the list a slot
-  // can hold, the drag puts it exactly where it is dropped, and a click on the left is the shortcut
-  // to the side, which is where most fields belong.
-  const [dragging, setDragging] = useState<{ name: string; kind: 'dimension' | 'measure' | 'filterable' } | null>(
+  const [dragging, setDragging] = useState<
+    { name: string; kind: 'dimension' | 'measure' | 'filterable' } | { kind: 'definitionFilter'; definition: DatasetDefinition } | null>(
     null,
   )
 
@@ -590,20 +587,6 @@ export function ExplorePage() {
 
   const patch = (next: Partial<PanelForm>) => setForm((current) => (current ? { ...current, ...next } : current))
 
-  // A dimension clicked on the left lands in the rows: the side is what a question is usually cut by,
-  // and the chip's menu moves it across once it is there. Clicking it again takes it out.
-  const pickDimension = (name: string) => {
-    if (!form) return
-    // A level may carry a grain (`ordered_at@month`), so what is down the side is compared by the
-    // column it names, not by the whole string.
-    const same = (one: string) => one.split('@')[0] === name
-    if (form.rows.some(same)) return patch({ rows: form.rows.filter((one) => !same(one)) })
-    if (form.columns.some(same)) {
-      return patch({ columns: form.columns.filter((one) => !same(one)) })
-    }
-    patch({ rows: [...form.rows, name] })
-  }
-
   const moveDimension = (name: string, to: 'rows' | 'columns') => {
     if (!form) return
     if (to === 'columns') {
@@ -632,22 +615,24 @@ export function ExplorePage() {
   const placeDimension = (name: string, where: 'rows' | 'columns') => {
     if (!form || !dimensions.some((one) => one.name === name)) return
     const same = (one: string) => one.split('@')[0] === name
+    if (form[where].some(same)) return
+    const level = [...form.rows, ...form.columns].find(same) ?? name
     if (where === 'columns') {
       // Nothing can be cut by a column before something names a row, so the first field dropped on
       // `Columns` goes down the side — which is what it would have been anyway.
       if (form.rows.length === 0) {
-        return patch({ rows: [name], columns: form.columns.filter((one) => !same(one)) })
+        return patch({ rows: [level], columns: form.columns.filter((one) => !same(one)) })
       }
       if (form.rows.length <= 1 && same(form.rows[0])) return
     }
     patch({
       rows:
         where === 'rows'
-          ? [...form.rows.filter((one) => !same(one)), name]
+          ? [...form.rows.filter((one) => !same(one)), level]
           : form.rows.filter((one) => !same(one)),
       columns:
         where === 'columns'
-          ? [...form.columns.filter((one) => !same(one)), name]
+          ? [...form.columns.filter((one) => !same(one)), level]
           : form.columns.filter((one) => !same(one)),
     })
   }
@@ -669,20 +654,16 @@ export function ExplorePage() {
     if (rawChart && (!field?.show || field.type !== 'number')) return
     const count = elementGrain && !arrayParents(spec).length ? DISTINCT_COUNT : 'count'
     const folded = rawChart ? `col:${measureBase(spec)}` : declared || spec.includes(':') ? spec : `${count}:${spec}`
-    if (form.measures.includes(folded)) return
-    pickMeasure(folded)
+    addMeasure(folded)
   }
 
-  const pickMeasure = (name: string) => {
+  const addMeasure = (name: string) => {
     if (!form) return
     if (name.startsWith('@') && !acceptsMetricDefinition) return
     if (elementGrain && !supportsElementGrain(name)) return
     if (form.kind === 'scatter' || form.kind === 'histogram') name = `col:${measureBase(name)}`
     // A scatter plots columns, so the column is what goes in — `sum:amount` would be one point.
-    if (form.measures.includes(name)) {
-      const rest = form.measures.filter((one) => one !== name)
-      return patch({ measures: rest.length > 0 ? rest : [''] })
-    }
+    if (form.measures.includes(name)) return
     // One number for the kinds that draw one: picking a second replaces the first rather than doing
     // nothing, which is what a click that seems ignored is.
     if (oneMeasure) return patch({ measures: [name] })
@@ -952,16 +933,36 @@ export function ExplorePage() {
     ? form.measures.includes(definitionReference(definition))
     : form.definitionFilters?.some((ref) => ref.name === definition.name && ref.version === definition.version) ?? false
 
-  const toggleDefinition = (definition: DatasetDefinition) => {
+  const addDefinition = (definition: DatasetDefinition) => {
+    if (hasDefinition(definition)) return
     if (definition.kind === 'metric') {
-      pickMeasure(definitionReference(definition))
+      addMeasure(definitionReference(definition))
       return
     }
-    const previous = form.definitionFilters ?? []
-    patch({ definitionFilters: hasDefinition(definition)
-      ? previous.filter((ref) => ref.name !== definition.name || ref.version !== definition.version)
-      : [...previous, { name: definition.name, version: definition.version }] })
+    patch({ definitionFilters: [...(form.definitionFilters ?? []), { name: definition.name, version: definition.version }] })
   }
+
+  const canAddMeasure = oneMeasure || form.measures.filter(Boolean).length < 4
+
+  const addFieldAction = (name: string, onAdd?: (trigger: HTMLButtonElement) => void, selected = false) =>
+    onAdd ? <IconButton type="button" className="wb-explore-field-action" label={t('dashboards.addFieldNamed', { name })}
+      onClick={(event) => {
+        const trigger = event.currentTarget
+        const field = trigger.previousElementSibling
+        onAdd(trigger)
+        requestAnimationFrame(() => {
+          if (!trigger.isConnected && field instanceof HTMLButtonElement) field.focus({ preventScroll: true })
+        })
+      }}><PlusIcon size={14} /></IconButton>
+      : selected ? <span className="wb-explore-field-used" title={t('dashboards.fieldAdded', { name })}>
+        <CheckIcon size={14} /><span className="wb-visually-hidden">{t('dashboards.fieldAdded', { name })}</span>
+      </span> : null
+
+  const catalogEntry = (name: string, title: string, inspect: () => void, drag: typeof dragging) =>
+    <button type="button" className="wb-explore-field" title={title} aria-haspopup="dialog"
+      draggable={drag !== null} onDragStart={() => setDragging(drag)} onDragEnd={() => setDragging(null)} onClick={inspect}>
+      <span className="wb-explore-field-name">{name}</span><EyeIcon size={13} className="wb-explore-inspect-icon" />
+    </button>
 
   const fieldDetailsButton = (name: string, inspect: () => void) =>
     <IconButton type="button" label={t('datasets.openColumnProperties', { name })} onClick={inspect}>
@@ -1019,15 +1020,13 @@ export function ExplorePage() {
             })}>
             <KeyIcon size={14} />
           </IconButton> : null}
-          {array?.expandable && inScope ? <button type="button" className="wb-explore-array-action"
-            aria-label={t(array.expanded ? 'dashboards.arrayStopFor' : 'dashboards.arrayAnalyzeFor', { name: fieldLabel(path) })}
-            title={t(array.expanded ? 'dashboards.arrayStopFor' : 'dashboards.arrayAnalyzeFor', { name: fieldLabel(path) })}
-            aria-pressed={array.expanded} onClick={() => requestArrayChange(path, role)}>
-            {t(array.expanded ? 'dashboards.arrayExpanded' : 'dashboards.arrayAnalyze')}
-          </button> : null}
+          {array?.expandable && inScope && !array.expanded ? <IconButton type="button" className="wb-explore-field-action"
+            label={t('dashboards.arrayAnalyzeFor', { name: fieldLabel(path) })} onClick={() => requestArrayChange(path, role)}>
+            <PlusIcon size={14} />
+          </IconButton> : null}
           {role === 'filterable' && array?.membership && inScope ? <IconButton type="button"
             label={t('dashboards.arrayMembershipFor', { name: fieldLabel(path) })} aria-haspopup="dialog"
-            onClick={(event) => addCondition(path, event.currentTarget)}><FunnelIcon size={13} /></IconButton> : null}
+            onClick={(event) => addCondition(path, event.currentTarget)}><FunnelIcon size={14} /></IconButton> : null}
           {fieldDetailsButton(mapKey ? fieldLabel(path) : path, inspect)}
         </div>
         {opened ? children.map((child) => renderColumn(child, role)) : null}
@@ -1041,23 +1040,15 @@ export function ExplorePage() {
       : rawChart ? role === 'dimension' && column.show && column.type === 'number'
       : column.aggregate && (form.kind !== 'boxplot' || !elementGrain || atElement))
     const active = selectedPaths[role].includes(path)
+    const canAdd = canUse && (kind === 'filterable' || !active && (kind === 'dimension' || canAddMeasure))
+    const displayName = mapKey ? fieldLabel(path) : name
     return <div className="wb-explore-field-row" key={path} style={inset}>
-      <button type="button" className="wb-explore-field" title={title}
-        aria-pressed={canUse && kind !== 'filterable' ? active : undefined}
-        aria-haspopup={!canUse || kind === 'filterable' ? 'dialog' : undefined}
-        data-on={canUse && active ? '' : undefined} draggable={canUse}
-        onDragStart={() => setDragging({ kind, name: kind === 'measure' ? spec : path })}
-        onDragEnd={() => setDragging(null)}
-        onClick={(event) => {
-          if (!canUse) inspect()
-          else if (kind === 'filterable') addCondition(path, event.currentTarget)
-          else if (kind === 'dimension') pickDimension(path)
-          else pickMeasure(spec)
-        }}>
-        <span className="wb-explore-field-name">{name}</span>
-        {!canUse ? <EyeIcon size={13} /> : null}
-      </button>
-      {canUse ? fieldDetailsButton(mapKey ? fieldLabel(path) : path, inspect) : null}
+      {catalogEntry(name, title, inspect, canUse && (kind !== 'measure' || canAdd) ? { kind, name: kind === 'measure' ? spec : path } : null)}
+      {addFieldAction(displayName, canAdd ? (trigger) => {
+        if (kind === 'filterable') addCondition(path, trigger)
+        else if (kind === 'dimension') placeDimension(path, 'rows')
+        else addMeasure(spec)
+      } : undefined, active)}
     </div>
   }
 
@@ -1070,18 +1061,18 @@ export function ExplorePage() {
     if (!oneMeasure && form.measures.filter(Boolean).length >= 4) return []
     if (rawChart) {
       return kept(rawNumbers).filter((one) => !form.measures.some((spec) => measureBase(spec) === one.name))
-        .map((one) => ({ label: fieldLabel(one.name), onSelect: () => pickMeasure(`col:${one.name}`) }))
+        .map((one) => ({ label: fieldLabel(one.name), onSelect: () => addMeasure(`col:${one.name}`) }))
     }
     const taken = new Set(form.measures.filter(Boolean))
     return [
       ...(elementGrain && form.kind !== 'boxplot' && !taken.has(EXPANDED_COUNT)
-        ? [{ label: expandedCountLabel, onSelect: () => pickMeasure(EXPANDED_COUNT) }] : []),
+        ? [{ label: expandedCountLabel, onSelect: () => addMeasure(EXPANDED_COUNT) }] : []),
       ...kept(elementGrain ? [] : measures).filter((one) => !taken.has(one.name))
-        .map((one) => ({ label: label(one), onSelect: () => pickMeasure(one.name) })),
+        .map((one) => ({ label: label(one), onSelect: () => addMeasure(one.name) })),
       ...matchingDefinitions.filter((one) => acceptsMetricDefinition && one.kind === 'metric' && !taken.has(definitionReference(one)))
-        .map((one) => ({ label: definitionReference(one), onSelect: () => toggleDefinition(one) })),
+        .map((one) => ({ label: definitionReference(one), onSelect: () => addDefinition(one) })),
       ...kept(summable).filter((one) => !taken.has(`sum:${one.name}`))
-        .map((one) => ({ label: `${t('dashboards.aggregateSum')} · ${fieldLabel(one.name)}`, onSelect: () => pickMeasure(`sum:${one.name}`) })),
+        .map((one) => ({ label: `${t('dashboards.aggregateSum')} · ${fieldLabel(one.name)}`, onSelect: () => addMeasure(`sum:${one.name}`) })),
     ]
   }
 
@@ -1090,7 +1081,7 @@ export function ExplorePage() {
     if (!items.length) return null
     const hint = t(where === 'rows' ? 'dashboards.addRowHint' : where === 'columns' ? 'dashboards.addColumnHint' : 'dashboards.addMeasureHint')
     return <Menu label={hint} items={items.map((item) => ({ ...item, title: item.label }))} panelWidth={280} panelClassName="wb-explore-fields-menu"
-      trigger={<button type="button" className="wb-explore-add" title={hint}>+</button>} />
+      trigger={<button type="button" className="wb-explore-add" title={hint}><PlusIcon size={14} /></button>} />
   }
 
   const measureOptions = (name: string, at: number): MenuItem[] => {
@@ -1192,9 +1183,9 @@ export function ExplorePage() {
                 type="button"
                 className="wb-explore-chip-drop"
                 aria-label={t('dashboards.remove')}
-                onClick={() => pickDimension(name)}
+                onClick={() => patch({ [where]: form[where].filter((one) => one !== name) })}
               >
-                ×
+                <CloseIcon size={12} />
               </button>
             </span>
           )
@@ -1237,7 +1228,9 @@ export function ExplorePage() {
         </div>}>
         <div className="wb-dashboard-heading"><h1 className="wb-explore-title">{editing ? t('dashboards.exploreEdit') : t('dashboards.exploreNew')}</h1>
           {compact ? null : source}
-          {dirty ? <span className="wb-dashboard-dirty" role="status">{t('dashboards.unsaved')}</span> : null}</div>
+          {dirty ? <span className="wb-dashboard-dirty" role="status" title={t('dashboards.unsaved')}>
+            <span className="wb-visually-hidden">{t('dashboards.unsaved')}</span>
+          </span> : null}</div>
       </PageHead>
       {problem ? <p className="field-error" role="alert">{problem}</p> : null}
       <Modal open={navigation.blocker.state === 'blocked'} onClose={navigation.cancel}
@@ -1281,66 +1274,72 @@ export function ExplorePage() {
 
           {columnGroups.map(({ role, columns }) => (
             <FieldSection key={role} kind={role} label={t(fieldUsageLabels[role])}
-              count={columns.reduce((total, field) => total + field.count, role === 'aggregatable' && showExpandedCount ? 1 : 0)}
+              hasFields={columns.length > 0 || role === 'aggregatable' && showExpandedCount}
               expanded={!foldOf(role)} onToggle={() => toggleFold(role)}>
               {role === 'aggregatable' && showExpandedCount ?
-                <div className="wb-explore-field-row">
-                  <button type="button" className="wb-explore-field" aria-pressed={form.measures.includes(EXPANDED_COUNT)}
-                    data-on={form.measures.includes(EXPANDED_COUNT) ? '' : undefined} onClick={() => pickMeasure(EXPANDED_COUNT)}>
+                <div className="wb-explore-field-row" role="group" aria-label={expandedCountLabel}
+                  draggable={canAddMeasure && !form.measures.includes(EXPANDED_COUNT)}
+                  onDragStart={() => setDragging({ name: EXPANDED_COUNT, kind: 'measure' })} onDragEnd={() => setDragging(null)}>
+                  <span className="wb-explore-field wb-explore-catalog-label">
                     <span className="wb-explore-field-name">{expandedCountLabel}</span>
-                  </button>
+                  </span>
+                  {addFieldAction(expandedCountLabel, canAddMeasure && !form.measures.includes(EXPANDED_COUNT)
+                    ? () => addMeasure(EXPANDED_COUNT) : undefined, form.measures.includes(EXPANDED_COUNT))}
                 </div> : null}
               {columns.map((field) => renderColumn(field, role))}
             </FieldSection>
           ))}
-          <FieldSection kind="measure" label={t('datasets.tabMeasures')} count={matchingMeasures.length}
+          <FieldSection kind="measure" label={t('datasets.tabMeasures')} hasFields={matchingMeasures.length > 0}
             expanded={!foldOf('measure')} onToggle={() => toggleFold('measure')}>
-            {matchingMeasures.map(one => <div className="wb-explore-field-row" key={one.name}>
-              <button type="button" className="wb-explore-field" title={fieldTooltip(label(one), one.name)}
-                data-on={form.measures.includes(one.name) ? '' : undefined} draggable={!rawChart && !elementGrain} disabled={rawChart || elementGrain}
-                onDragStart={() => setDragging({ name: one.name, kind: 'measure' })}
-                onDragEnd={() => setDragging(null)} onClick={() => pickMeasure(one.name)}>
-                <span className="wb-explore-field-name">{label(one)}</span>
-              </button>{fieldDetailsButton(one.name, () => setFieldDetails({ dataset: form.dataset, measure: measureFromShape(one) }))}
-            </div>)}
-          </FieldSection>
-          <FieldSection kind="definitions" label={t('datasets.dataDefinitions')} count={matchingDefinitions.length}
-            expanded={!foldOf('definitions')} onToggle={() => toggleFold('definitions')}>
-            {matchingDefinitions.map((definition) => {
-              const reference = definitionReference(definition)
-              const apply = definition.kind === 'filter' || acceptsMetricDefinition
-              const inspect = () => setFieldDetails({ dataset: form.dataset, definition })
-              return <div className="wb-explore-field-row" key={reference}>
-                <button type="button" className="wb-explore-field" title={reference}
-                  aria-pressed={apply ? hasDefinition(definition) : undefined}
-                  data-on={apply && hasDefinition(definition) ? '' : undefined}
-                  onClick={apply ? () => toggleDefinition(definition) : inspect}>
-                  <span className="wb-explore-field-name">{reference}</span>
-                </button>
-                {apply ? <IconButton type="button" label={t('datasets.openColumnProperties', { name: reference })} onClick={inspect}>
-                  <EyeIcon size={13} />
-                </IconButton> : null}
+            {matchingMeasures.map((one) => {
+              const name = label(one)
+              const selected = form.measures.includes(one.name)
+              const canAdd = !rawChart && !elementGrain && canAddMeasure && !selected
+              return <div className="wb-explore-field-row" key={one.name}>
+                {catalogEntry(name, fieldTooltip(name, one.name), () => setFieldDetails({ dataset: form.dataset, measure: measureFromShape(one) }),
+                  canAdd ? { name: one.name, kind: 'measure' } : null)}
+                {addFieldAction(name, canAdd ? () => addMeasure(one.name) : undefined, selected)}
               </div>
             })}
           </FieldSection>
-          {shape && columnGroups.every((group) => !group.columns.length) && !matchingMeasures.length && !matchingDefinitions.length
+          <FieldSection kind="definitions" label={t('datasets.dataDefinitions')} hasFields={matchingDefinitions.length > 0}
+            expanded={!foldOf('definitions')} onToggle={() => toggleFold('definitions')}>
+            {matchingDefinitions.map((definition) => {
+              const reference = definitionReference(definition)
+              const selected = hasDefinition(definition)
+              const canAdd = !selected && (definition.kind === 'filter' || acceptsMetricDefinition && canAddMeasure)
+              return <div className="wb-explore-field-row" key={reference}>
+                {catalogEntry(reference, reference, () => setFieldDetails({ dataset: form.dataset, definition }),
+                  canAdd ? definition.kind === 'filter' ? { kind: 'definitionFilter', definition } : { kind: 'measure', name: reference } : null)}
+                {addFieldAction(reference, canAdd ? () => addDefinition(definition) : undefined, selected)}
+              </div>
+            })}
+          </FieldSection>
+          {shape && !showExpandedCount && columnGroups.every((group) => !group.columns.length) && !matchingMeasures.length && !matchingDefinitions.length
             ? <p className="wb-explore-empty">{t('common.nothingMatches')}</p> : null}
         </aside>
         {displayedDetails ? <DatasetFieldDrawer node={displayedDetails.node} measure={displayedDetails.measure} definition={displayedDetails.definition}
-          defaultLocale={shape?.defaultLocale ?? 'en'} onClose={() => setFieldDetails(undefined)}>
-          {displayedDetails.definition && (displayedDetails.definition.kind === 'filter' || acceptsMetricDefinition) ? (
-            <Button size="sm" type="button" onClick={() => {
-              toggleDefinition(displayedDetails.definition!)
-              setFieldDetails(undefined)
-            }}>{t(hasDefinition(displayedDetails.definition) ? 'dashboards.remove' : 'dashboards.add')}</Button>
-          ) : null}
-          {!elementGrain && !rawChart && displayedDetails.node?.depth === 0 && displayedDetails.node.column.dimension && displayedDetails.node.column.aggregatable ?
-            <Button type="button" size="sm" onClick={() => {
-              pickMeasure(`count:${displayedDetails.node!.column.name}`)
-              setFieldDetails(undefined)
-            }}>{t('datasets.fieldAddCount')}</Button> : null}
-          {displayedDetails.root?.children.length ? <DatasetFieldTree nodes={[displayedDetails.root]} defaultLocale={localeOfFields} search={needle}
-            onSelect={node => setFieldDetails({ ...displayedDetails, node })} /> : null}
+          defaultLocale={shape?.defaultLocale ?? 'en'} onClose={() => setFieldDetails(undefined)}
+          footer={
+            displayedDetails.definition && !hasDefinition(displayedDetails.definition) &&
+              (displayedDetails.definition.kind === 'filter' || acceptsMetricDefinition && canAddMeasure) ?
+              <Button size="sm" type="button" icon={<PlusIcon size={14} />} onClick={() => {
+                addDefinition(displayedDetails.definition!)
+                setFieldDetails(undefined)
+              }}>{t('dashboards.add')}</Button>
+              : !elementGrain && !rawChart && canAddMeasure && displayedDetails.node?.depth === 0 &&
+                displayedDetails.node.column.dimension && displayedDetails.node.column.aggregatable &&
+                !form.measures.includes(`count:${displayedDetails.node.column.name}`) ?
+                <Button type="button" size="sm" icon={<PlusIcon size={14} />} onClick={() => {
+                  addMeasure(`count:${displayedDetails.node!.column.name}`)
+                  setFieldDetails(undefined)
+                }}>{t('datasets.fieldAddCount')}</Button> : null
+          }>
+          {displayedDetails.root?.children.length ? <section className="dataset-field-property-section">
+            <h3>{t('datasets.nestedFields')}</h3>
+            <DatasetFieldTree nodes={[displayedDetails.root]} initiallyOpen={displayedDetails.root.path} defaultLocale={localeOfFields} search={needle}
+              onSelect={node => setFieldDetails({ ...displayedDetails, node })} />
+          </section> : null}
         </DatasetFieldDrawer> : null}
 
 
@@ -1357,7 +1356,7 @@ export function ExplorePage() {
                   <span className="wb-explore-chip-label" title={fieldLabel(path)}>{fieldLabel(path)}[]</span>
                   <button type="button" className="wb-explore-chip-drop"
                     aria-label={t('dashboards.arrayStopFor', { name: fieldLabel(path) })}
-                    onClick={() => requestArrayChange(path, 'dimension')}>×</button>
+                    onClick={() => requestArrayChange(path, 'dimension')}><CloseIcon size={12} /></button>
                 </span>)}
               </div>
             </div> : null}
@@ -1369,7 +1368,7 @@ export function ExplorePage() {
               className="wb-explore-slot"
               role="group"
               hidden={!slots?.measures}
-              data-drop={dragging && dragging.kind !== 'filterable' ? '' : undefined}
+              data-drop={dragging?.kind === 'measure' || dragging?.kind === 'dimension' ? '' : undefined}
               onDragOver={(event) => {
                 // A column may be dropped here to be counted, so the browser has to be told this is a
                 // target: without preventDefault on dragover there is no drop at all, and the drag
@@ -1382,7 +1381,7 @@ export function ExplorePage() {
                 event.preventDefault()
                 // A column dropped on the numbers is counted by it: `count(channel)` is an ordinary
                 // question, and which slot a field went to is what makes it one or the other.
-                if (dragging && dragging.kind !== 'filterable') placeMeasure(dragging.name)
+                if (dragging?.kind === 'measure' || dragging?.kind === 'dimension') placeMeasure(dragging.name)
                 setDragging(null)
               }}
             >
@@ -1426,36 +1425,30 @@ export function ExplorePage() {
                       type="button"
                       className="wb-explore-chip-drop"
                       aria-label={t('dashboards.removeMeasure')}
-                      onClick={() => pickMeasure(name)}
+                      onClick={() => patch({ measures: form.measures.filter((spec) => spec !== name) })}
                     >
-                      ×
+                      <CloseIcon size={12} />
                     </button>
                   </span>
                   )
                 })}
                 {addFieldButton('measures')}
               </div>
-              {/* The count only earns its place where the kind caps it: three numbers on a bar
-                  chart is not a number anybody needs to be told. */}
-              {form.kind === 'pie' || form.kind === 'sunburst' ? (
-                <span className="wb-explore-slot-count">
-                  {Math.min(form.measures.filter(Boolean).length, 1)} / 1
-                </span>
-              ) : null}
             </div>
             <div
               className="wb-explore-slot wb-explore-slot-rows"
               aria-label={t('dashboards.conditions')}
               role="group"
-              data-drop={dragging?.kind === 'filterable' ? '' : undefined}
+              data-drop={dragging?.kind === 'filterable' || dragging?.kind === 'definitionFilter' ? '' : undefined}
               onDragOver={(event) => {
-                if (dragging?.kind !== 'filterable') return
+                if (dragging?.kind !== 'filterable' && dragging?.kind !== 'definitionFilter') return
                 event.preventDefault()
                 event.dataTransfer.dropEffect = 'copy'
               }}
               onDrop={(event) => {
                 event.preventDefault()
                 if (dragging?.kind === 'filterable') addCondition(dragging.name)
+                if (dragging?.kind === 'definitionFilter') addDefinition(dragging.definition)
                 setDragging(null)
               }}
             >
@@ -1482,7 +1475,7 @@ export function ExplorePage() {
                       aria-label={t('dashboards.removeCondition')}
                       onClick={() => removeCondition(at)}
                     >
-                      ×
+                      <CloseIcon size={12} />
                     </button>
                   </div>
                 })}
@@ -1496,7 +1489,7 @@ export function ExplorePage() {
                     <button type="button" className="wb-explore-chip-drop"
                       aria-label={t('dashboards.removeConditionValue', { value: reference })}
                       onClick={() => patch({ definitionFilters: form.definitionFilters?.filter((one) =>
-                        one.name !== ref.name || one.version !== ref.version) })}>×</button>
+                        one.name !== ref.name || one.version !== ref.version) })}><CloseIcon size={12} /></button>
                   </div>
                 })}
                 <button
@@ -1509,7 +1502,7 @@ export function ExplorePage() {
                   title={t('dashboards.addCondition')}
                   onClick={() => addCondition()}
                 >
-                  +
+                  <PlusIcon size={14} />
                 </button>
               </div>
             </div>
@@ -1534,9 +1527,7 @@ export function ExplorePage() {
         <aside id="wb-explore-config" className="wb-explore-config" role={singlePane ? 'tabpanel' : undefined}
           aria-label={singlePane ? undefined : t('dashboards.mobileConfig')} aria-labelledby={singlePane ? 'wb-explore-mobile-config' : undefined}
           hidden={!configVisible} inert={!configVisible}>
-          {/* Three kinds of setting, named rather than drawn: what the picture is, what it is
-              called and compared with, and how it is dressed. */}
-          <div className="wb-explore-tabs" role="tablist" aria-label={t('dashboards.mobileConfig')}
+          <div className="tabs wb-explore-tabs" role="tablist" aria-label={t('dashboards.mobileConfig')}
             onKeyDown={(event) => {
               const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)'))
               const at = tabs.indexOf(event.target as HTMLButtonElement)
@@ -1561,7 +1552,7 @@ export function ExplorePage() {
                 aria-controls="wb-explore-config-panel"
                 aria-selected={shownTab === value}
                 tabIndex={shownTab === value ? 0 : -1}
-                data-on={shownTab === value ? '' : undefined}
+                className={shownTab === value ? 'tab tab-active' : 'tab'}
                 disabled={value === 'style' && !styled}
                 onClick={() => setTab(value)}
               >
@@ -1576,9 +1567,9 @@ export function ExplorePage() {
               <section className="wb-explore-chart-types">
                 <div className="wb-explore-chart-types-head">
                   <h2 id={chartTypeId}>{t('dashboards.chartType')}</h2>
-                  <span id={`${chartTypeId}-hint`}>{t('dashboards.chartTypeSamples')}</span>
+                  <InfoTip label={t('dashboards.chartType')} descriptionId={`${chartTypeId}-hint`}>{t('dashboards.chartTypeSamples')}</InfoTip>
                 </div>
-                <div className="wb-explore-chart-gallery" role="radiogroup" aria-labelledby={chartTypeId} aria-describedby={`${chartTypeId}-hint`}>
+                <div className="wb-explore-chart-gallery" role="radiogroup" aria-labelledby={chartTypeId}>
                   {kinds.map(([kind, label]) => (
                     <label key={kind} className="wb-explore-chart-choice" title={label}>
                       <input type="radio" name={chartTypeId} value={kind} checked={form.kind === kind}
@@ -1594,7 +1585,7 @@ export function ExplorePage() {
               {/* A grouped answer has an order, and the useful one is usually a number's rather
                   than the axis's: "the biggest regions first" is a question about the answer. */}
               {form.rows.length > 0 ? (
-                <>
+                <Group title={t('dashboards.querySettings')}>
                   <Field label={t('dashboards.order')}>
                     <div className="wb-explore-pair">
                       <Select
@@ -1615,6 +1606,7 @@ export function ExplorePage() {
                         ))}
                       </Select>
                       <Select
+                        aria-label={t('dashboards.orderDirection')}
                         value={form.order?.desc ? 'desc' : 'asc'}
                         onChange={(event) =>
                           patch({
@@ -1648,93 +1640,91 @@ export function ExplorePage() {
                       }}
                     />
                   </Field>
-                </>
-              ) : null}
-
-              {SLOTS[form.kind].stack && form.columns.length > 0 ? (
-                <Field label={t('dashboards.stack')}>
-                  <Select
-                    value={form.stack ?? 'grouped'}
-                    onChange={(event) => patch({ stack: event.target.value as PanelForm['stack'] })}
-                  >
-                    <option value="grouped">{t('dashboards.stackGrouped')}</option>
-                    <option value="stacked">{t('dashboards.stackStacked')}</option>
-                    <option value="percent">{t('dashboards.stackPercent')}</option>
-                  </Select>
-                </Field>
+                  {SLOTS[form.kind].stack && form.columns.length > 0 ? (
+                    <Field label={t('dashboards.stack')}>
+                      <Select
+                        value={form.stack ?? 'grouped'}
+                        onChange={(event) => patch({ stack: event.target.value as PanelForm['stack'] })}
+                      >
+                        <option value="grouped">{t('dashboards.stackGrouped')}</option>
+                        <option value="stacked">{t('dashboards.stackStacked')}</option>
+                        <option value="percent">{t('dashboards.stackPercent')}</option>
+                      </Select>
+                    </Field>
+                  ) : null}
+                </Group>
               ) : null}
 
               {/* How the panel writes its numbers down: the same figure is a different size in a
                   summary and in a detail list, so this belongs to the panel. A column of its own
                   overrides it under Content. */}
-              <Field label={t('dashboards.formatUnit')}>
-                <Select
-                  value={form.format?.unit ?? 'none'}
-                  onChange={(event) =>
-                    patch({ format: { ...form.format, unit: event.target.value as PanelUnit } })
-                  }
-                >
-                  <option value="none">{t('dashboards.formatPlain')}</option>
-                  <option value="short">{t('dashboards.formatShort')}</option>
-                  <option value="currency">{t('dashboards.formatCurrency')}</option>
-                  <option value="percent">{t('dashboards.formatPercent')}</option>
-                  <option value="bytes">{t('dashboards.formatBytes')}</option>
-                  <option value="duration">{t('dashboards.formatDuration')}</option>
-                  <option value="scientific">{t('dashboards.formatScientific')}</option>
-                </Select>
-              </Field>
-
-              {form.format?.unit === 'currency' ? (
-                <Field label={t('dashboards.formatCurrencyCode')}>
+              <Group title={t('dashboards.numberFormatting')}>
+                <Field label={t('dashboards.formatUnit')}>
                   <Select
-                    value={form.format?.currency ?? 'CNY'}
+                    value={form.format?.unit ?? 'none'}
                     onChange={(event) =>
-                      patch({ format: { ...form.format, currency: event.target.value } })
+                      patch({ format: { ...form.format, unit: event.target.value as PanelUnit } })
                     }
                   >
-                    {CURRENCIES.map((code) => (
-                      <option key={code} value={code}>
-                        {code}
-                      </option>
-                    ))}
+                    <option value="none">{t('dashboards.formatPlain')}</option>
+                    <option value="short">{t('dashboards.formatShort')}</option>
+                    <option value="currency">{t('dashboards.formatCurrency')}</option>
+                    <option value="percent">{t('dashboards.formatPercent')}</option>
+                    <option value="bytes">{t('dashboards.formatBytes')}</option>
+                    <option value="duration">{t('dashboards.formatDuration')}</option>
+                    <option value="scientific">{t('dashboards.formatScientific')}</option>
                   </Select>
                 </Field>
-              ) : null}
 
-              <details className="wb-explore-advanced">
-                <summary>{t('dashboards.more')}</summary>
-              {form.format?.unit === 'bytes' ? (
-                <Field label={t('dashboards.formatBytesMode')}>
-                  <Select
-                    value={form.format?.bytesMode ?? 'binary'}
+                {form.format?.unit === 'currency' ? (
+                  <Field label={t('dashboards.formatCurrencyCode')}>
+                    <Select
+                      value={form.format?.currency ?? 'CNY'}
+                      onChange={(event) =>
+                        patch({ format: { ...form.format, currency: event.target.value } })
+                      }
+                    >
+                      {CURRENCIES.map((code) => (
+                        <option key={code} value={code}>
+                          {code}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                ) : null}
+
+                {form.format?.unit === 'bytes' ? (
+                  <Field label={t('dashboards.formatBytesMode')}>
+                    <Select
+                      value={form.format?.bytesMode ?? 'binary'}
+                      onChange={(event) =>
+                        patch({ format: { ...form.format, bytesMode: event.target.value as 'binary' | 'decimal' } })
+                      }
+                    >
+                      <option value="binary">{t('dashboards.formatBytesBinary')}</option>
+                      <option value="decimal">{t('dashboards.formatBytesDecimal')}</option>
+                    </Select>
+                  </Field>
+                ) : null}
+
+                <Field label={t('dashboards.formatDecimals')}>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={6}
+                    value={String(form.format?.decimals ?? 2)}
                     onChange={(event) =>
-                      patch({ format: { ...form.format, bytesMode: event.target.value as 'binary' | 'decimal' } })
+                      patch({
+                        format: { ...form.format, decimals: Math.min(6, Math.max(0, Number(event.target.value) || 0)) },
+                      })
                     }
-                  >
-                    <option value="binary">{t('dashboards.formatBytesBinary')}</option>
-                    <option value="decimal">{t('dashboards.formatBytesDecimal')}</option>
-                  </Select>
+                  />
                 </Field>
-              ) : null}
-
-              <Field label={t('dashboards.formatDecimals')}>
-                <Input
-                  type="number"
-                  min={0}
-                  max={6}
-                  value={String(form.format?.decimals ?? 2)}
-                  onChange={(event) =>
-                    patch({
-                      format: { ...form.format, decimals: Math.min(6, Math.max(0, Number(event.target.value) || 0)) },
-                    })
-                  }
-                />
-              </Field>
-              </details>
+              </Group>
             </>
           ) : shownTab === 'content' ? (
             <>
-              <LocalizedTextField label={t('dashboards.panelTitle')} value={form.title} maxLength={120}
+              <LocalizedTextField tabs label={t('dashboards.panelTitle')} value={form.title} maxLength={120}
                 hint={t('contentLanguage.titleHint')}
                 placeholder={(language) => (!languageValue(form.title, language).trim() && pickText(form.title, language, form.defaultLocale)) ||
                   t('dashboards.panelTitlePlaceholder')}
@@ -1802,7 +1792,7 @@ export function ExplorePage() {
         t={t}
         onChange={(next) => setEditingCondition((current) =>
           current ? { ...current, filter: { ...current.filter, ...next } } : current)}
-        onRemove={editingCondition.at === undefined ? undefined : () => removeCondition(editingCondition.at!)}
+        editing={editingCondition.at !== undefined}
         onSave={saveCondition}
         onClose={() => setEditingCondition(null)}
       /> : null}

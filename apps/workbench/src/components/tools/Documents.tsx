@@ -2,7 +2,7 @@ import { ArrowUpRightIcon } from '@console/components/icons'
 import Markdown from '../content/Markdown'
 import HtmlDocument from '../documents/HtmlDocument'
 import { useI18n } from '@console/i18n'
-import { Chip, Note, count, list, object, text } from './shared'
+import { Chip, Note, list, object, text } from './shared'
 
 const PREVIEW_LINES = 12
 
@@ -92,7 +92,7 @@ export function DocumentListView({
   )
 }
 
-/** A dashboard: its name, how many panels, and the panels themselves when they were read. */
+/** A dashboard summary and its panels when available. */
 export function DashboardView({
   result,
   onOpen,
@@ -108,9 +108,6 @@ export function DashboardView({
         {many.map((one, index) => (
           <div className="tool-doclist-row" key={text(one.dashboardId) ?? index}>
             <span className="tool-doclist-title">{text(one.name) ?? text(one.dashboardId) ?? t('dashboards.untitled')}</span>
-            {count(one.panelCount) === undefined ? null : (
-              <span className="tool-chip">{t('dashboards.panelCount', { count: count(one.panelCount)! })}</span>
-            )}
           </div>
         ))}
       </div>
@@ -122,7 +119,6 @@ export function DashboardView({
   const id = text(dashboard.dashboardId) ?? text(dashboard.id)
   const name = text(dashboard.name)
   const description = text(dashboard.description)
-  const panelCount = count(dashboard.panelCount) ?? (panels.length || undefined)
 
   if (!name && panels.length === 0) return null
 
@@ -130,7 +126,6 @@ export function DashboardView({
     <div className="tool-dashboard">
       <div className="tool-doc-head">
         <span className="tool-doc-title">{name ?? t('dashboards.untitled')}</span>
-        <Chip>{panelCount === undefined ? undefined : t('dashboards.panelCount', { count: panelCount })}</Chip>
         {onOpen && id ? (
           <button type="button" className="tool-link" onClick={() => onOpen(id)}>
             <ArrowUpRightIcon size={12} />

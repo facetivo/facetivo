@@ -108,6 +108,7 @@ export function GroupFilters({ section, home, editing, values, onValue, onChange
           <span>{nameOf(filter)}</span><strong>{summary}</strong>
         </button>
         {editing ? <Menu label={t('dashboards.groupFilterSettings', { name: nameOf(filter) })}
+          triggerClassName="wb-group-filter-edit"
           trigger={<Button size="sm" variant="ghost" iconLabel={t('dashboards.groupFilterSettings', { name: nameOf(filter) })}
             icon={<MoreIcon size={15} />} />}
           items={[
@@ -123,7 +124,7 @@ export function GroupFilters({ section, home, editing, values, onValue, onChange
       {shapeQuery.isPending ? <Spinner /> : shapeQuery.isError
         ? <><span className="field-error" role="alert">{shapeQuery.error.message}</span><Button size="sm" onClick={() => void shapeQuery.refetch()}>{t('common.retry')}</Button></>
         : columns.length === 0 ? <span className="field-hint">{t('dashboards.groupNoFilterFields')}</span>
-          : <Button size="sm" variant="ghost" disabled={filters.length >= 12} onClick={begin}><PlusIcon size={13} />{t('dashboards.addFilter')}</Button>}
+          : <Button className="wb-group-filter-edit" size="sm" variant="ghost" disabled={filters.length >= 12} onClick={begin}><PlusIcon size={13} />{t('dashboards.addFilter')}</Button>}
     </> : null}
     {selected?.kind === 'enum' ? <DashboardFilterValues
       key={selected.id} name={nameOf(selected)} selected={values[selected.id] ?? []}
@@ -149,7 +150,7 @@ export function GroupFilters({ section, home, editing, values, onValue, onChange
         </Field>}
       </form>
     </Modal> : null}
-    {defined ? <ConfigurationDrawer
+    {editing && defined ? <ConfigurationDrawer
       title={t(filters.some((one) => one.id === defined.id) ? 'dashboards.groupEditFilter' : 'dashboards.addFilter')}
       onClose={() => setDefined(null)} dirty={definitionDirty} canSave={Boolean(definitionColumn)} saveLabel={t('dashboards.apply')}
       onSave={() => {

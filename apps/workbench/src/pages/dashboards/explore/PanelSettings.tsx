@@ -5,8 +5,8 @@
 // nothing in this column carries a sentence explaining it.
 
 import { useState, type ReactNode } from 'react'
-import { Button, Field, Input, Select } from '@console/components/ui'
-import { ChevronDownIcon, CloseIcon, PlusIcon } from '@console/components/icons'
+import { Button, Drawer, Field, InfoTip, Input, Select, Toggle } from '@console/components/ui'
+import { ChevronRightIcon, CloseIcon, PlusIcon } from '@console/components/icons'
 import type { MessageKey } from '@console/i18n'
 import type { Locale } from '@console/i18n/locales'
 import type {
@@ -61,24 +61,14 @@ export function Seg<V extends string>({
 }
 
 function Switch({ on, onChange, label }: { on: boolean; onChange: (on: boolean) => void; label: string }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      className="wb-switch"
-      data-on={on ? '' : undefined}
-      onClick={() => onChange(!on)}
-    />
-  )
+  return <Toggle checked={on} onChange={onChange} label={label} />
 }
 
 /** One setting on a line: its name on the left, its control on the right. */
 function Row({ name, children }: { name: string; children: ReactNode }) {
   return (
     <div className="wb-set">
-      <span className="wb-set-name">{name}</span>
+      <span className="wb-set-name" title={name}>{name}</span>
       <span className="wb-set-control">{children}</span>
     </div>
   )
@@ -252,16 +242,20 @@ function FieldRow({
   const unit = format?.unit ?? 'none'
   const changed = Boolean(label) || Boolean(format && Object.keys(format).length > 0)
   return (
-    <div className="wb-field-row" data-open={open ? '' : undefined}>
-      <button type="button" className="wb-field-row-head" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <ChevronDownIcon size={11} />
+    <div className="wb-field-row">
+      <button type="button" className="wb-field-row-head" title={shown === name ? shown : `${shown} · ${name}`}
+        aria-haspopup="dialog" onClick={() => setOpen(true)}>
         <span className="wb-field-row-name">{shown}</span>
-        {shown !== name ? <code className="wb-field-row-key">{name}</code> : null}
         {changed ? <span className="wb-field-row-dot" aria-hidden="true" /> : null}
+        <ChevronRightIcon size={14} />
       </button>
       {open ? (
-        <div className="wb-field-row-body">
-          <LocalizedTextField label={t('datasets.displayName')} value={label} placeholder={defaultName} onChange={onLabel} />
+        <Drawer open className="wb-panel-field-drawer" title={shown} description={shown !== name ? name : undefined}
+          onClose={() => setOpen(false)}
+          footer={changed ? <Button size="sm" variant="ghost" onClick={() => { onLabel(undefined); onFormat(undefined) }}>
+            {t('dashboards.fieldReset')}
+          </Button> : null}>
+          <LocalizedTextField tabs label={t('datasets.displayName')} value={label} placeholder={defaultName} onChange={onLabel} />
           {numeric ? (
             <>
               <div className="wb-pair">
@@ -395,19 +389,7 @@ function FieldRow({
               </div>
             </>
           ) : null}
-          {changed ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                onLabel(undefined)
-                onFormat(undefined)
-              }}
-            >
-              {t('dashboards.fieldReset')}
-            </Button>
-          ) : null}
-        </div>
+        </Drawer>
       ) : null}
     </div>
   )
@@ -536,12 +518,12 @@ export function CompareSection({
     })
   }
   return (
-    <Group title={t('dashboards.compare')}>
-      <div className="wb-set-stack" aria-disabled={disabled || undefined}>
+    <Group title={t('dashboards.compare')} action={disabled ? <InfoTip label={t('dashboards.compare')}>{t('dashboards.compareUnavailable')}</InfoTip> : null}>
+      {disabled ? null : <div className="wb-set-stack">
         <Row name={t('dashboards.compareTime')}>
           <Select
             value={timeField}
-            disabled={disabled}
+            aria-label={t('dashboards.compareTime')}
             onChange={(event) => write({ timeField: event.target.value })}
           >
             {timeField === '' ? <option value="">—</option> : null}
@@ -556,7 +538,7 @@ export function CompareSection({
           <Row name={t('dashboards.compareGrain')}>
             <Select
               value={compare?.grain ?? 'day'}
-              disabled={disabled}
+              aria-label={t('dashboards.compareGrain')}
               onChange={(event) => write({ grain: event.target.value })}
             >
               {GRAINS.map((one) => (
@@ -568,10 +550,10 @@ export function CompareSection({
           </Row>
         ) : null}
         <Row name={t('dashboards.compareYoY')}>
-          <Switch on={kinds.includes('yoy')} onChange={(on) => !disabled && toggleKind('yoy', on)} label={t('dashboards.compareYoY')} />
+          <Switch on={kinds.includes('yoy')} onChange={(on) => toggleKind('yoy', on)} label={t('dashboards.compareYoY')} />
         </Row>
         <Row name={t('dashboards.comparePrevious')}>
-          <Switch on={kinds.includes('previous')} onChange={(on) => !disabled && toggleKind('previous', on)} label={t('dashboards.comparePrevious')} />
+          <Switch on={kinds.includes('previous')} onChange={(on) => toggleKind('previous', on)} label={t('dashboards.comparePrevious')} />
         </Row>
         {kinds.length > 0
           ? metrics.map((one) => (
@@ -590,7 +572,7 @@ export function CompareSection({
               </Row>
             ))
           : null}
-      </div>
+      </div>}
     </Group>
   )
 }

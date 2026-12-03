@@ -43,12 +43,13 @@
   border-bottom: 0;
 }
 
-.resource-directory-count {
-  align-self: center;
-  padding-inline: 0.25rem;
-  color: rgb(var(--text-secondary));
-  font-size: 0.75rem;
-  font-variant-numeric: tabular-nums;
+.wb-pane-scroll:is(.wb-directory-scroll, .resource-directory-list) {
+  gap: 0;
+  padding-inline: var(--directory-list-inset, 0.75rem);
+}
+
+:where([data-directory-index], [data-list-view]) :is(.wb-directory-scroll, .resource-directory-list) {
+  --directory-list-inset: 0px;
 }
 
 .resource-directory-row {
@@ -101,13 +102,6 @@
   border-block-start: 1px solid rgb(var(--border-medium));
 }
 
-[data-directory-index] .resource-directory-row {
-  min-height: 2.75rem;
-  padding-inline: 0.5rem;
-  border-block-end: 1px solid rgb(var(--border-light));
-  border-radius: 0;
-}
-
 @container (min-width: 600px) {
   [data-directory-index] .resource-directory-detail {
     display: block;
@@ -148,14 +142,47 @@
   [data-directory-index] .resource-directory-list[data-columns] .resource-directory-meta { grid-column: -2; }
 }
 
-.resource-directory-mobile-count { display: none; }
+:is(.wb-row.wb-directory-entry, .resource-directory-list .resource-directory-row) {
+  align-items: center;
+  min-height: var(--wb-list-row-height);
+  padding-block: 0;
+  padding-inline: calc(0.5rem + var(--directory-entry-indent, 0px)) 0.5rem;
+  border-block-end: 1px solid rgb(var(--border-light));
+  border-radius: 0;
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+  line-height: 1.25rem;
+}
 
-@container (max-width: 599px) {
-  [data-directory-index] .resource-directory-mobile-count {
-    display: block;
-    padding: 0.5rem;
-    color: rgb(var(--text-secondary));
-    font-size: var(--font-size-xs);
+:is(.wb-directory-entry, .resource-directory-list .resource-directory-row) :is(.wb-row-title, .wb-row-name) {
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+}
+
+.wb-directory-entry > .wb-row-main {
+  align-self: stretch;
+  gap: 0.5rem;
+}
+
+.wb-directory-entry .wb-row-main > svg {
+  flex: none;
+  color: rgb(var(--text-tertiary));
+}
+
+.wb-directory-entry-meta {
+  flex: none;
+  margin-inline-start: auto;
+  color: rgb(var(--text-secondary));
+  font-size: var(--font-size-xs);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@media (max-width: 767px) {
+  :is(.wb-dashboard-content, .wb-document-library) :is(.wb-directory-entry, .resource-directory-list .resource-directory-row) {
+    --wb-list-row-height: 2.75rem;
   }
 }
 

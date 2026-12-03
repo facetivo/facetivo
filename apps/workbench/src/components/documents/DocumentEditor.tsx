@@ -12,6 +12,7 @@ import {
   CopyIcon,
   CodeIcon,
   SettingsIcon,
+  ShareIcon,
   TrashIcon,
   NotePenIcon,
 } from '@console/components/icons'
@@ -59,6 +60,7 @@ export default function DocumentEditor({
   headSlot,
   variant = 'page',
   initialEdit = false,
+  readOnly = false,
 }: {
   // The page's identity: a URL carries this, not the name it is called by, because a name only
   // means something inside one tree.
@@ -71,6 +73,7 @@ export default function DocumentEditor({
   // the editor writes its title, its save state and its actions into it. Absent where the editor is
   // the whole surface, and it then draws the row itself.
   initialEdit?: boolean
+  readOnly?: boolean
   headSlot?: HTMLElement | null
   // Where the page is being shown, not what it is: `page` is the whole window, `panel` is the
   // column beside a conversation. It changes the chrome's padding and nothing else — how many
@@ -126,7 +129,9 @@ export default function DocumentEditor({
   const latest = useRef({ title: '', body: '' })
   const dirty = useRef(false)
   const [unsaved, setUnsaved] = useState(false)
-  const navigation = useUnsavedNavigation(unsaved || state === 'saving')
+  const navigation = useUnsavedNavigation(!readOnly && (unsaved || state === 'saving'))
+  const readOnlyNow = useRef(readOnly)
+  readOnlyNow.current = readOnly
   const writes = useRef<Promise<unknown>>(Promise.resolve())
   const writeEpoch = useRef(0)
   const barrier = useRef<'publish' | 'reload' | null>(null)
@@ -143,7 +148,7 @@ export default function DocumentEditor({
   // Opening a page is reading it. Editing is a thing somebody asks for, not a place a link lands:
   // remembering the last mode meant clicking a page could put you in an editor because you happened
   // to have edited something else earlier. The mode lives for as long as this page is open.
-  const [mode, setMode] = useState<DocMode>(initialEdit ? 'edit' : 'read')
+  const [mode, setMode] = useState<DocMode>(initialEdit && !readOnly ? 'edit' : 'read')
   const [settingsOpen, setSettingsOpen] = useState(false)
   // A page that could not read its data says so here, on the pane's own edge. It is the
   // application's notice about somebody's document, so it sits outside the document: inside it, it
@@ -155,7 +160,7 @@ export default function DocumentEditor({
   // The question is asked in a dialog, and a dialog that reopened on every render would be worse
   // than the row it replaced: this is the reader asking for it again after saying no.
   const [askAgain, setAskAgain] = useState(false)
-  const reading = mode === 'read' || page.data?.document.canEdit === false
+  const reading = readOnly || mode === 'read' || page.data?.document.canEdit === false
   // The preview beside the source is the page; widening it is a way of reading that page, not a
   // third room. Which is why the control for it sits in the preview's own corner.
   const [widePreview, setWidePreview] = useState(false)
@@ -280,7 +285,7 @@ export default function DocumentEditor({
   const writeDraft = useCallback((): Promise<boolean> => {
     const epoch = writeEpoch.current
     const write = writes.current.then(async () => {
-      if (epoch !== writeEpoch.current || barrier.current || conflicted.current || !dirty.current) return !dirty.current
+      if (readOnlyNow.current || epoch !== writeEpoch.current || barrier.current || conflicted.current || !dirty.current) return !dirty.current
       const sent = { ...latest.current }
       pendingWrites.current += 1
       try {
@@ -326,11 +331,19 @@ export default function DocumentEditor({
     if (!barrier.current && !conflicted.current) draftTimer.current = window.setTimeout(() => void writeDraft(), DRAFT_MS)
   }, [markDirty, writeDraft])
 
+  const previousReadOnly = useRef(readOnly)
+  useEffect(() => {
+    const resumedEditing = previousReadOnly.current && !readOnly && mode === 'edit'
+    previousReadOnly.current = readOnly
+    if (readOnly) window.clearTimeout(draftTimer.current)
+    else if (resumedEditing && state === 'clean' && dirty.current) queueDraft()
+  }, [readOnly, mode, state, queueDraft])
+
   useEffect(() => () => {
     window.clearTimeout(draftTimer.current)
     window.clearTimeout(previewTimer.current)
     void writes.current.then(async () => {
-      if (dirty.current) await api.saveDraft(id, { ...latest.current })
+      if (!readOnlyNow.current && dirty.current) await api.saveDraft(id, { ...latest.current })
     }).catch(() => {})
   }, [id])
 
@@ -398,7 +411,7 @@ export default function DocumentEditor({
   }, [publish, ownsShortcut])
 
   const onBody = (next: string) => {
-    if (barrier.current === 'reload') return
+    if (readOnly || barrier.current === 'reload') return
     text.current = next
     latest.current.body = next
     setHasDraft(true)
@@ -408,6 +421,7 @@ export default function DocumentEditor({
   }
 
   const onTitle = (next: string) => {
+    if (readOnly) return
     setTitle(next)
     latest.current.title = next
     setHasDraft(true)
@@ -435,7 +449,7 @@ export default function DocumentEditor({
   }
 
   const reload = async (useDraft: boolean) => {
-    if (barrier.current) return
+    if (readOnly || barrier.current) return
     barrier.current = 'reload'
     writeEpoch.current += 1
     window.clearTimeout(draftTimer.current)
@@ -536,7 +550,7 @@ export default function DocumentEditor({
   // Whether this reader may write the page, as the server answered it. A public page is somebody
   // else's to write, and the difference is a whole room rather than a disabled button: there is one
   // text, and a second one being typed into it would be a second page.
-  const writable = published?.canEdit ?? false
+  const writable = !readOnly && (published?.canEdit ?? false)
   const canChangeAudience = !reading && writable && published?.groupId === null && published.ownerId === user?.id
   const groupName = published?.groupId ? space?.groups.find((group) => group.id === published.groupId)?.name : undefined
   const audience = published?.groupId
@@ -715,9 +729,9 @@ export default function DocumentEditor({
         <span className="wb-doc-kind" title={t(format === 'html' ? 'docs.formatHtml' : 'docs.formatMarkdown')}>
           {format === 'html' ? <CodeIcon size={17} /> : <NotePenIcon size={17} />}
         </span>
-        {reading ? space ? (
+        {reading ? readOnly && variant === 'page' ? <span className="wb-document-location">{t('docs.title')}</span> : space ? (
           <Link className="wb-document-location" to={space.href(variant === 'panel' ? `/doc/${encodeURIComponent(id)}` : '/doc')}>
-            {t(variant === 'panel' ? 'docs.openDocument' : 'docs.allPages')}{variant === 'panel' ? <ArrowUpRightIcon size={13} /> : null}
+            {t(variant === 'panel' ? 'docs.openDocument' : 'docs.title')}{variant === 'panel' ? <ArrowUpRightIcon size={13} /> : null}
           </Link>
         ) : null : (
           <input className="wb-doc-title wb-resource-title" value={title} disabled={barrier.current === 'reload'}
@@ -740,7 +754,15 @@ export default function DocumentEditor({
           </button>
         </> : null}
         <Menu label={t('docs.documentMenu')} items={[
-          { label: t('docs.settings'), icon: <SettingsIcon size={15} />, onSelect: () => setSettingsOpen(true) },
+          ...(readOnly && space ? [{
+            label: t('workbench.copyLink'), icon: <ShareIcon size={15} />, onSelect: async () => {
+              const url = new URL(space.href(`/doc/${encodeURIComponent(id)}`), window.location.origin)
+              if (variant === 'page') url.hash = window.location.hash
+              const copied = await copyText(url.href)
+              push(copied ? 'success' : 'error', t(copied ? 'workbench.copied' : 'workbench.copyLinkFailed'))
+            },
+          }] : []),
+          { label: t(readOnly ? 'docs.visibility' : 'docs.settings'), icon: <SettingsIcon size={15} />, onSelect: () => setSettingsOpen(true) },
           ...(reading ? [{ label: t('docs.copySource'), icon: <CopyIcon size={15} />, onSelect: async () => {
             const copied = await copyText(shown)
             push(copied ? 'success' : 'error', t(copied ? 'workbench.copied' : 'docs.copySourceFailed'))
@@ -756,7 +778,7 @@ export default function DocumentEditor({
   return (
     <>
       {headSlot ? createPortal(head, headSlot) : null}
-      <main className="wb-doc wb-document-editor" data-variant={variant} ref={attachRoot}>
+      <main className="wb-doc wb-document-editor" data-variant={variant} data-reading-phone={readOnly || undefined} ref={attachRoot}>
         {headSlot ? null : head}
         {!reading ? <div className="wb-document-toolbar">
           <div className="wb-document-views" role="group" aria-label={t('docs.views')}>
@@ -780,8 +802,9 @@ export default function DocumentEditor({
                       : showingDraft ? t('docs.draft') : ''}
           </span>
         </div> : null}
-        <Modal open={settingsOpen} size="sm" title={t('docs.documentSettings')} onClose={() => { setSettingsOpen(false); setVisibilityProblem('') }}>
-          {canChangeAudience ? <Field label={t('docs.visibility')} error={visibilityProblem}>
+        <Modal open={settingsOpen} size="sm" title={t(readOnly ? 'docs.visibility' : 'docs.documentSettings')}
+          onClose={() => { setSettingsOpen(false); setVisibilityProblem('') }}>
+          {readOnly ? <p className="wb-document-audience">{audience}</p> : canChangeAudience ? <Field label={t('docs.visibility')} error={visibilityProblem}>
             <Select value={page.data.document.visibility} disabled={changingVisibility || state === 'conflict' || state === 'saving'}
               onChange={(event) => void setVisibility(event.target.value === 'public' ? 'public' : 'private')}>
               <option value="private">{t('docs.audienceOwner')}</option>
@@ -797,7 +820,7 @@ export default function DocumentEditor({
           the document, and reads as a state — which is what makes it distinguishable from what the
           page itself drew. */}
       <div className="wb-doc-notice">
-        {state === 'conflict' ? (
+        {!readOnly && state === 'conflict' ? (
           <button type="button" className="btn btn-ghost" onClick={() => setAskingReload(true)}>
             {t('docs.reload')}
           </button>
@@ -811,7 +834,7 @@ export default function DocumentEditor({
         {/* A page running because its writer is trusted says so, and says how to stop: a standing
             answer somebody gave weeks ago should not be invisible from the page it applies to. */}
         {page.isError ? <p role="alert">{errorText(page.error)} <Button onClick={() => void page.refetch()}>{t('docs.reload')}</Button></p> : null}
-        {state === 'failed' ? <Button onClick={() => void writeDraft()}>{t('common.saveChanges')}</Button> : null}
+        {!readOnly && state === 'failed' ? <Button onClick={() => void writeDraft()}>{t('common.saveChanges')}</Button> : null}
         {decision.reason === 'writer' ? (
           <p className="wb-doc-offer" data-trust="writer">
             <span>{t('docs.trustedWriterRunning')}</span>
@@ -966,7 +989,7 @@ export default function DocumentEditor({
         )}
       </Modal>
       <Modal
-        open={askingReload}
+        open={!readOnly && askingReload}
         onClose={() => { if (!barrier.current) setAskingReload(false) }}
         size="sm"
         title={t('docs.conflict')}
@@ -978,7 +1001,7 @@ export default function DocumentEditor({
         </>}
       >{problem ? <p role="alert">{problem}</p> : null}</Modal>
       <Modal
-        open={navigation.blocker.state === 'blocked'}
+        open={!readOnly && navigation.blocker.state === 'blocked'}
         onClose={navigation.cancel}
         title={t('docs.unsavedTitle')}
         description={t('docs.unsavedDescription')}
@@ -988,7 +1011,7 @@ export default function DocumentEditor({
         </>}
       >{problem ? <p role="alert">{problem}</p> : null}</Modal>
       <Modal
-        open={askingDiscard}
+        open={!readOnly && askingDiscard}
         onClose={() => { if (!barrier.current) setAskingDiscard(false) }}
         size="sm"
         title={t('docs.discardTitle')}

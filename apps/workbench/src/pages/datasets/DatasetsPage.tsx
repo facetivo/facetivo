@@ -14,9 +14,9 @@ import { DirectoryToolbar } from '../../components/ResourceDirectory'
 import { useSpace } from '../../state/space'
 import { workspaceRouteID } from '../../routing/workspaceUrl'
 import { DatasetDomainPicker } from '@console/components/dataset/domains/DatasetDomainPicker'
-import { allFieldNodes, datasetFieldNodes, fieldDescription, fieldDisplayName, type DatasetFieldNode } from '@console/components/dataset/fields/fieldMetadata'
+import { datasetFieldNodes, fieldDescription, fieldDisplayName, type DatasetFieldNode } from '@console/components/dataset/fields/fieldMetadata'
 import { DatasetFieldReference, FieldPathCopy } from '@console/components/dataset/fields/DatasetFieldReference'
-import { DatasetFieldDrawer, DatasetFieldEmpty, DatasetFieldEntry, DatasetFieldTree, fieldNodeMatches } from '@console/components/dataset/fields/DatasetFieldTree'
+import { DatasetFieldDrawer, DatasetFieldEmpty, DatasetFieldEntry, DatasetFieldTree } from '@console/components/dataset/fields/DatasetFieldTree'
 import { DatasetDefinitions } from './DatasetDefinitions'
 import './datasets-content.css'
 
@@ -93,7 +93,6 @@ export function DatasetsPage() {
   })
   const sections = catalogReady ? listQuery.data?.pages.flatMap((page) => page.sections) ?? [] : []
   const loaded = sections.flatMap((section) => section.items)
-  const total = listQuery.data?.pages.at(-1)?.total ?? 0
   const selectedDomain = domainsQuery.data?.items.find((item) => item.id === domainId)
   const domainName = detail?.domainId ? detail.domainName || detail.domainId : t('datasets.standalone')
   const siblingScope = detail?.domainId ? domainName : t('datasets.standaloneDatasets')
@@ -133,15 +132,13 @@ export function DatasetsPage() {
     } })
   }
   const rows = (list: WorkbenchDataset[]) => <div className="wb-dataset-entries">
-    {list.map((dataset) => <button type="button" className="wb-dataset-entry" key={dataset.id} data-dataset-id={dataset.id} data-active={id === dataset.id || undefined}
+    {list.map((dataset) => <button type="button" className={`wb-row wb-directory-entry wb-dataset-entry${id === dataset.id ? ' wb-row-on' : ''}`} key={dataset.id} data-dataset-id={dataset.id} data-active={id === dataset.id || undefined}
       aria-current={id === dataset.id ? 'true' : undefined} onClick={() => select(dataset.id)}>
       <SchemaIcon size={15} />
       <span className="dataset-row-identity">
-        <span className="dataset-row-name" title={dataset.name}>{dataset.name}</span>
+        <span className="wb-row-name dataset-row-name" title={dataset.name}>{dataset.name}</span>
         {dataset.slug !== dataset.name ? <code className="dataset-row-slug" title={dataset.slug}>{dataset.slug}</code> : null}
       </span>
-      <span className="wb-dataset-entry-count" title={t('datasets.columns')}>{dataset.columnCount}</span>
-      <span className="wb-dataset-entry-count" title={t('datasets.measures')}>{dataset.measureCount}</span>
       <ChevronRightIcon className="wb-dataset-entry-arrow" size={13} />
     </button>)}
   </div>
@@ -177,9 +174,6 @@ export function DatasetsPage() {
             <div className="wb-dataset-directory-scroll">
               {!id && domainsQuery.isError ? <p className="wb-dataset-notice field-error" role="alert">{errorText(domainsQuery.error)}</p> : null}
               {!id && selectedDomain?.description ? <p className="wb-dataset-domain-description">{selectedDomain.description}</p> : null}
-              <div className="wb-dataset-columns" aria-hidden="true"><span />
-                <span>{t('datasets.content.name')}{listQuery.isSuccess ? <span className="wb-dataset-total"> · {total}</span> : null}</span>
-                <span>{t('datasets.columns')}</span><span>{t('datasets.measures')}</span><span /></div>
               {listQuery.isPending ? <div className="panel-loading"><Spinner /></div> : listQuery.isError && !loaded.length ? <div className="wb-dataset-notice" role="alert">
                 <EmptyState title={t('datasets.catalogLoadError')} description={errorText(listQuery.error)} />
               </div> : !loaded.length ? <div className="wb-dataset-notice"><EmptyState title={t(query || catalogDomain !== undefined ? 'datasets.emptyFiltered' : 'datasets.workbenchEmptyTitle')}
@@ -198,7 +192,6 @@ export function DatasetsPage() {
               </>}
             </div>
           </div>
-          <footer className="wb-dataset-directory-footer" aria-live="polite">{t('datasets.content.loaded', { count: loaded.length, total })}</footer>
         </> : detailQuery.isPending ? <div className="panel-loading"><Spinner /></div> : null}
       </section>
       {id && directoryVisible && !compact ? <PanelResize resize={resize} label={t('workbench.layout.resizePanel', { name: t('datasets.content.directory') })} /> : null}
@@ -228,25 +221,23 @@ function DatasetInspector({ dataset, domainName }: { dataset: WorkbenchDataset; 
   const [filter, setFilter] = useState('')
   const [selection, setSelection] = useState<{ node?: DatasetFieldNode; measure?: DatasetMeasure }>()
   const nodes = datasetFieldNodes(dataset.columns)
-  const count = pane === 'columns' ? dataset.columnCount : dataset.measureCount
   const term = filter.trim().toLocaleLowerCase(locale)
   const matches = (measure: DatasetMeasure) =>
     [measure.name, fieldDisplayName(measure, dataset.defaultLocale, locale), fieldDescription(measure.description, dataset.defaultLocale, locale), measure.expression]
       .some(value => value.toLocaleLowerCase(locale).includes(term))
   const measures = dataset.measures.filter(matches)
-  const columnCount = nodes.filter(node => allFieldNodes([node]).some(child => fieldNodeMatches(child, filter, dataset.defaultLocale, locale, t))).length
   const bound = (value: number | null | undefined) => value ? `${value} s` : t('datasets.defaultBound')
 
   return <>
     <Tabs value={pane} onChange={(next) => { setPane(next); setFilter(''); setSelection(undefined) }} label={t('datasets.tabs')} items={[
-      { value: 'columns', label: `${t('datasets.tabColumns')} ${dataset.columnCount}` },
-      { value: 'measures', label: `${t('datasets.tabMeasures')} ${dataset.measureCount}` },
+      { value: 'columns', label: t('datasets.tabColumns') },
+      { value: 'measures', label: t('datasets.tabMeasures') },
       ...(dataset.canQuery ? [{ value: 'definitions' as const, label: t('datasets.dataDefinitions') }] : []),
       { value: 'about', label: t('datasets.domainAbout') },
     ]} />
     {pane === 'columns' || pane === 'measures' ? <div className="wb-dataset-field-toolbar">
       <PanelSearch value={filter} onChange={setFilter} placeholder={t('datasets.content.searchFields')} icon={<SearchIcon size={15} />} />
-      <span>{(pane === 'columns' ? columnCount : measures.length)} / {count}</span></div> : null}
+    </div> : null}
     {pane === 'definitions' ? <DatasetDefinitions home={space.homeKey} dataset={dataset.id} defaultLocale={dataset.defaultLocale} canEdit={space.canEdit} />
       : <div className="wb-dataset-inspector-scroll">
       {pane === 'about' ? <div className="wb-dataset-about">

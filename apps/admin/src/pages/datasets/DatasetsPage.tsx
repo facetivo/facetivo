@@ -179,11 +179,6 @@ export function DatasetsPage() {
                             <span className="access-row-meta dataset-admin-kind">
                               {t(dataset.kind === 'virtual' ? 'datasets.kindVirtual' : dataset.kind === 'table' ? 'datasets.kindTable' : 'datasets.kindPhysical')}
                             </span>
-                            <span className="access-row-meta dataset-admin-counts">
-                              {dataset.columnCount} {t('datasets.columns')}
-                              {' · '}
-                              {dataset.measureCount} {t('datasets.measures')}
-                            </span>
                           </button>
                           <IconButton
                             label={`${t('datasets.export')} ${dataset.name}`}

@@ -11,7 +11,7 @@ import { dashboardDrafts } from '../../../state/dashboardDraft'
 import { buildQuestion, emptyForm, figure } from '../model/dashboard'
 import { ExplorePage } from './ExplorePage'
 
-const mocks = vi.hoisted(() => ({ dashboard: vi.fn(), datasets: vi.fn(), shape: vi.fn(), values: vi.fn(), keys: vi.fn(), chart: vi.fn(), phone: false,
+const mocks = vi.hoisted(() => ({ dashboard: vi.fn(), datasets: vi.fn(), shape: vi.fn(), values: vi.fn(), keys: vi.fn(), chart: vi.fn(),
   width: 1440, observers: new Set<(entries: Array<{ contentRect: { width: number } }>) => void>(),
 }))
 vi.mock('@console/lib/analytics', () => ({ press: () => {} }))
@@ -20,9 +20,8 @@ vi.mock('@console/lib/api', () => ({ workbenchApi: {
   listColumnValues: mocks.values, listMapKeys: mocks.keys,
 } }))
 vi.mock('@console/i18n', () => ({ useI18n: () => ({ locale: 'en', t: (key: string, args?: { name?: string }) =>
-  key.startsWith('dashboards.array') && args?.name ? `${key} ${args.name}` : key, fieldText: () => ({}) }) }))
+  (key.startsWith('dashboards.array') || key === 'dashboards.addFieldNamed') && args?.name ? `${key} ${args.name}` : key, fieldText: () => ({}) }) }))
 vi.mock('../../../state/space', () => ({ useSpace: () => ({ homeKey: '', href: (path: string) => `/s/me${path}` }) }))
-vi.mock('../../shell/Shell', () => ({ useShell: () => ({ phone: mocks.phone }) }))
 vi.mock('../../../chart-spec/render/ChartCard', () => ({
   default: (props: ComponentProps<typeof ChartCard>) => { mocks.chart(props); return <div data-testid="preview-result">Preview</div> },
 }))
@@ -46,7 +45,6 @@ const panelTitle = () => within(screen.getByRole('group', { name: 'dashboards.pa
 beforeEach(() => {
   localStorage.removeItem('wb.pane.explore.config')
   localStorage.removeItem('wb.dashboard.skip-multiple-array-warning')
-  mocks.phone = false
   mocks.width = 1440
   mocks.keys.mockReset()
   mocks.observers.clear()
@@ -168,18 +166,17 @@ it('applies edited preview conditions after the dialog is confirmed', async () =
   expect(JSON.stringify(after.fixedFilters)).toContain('west')
 })
 
-it('groups overlapping field roles and applies the action of the selected section', async () => {
+it('uses explicit add and remove actions for overlapping field roles', async () => {
   const user = userEvent.setup()
   mount()
   const filters = within(await screen.findByRole('group', { name: 'datasets.flagFilterable' }))
   const dimensions = within(screen.getByRole('group', { name: 'datasets.flagDimension' }))
   const aggregates = within(screen.getByRole('group', { name: 'datasets.flagAggregatable' }))
-  const amountFilter = filters.getByRole('button', { name: 'amount' })
+  const amountFilter = filters.getByRole('button', { name: 'dashboards.addFieldNamed amount' })
   const amountDimension = dimensions.getByRole('button', { name: 'amount' })
   const amountAggregate = aggregates.getByRole('button', { name: 'amount' })
   expect(aggregates.queryByRole('button', { name: 'region' })).toBeNull()
-  expect(amountDimension).toHaveAttribute('aria-pressed', 'false')
-  expect(amountAggregate).toHaveAttribute('aria-pressed', 'true')
+  expect(aggregates.queryByRole('button', { name: 'dashboards.addFieldNamed amount' })).toBeNull()
 
   await user.click(amountFilter)
   const condition = screen.getByRole('dialog', { name: 'dashboards.addCondition' })
@@ -187,11 +184,21 @@ it('groups overlapping field roles and applies the action of the selected sectio
   await user.click(within(condition).getByRole('button', { name: 'common.cancel' }))
   expect(amountFilter).toHaveFocus()
 
-  await user.click(amountDimension)
-  expect(amountDimension).toHaveAttribute('aria-pressed', 'true')
   await user.click(amountAggregate)
-  expect(amountAggregate).toHaveAttribute('aria-pressed', 'false')
-  expect(amountDimension).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByRole('dialog', { name: 'datasets.fieldProperties' })).toBeVisible()
+  await user.keyboard('{Escape}')
+  expect(mocks.chart.mock.calls.at(-1)?.[0].panel.question).toEqual(buildQuestion(form))
+
+  await user.click(amountDimension)
+  await user.keyboard('{Escape}')
+  expect(mocks.chart.mock.calls.at(-1)?.[0].panel.question).toEqual(buildQuestion(form))
+  await user.click(dimensions.getByRole('button', { name: 'dashboards.addFieldNamed amount' }))
+  expect(dimensions.queryByRole('button', { name: 'dashboards.addFieldNamed amount' })).toBeNull()
+  expect(dashboardDrafts.getPanel('', board.id, 'panel')?.form.rows).toEqual(['region', 'amount'])
+  const canvas = within(document.getElementById('wb-explore-preview')!)
+  await user.click(canvas.getByRole('button', { name: 'dashboards.removeMeasure' }))
+  expect(aggregates.getByRole('button', { name: 'dashboards.addFieldNamed amount' })).toBeVisible()
+  expect(dashboardDrafts.getPanel('', board.id, 'panel')?.form.rows).toEqual(['region', 'amount'])
 
   await user.click(filters.getByRole('button', { name: /datasets.flagFilterable/ }))
   expect(filters.queryByRole('button', { name: 'amount' })).toBeNull()
@@ -275,7 +282,7 @@ it('adds an authorized map value for a known key without requesting the list of 
   await user.click(dialog.getByRole('button', { name: 'dashboards.mapShowKeys' }))
   expect(mocks.keys).not.toHaveBeenCalled()
   expect(aggregates.queryByRole('button', { name: 'carrier' })).toBeNull()
-  await user.click(aggregates.getByRole('button', { name: 'quantity' }))
+  await user.click(aggregates.getByRole('button', { name: 'dashboards.addFieldNamed quantity' }))
   expect(mocks.chart.mock.calls.at(-1)?.[0].panel.question.select.at(-1).expr).toEqual({
     kind: 'call', fn: 'sum', args: [{ kind: 'field', field: 'quantity', args: [{ kind: 'index', args: [
       { kind: 'column', name: 'shipping' }, { kind: 'literal', type: 'text', value: 'express' },

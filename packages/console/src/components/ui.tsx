@@ -153,6 +153,7 @@ export function InfoTip({ label, children, descriptionId }: {
 
 interface FieldProps {
   label: ReactNode
+  hideLabel?: boolean
   htmlFor?: string
   hint?: string
   help?: string
@@ -170,7 +171,7 @@ interface FieldContextValue {
 
 const FieldContext = createContext<FieldContextValue | null>(null)
 
-export function Field({ label, htmlFor, hint, help, error, children }: FieldProps) {
+export function Field({ label, hideLabel, htmlFor, hint, help, error, children }: FieldProps) {
   const id = useId()
   const [controls, setControls] = useState<string[]>([])
   const register = useCallback((controlId: string) => {
@@ -184,7 +185,7 @@ export function Field({ label, htmlFor, hint, help, error, children }: FieldProp
     invalid: Boolean(error),
     register,
   }), [htmlFor, id, error, hint, help, register])
-  const fieldLabel = <label id={context.labelId} className="field-label" htmlFor={htmlFor ?? controls[0]}>{label}</label>
+  const fieldLabel = <label id={context.labelId} className="field-label" hidden={hideLabel} htmlFor={htmlFor ?? controls[0]}>{label}</label>
   return (
     <FieldContext.Provider value={context}>
       <div className="field">
@@ -794,11 +795,11 @@ interface OverlayProps {
 // styles.css); a dialog that needs more than `xl` is a different surface, not a bigger dialog.
 export type ModalSize = 'sm' | 'md' | 'lg' | 'xl'
 
-type DrawerProps = OverlayProps & { insideDialog?: boolean }
+type DrawerProps = OverlayProps & { insideDialog?: boolean; className?: string }
 
 function OverlaySurface({
   open, onClose, title, description, help, children, footer, wide, busy = false, closeDisabled = false,
-  onBeforeClose, initialFocusRef, size = 'md', side = false, insideDialog = false,
+  onBeforeClose, initialFocusRef, size = 'md', side = false, insideDialog = false, className,
 }: DrawerProps & { size?: ModalSize; side?: boolean }) {
   const { t } = useI18n()
   const parentSurface = useContext(DialogSurfaceContext)
@@ -830,7 +831,7 @@ function OverlaySurface({
         }}>
         <Surface
           ref={dialogRef as Ref<HTMLDivElement>}
-          className={cn(prefix, side && wide && 'drawer-wide')}
+          className={cn(prefix, side && wide && 'drawer-wide', className)}
           data-size={side ? undefined : size}
           role="dialog"
           tabIndex={-1}

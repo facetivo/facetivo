@@ -17,6 +17,7 @@ import { nextPage, useLoaded } from '../../paging'
 import { spaceHref, spaceKeyOf, useSpace } from '../../state/space'
 import { workspaceRouteID } from '../../routing/workspaceUrl'
 import { useHeadSlot, usePaneOpen, WorkPane } from '../shell/Pane'
+import { useShell } from '../shell/Shell'
 
 const PAGE_SIZE = 20
 
@@ -25,15 +26,17 @@ const PAGE_SIZE = 20
 // surfaces; the shell only lends the sidebar and the measurements.
 export function DocsPage() {
   const { t, errorText } = useI18n()
+  const { phone: readOnly } = useShell()
   const { push } = useToast()
   const [creating, setCreating] = useState(false)
   const creatingNow = useRef(false)
   const { user } = useAuth()
   const id = workspaceRouteID(useParams().id)
-  const { search: locationSearch, hash: locationHash, state: locationState } = useLocation()
+  const { pathname, search: locationSearch, hash: locationHash, state: locationState } = useLocation()
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
-  const view = params.get('view') === 'outline' ? 'outline' : params.get('view') === 'drafts' ? 'drafts' : 'all'
+  const requestedView = params.get('view')
+  const view = requestedView === 'all' || (!readOnly && requestedView === 'drafts') ? requestedView : 'outline'
   const search = params.get('q') ?? ''
   const setSearch = (value: string) => {
     setParams((current) => {
@@ -69,14 +72,21 @@ export function DocsPage() {
   })
   const actual = documentQuery.data?.document
   useEffect(() => {
-    if (!id || !actual || spaceKeyOf(actual.groupId) === space.key) return
-    if (actual.groupId ? !space.groups.some((group) => group.id === actual.groupId) : actual.ownerId !== user?.id) return
+    const canOpenHome = actual && (actual.groupId ? space.groups.some((group) => group.id === actual.groupId) : actual.ownerId === user?.id)
+    const canonical = id && actual && canOpenHome && spaceKeyOf(actual.groupId) !== space.key
+      ? spaceHref(spaceKeyOf(actual.groupId), `/doc/${encodeURIComponent(id)}`) : pathname
+    const params = new URLSearchParams(locationSearch)
+    const removeEdit = readOnly && params.has('edit')
+    const removeDraftsView = readOnly && !id && params.get('view') === 'drafts'
+    if (removeEdit) params.delete('edit')
+    if (removeDraftsView) params.delete('view')
+    if (canonical === pathname && !removeEdit && !removeDraftsView) return
     navigate({
-      pathname: spaceHref(spaceKeyOf(actual.groupId), `/doc/${encodeURIComponent(id)}`),
-      search: locationSearch,
+      pathname: canonical,
+      search: params.size ? `?${params}` : '',
       hash: locationHash,
     }, { replace: true, state: locationState })
-  }, [actual, id, navigate, space.key, space.groups, user?.id, locationSearch, locationHash, locationState])
+  }, [actual, id, navigate, space.key, space.groups, user?.id, pathname, locationSearch, locationHash, locationState, readOnly])
 
   const items = useLoaded(documentsQuery.data)
   const containsActive = (root: string) => {
@@ -89,7 +99,6 @@ export function DocsPage() {
     }
     return false
   }
-  const total = documentsQuery.data?.pages.at(-1)?.total ?? 0
 
   // A page is opened by its id: a name is only unique inside one tree.
   const openDocument = (id: string) => navigate(space.href(`/doc/${encodeURIComponent(id)}`))
@@ -97,6 +106,7 @@ export function DocsPage() {
   // A drop: the tree is redrawn from the answer rather than patched, because a move renumbers the
   // siblings it left and the ones it joined, and guessing that locally is how a tree drifts.
   const moveDocument = async (target: string, parentId: string | null, beforeId: string | null) => {
+    if (readOnly) return
     try {
       await api.moveDocument(target, { parentId, beforeId })
       void client.invalidateQueries({ queryKey: ['documents'] })
@@ -109,6 +119,7 @@ export function DocsPage() {
   // The other kind of move: another home, which is another answer to who may read it. An empty
   // group is the person's own tree, which is how the endpoint spells "take it back out".
   const moveDocumentHome = async (target: string, groupId: string | null) => {
+    if (readOnly) return
     const { document: moved } = await api.moveDocument(target, { groupId: groupId ?? '', parentId: null, beforeId: null })
     void client.invalidateQueries({ queryKey: ['documents'] })
     void client.invalidateQueries({ queryKey: ['document'] })
@@ -119,7 +130,7 @@ export function DocsPage() {
   // interrupts anybody with a dialog asking what to call it. Where it is created is not a question
   // the tree asks either: it is the space the reader is standing in.
   const createDocument = async (parentId: string | null, format: DocumentFormat) => {
-    if (creatingNow.current) return
+    if (readOnly || creatingNow.current) return
     creatingNow.current = true
     setCreating(true)
     press('document.create', { format })
@@ -140,6 +151,7 @@ export function DocsPage() {
   // Deleting belongs to the tree, so this has to answer the question the tree cannot: where the
   // page in front of the reader goes when the page itself is gone.
   const deleteDocument = async (node: DocumentNode) => {
+    if (readOnly) return
     press('document.delete')
     await api.deleteDocument(node.id, node.version)
     void client.invalidateQueries({ queryKey: ['documents'] })
@@ -150,18 +162,18 @@ export function DocsPage() {
     <Tabs value={view} label={t('docs.title')}
       onChange={(view) => setParams((current) => {
         const next = new URLSearchParams(current)
-        if (view === 'all') next.delete('view')
+        if (view === 'outline') next.delete('view')
         else next.set('view', view)
         return next
       })}
-      items={[{ value: 'all', label: t('docs.allPages') }, { value: 'drafts', label: t('docs.myDrafts') },
-        { value: 'outline', label: t('docs.outline') }]} />
+      items={[{ value: 'outline', label: t('docs.outline') }, { value: 'all', label: t('docs.allPages') },
+        ...(!readOnly ? [{ value: 'drafts' as const, label: t('docs.myDrafts') }] : [])]} />
   ) : undefined
 
   const tree = <DocumentsPanel
+    readOnly={readOnly}
     indexSearch={id ? undefined : search}
     items={items}
-    total={total}
     loading={documentsQuery.isPending}
     error={outline && documentsQuery.isError ? errorText(documentsQuery.error) : undefined}
     creating={creating}
@@ -195,15 +207,15 @@ export function DocsPage() {
       head={id ? null : <h1 className="wb-page-title">{t('docs.title')}</h1>}
       listAction={<>
         {outline && documentsQuery.isError ? <Button size="sm" onClick={() => void documentsQuery.refetch()}>{t('docs.reload')}</Button> : null}
-        <Menu label={t('docs.new')} panelWidth={180} items={documentCreateItems(t, creating, (format) => void createDocument(null, format))}
-          trigger={<Button variant={id ? 'secondary' : 'primary'} size="sm" loading={creating} iconLabel={t('docs.new')} icon={<PlusIcon size={16} />} />} />
+        {!readOnly ? <Menu label={t('docs.new')} panelWidth={180} items={documentCreateItems(t, creating, (format) => void createDocument(null, format))}
+          trigger={<Button variant={id ? 'secondary' : 'primary'} size="sm" loading={creating} iconLabel={t('docs.new')} icon={<PlusIcon size={16} />} />} /> : null}
       </>}
-      panel={id ? tree : <div className="resource-directory wb-document-library">
-        <DirectoryToolbar controls={views} value={search} onChange={setSearch} placeholder={t(outline ? 'docs.searchLoaded' : 'docs.searchLibrary')} />
-        {outline ? tree : <DocumentLibrary drafts={view === 'drafts'} search={search} />}
+      panel={<div className={id ? 'wb-document-library' : 'resource-directory wb-document-library'}>
+        {id ? null : <DirectoryToolbar controls={views} value={search} onChange={setSearch} placeholder={t(outline ? 'docs.searchLoaded' : 'docs.searchLibrary')} />}
+        {outline ? tree : <DocumentLibrary readOnly={readOnly} drafts={view === 'drafts'} search={search} />}
       </div>}
     >
-      {id ? <DocumentEditor key={id} id={id} initialEdit={params.get('edit') === '1'} headSlot={head.node} onSaved={() => undefined} /> : null}
+      {id ? <DocumentEditor key={id} id={id} readOnly={readOnly} initialEdit={params.get('edit') === '1'} headSlot={head.node} onSaved={() => undefined} /> : null}
     </WorkPane>
   )
 }

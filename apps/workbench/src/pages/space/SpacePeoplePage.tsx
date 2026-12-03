@@ -50,7 +50,6 @@ function Roster({ group, mayManage }: { group: Group; mayManage: boolean }) {
     getNextPageParam: nextPage,
   })
   const members = useLoaded(roster.data)
-  const total = roster.data?.pages[0]?.total ?? 0
 
   const updateMembers = async (run: () => Promise<void>) => {
     if (savingNow.current) return false
@@ -97,9 +96,8 @@ function Roster({ group, mayManage }: { group: Group; mayManage: boolean }) {
     <div className="wb-view">
       <section className="resource-directory wb-roster" aria-label={t('groups.members')} aria-busy={roster.isPending}>
         <DirectoryToolbar value={search} onChange={setSearch} placeholder={t('groups.searchMembers')}
-          controls={roster.data || !mayManage ? <div className="wb-roster-summary" role="status">
-            {roster.data ? <span>{t(total === 1 ? 'groups.memberCountOne' : 'groups.memberCountOther', { count: total })}</span> : null}
-            {!mayManage ? <span>{t('groups.readOnly')}</span> : null}
+          controls={!mayManage ? <div className="wb-roster-summary" role="status">
+            {t('groups.readOnly')}
           </div> : null} />
         {status ? <p className="wb-visually-hidden" role="status">{status}</p> : null}
         {roleError ? <p className="field-error" role="alert">{roleError}</p> : null}

@@ -100,8 +100,8 @@ export function ConnectorsPage() {
     headSlot={head} head={connectorId ? null : <h1 className="wb-page-title">{t('connector.title')}</h1>}
     listAction={connectorId !== 'new' ? <Button variant={connectorId ? 'secondary' : 'primary'} size="sm" iconLabel={t('connector.new')} icon={<PlusIcon size={16} />}
       onClick={() => navigate(space.href('/connectors/new'))} /> : null}
-    panel={<ResourceDirectory label={t('connector.title')} columns={{ name: t('connector.name'), detail: t('connector.kind'), meta: t('drawer.status') }}
-      count={matches.length} placeholder={t('connector.search')}
+    panel={<ResourceDirectory columns={{ name: t('connector.name'), detail: t('connector.kind'), meta: t('drawer.status') }}
+      placeholder={t('connector.search')}
       search={search} onSearch={setSearch} pending={connectors.isPending}
       error={connectors.isError ? errorText(connectors.error) : undefined} onRetry={() => void connectors.refetch()}
       empty={!matches.length ? t(items.length ? 'common.nothingMatches' : 'connector.empty') : undefined}>

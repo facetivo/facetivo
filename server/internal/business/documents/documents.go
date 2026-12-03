@@ -143,7 +143,7 @@ func (s *Service) List(ctx context.Context, actor *domain.User, groupID string, 
 // Library lists individual pages in the current home, including the caller's own pending edits.
 func (s *Service) Library(ctx context.Context, actor *domain.User, groupID, search, filter string,
 	page, pageSize int) (LibraryResult, error) {
-	if filter != "" && filter != "drafts" {
+	if filter != "" && filter != "drafts" && filter != "reading" {
 		return LibraryResult{}, httpx.ValidationError(map[string]string{"filter": "unknown document filter"})
 	}
 	visible, err := s.members.VisibleTo(ctx, actor)
@@ -151,7 +151,7 @@ func (s *Service) Library(ctx context.Context, actor *domain.User, groupID, sear
 		return LibraryResult{}, err
 	}
 	return s.repo.Library(ctx, DocumentListParams{OwnerID: actor.ID, GroupID: groupID,
-		VisibleGroups: visible, Page: page, PageSize: pageSize}, strings.TrimSpace(search), filter == "drafts")
+		VisibleGroups: visible, Page: page, PageSize: pageSize}, strings.TrimSpace(search), filter)
 }
 
 // Get is reading a page by its identity. A URL carries the id because a name is a name inside a

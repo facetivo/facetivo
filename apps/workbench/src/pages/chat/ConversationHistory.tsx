@@ -52,7 +52,7 @@ export function ConversationHistory({ activeId }: { activeId?: string | null }) 
   }
 
   return <>
-    <ResourceDirectory label={t('workbench.history')} search={search} onSearch={setSearch}
+    <ResourceDirectory search={search} onSearch={setSearch}
       columns={{ name: t('workbench.contextConversation'), meta: t('workbench.lastActivity') }}
       placeholder={t('workbench.searchHistory')} pending={history.isPending}
       error={history.isError && !history.isFetchNextPageError ? errorText(history.error) : undefined}

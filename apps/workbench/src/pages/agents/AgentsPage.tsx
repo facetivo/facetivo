@@ -48,7 +48,6 @@ export function AgentsPage() {
     queryFn: () => api.listProviders({ pageSize: 100 }),
   })
   const agents = useLoaded(agentsQuery.data)
-  const total = agentsQuery.data?.pages.at(-1)?.total ?? 0
   const homeName = space.personal ? t('spaces.personal') : space.group?.name || space.key
   const creating = agentId === 'new'
   const listHref = space.href('/agents')
@@ -71,8 +70,8 @@ export function AgentsPage() {
         head={agentId ? null : <h1 className="wb-page-title">{t('agents.title')}</h1>}
         listAction={!creating ? <Button variant={agentId ? 'secondary' : 'primary'} size="sm" iconLabel={t('agents.new')} icon={<PlusIcon size={16} />} onClick={openNewAgent} /> : null}
         panel={
-          <ResourceDirectory label={t('agents.title')} columns={{ name: t('agents.name'), detail: t('agents.description'), meta: t('agents.model') }}
-            count={total} placeholder={t('agents.search')}
+          <ResourceDirectory columns={{ name: t('agents.name'), detail: t('agents.description'), meta: t('agents.model') }}
+            placeholder={t('agents.search')}
             search={search} onSearch={setSearch} pending={agentsQuery.isPending}
             error={agentsQuery.isError ? errorText(agentsQuery.error) : undefined}
             onRetry={() => void agentsQuery.refetch()}

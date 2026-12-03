@@ -284,11 +284,6 @@ export function GroupDialog({
               <p className="field-hint">{t('access.noMembers')}</p>
             ) : (
               <div>
-                <p className="field-hint">
-                  {members.length === 1
-                    ? t('access.memberCountOne', { count: members.length })
-                    : t('access.memberCount', { count: members.length })}
-                </p>
                 <div className="member-list-box">
                   {members.map((member) => {
                     const staged = pendingRemoves.has(member.id)

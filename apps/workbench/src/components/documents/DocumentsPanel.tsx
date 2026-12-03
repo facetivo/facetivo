@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import {
   CheckIcon,
@@ -18,11 +18,10 @@ import LoadMore from '../LoadMore'
 import { DirectoryToolbar } from '../ResourceDirectory'
 
 interface Props {
+  readOnly?: boolean
   indexSearch?: string
   /** The top-level pages of this home that have arrived, each with everything filed under it. */
   items: DocumentNode[]
-  /** How many top-level pages this home has, loaded or not. */
-  total: number
   loading: boolean
   error?: string
   /** Another page of branches is on its way. */
@@ -72,9 +71,9 @@ export function documentCreateItems(
 // into a tree, because the server has no opinion about what to do with a page whose parent is gone
 // and this does: it does not appear, which is the only honest thing a tree can do with an orphan.
 export default function DocumentsPanel({
+  readOnly = false,
   indexSearch,
   items,
-  total,
   loading,
   error,
   fetching,
@@ -99,6 +98,7 @@ export default function DocumentsPanel({
   const [closed, setClosed] = useState<Set<string>>(new Set())
   const [search, setSearch] = useState('')
   const query = (indexSearch ?? search).trim().toLocaleLowerCase()
+  const canMove = !readOnly && !query
   // The node being dragged is in a ref as well as in state: the state paints the row, but the drop
   // handler runs in the same burst as the start of the gesture and cannot wait for a render.
   const dragged = useRef<DocumentNode | null>(null)
@@ -202,7 +202,7 @@ export default function DocumentsPanel({
 
   const commit = (target: DocumentNode, zone: Zone) => {
     const source = dragged.current
-    if (!source || forbidden(target)) return
+    if (!canMove || !source || forbidden(target)) return
     if (zone === 'inside') {
       onMove(source.id, target.id, null)
       return
@@ -276,18 +276,19 @@ export default function DocumentsPanel({
     return nodes.map((node) => {
       const kids = (children.get(siblingsOf(node.id)) ?? []).filter((child) => !visible || visible.has(child.id))
       const shut = !query && closed.has(node.id)
-      const mark = drop?.id === node.id && !forbidden(node) ? drop.zone : null
+      const mark = canMove && drop?.id === node.id && !forbidden(node) ? drop.zone : null
       return (
         <div key={node.id}>
           <div
-            className={`wb-row${node.id === activeId ? ' wb-row-on' : ''}${
-              dragging?.id === node.id ? ' wb-row-dragging' : ''
+            className={`wb-row wb-directory-entry${node.id === activeId ? ' wb-row-on' : ''}${
+              canMove && dragging?.id === node.id ? ' wb-row-dragging' : ''
             }${mark ? ` wb-row-drop-${mark}` : ''}`}
-            style={{ paddingLeft: depth * 13 }}
+            style={{ '--directory-entry-indent': `min(${depth * 14}px, 4rem)` } as CSSProperties}
             role="group"
             aria-label={node.title || t('docs.untitled')}
-            draggable={!query}
+            draggable={canMove}
             onDragStart={(event) => {
+              if (!canMove) return
               event.dataTransfer.effectAllowed = 'move'
               event.dataTransfer.setData('text/plain', node.id)
               dragged.current = node
@@ -299,7 +300,7 @@ export default function DocumentsPanel({
               setDrop(null)
             }}
             onDragOver={(event) => {
-              if (!dragged.current || dragged.current.id === node.id) return
+              if (!canMove || !dragged.current || dragged.current.id === node.id) return
               event.preventDefault()
               event.dataTransfer.dropEffect = 'move'
               const zone = zoneOf(event)
@@ -369,7 +370,7 @@ export default function DocumentsPanel({
             {/* One menu for the row, not two icons: a title column already gives up width to the
                 twist and the mark, and a second control on hover re-cuts the text under the
                 pointer. The menu is what the row does to the page it names. */}
-            <Menu
+            {!readOnly ? <Menu
               label={t('docs.rowMenu')}
               panelWidth={168}
               panelClassName="doc-menu"
@@ -390,7 +391,7 @@ export default function DocumentsPanel({
                     ]
                   : []),
               ]}
-            />
+            /> : null}
           </div>
           {!shut && kids.length > 0 ? draw(node.id, depth + 1) : null}
         </div>
@@ -400,10 +401,7 @@ export default function DocumentsPanel({
 
   return (
     <div className={`wb-doc-workspace wb-document-list${indexSearch === undefined ? ' resource-directory' : ''}`}>
-      {indexSearch === undefined ? <DirectoryToolbar value={search} onChange={setSearch} placeholder={t('docs.searchLoaded')}
-        controls={total > 0
-          ? <span className="resource-directory-count" aria-label={t('workbench.resultCount', { count: total })}>{total}</span> : null} /> : null}
-      <p className="wb-document-loaded" role="status">{t('docs.loadedBranches', { n: children.get('')?.length ?? 0 })}</p>
+      {indexSearch === undefined ? <DirectoryToolbar value={search} onChange={setSearch} placeholder={t('docs.searchLoaded')} /> : null}
       {peek
         ? createPortal(
             <div
@@ -417,7 +415,7 @@ export default function DocumentsPanel({
             document.body,
           )
         : null}
-      <div className="wb-pane-scroll">
+      <div className="wb-pane-scroll wb-directory-scroll">
         {loading ? <p className="wb-pane-empty">{t('docs.loading')}</p> : null}
         {error ? <p role="alert" className="wb-pane-empty">{error}</p> : null}
         {!loading && !error && items.length === 0 ? (
@@ -432,7 +430,7 @@ export default function DocumentsPanel({
         ) : null}
       </div>
       <Modal
-        open={moving !== null}
+        open={!readOnly && moving !== null}
         onClose={() => { if (!movingBusy) setMoving(null) }}
         size="sm"
         title={t('docs.moveTitle')}
@@ -500,7 +498,7 @@ export default function DocumentsPanel({
       </Modal>
 
       <Modal
-        open={deleting !== null}
+        open={!readOnly && deleting !== null}
         onClose={() => { if (!removing) setDeleting(null) }}
         size="sm"
         title={t('docs.deleteTitle')}

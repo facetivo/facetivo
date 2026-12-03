@@ -785,6 +785,10 @@ select:focus-visible {
   gap: 0.375rem;
 }
 
+.field-label[hidden] {
+  display: none;
+}
+
 .field-label {
   font-size: 0.875rem;
   font-weight: 500;

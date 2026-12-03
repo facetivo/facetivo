@@ -76,7 +76,7 @@ function ConversationPage({ scope, activeId, store, state }: {
   const space = useSpace()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const { shellWidth, railWidth, artifactsExpanded, setArtifactsExpanded } = useShell()
+  const { phone, shellWidth, railWidth, artifactsExpanded, setArtifactsExpanded } = useShell()
   useEffect(() => () => setArtifactsExpanded(false), [setArtifactsExpanded])
   const snapshot = state.snapshot
   const active = snapshot?.conversation ?? null
@@ -532,7 +532,7 @@ function ConversationPage({ scope, activeId, store, state }: {
           setArtifactsExpanded(!artifactsExpanded)
         }} onClose={artifacts.close}
         onOpenFull={openTab?.docId ? () => navigate(space.href(`/doc/${encodeURIComponent(openTab.docId!)}`)) : undefined}>
-        {openTab?.docId ? <ArtifactBody documentId={openTab.docId} scope={scope} homeKey={homeKey} />
+        {openTab?.docId ? <ArtifactBody documentId={openTab.docId} scope={scope} homeKey={homeKey} readOnly={phone} />
           : <PagePicker pages={pages} loading={documents.isPending} error={documents.error}
             onRetry={() => void documents.refetch()} onPick={openArtifact} />}
       </ArtifactsPanel>
@@ -671,7 +671,7 @@ function ConversationPage({ scope, activeId, store, state }: {
           : showThread ? <div className="wb-composer-band" hidden={Boolean(pending)}>{composer}</div> : null}
       </ThreadPrimitive.Root>
       {artifactOnly ? <section className="aui-artifact-route">
-        {artifactRoute ? <ArtifactBody documentId={artifactRoute} scope={scope} homeKey={homeKey} />
+        {artifactRoute ? <ArtifactBody documentId={artifactRoute} scope={scope} homeKey={homeKey} readOnly={phone} />
           : <PagePicker pages={pages} loading={documents.isPending} error={documents.error}
             onRetry={() => void documents.refetch()} onPick={openArtifact} />}
       </section> : null}

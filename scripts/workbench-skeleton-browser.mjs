@@ -167,7 +167,7 @@ try {
         await go(`/doc/${doc.id}`)
         await page.locator('.wb-doc-reading-text').waitFor()
         if (width === 390) {
-          await page.getByRole('button', { name: 'Back to Outline', exact: true }).click()
+          await page.getByRole('button', { name: 'Back to Document tree', exact: true }).click()
           await page.getByRole('button', { name: 'Back to content', exact: true }).click()
         } else {
           const handle = page.locator('.wb-pane-resize')
@@ -176,8 +176,14 @@ try {
         await geometry('documents'); await shot('documents')
 
         await go(`/dashboard/${dashboard.id}/explore/contentbar`)
+        if (width === 390) {
+          await page.locator('.wb-dashboard-flow[data-reading-phone]').waitFor()
+          check(`${label} editor link opens the read-only dashboard`, await page.locator('.wb-explore-title, .wb-dashboard-name').count() === 0)
+          await geometry('dashboards'); await shot('dashboards')
+          continue
+        }
         await page.locator('.wb-explore-title').waitFor()
-        if (width === 1440) {
+        if (!(await page.locator('.wb-explore-mobile-tabs').isVisible())) {
           const handles = page.locator('.wb-explore-body > .wb-pane-resize')
           await handles.first().waitFor()
           check(`${label} canvas has two adjustable boundaries`, await handles.count() === 2)

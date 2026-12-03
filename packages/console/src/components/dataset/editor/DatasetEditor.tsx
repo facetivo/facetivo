@@ -405,8 +405,6 @@ export function DatasetEditor({
     return [...users, ...groups]
   }, [userQuery.data, groupQuery.data])
 
-  const columnCount = columns.length
-
   // Whatever makes a column a time — ticking it, reading it from the source — also decides how it is
   // stored, so the default encoding is recorded at that moment rather than left for the save to guess.
   const updateColumn = (index: number, patch: Partial<DatasetColumn>) => {
@@ -596,11 +594,7 @@ export function DatasetEditor({
         busy={saving}
         size="xl"
         title={dataset ? name || dataset.name : t('datasets.new')}
-        description={
-          dataset
-            ? `${dataset.dataSourceName} · ${columnCount || dataset.columnCount} ${t('datasets.columns')}`
-            : undefined
-        }
+        description={dataset?.dataSourceName}
         footer={
           <>
             <span className="modal-note">{t('datasets.saveNotice')}</span>
@@ -630,14 +624,8 @@ export function DatasetEditor({
             label={t('datasets.tabs')}
             items={[
               { value: 'source', label: t('datasets.tabSource') },
-              {
-                value: 'columns',
-                label: `${t('datasets.tabColumns')}${columnCount ? ` (${columnCount})` : ''}`,
-              },
-              {
-                value: 'measures',
-                label: `${t('datasets.tabMeasures')}${measures.length ? ` (${measures.length})` : ''}`,
-              },
+              { value: 'columns', label: t('datasets.tabColumns') },
+              { value: 'measures', label: t('datasets.tabMeasures') },
               { value: 'access', label: t('datasets.tabAccess') },
             ]}
           />

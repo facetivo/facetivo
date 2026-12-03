@@ -5,13 +5,6 @@
   min-height: 0;
 }
 
-.wb-doc-workspace .wb-document-loaded {
-  margin: 0 0.75rem 0.5rem;
-  color: rgb(var(--text-tertiary));
-  font-size: 0.75rem;
-  line-height: 1.5;
-}
-
 .wb-document-library {
   display: flex;
   flex-direction: column;
@@ -142,6 +135,14 @@
 .wb-document-editor .wb-doc-reading .wb-markdown {
   font-size: 1rem;
   line-height: 1.8;
+}
+
+.wb-document-editor[data-reading-phone] .wb-document-article-head {
+  margin-bottom: 1rem;
+}
+
+.wb-document-editor[data-reading-phone] .wb-doc-reading .wb-markdown {
+  overflow-wrap: anywhere;
 }
 
 .wb-document-editor .wb-document-source {

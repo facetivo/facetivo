@@ -316,9 +316,6 @@ export function RoleDialog({
               </p>
             ) : (
               <>
-                <p className="list-label">
-                  {t('access.memberCount', { count: membersQuery.data?.total ?? 0 })}
-                </p>
                 <div className="member-list-box">
                   {(membersQuery.data?.items ?? []).map((member) => (
                     <div className="member-list-row" key={member.id}>

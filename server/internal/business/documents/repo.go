@@ -178,17 +178,19 @@ type LibraryResult struct {
 	PageSize int            `json:"pageSize"`
 }
 
-func (r *Repo) Library(ctx context.Context, p DocumentListParams, search string, draftsOnly bool) (LibraryResult, error) {
+func (r *Repo) Library(ctx context.Context, p DocumentListParams, search, filter string) (LibraryResult, error) {
 	// Only the current writer's draft contributes a title, timestamp or match.
-	const source = ` FROM documents d
+	// Reading uses the published version when a body exists, just like the document reader.
+	source := ` FROM documents d
 		LEFT JOIN document_drafts mine ON mine.document_id = d.id AND mine.owner_id = $1
+		  AND ($4 <> 'reading' OR d.body_sha256 = ` + bodyDigestSQL("''") + `)
 		WHERE ` + documentHome + `
-		AND (NOT $4 OR mine.document_id IS NOT NULL)
+		AND ($4 <> 'drafts' OR mine.document_id IS NOT NULL)
 		AND ($5 = '' OR strpos(lower(d.slug), lower($5)) > 0 OR strpos(lower(d.title), lower($5)) > 0
 		      OR strpos(lower(mine.title), lower($5)) > 0)`
 	page, pageSize := platformdb.ClampPage(p.Page, p.PageSize)
 	result := LibraryResult{Items: []LibraryEntry{}, Page: page, PageSize: pageSize}
-	args := []any{p.OwnerID, platformdb.UUIDArray(p.VisibleGroups), p.GroupID, draftsOnly, search}
+	args := []any{p.OwnerID, platformdb.UUIDArray(p.VisibleGroups), p.GroupID, filter, search}
 	if err := r.db.QueryRowContext(ctx, "SELECT COUNT(*)"+source, args...).Scan(&result.Total); err != nil {
 		return result, fmt.Errorf("count document library: %w", err)
 	}

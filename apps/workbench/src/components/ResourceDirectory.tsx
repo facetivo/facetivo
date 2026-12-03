@@ -17,7 +17,6 @@ export function DirectoryToolbar({ controls, ...search }: Omit<ComponentProps<ty
 }
 
 interface DirectoryResultsProps {
-  count?: number
   pending: boolean
   error?: string
   onRetry: () => void
@@ -27,33 +26,28 @@ interface DirectoryResultsProps {
   children: ReactNode
 }
 
-export function ResourceDirectory({ label, search, onSearch, placeholder, ...results }: DirectoryResultsProps & {
-  label: string
+export function ResourceDirectory({ search, onSearch, placeholder, ...results }: DirectoryResultsProps & {
   search: string
   onSearch: (value: string) => void
   placeholder: string
 }) {
-  const { columns, count, pending, error } = results
   return <div className="resource-directory">
-    <DirectoryToolbar value={search} onChange={onSearch} placeholder={placeholder}
-      controls={!columns && !pending && !error && count !== undefined
-        ? <span className="resource-directory-count" aria-label={`${label} (${count})`}>{count}</span> : null} />
+    <DirectoryToolbar value={search} onChange={onSearch} placeholder={placeholder} />
     <DirectoryResults {...results} />
   </div>
 }
 
-export function DirectoryResults({ columns, count, pending, error, onRetry, empty, onScroll, children }: DirectoryResultsProps) {
+export function DirectoryResults({ columns, pending, error, onRetry, empty, onScroll, children }: DirectoryResultsProps) {
   const { t } = useI18n()
   return <div className="wb-pane-scroll resource-directory-list" data-columns={columns && (columns.detail ? 3 : 2)} aria-busy={pending} onScroll={onScroll}>
     {columns ? <div className="resource-directory-head">
-      <span>{columns.name}{!pending && !error && count !== undefined ? <span className="resource-directory-count"> · {count}</span> : null}</span>
+      <span>{columns.name}</span>
       {columns.detail ? <span>{columns.detail}</span> : null}
       <span>{columns.meta}</span>
     </div> : null}
     {pending ? <div className="wb-blank" role="status"><Spinner /></div> : null}
     {error ? <div role="alert" className="wb-pane-empty">{error} <Button size="sm" onClick={onRetry}>{t('workbench.loadRetry')}</Button></div> : null}
     {!pending && !error && empty ? <p className="wb-pane-empty" role="status">{empty}</p> : null}
-    {columns && !pending && !error && count !== undefined ? <p className="resource-directory-mobile-count">{t('workbench.resultCount', { count })}</p> : null}
     {children}
   </div>
 }

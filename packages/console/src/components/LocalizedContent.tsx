@@ -99,7 +99,7 @@ export function LocalizedContent({
 }
 
 export function LocalizedTextField({
-  value, onChange, label, placeholder, hint, maxLength, inputRef,
+  value, onChange, label, placeholder, hint, maxLength, inputRef, tabs = false,
 }: {
   value: LocalizedValue | undefined
   onChange: (value: LocalizedValue) => void
@@ -108,12 +108,27 @@ export function LocalizedTextField({
   hint?: string
   maxLength?: number
   inputRef?: RefObject<HTMLInputElement | null>
+  tabs?: boolean
 }) {
   const { locale, t } = useI18n()
   const platformLanguage = useContentLanguage()
   const id = useId()
   const primary = platformLanguage ?? locale
   const languages = [primary, ...locales.filter((language) => language !== primary)]
+  const errorLocale = platformLanguage && !languageValue(value, platformLanguage).trim() && trimLocalizedValue(value)
+    ? platformLanguage : undefined
+  const renderInput = (language: Locale) => <Input ref={language === primary ? inputRef : undefined}
+    value={languageValue(value, language)} placeholder={placeholder?.(language)}
+    onFocus={inputRef ? (event) => event.currentTarget.select() : undefined}
+    lang={language} maxLength={maxLength} onChange={(event) => onChange(setLanguageValue(value, language, event.target.value))} />
+  if (tabs) return <div className="localized-text" role="group" aria-labelledby={id}>
+    <span id={id} className="localized-text-label">{label}</span>
+    <LocalizedContent primary={primary} defaultLocale={platformLanguage} hint={hint}
+      written={(language) => Boolean(languageValue(value, language).trim())}>
+      {(language) => <Field label={catalogs[language].name} hideLabel
+        error={language === errorLocale ? t('contentLanguage.translationRequired') : undefined}>{renderInput(language)}</Field>}
+    </LocalizedContent>
+  </div>
   return <div className="localized-text" role="group" aria-labelledby={id} aria-describedby={hint ? `${id}-hint` : undefined}>
     <div className="heading-with-info">
       <span id={id} className="localized-text-label">{label}</span>
@@ -121,13 +136,10 @@ export function LocalizedTextField({
     </div>
     <div className="localized-text-fields">
       {languages.map((language) => <Field key={language}
-        error={language === platformLanguage && !languageValue(value, language).trim() && trimLocalizedValue(value)
-          ? t('contentLanguage.translationRequired') : undefined}
+        error={language === errorLocale ? t('contentLanguage.translationRequired') : undefined}
         label={<span className="localized-text-language">{catalogs[language].name}
         {language === platformLanguage ? <DefaultLanguageStar /> : null}</span>}>
-        <Input ref={language === primary ? inputRef : undefined} value={languageValue(value, language)} placeholder={placeholder?.(language)}
-          onFocus={inputRef ? (event) => event.currentTarget.select() : undefined}
-          lang={language} maxLength={maxLength} onChange={(event) => onChange(setLanguageValue(value, language, event.target.value))} />
+        {renderInput(language)}
       </Field>)}
     </div>
   </div>

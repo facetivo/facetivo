@@ -3,6 +3,7 @@ import { useBeforeUnload, useBlocker, useNavigate, useParams, useSearchParams } 
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { workbenchApi as api, ApiError } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
+import { useToast } from '@console/state/toast'
 import type { MessageKey } from '@console/i18n'
 import { Button, Combobox, Field, Input, Menu, Modal, Select, Spinner, Textarea } from '@console/components/ui'
 import { CodeField } from '@console/components/editor/CodeField'
@@ -19,13 +20,15 @@ import { ConfigurationDrawer } from '../../../components/ConfigurationDrawer'
 import ChartCard from '../../../chart-spec/render/ChartCard'
 import type { ChartChrome } from '../../../chart-spec/render/ChartCard'
 import { BoardPalette } from '../../../chart-spec/render/palette'
-import { ChevronDownIcon, DownloadIcon, MoreIcon, PencilIcon, PlusIcon } from '@console/components/icons'
+import { CheckIcon, ChevronDownIcon, DownloadIcon, MoreIcon, PencilIcon, PlusIcon, ShareIcon } from '@console/components/icons'
 import { pickText } from '../../../chart-spec/model/text'
 import { press } from '@console/lib/analytics'
 import { useSpace } from '../../../state/space'
 import { workspaceRouteID } from '../../../routing/workspaceUrl'
 import { useDirectoryQuery, nextPage, useLoaded } from '../../../paging'
-import { PageHead, useHeadSlot, WorkPane } from '../../shell/Pane'
+import { useHeadSlot, WorkPane } from '../../shell/Pane'
+import { useShell } from '../../shell/Shell'
+import { copyText } from '../../../clipboard'
 import './dashboard-content.css'
 import { dashboardDrafts } from '../../../state/dashboardDraft'
 import { DashboardGrid } from './DashboardGrid'
@@ -107,6 +110,8 @@ function newID(): string {
 export function DashboardPage() {
   const id = workspaceRouteID(useParams().id ?? '')
   const { t, locale, errorText, fieldText } = useI18n()
+  const { push } = useToast()
+  const { phone: readOnly } = useShell()
   const space = useSpace()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -127,7 +132,9 @@ export function DashboardPage() {
   const dashboard = dashboardQuery.data?.dashboard
 
   const [draft, setDraft] = useState<Draft | null>(null)
-  const [editingLayout, setEditingLayout] = useState(false)
+  const [layoutEditorOpen, setEditingLayout] = useState(false)
+  const editingLayout = !readOnly && layoutEditorOpen
+  const visibleBoard = readOnly && dashboard ? fromBoard(dashboard) : draft
   const [readingSections, setReadingSections] = useState<Record<string, boolean>>({})
   const [conflict, setConflict] = useState(false)
   /** Something in the draft is not on the dashboard yet. */
@@ -151,11 +158,11 @@ export function DashboardPage() {
   const [reloadOpen, setReloadOpen] = useState(false)
   const [reloading, setReloading] = useState(false)
   const acceptedNavigation = useRef(false)
-  const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && !acceptedNavigation.current &&
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => !readOnly && dirty && !acceptedNavigation.current &&
     currentLocation.pathname !== nextLocation.pathname &&
     !nextLocation.pathname.startsWith(`${space.href(`/dashboard/${id}/explore`)}`))
   useBeforeUnload((event) => {
-    if (!dirty) return
+    if (readOnly || !dirty) return
     event.preventDefault()
     event.returnValue = ''
   })
@@ -196,7 +203,7 @@ export function DashboardPage() {
   }, [dashboard, identity, space.homeKey])
 
   const write = async (next: Draft) => {
-    if (saving || !next.name.trim()) return
+    if (readOnly || saving || !next.name.trim()) return
     const revision = dashboardDrafts.get(space.homeKey, id)?.revision ?? 0
     const requestedVersion = version.current
     setSaveProblem('')
@@ -252,8 +259,8 @@ export function DashboardPage() {
       }
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
       await new Promise((resolve) => setTimeout(resolve, 250))
-      const title = draft?.name.trim() || 'dashboard'
-      const board = await captureBoard(element, draft?.name.trim() ?? '')
+      const title = visibleBoard?.name.trim() || 'dashboard'
+      const board = await captureBoard(element, visibleBoard?.name.trim() ?? '')
       if (!board) throw new Error('The board could not be drawn.')
       const base = title.replace(/[\\/:*?"<>|]+/g, '-')
       if (format === 'png') savePng(board, `${base}.png`)
@@ -364,6 +371,7 @@ export function DashboardPage() {
   // An edit is an edit, not a request. The draft lives in this tab until somebody presses Save, so a
   // drag is one unsaved layout rather than twenty writes nobody asked for.
   const commit = (next: Draft) => {
+    if (readOnly) return
     dashboardDrafts.set(space.homeKey, id, { name: next.name, description: next.description,
       body: bodyOf(next), baseVersion: version.current })
     setDraft(next)
@@ -372,7 +380,7 @@ export function DashboardPage() {
   }
 
   const discard = () => {
-    if (!dashboard) return
+    if (readOnly || !dashboard) return
     // Discarding drops the plan as well, or the next visit would open on it again.
     dashboardDrafts.clear(space.homeKey, id)
     version.current = dashboard.version
@@ -408,11 +416,11 @@ export function DashboardPage() {
     }
   }
 
-  const filters = useMemo(() => (draft?.sections ?? []).flatMap((section) => section.filters ?? []), [draft?.sections])
-  const palette = draft?.theme?.palette ?? 'default'
-  const panels = useMemo(() => draft?.panels ?? [], [draft?.panels])
+  const filters = useMemo(() => (visibleBoard?.sections ?? []).flatMap((section) => section.filters ?? []), [visibleBoard?.sections])
+  const palette = visibleBoard?.theme?.palette ?? 'default'
+  const panels = useMemo(() => visibleBoard?.panels ?? [], [visibleBoard?.panels])
 
-  const boardSections = draft?.sections ?? []
+  const boardSections = visibleBoard?.sections ?? []
   const ungrouped = panels.filter((panel) => !panel.section)
   const renderBoardPanel = (panel: DashboardPanel, report: (chrome: ChartChrome | null) => void) => {
     const section = boardSections.find((one) => one.id === panel.section)
@@ -452,14 +460,14 @@ export function DashboardPage() {
 
   const values = useMemo(() => ({ ...defaultsOf(filters), ...readFilters(params, filters) }), [params, filters])
   const defaultsPrint = JSON.stringify(filters.map((one) => [one.id, one.kind, one.default ?? null]))
-  const hasDraft = Boolean(draft)
+  const hasBoard = Boolean(visibleBoard)
   const address = useRef({ params, filters })
   address.current = { params, filters }
   useEffect(() => {
-    if (!hasDraft) return
+    if (!hasBoard) return
     const next = addressWithDefaults(address.current.params, address.current.filters)
     if (next) setParams(next, { replace: true })
-  }, [dashboard?.id, defaultsPrint, hasDraft, setParams])
+  }, [dashboard?.id, defaultsPrint, hasBoard, setParams])
 
   const putValue = (id: string, value: string[]) => {
     const filter = filters.find((one) => one.id === id)
@@ -490,16 +498,19 @@ export function DashboardPage() {
   }
 
   const moveDashboard = async (dashboardId: string, folderId: string | null) => {
+    if (readOnly) return
     await api.moveDashboard(dashboardId, folderId)
     void queryClient.invalidateQueries({ queryKey: ['dashboards'] })
   }
 
   const createFolder = async (name: string, parentId: string | null) => {
+    if (readOnly) return
     await api.createFolder({ name, parentId, groupId: space.homeKey || null })
     void queryClient.invalidateQueries({ queryKey: ['dashboard-folders'] })
   }
 
   const deleteFolder = async (folderId: string) => {
+    if (readOnly) return
     await api.deleteFolder(folderId)
     void queryClient.invalidateQueries({ queryKey: ['dashboard-folders'] })
     // The dashboards inside did not move: the schema set their folder to null.
@@ -507,6 +518,7 @@ export function DashboardPage() {
   }
 
   const createDashboard = async (folderId: string | null) => {
+    if (readOnly) return
     press('dashboard.create')
     const created = await api.createDashboard({
       name: t('dashboards.untitled'),
@@ -520,7 +532,7 @@ export function DashboardPage() {
   }
 
   const removeDashboard = async () => {
-    if (deleting) return
+    if (readOnly || deleting) return
     press('dashboard.delete')
     setDeleting(true)
     setDeleteProblem('')
@@ -544,7 +556,7 @@ export function DashboardPage() {
   }
 
   const reload = async () => {
-    if (reloading) return
+    if (readOnly || reloading) return
     setReloading(true)
     try {
       const fresh = await dashboardQuery.refetch({ throwOnError: true })
@@ -673,7 +685,7 @@ export function DashboardPage() {
   const [sectionTitle, setSectionTitle] = useState('')
   const [sectionDataset, setSectionDataset] = useState('')
   const datasetsQuery = useDashboardDatasets(space.homeKey, boardSections.length > 0 || sectionEditing === 'new')
-  const newSectionButton = useRef<HTMLButtonElement>(null)
+  const addButton = useRef<HTMLButtonElement>(null)
   const [panelClipboard, setPanelClipboard] = useState<DashboardPanel | null>(readPanelClipboard)
   const [panelNote, setPanelNote] = useState('')
   // The body as text, for editing somewhere else and pasting back. Held here rather than derived so
@@ -704,7 +716,6 @@ export function DashboardPage() {
     staleTime: 30_000,
   })
   const boards = useLoaded(listQuery.data)
-  const boardTotal = listQuery.data?.pages.at(-1)?.total ?? 0
   const foldersQuery = useQuery({
     queryKey: ['dashboard-folders', space.homeKey],
     queryFn: () => api.listFolders({ group: space.homeKey }),
@@ -713,11 +724,11 @@ export function DashboardPage() {
 
   const panelNode = (
     <DashboardsPanel
+      readOnly={readOnly}
       items={boards}
-      total={boardTotal}
       search={search}
       onSearch={setSearch}
-      filtered={Boolean(query)}
+      query={query}
       folders={foldersQuery.data?.items ?? []}
       loading={listQuery.isPending || foldersQuery.isPending}
       error={listQuery.error ?? foldersQuery.error}
@@ -738,59 +749,41 @@ export function DashboardPage() {
       if (listQuery.isError) void listQuery.refetch()
       if (foldersQuery.isError) void foldersQuery.refetch()
     }}>{t('common.retry')}</Button> : null}
-    <div ref={createSlot.ref} />
+    {!readOnly ? <div ref={createSlot.ref} /> : null}
   </>
 
-  if (id === '') {
+  const index = id === ''
+  const paneProps = {
+    label: t('dashboards.title'),
+    listHref: space.href('/dashboard'),
+    directoryIndex: true,
+    open: paneOpen,
+    onOpenChange: setPaneOpen,
+    className: `wb-dashboard wb-dashboard-content${index ? ' wb-dashboard-index' : ''}`,
+    panel: panelNode,
+    listAction,
+  }
+  if (index || !dashboard || !draft || !visibleBoard) {
     return (
-      <WorkPane
-        label={t('dashboards.title')}
-        listHref={space.href('/dashboard')}
-        directoryIndex
-        open={paneOpen}
-        onOpenChange={setPaneOpen}
-        className="wb-dashboard wb-dashboard-content wb-dashboard-index"
-        head={<h1 className="wb-page-title">{t('dashboards.title')}</h1>}
-        listAction={listAction}
-        panel={panelNode}
-      >
-        {null}
+      <WorkPane {...paneProps} head={<h1 className="wb-page-title">{t('dashboards.title')}</h1>}>
+        {index ? null : dashboardQuery.isPending ? <div className="panel-loading"><Spinner /></div> : <div className="content">
+          <p className="field-error">{dashboardQuery.error instanceof Error ? dashboardQuery.error.message : t('dashboards.notFound')}</p>
+          <Button onClick={() => void dashboardQuery.refetch()}>{t('common.retry')}</Button>
+          <Button variant="ghost" onClick={() => navigate(space.href('/dashboard'))}>{t('dashboards.back')}</Button>
+        </div>}
       </WorkPane>
     )
   }
 
-  // A disabled query is pending forever: the index is not waiting for anything.
-  if (id !== '' && dashboardQuery.isPending) {
-    return (
-      <main className="wb-main">
-        <PageHead><h1 className="wb-page-title">{t('dashboards.title')}</h1></PageHead>
-        <div className="panel-loading"><Spinner /></div>
-      </main>
-    )
-  }
-
-  if (!dashboard || !draft) {
-    return (
-      <main className="wb-main">
-        <PageHead><h1 className="wb-page-title">{t('dashboards.title')}</h1></PageHead>
-        <div className="content">
-          <p className="field-error">{dashboardQuery.error instanceof Error ? dashboardQuery.error.message : t('dashboards.notFound')}</p>
-          <Button onClick={() => void dashboardQuery.refetch()}>{t('common.retry')}</Button>
-          <Button variant="ghost" onClick={() => navigate(space.href('/dashboard'))}>{t('dashboards.back')}</Button>
-        </div>
-      </main>
-    )
-  }
+  const exportItems = [
+    { label: t('dashboards.exportImage'), disabled: exporting !== '', onSelect: () => void exportBoard('png') },
+    { label: t('dashboards.exportPdf'), disabled: exporting !== '', onSelect: () => void exportBoard('pdf') },
+    { label: t('dashboards.exportHtml'), disabled: exporting !== '', onSelect: () => void exportBoard('html') },
+  ]
 
   return (
     <WorkPane
-      label={t('dashboards.title')}
-      listHref={space.href('/dashboard')}
-      open={paneOpen}
-      onOpenChange={setPaneOpen}
-      className="wb-dashboard wb-dashboard-content"
-      panel={panelNode}
-      listAction={listAction}
+      {...paneProps}
       head={
         <div className="wb-dashboard-heading">
           {editingLayout ? <input
@@ -799,31 +792,32 @@ export function DashboardPage() {
             aria-label={t('dashboards.name')}
             maxLength={120}
             onChange={(event) => commit({ ...draft, name: event.target.value })}
-          /> : <h1 className="wb-resource-title" title={draft.name}>{draft.name}</h1>}
-          {dirty ? <span className="wb-dashboard-dirty" role="status">{t('dashboards.unsaved')}</span> : null}
+          /> : <h1 className="wb-resource-title" title={visibleBoard.name}>{visibleBoard.name}</h1>}
+          {!readOnly && dirty ? <span className="wb-dashboard-dirty" role="status" title={t('dashboards.unsaved')}>
+            <span className="wb-visually-hidden">{t('dashboards.unsaved')}</span>
+          </span> : null}
         </div>
       }
       action={
-        <div className="wb-dashboard-actions" data-dirty={dirty || undefined}>
+        <div className="wb-dashboard-actions">
           {editingLayout ? (
             <Menu
-              label={t('dashboards.addPanel')}
-              trigger={<Button size="sm" variant="secondary" disabled={panels.length >= 60}
-                iconLabel={t('dashboards.addPanel')} icon={<PlusIcon size={16} />} />}
+              label={t('dashboards.addToBoard')}
+              trigger={<Button ref={addButton} size="sm" variant="secondary"
+                iconLabel={t('dashboards.addToBoard')} icon={<PlusIcon size={16} />} />}
               items={[
-                { label: t('dashboards.addDataPanel'), onSelect: openAdd },
-                { label: t('dashboards.addTextPanel'), onSelect: () => openText() },
-                ...(panelClipboard ? [{ label: t('dashboards.pastePanel'), onSelect: pastePanel }] : []),
+                { label: t('dashboards.addDataPanel'), disabled: panels.length >= 60, onSelect: openAdd },
+                { label: t('dashboards.addTextPanel'), disabled: panels.length >= 60, onSelect: () => openText() },
+                { label: t('dashboards.newSection'), disabled: boardSections.length >= 20, onSelect: () => openSection() },
+                ...(panelClipboard ? [{ label: t('dashboards.pastePanel'), disabled: panels.length >= 60, onSelect: pastePanel }] : []),
               ]}
             />
           ) : null}
-          <Button size="sm" variant={dirty || editingLayout ? 'ghost' : 'primary'} aria-pressed={editingLayout}
-            iconLabel={editingLayout ? undefined : t('common.edit')}
-            icon={editingLayout ? undefined : <PencilIcon size={16} />}
-            onClick={() => setEditingLayout((current) => !current)}>
-            {editingLayout ? t('dashboards.done') : null}
-          </Button>
-          {dirty ? <Button
+          {!readOnly ? <Button size="sm" variant={dirty || editingLayout ? 'ghost' : 'primary'} aria-pressed={editingLayout}
+            iconLabel={t(editingLayout ? 'dashboards.done' : 'common.edit')}
+            icon={editingLayout ? <CheckIcon size={16} /> : <PencilIcon size={16} />}
+            onClick={() => setEditingLayout((current) => !current)} /> : null}
+          {!readOnly && dirty ? <Button
             size="sm"
             variant="primary"
             disabled={saving || !draft.name.trim()}
@@ -831,56 +825,47 @@ export function DashboardPage() {
           >
             {t('dashboards.save')}
           </Button> : null}
-          <Menu
+          {!editingLayout ? <Menu
             label={t(exporting ? 'dashboards.exporting' : 'dashboards.export')}
             trigger={<Button size="sm" variant="ghost" loading={Boolean(exporting)}
               iconLabel={t(exporting ? 'dashboards.exporting' : 'dashboards.export')} icon={<DownloadIcon size={16} />} />}
-            items={[
-              { label: t('dashboards.exportImage'), disabled: exporting !== '', onSelect: () => void exportBoard('png') },
-              { label: t('dashboards.exportPdf'), disabled: exporting !== '', onSelect: () => void exportBoard('pdf') },
-              { label: t('dashboards.exportHtml'), disabled: exporting !== '', onSelect: () => void exportBoard('html') },
-            ]}
-          />
-          {/* What a row of dots means everywhere else: the rest of the things this page can do,
-              not one of them. */}
-          <Menu
+            items={exportItems}
+          /> : null}
+          {readOnly ? <Button size="sm" variant="ghost" iconLabel={t('workbench.copyLink')} icon={<ShareIcon size={16} />}
+            onClick={async () => {
+              const copied = await copyText(window.location.href)
+              push(copied ? 'success' : 'error', t(copied ? 'workbench.copied' : 'workbench.copyLinkFailed'))
+            }} /> : <Menu
             label={t('dashboards.more')}
             panelWidth={190}
-            trigger={
-              <span className="wb-dashboard-settings" title={t('dashboards.more')}><MoreIcon size={16} /></span>
-            }
+            trigger={<Button size="sm" variant="ghost" iconLabel={t('dashboards.more')} icon={<MoreIcon size={16} />} />}
             items={[
               { label: t('dashboards.menuSettings'), onSelect: () => setSettings({ description: draft.description, theme: draft.theme }) },
               ...(dirty ? [{ label: t('dashboards.discard'), disabled: saving, onSelect: discard }] : []),
               { label: t('dashboards.menuJson'), onSelect: () => setJsonOpen(true) },
+              ...(editingLayout ? exportItems : []),
               { label: t('dashboards.menuDelete'), tone: 'danger', onSelect: () => setConfirming(true) },
             ]}
-          />
+          />}
           </div>
         }
       >
 
-      <div className="wb-dashboard-flow" data-editing={editingLayout || undefined}>
-      {panelNote ? <div className="wb-dashboard-inline-status" role="status">{panelNote}</div> : null}
+      <div className="wb-dashboard-flow" data-editing={editingLayout || undefined} data-reading-phone={readOnly || undefined}>
+      {!readOnly && panelNote ? <div className="wb-dashboard-inline-status" role="status">{panelNote}</div> : null}
       {exportProblem ? <div className="wb-dashboard-inline-status" role="status">{exportProblem}</div> : null}
-      {conflict || saving ? <div className="wb-dashboard-inline-status" role="status">
+      {!readOnly && (conflict || saving) ? <div className="wb-dashboard-inline-status" role="status">
         {conflict ? <button type="button" className="wb-dashboard-reload" onClick={() => { if (dirty) setReloadOpen(true); else void reload() }}>{t('dashboards.conflict')}</button> : t('dashboards.saving')}
       </div> : null}
-      {remote !== null ? <div className="wb-dashboard-inline-status" role="status">
+      {!readOnly && remote !== null ? <div className="wb-dashboard-inline-status" role="status">
         <span>{t('dashboards.remoteTitle')} · {t(dirty ? 'dashboards.remoteWithEdits' : 'dashboards.remoteClean')}</span>
         <Button size="sm" onClick={() => { if (dirty) setReloadOpen(true); else void reload() }}>{t('dashboards.refresh')}</Button>
         <Button size="sm" variant="ghost" onClick={() => setRemote(null)}>{t('dashboards.later')}</Button>
       </div> : null}
-      {saveProblem ? <p className="field-error" role="alert">{saveProblem}</p> : null}
-      {draft.description ? <p className="wb-dashboard-description">{draft.description}</p> : null}
-      {editingLayout ? <div className="wb-dashboard-layout-tools">
-        <span>{t('dashboards.panelCount', { count: panels.length })}</span>
-        <Button ref={newSectionButton} size="sm" variant="ghost" disabled={boardSections.length >= 20} onClick={() => openSection()}>
-          <PlusIcon size={13} /> {t('dashboards.newSection')}
-        </Button>
-      </div> : null}
+      {!readOnly && saveProblem ? <p className="field-error" role="alert">{saveProblem}</p> : null}
+      {visibleBoard.description ? <p className="wb-dashboard-description">{visibleBoard.description}</p> : null}
       {sectionBlocks.length === 0 ? (
-        <p className="wb-dashboard-empty">{t('dashboards.emptyBoardHint')}</p>
+        <p className="wb-dashboard-empty">{t(readOnly ? 'dashboards.emptySection' : 'dashboards.emptyBoardHint')}</p>
       ) : (
         // The board's palette is set on the board, so every chart on it reads the same colours and
         // nothing outside it changes.
@@ -892,7 +877,7 @@ export function DashboardPage() {
                 <DashboardGrid
                   key={block.key}
                   panels={block.panels}
-                  grid={draft.grid}
+                  grid={visibleBoard.grid}
                   editable={editingLayout}
                   yOffset={block.minY}
                   sections={boardSections}
@@ -909,6 +894,7 @@ export function DashboardPage() {
 
               const collapsed = (editingLayout ? section.collapsed : readingSections[section.id] ?? section.collapsed) ?? false
               const contentId = `dashboard-section-${section.id}`
+              const source = datasetsQuery.data?.find((one) => one.slug === section.dataset)?.name ?? section.dataset
               return (
                 <section
                   key={block.key}
@@ -916,20 +902,20 @@ export function DashboardPage() {
                   data-collapsed={collapsed || undefined}
                 >
                   <header className="wb-dashboard-section-head">
-                    <button
-                      type="button"
-                      className="wb-dashboard-section-toggle"
-                      aria-expanded={!collapsed}
-                      aria-controls={contentId}
-                      title={section.title}
-                      onClick={() => toggleSection(section)}
-                    >
-                      <ChevronDownIcon size={14} />
-                      <span className="wb-dashboard-section-title">{section.title}</span>
-                    </button>
-                    <span className="wb-dashboard-section-source" title={section.dataset}>
-                      {datasetsQuery.data?.find((one) => one.slug === section.dataset)?.name ?? section.dataset}
-                    </span>
+                    <div className="wb-dashboard-section-identity">
+                      <button
+                        type="button"
+                        className="wb-dashboard-section-toggle"
+                        aria-expanded={!collapsed}
+                        aria-controls={contentId}
+                        title={section.title}
+                        onClick={() => toggleSection(section)}
+                      >
+                        <ChevronDownIcon size={14} />
+                        <span className="wb-dashboard-section-title">{section.title}</span>
+                      </button>
+                      <span className="wb-dashboard-section-source" title={source}>{source}</span>
+                    </div>
                     {editingLayout ? <div className="wb-dashboard-section-actions">
                       {!collapsed ? <Button size="sm" variant="secondary" disabled={panels.length >= 60}
                         iconLabel={t('dashboards.addDataPanel')} icon={<PlusIcon size={16} />}
@@ -947,7 +933,7 @@ export function DashboardPage() {
                         values={values} onValue={putValue} onChange={(next) => changeGroupFilters(section, next)} />
                       {block.panels.length ? <DashboardGrid
                         panels={block.panels}
-                        grid={draft.grid}
+                        grid={visibleBoard.grid}
                         editable={editingLayout}
                         yOffset={Math.min(...block.panels.map((panel) => panel.y))}
                         sections={boardSections}
@@ -971,7 +957,7 @@ export function DashboardPage() {
 
 
       {/* A removal is a save that already happened: the only honest offer is to write it back. */}
-      {dropped ? (
+      {!readOnly && dropped ? (
         <div className="wb-dashboard-undo" role="status">
           <span>{t('dashboards.panelRemoved')}</span>
           <Button size="sm" variant="ghost" onClick={undoDrop}>
@@ -982,6 +968,7 @@ export function DashboardPage() {
 
       </div>
 
+      {!readOnly ? <>
       <Modal open={reloadOpen} busy={reloading} onClose={() => { if (!reloading) setReloadOpen(false) }} title={t('dashboards.discardConfirm')} size="sm"
         footer={<><Button disabled={reloading} onClick={() => setReloadOpen(false)}>{t('dashboards.keepEditing')}</Button><Button variant="danger" loading={reloading} onClick={() => void reload()}>{t('common.retry')}</Button></>}>
         <p>{draft?.name}</p>{saveProblem ? <p className="field-error" role="alert">{saveProblem}</p> : null}
@@ -1006,7 +993,7 @@ export function DashboardPage() {
               onClick={() => {
                 if (sectionDeleting) {
                   deleteSection(sectionDeleting)
-                  requestAnimationFrame(() => newSectionButton.current?.focus({ preventScroll: true }))
+                  requestAnimationFrame(() => addButton.current?.focus({ preventScroll: true }))
                 }
                 setSectionDeleting(null)
               }}
@@ -1252,6 +1239,7 @@ export function DashboardPage() {
           </div>
         </div>
       </Modal>
+      </> : null}
     </WorkPane>
   )
 }

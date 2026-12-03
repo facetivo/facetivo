@@ -1071,7 +1071,7 @@ export const workbenchApi = {
   listDocuments: (query?: { group?: string; page?: number; pageSize?: number }) =>
     workbenchRequest<Paginated<DocumentNode>>(`/documents${toQuery(query)}`),
 
-  documentLibrary: (query: { group: string; q?: string; filter?: 'drafts'; page: number; pageSize: number }) =>
+  documentLibrary: (query: { group: string; q?: string; filter?: 'drafts' | 'reading'; page: number; pageSize: number }) =>
     workbenchRequest<Paginated<DocumentLibraryEntry>>(`/documents${toQuery({ ...query, view: 'library' })}`),
 
   // Which documents run as written without asking: one document as it is, one writer's, one space's.

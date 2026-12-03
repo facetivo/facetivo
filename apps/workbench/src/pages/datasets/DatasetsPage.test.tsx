@@ -77,11 +77,10 @@ function mockMixedCatalog() {
   vi.mocked(api.dataset).mockImplementation(async (id) => ({ dataset: [...commerce, ...standalone].find((item) => item.id === id)! }))
 }
 
-it('keeps catalog headers and rows on the same tracks as the dataset pane narrows', async () => {
+it('uses the shared directory row and keeps a track for dataset identity at narrow widths', async () => {
   mount()
   const row = await screen.findByRole('button', { name: /^Orders/ })
   const list = row.closest('.wb-dataset-directory-scroll')!
-  const header = list.querySelector('.wb-dataset-columns')!
   const search = screen.getByRole('textbox', { name: 'Search datasets' })
   const directory = dirname(fileURLToPath(import.meta.url))
   const css = postcss.parse(readFileSync(resolve(directory, 'datasets-content.css'), 'utf8'))
@@ -89,7 +88,7 @@ it('keeps catalog headers and rows on the same tracks as the dataset pane narrow
   const stylesheet = document.createElement('style')
   document.head.append(stylesheet)
   try {
-    // jsdom has no layout engine. Apply each actual breakpoint's rules to the mounted directory.
+    // jsdom has no layout engine. Read the actual catalog rules on the mounted directory.
     stylesheet.textContent = [...css.nodes, ...sharedCss.nodes].filter(node => node.type === 'rule').join('\n')
     const container = css.nodes.find(node => node.type === 'rule' && node.nodes.some(decl =>
       decl.type === 'decl' && decl.prop === 'container' && decl.value === 'dataset-list / inline-size'))
@@ -97,20 +96,10 @@ it('keeps catalog headers and rows on the same tracks as the dataset pane narrow
     expect(search.closest('.resource-directory-tools')).toBeInTheDocument()
     expect(getComputedStyle(search.parentElement!).flexGrow).toBe('1')
 
-    for (const [width, count, tracks] of [
-      [560, 5, '16px minmax(0px, 1fr) 48px 48px 12px'],
-      [300, 3, '16px minmax(0px, 1fr) 12px'],
-    ] as const) {
-      const query = css.nodes.find(node => node.type === 'atrule' && node.name === 'container' && node.params === `dataset-list (max-width: ${width}px)`)
-      expect(query?.type).toBe('atrule')
-      if (query?.type === 'atrule') stylesheet.textContent += query.nodes?.join('\n')
-      for (const element of [header, row]) {
-        expect(getComputedStyle(element).gridTemplateColumns).toBe(tracks)
-        const visible = [...element.children].filter(child => getComputedStyle(child).display !== 'none')
-        expect(visible).toHaveLength(count)
-        expect(visible[1].textContent).toContain(element === row ? 'Orders' : 'Name')
-      }
-    }
+    expect(row).toHaveClass('wb-directory-entry')
+    expect(getComputedStyle(row).gridTemplateColumns).toBe('16px minmax(0px, 1fr) 12px')
+    expect(row.children).toHaveLength(3)
+    expect(row.children[1]).toHaveTextContent('Orders')
   } finally {
     stylesheet.remove()
   }
@@ -138,7 +127,7 @@ it('keeps domain filters in the full directory and scopes details to sibling dat
 
   fireEvent.click(within(directory).getByRole('link', { name: 'All datasets' }))
   const indexFilters = await screen.findByRole('navigation', { name: 'Dataset filters' })
-  fireEvent.click(within(indexFilters).getByRole('button', { name: /^Standalone datasets\s*5$/ }))
+  fireEvent.click(within(indexFilters).getByRole('button', { name: 'Standalone datasets' }))
   await waitFor(() => expect(api.listDatasetCatalog).toHaveBeenLastCalledWith(expect.objectContaining({ domainId: '' })))
   expect(await within(directory).findAllByRole('button', { name: /^Wide table/ })).toHaveLength(5)
   expect(within(directory).queryAllByRole('button', { name: /^Commerce table/ })).toHaveLength(0)
@@ -152,7 +141,7 @@ it('keeps domain filters in the full directory and scopes details to sibling dat
   expect(within(directory).queryAllByRole('button', { name: /^Commerce table/ })).toHaveLength(0)
 
   fireEvent.click(within(directory).getByRole('link', { name: 'All datasets' }))
-  fireEvent.click(await within(directory).findByRole('button', { name: /^Commerce\s*10$/ }))
+  fireEvent.click(await within(directory).findByRole('button', { name: 'Commerce' }))
   expect(await within(directory).findAllByRole('button', { name: /^Commerce table/ })).toHaveLength(10)
   expect(within(directory).queryAllByRole('button', { name: /^Wide table/ })).toHaveLength(0)
 })
@@ -183,7 +172,7 @@ it('opens an inline inspector instead of a blocking modal and keeps the director
   const inspector = await screen.findByRole('region', { name: 'Dataset' })
   expect(router.state.location.pathname).toBe('/s/team/datasets/orders')
   expect(screen.queryByRole('dialog')).toBeNull()
-  expect(await within(inspector).findByRole('tab', { name: 'Columns 2' })).toHaveAttribute('aria-selected', 'true')
+  expect(await within(inspector).findByRole('tab', { name: 'Columns' })).toHaveAttribute('aria-selected', 'true')
   expect(screen.getByRole('region', { name: 'Dataset directory' })).toBeVisible()
   const next = within(inspector).getByRole('button', { name: 'Next dataset' })
   await waitFor(() => expect(next).toBeEnabled())
@@ -197,20 +186,20 @@ it('opens an inline inspector instead of a blocking modal and keeps the director
 it('filters declared fields locally and expands their meaning without issuing data queries', async () => {
   mount('/s/team/datasets/orders')
   const inspector = await screen.findByRole('region', { name: 'Dataset' })
-  await within(inspector).findByRole('tab', { name: 'Columns 2' })
+  await within(inspector).findByRole('tab', { name: 'Columns' })
   fireEvent.change(within(inspector).getByRole('textbox', { name: 'Find a field…' }), { target: { value: 'Amount' } })
   expect(within(inspector).queryByRole('button', { name: 'Cost' })).toBeNull()
   expect(within(inspector).queryByText('Filterable', { exact: false })).toBeNull()
   fireEvent.click(within(inspector).getByRole('button', { name: 'Amount' }))
   const properties = screen.getByRole('dialog', { name: 'Field properties' })
   expect(within(properties).getByText('Amount description')).toBeVisible()
-  expect(within(properties).getByText('Dimension · Filterable · Aggregatable')).toBeVisible()
+  expect(within(properties).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Dimension', 'Filterable', 'Aggregatable'])
   fireEvent.click(within(properties).getByRole('button', { name: 'Close' }))
   within(inspector).getByRole('button', { name: 'Clear' }).focus()
   fireEvent.click(within(inspector).getByRole('button', { name: 'Clear' }))
   expect(within(inspector).getByRole('textbox', { name: 'Find a field…' })).toHaveFocus()
   expect(within(inspector).getByRole('button', { name: 'Cost' })).toBeVisible()
-  fireEvent.click(within(inspector).getByRole('tab', { name: 'Measures 1' }))
+  fireEvent.click(within(inspector).getByRole('tab', { name: 'Measures' }))
   fireEvent.click(within(inspector).getByRole('button', { name: 'Revenue' }))
   expect(within(screen.getByRole('dialog')).getByText('SUM(amount)')).toBeVisible()
   expect(api.dataset).toHaveBeenCalledTimes(1)
@@ -243,7 +232,7 @@ it('finds a measure by its displayed label', async () => {
   } })
   mount('/s/team/datasets/orders')
   const inspector = await screen.findByRole('region', { name: 'Dataset' })
-  fireEvent.click(await within(inspector).findByRole('tab', { name: 'Measures 1' }))
+  fireEvent.click(await within(inspector).findByRole('tab', { name: 'Measures' }))
   fireEvent.change(within(inspector).getByRole('textbox', { name: 'Find a field…' }), { target: { value: 'gross sales' } })
   expect(within(inspector).getByRole('button', { name: 'Gross sales' })).toBeVisible()
 })
@@ -266,7 +255,7 @@ it.each([
   expect(inspector.getByRole('status')).toHaveClass('dataset-field-empty')
   expect(inspector.getByRole('status')).toHaveTextContent(columnsMessage)
 
-  fireEvent.click(inspector.getByRole('tab', { name: `Measures ${dataset.measureCount}` }))
+  fireEvent.click(inspector.getByRole('tab', { name: 'Measures' }))
   fireEvent.change(search, { target: { value: filter } })
   expect(inspector.getByRole('status')).toHaveClass('dataset-field-empty')
   expect(inspector.getByRole('status')).toHaveTextContent(measuresMessage)

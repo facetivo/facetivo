@@ -343,20 +343,24 @@ try {
 
   await test('Document reading and editing workspace', async () => {
     await go('/doc')
+    await page.getByRole('tab', { name: 'Document tree', selected: true }).waitFor()
+    await ready('.doc-tree')
+    await page.getByRole('tab', { name: 'List view', exact: true }).click()
     await ready('.wb-document-library')
     const librarySearch = page.getByRole('textbox', { name: 'Search documents…' })
+    await ready('.wb-document-library .resource-directory-head')
     check('Document library shows only the title and last edit columns', await page.locator('.wb-document-library .resource-directory-head > span').count() === 2)
     await librarySearch.fill(fixture.document.slug)
-    const allPagesTab = page.getByRole('tab', { name: 'All pages' })
+    const allPagesTab = page.getByRole('tab', { name: 'List view' })
     await allPagesTab.focus()
-    for (const view of ['My drafts', 'Outline', 'All pages']) {
+    for (const view of ['My drafts', 'Document tree', 'List view']) {
       await page.keyboard.press('ArrowRight')
       const selected = page.getByRole('tab', { name: view, selected: true })
       await selected.waitFor()
       check(`Keyboard focus follows ${view}`, await selected.evaluate(element => document.activeElement === element))
       check(`${view} keeps the directory search`, await page.locator('.resource-directory-tools input').inputValue() === fixture.document.slug)
     }
-    const docLink = page.locator(`.wb-document-library a[href*="/doc/${fixture.document.id}"]`)
+    const docLink = page.locator('.wb-document-library').getByRole('link', { name: fixture.document.title, exact: true })
     await docLink.waitFor()
     check('A legacy reference finds the document without appearing in its row', await docLink.locator('.resource-directory-detail').count() === 0)
     await docLink.click()
@@ -495,8 +499,8 @@ try {
     const search = page.getByRole('textbox', { name: 'Search dashboards' })
     await search.fill(fixture.dashboard.name)
     await ready('.wb-dashboard-index .wb-leaf')
-    check('Dashboard directory shows panel counts and modification dates', await page.locator('.wb-dashboard-index .wb-leaf').filter({ hasText: fixture.dashboard.name }).locator('time').isVisible())
-    await geometry('dashboards index 1440 light', '.access-row', 'page')
+    check('Dashboard directory shows modification dates', await page.locator('.wb-dashboard-index .wb-leaf').filter({ hasText: fixture.dashboard.name }).locator('time').isVisible())
+    await geometry('dashboards index 1440 light', '.wb-tree .wb-directory-entry', 'page')
     await shot('dashboards-index')
     await page.locator('.wb-dashboard-index .wb-leaf button').filter({ hasText: fixture.dashboard.name }).click()
     await ready('.wb-dashboard-flow')
@@ -515,9 +519,9 @@ try {
     check('Returning to Dashboard View hides configuration and card editing', await page.locator('.wb-dashboard-name').count() === 0 && await page.locator('.wb-dashboard-card-head [aria-label="Edit panel"]').count() === 0)
   })
 
-  for (const width of [1440, 1024, 390]) {
-    await test(`Explore ${width} configuration and three mobile tabs`, async () => {
-      await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 })
+  for (const width of [1440, 1024, 860]) {
+    await test(`Explore ${width} configuration on wide and compact workspaces`, async () => {
+      await page.setViewportSize({ width, height: 1000 })
       await go(`/dashboard/${fixture.dashboard.id}/explore/contentbar`)
       await ready('.wb-explore-title')
       if (await page.getByRole('dialog').count()) {
@@ -540,14 +544,14 @@ try {
       await page.getByRole('dialog').getByRole('button', { name: 'Apply', exact: true }).click()
       if (compact) {
         const tabs = page.locator('.wb-explore-mobile-tabs [role="tab"]')
-        check('Mobile Explore keeps three accessible tabs', await tabs.count() === 3)
+        check('Compact Explore keeps three accessible tabs', await tabs.count() === 3)
         for (const id of ['fields', 'preview', 'config']) {
           await page.locator(`#wb-explore-mobile-${id}`).click()
           const visibility = await page.locator('.wb-explore-body > aside, .wb-explore-body > section').evaluateAll(nodes => nodes.map(node => ({ id: node.id, visible: node.getBoundingClientRect().width > 0 && !node.hidden, inert: node.inert })))
-          check(`Mobile Explore ${id} isolates the selected panel`, visibility.filter(one => one.visible).length === 1 && visibility.find(one => one.id === `wb-explore-${id}`)?.visible, visibility)
+          check(`Compact Explore ${id} isolates the selected panel`, visibility.filter(one => one.visible).length === 1 && visibility.find(one => one.id === `wb-explore-${id}`)?.visible, visibility)
         }
         await tabs.first().focus(); await page.keyboard.press('End')
-        check('Mobile Explore End key selects the configuration tab', await tabs.last().getAttribute('aria-selected') === 'true')
+        check('Compact Explore End key selects the configuration tab', await tabs.last().getAttribute('aria-selected') === 'true')
       }
       if (!compact) {
         const config = page.getByRole('button', { name: 'Panel settings', exact: true })
@@ -605,8 +609,10 @@ try {
         ['agents', `/agents/${fixture.agent.id}`, '#ag-name', '.access-row, .wb-row'],
         ['preset', `/presets/${encodeURIComponent(fixture.preset.key)}`, '#preset-body', '.wb-row'],
         ['chat', '', '.wb-composer', '.wb-row'],
-        ['dashboards', `/dashboard/${fixture.dashboard.id}`, '.wb-dashboard-card', '.access-row'],
-        ['explore', `/dashboard/${fixture.dashboard.id}/explore/contentbar`, '.wb-explore-title', '.wb-explore-field'],
+        ['dashboards', `/dashboard/${fixture.dashboard.id}`, '.wb-dashboard-card', '.wb-tree .wb-directory-entry'],
+        ['explore', `/dashboard/${fixture.dashboard.id}/explore/contentbar`,
+          width === 390 ? '.wb-dashboard-flow[data-reading-phone]' : '.wb-explore-title',
+          width === 390 ? '.wb-dashboard-card' : '.wb-explore-field'],
       ]) {
         await test(`${name} ${width} ${theme} layout`, async () => {
           await go(route); await ready(selector)
@@ -638,7 +644,7 @@ try {
     await page.setViewportSize({ width: 1440, height: 1000 })
     for (const [route, entry] of [
       ['/presets', '.resource-directory-row'], ['/agents', '.resource-directory-row'],
-      ['/doc', '.resource-directory-row'], ['/dashboard', '.wb-leaf .access-row-main'],
+      ['/doc', '.doc-tree .wb-row-main'], ['/dashboard', '.wb-leaf .wb-row-main'],
     ]) {
       await go(route)
       await ready(`[data-directory-index] ${entry}`)
@@ -648,6 +654,51 @@ try {
       await directory.locator(entry).first().click()
       await ready('.wb-view')
     }
+  })
+
+  await test('Resource rows keep their height and text alignment at desktop and phone widths', async () => {
+    for (const width of [1440, 320]) {
+      await page.setViewportSize({ width, height: 850 })
+      for (const [route, entry] of [
+        ['/doc', '.doc-tree .wb-directory-entry'],
+        ['/dashboard', '.wb-tree .wb-leaf'],
+        ['/datasets', '.wb-dataset-entry'],
+        ['/agents', '.resource-directory-row'],
+        ['/presets', '.resource-directory-row'],
+      ]) {
+        await go(route)
+        await ready(entry)
+        const actual = await page.locator(entry).first().evaluate((row) => {
+          const label = row.querySelector('.wb-row-name')
+          const labelStyle = getComputedStyle(label)
+          const rowBox = row.getBoundingClientRect(), labelBox = label.getBoundingClientRect()
+          return { height: rowBox.height, font: labelStyle.fontSize, line: labelStyle.lineHeight,
+            viewportOverflow: document.documentElement.scrollWidth - innerWidth,
+            verticalOffset: labelBox.top + labelBox.height / 2 - rowBox.top - rowBox.height / 2 }
+        })
+        const rowHeight = width === 320 && ['/doc', '/dashboard'].includes(route) ? 44 : 36
+        check(`${route} at ${width}px uses a centered ${rowHeight}px directory row`,
+          actual.height === rowHeight && actual.font === '14px' && actual.line === '20px' &&
+          actual.viewportOverflow <= 1 && Math.abs(actual.verticalOffset) <= 1, actual)
+      }
+    }
+    await page.setViewportSize({ width: 1440, height: 850 })
+    await page.evaluate(() => localStorage.setItem('wb.pane.width:/dashboard', '220'))
+    await go(`/dashboard/${fixture.dashboard.id}`)
+    await ready('.wb-dashboard-flow')
+    const sidebar = await page.locator('.wb-dashboard .wb-pane').boundingBox()
+    const toolbar = page.locator('.wb-dashboard .resource-directory-tools')
+    const search = toolbar.getByRole('textbox')
+    const before = await toolbar.boundingBox()
+    await search.fill(fixture.dashboard.name)
+    const clear = toolbar.getByRole('button', { name: 'Clear', exact: true })
+    await clear.waitFor()
+    const after = await toolbar.boundingBox()
+    const clearBox = await clear.boundingBox()
+    check('The 220px dashboard sidebar search stays on one line with a clear button and no count',
+      Math.abs(sidebar.width - 220) <= 1 && await toolbar.locator(':scope > *').count() === 1 && (await toolbar.innerText()).trim() === '' &&
+      before.height === after.height && clearBox.x + clearBox.width <= after.x + after.width + 1,
+      { sidebar, before, after, clearBox })
   })
 } catch (error) {
   check('Acceptance setup or workflow', false, error.message)

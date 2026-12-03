@@ -208,7 +208,7 @@ it('trust queries do not inherit caches after account switches and old in-flight
 
 it('failed document deletion preserves the confirmation dialog and error for retry', async () => {
   const remove = vi.fn().mockRejectedValue(new Error('delete failed'))
-  render(<DocumentsPanel items={[published]} total={1} loading={false} fetching={false} hasMore={false}
+  render(<DocumentsPanel items={[published]} loading={false} fetching={false} hasMore={false}
     groups={[]} activeId={null} viewerId="account-a" onLoadMore={() => {}} onSelect={() => {}}
     onNew={() => {}} onMove={() => {}} onMoveHome={async () => {}} onDelete={remove} />)
   fireEvent.click(screen.getByRole('button', { name: 'docs.rowMenu' }))
@@ -224,7 +224,7 @@ it('failed document deletion preserves the confirmation dialog and error for ret
 
 it('failed document moves preserve the target and dialog without claiming success', async () => {
   const move = vi.fn().mockRejectedValue(new Error('move failed'))
-  render(<DocumentsPanel items={[published]} total={1} loading={false} fetching={false} hasMore={false}
+  render(<DocumentsPanel items={[published]} loading={false} fetching={false} hasMore={false}
     groups={[{ id: 'group', name: 'Destination' }]} activeId={null} viewerId="account-a" onLoadMore={() => {}} onSelect={() => {}}
     onNew={() => {}} onMove={() => {}} onMoveHome={move} onDelete={async () => {}} />)
   fireEvent.click(screen.getByRole('button', { name: 'docs.rowMenu' }))
@@ -273,7 +273,7 @@ it('filters only loaded branches, retains ancestors and matching descendants, an
   ]
   const select = vi.fn()
   const load = vi.fn()
-  render(<DocumentsPanel items={nodes} total={20} loading={false} fetching={false} hasMore
+  render(<DocumentsPanel items={nodes} loading={false} fetching={false} hasMore
     groups={[]} activeId="child" viewerId="account-a" onLoadMore={load} onSelect={select}
     onNew={() => {}} onMove={() => {}} onMoveHome={async () => {}} onDelete={async () => {}} />)
   fireEvent.click(screen.getAllByRole('button', { name: 'docs.collapse' })[0])
@@ -284,7 +284,6 @@ it('filters only loaded branches, retains ancestors and matching descendants, an
   expect(screen.getByRole('button', { name: 'Details' })).toHaveAttribute('aria-current', 'page')
   expect(screen.getByRole('button', { name: 'Examples' })).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Unrelated' })).not.toBeInTheDocument()
-  expect(screen.getByText('docs.loadedBranches')).toBeInTheDocument()
   expect(select).not.toHaveBeenCalled()
   fireEvent.change(search, { target: { value: 'not-loaded' } })
   expect(screen.getByText('common.nothingMatches')).toBeInTheDocument()
@@ -298,7 +297,7 @@ it('searching or clearing the loaded tree never replaces an active dirty body or
   const save = vi.spyOn(api, 'saveDraft').mockImplementation(async (_id, sent) => ({ draft: { ...draftOf(sent.body), title: sent.title } }))
   const update = vi.spyOn(api, 'updateDocument').mockResolvedValue({ document: { ...published, title: 'Draft title', body: 'Draft body', version: 2 } })
   const select = vi.fn()
-  const { editor } = await openEditor(<DocumentsPanel items={[published]} total={1} loading={false} fetching={false} hasMore={false}
+  const { editor } = await openEditor(<DocumentsPanel items={[published]} loading={false} fetching={false} hasMore={false}
     groups={[]} activeId="doc" viewerId="account-a" onLoadMore={() => {}} onSelect={select}
     onNew={() => {}} onMove={() => {}} onMoveHome={async () => {}} onDelete={async () => {}} />)
   fireEvent.change(editor, { target: { value: 'Draft body' } })
@@ -388,6 +387,19 @@ it('read-only access shows the deployment audience and permits copying the sourc
   const settings = within(screen.getByRole('dialog', { name: 'docs.documentSettings' }))
   expect(settings.getByText('docs.audienceDeployment')).toBeVisible()
   expect(settings.queryByRole('combobox')).toBeNull()
+})
+
+it.each(['page', 'panel'] as const)('keeps phone document %s read-only even when the route requests editing', async (variant) => {
+  vi.mocked(api.getDocument).mockResolvedValue({ document: published, draft: draftOf('Draft body') })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const router = createMemoryRouter([{ path: '/doc', element: <DocumentEditor id="doc" variant={variant} initialEdit readOnly onSaved={() => {}} /> }],
+    { initialEntries: ['/doc?edit=1'] })
+  render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>)
+  expect(await screen.findByText('published body')).toBeVisible()
+  expect(screen.queryByText('Draft body')).toBeNull()
+  expect(screen.queryByRole('button', { name: /^docs.(modeEdit|reviewDraft|publish)$/ })).toBeNull()
+  pageAction('docs.visibility')
+  expect(within(screen.getByRole('dialog')).queryByRole('combobox')).toBeNull()
 })
 
 it('changing the personal audience can be retried and preserves the draft and published body', async () => {

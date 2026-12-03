@@ -42,13 +42,14 @@ export function FieldTreeName({ name, title, depth, branch, expanded, onToggle, 
   </div>
 }
 
-export function DatasetFieldTree({ nodes, defaultLocale, search = '', accept = () => true, actions, onSelect }: {
+export function DatasetFieldTree({ nodes, defaultLocale, search = '', accept = () => true, actions, onSelect, initiallyOpen }: {
   nodes: DatasetFieldNode[]; defaultLocale: string; search?: string
   accept?: (node: DatasetFieldNode) => boolean; actions?: (node: DatasetFieldNode) => ReactNode
   onSelect: (node: DatasetFieldNode) => void
+  initiallyOpen?: string
 }) {
   const { t, locale } = useI18n()
-  const [branches, setBranches] = useState<Record<string, boolean>>({})
+  const [branches, setBranches] = useState<Record<string, boolean>>(() => initiallyOpen ? { [initiallyOpen]: true } : {})
   const [filteredBranches, setFilteredBranches] = useState<{ query: string; branches: Record<string, boolean> }>({ query: '', branches: {} })
   const query = search.trim()
   const searching = Boolean(query)
@@ -97,23 +98,25 @@ export function DatasetFieldEntry({ name, type, title, onSelect, children }: {
   </li>
 }
 
-export function DatasetFieldProperties({ node, measure, definition, defaultLocale, children }: {
-  node?: DatasetFieldNode; measure?: DatasetMeasure; definition?: DatasetDefinition; defaultLocale: string; children?: ReactNode
+export function DatasetFieldProperties({ node, measure, definition, defaultLocale }: {
+  node?: DatasetFieldNode; measure?: DatasetMeasure; definition?: DatasetDefinition; defaultLocale: string
 }) {
   const { t, locale } = useI18n()
   if (definition) {
     const name = definitionReference(definition)
     return <div className="dataset-field-properties">
-      <dl>
+      <dl className="dataset-field-property-reference">
         <dt>{t('datasets.dataDefinitionKey')}</dt><dd className="dataset-field-reference"><code>{name}</code>
           <DatasetFieldReference value={name} label={t('datasets.content.copyField', { name })} /></dd>
+      </dl>
+      {definition.description ? <p className="dataset-field-property-description">{definition.description}</p> : null}
+      <dl className="dataset-field-property-list">
         <dt>{t('sql.fieldKind')}</dt><dd>{t(definitionKindLabel(definition))}</dd>
         {definition.version > 0 ? <><dt>{t('datasets.fieldVersion')}</dt><dd>{definition.version}</dd></> : null}
-        {definition.description ? <><dt>{t('datasets.description')}</dt><dd>{definition.description}</dd></> : null}
       </dl>
-      <div className="dataset-field-detail-label">{t('datasets.columnExpression')}</div>
-      <pre>{definition.expression}</pre>
-      {children}
+      <section className="dataset-field-property-section">
+        <h3>{t('datasets.columnExpression')}</h3><pre>{definition.expression}</pre>
+      </section>
     </div>
   }
   const field = node?.column ?? measure
@@ -126,16 +129,22 @@ export function DatasetFieldProperties({ node, measure, definition, defaultLocal
   const extraFormat = formatExtras(format)
   const encoding = column && (format.kind === 'layout' || format.kind === 'epoch' || format.layout || format.unit)
   return <div className="dataset-field-properties">
-    <dl>
+    <dl className="dataset-field-property-reference">
+      <dt>{t(node ? !node.sql ? 'datasets.schemaPath' : 'datasets.sqlFieldName' : 'datasets.measureName')}</dt>
+      <dd className="dataset-field-reference">
+        <code>{node ? (node.sqlSegments ?? node.segments).map((segment, index) =>
+          <span key={index}>{index ? <><wbr />{node.sqlSegments ? '.' : null}</> : null}{segment}</span>) : field.name}</code>
+        {node ? <FieldPathCopy key={node.path} node={node} /> : <DatasetFieldReference value={field.name} label={t('datasets.content.copyField', { name: field.name })} />}
+      </dd>
+    </dl>
+    {description ? <p className="dataset-field-property-description">{description}</p> : null}
+    {node && !node.sql ? <p className="dataset-field-property-note">{t('datasets.schemaReferenceHint')}</p> : null}
+    {node || label && label !== field.name || field.tags?.length ? <dl className="dataset-field-property-list">
       {node ? <>
-        <dt>{t(!node.sql ? 'datasets.schemaPath' : 'datasets.sqlFieldName')}</dt><dd className="dataset-field-reference"><code>{node.sqlSegments ? node.sqlSegments.map((segment, index) =>
-          <span key={index}>{index ? <><wbr />.</> : null}{segment}</span>)
-          : node.segments.map((segment, index) => <span key={index}>{index ? <wbr /> : null}{segment}</span>)}</code><FieldPathCopy key={node.path} node={node} /></dd>
         <dt>{t('datasets.columnType')}</dt><dd>{fieldTypeLabel(node.column, t)}</dd>
         {fieldType(node.column).includes('<') ? <><dt>{t('datasets.fieldStructure')}</dt><dd><code>{fieldType(node.column)}</code></dd></> : null}
         {column?.nativeType ? <><dt>{t('datasets.nativeType')}</dt><dd><code>{column.nativeType}</code></dd></> : null}
-      </> : <><dt>{t('datasets.measureName')}</dt><dd className="dataset-field-reference"><code>{field.name}</code>
-        <DatasetFieldReference value={field.name} label={t('datasets.content.copyField', { name: field.name })} /></dd></>}
+      </> : null}
       {label && label !== field.name ? <><dt>{t('datasets.displayName')}</dt><dd>{label}</dd></> : null}
       {column && encoding ? <>
         <dt>{t('datasets.timeEncoding')}</dt><dd>{t(timeEncoding(column) === 'epoch' ? 'datasets.timeKindEpoch' : 'datasets.timeKindLayout')}</dd>
@@ -145,27 +154,30 @@ export function DatasetFieldProperties({ node, measure, definition, defaultLocal
       {typeof format.tz === 'string' && format.tz ? <><dt>{t('datasets.timeZone')}</dt><dd>{format.tz}</dd></> : null}
       {Object.keys(extraFormat).length ? <><dt>{t('datasets.fieldFormat')}</dt><dd><code>{JSON.stringify(extraFormat)}</code></dd></> : null}
       {node?.role === 'key' ? <><dt>{t('datasets.fieldUsage')}</dt><dd>{t('datasets.schemaKeyFlags')}</dd></> : column ? <>
-        <dt>{t('datasets.fieldUsage')}</dt><dd>{usage?.length ? usage.map(flag => t(fieldUsageLabels[flag])).join(' · ') : t('datasets.fieldNoUsage')}</dd>
+        <dt>{t('datasets.fieldUsage')}</dt><dd>{usage?.length ? <ul className="dataset-field-property-usage">
+          {usage.map(flag => <li key={flag}>{t(fieldUsageLabels[flag])}</li>)}
+        </ul> : t('datasets.fieldNoUsage')}</dd>
         {column.dataType === 'map' || column.dataType.startsWith('map<') ? <>
           <dt>{t('datasets.allowMapKeys')}</dt><dd>{t(column.allowMapKeys ? 'datasets.fieldAllowed' : 'datasets.fieldNotAllowed')}</dd>
         </> : null}
       </> : null}
-      {description ? <><dt>{t('datasets.description')}</dt><dd>{description}</dd></> : null}
       {field.tags?.length ? <><dt>{t('datasets.tags')}</dt><dd>{field.tags.join(' · ')}</dd></> : null}
-    </dl>
-    {field.expression ? <><div className="dataset-field-detail-label">{t('datasets.columnExpression')}</div><pre>{field.expression}</pre></> : null}
-    {node && !node.sql ? <p className="muted">{t('datasets.schemaReferenceHint')}</p> : null}
-    {children}
+    </dl> : null}
+    {field.expression ? <section className="dataset-field-property-section">
+      <h3>{t('datasets.columnExpression')}</h3><pre>{field.expression}</pre>
+    </section> : null}
   </div>
 }
 
-export function DatasetFieldDrawer({ node, measure, definition, defaultLocale, onClose, children }: {
-  node?: DatasetFieldNode; measure?: DatasetMeasure; definition?: DatasetDefinition; defaultLocale: string; onClose: () => void; children?: ReactNode
+export function DatasetFieldDrawer({ node, measure, definition, defaultLocale, onClose, children, footer }: {
+  node?: DatasetFieldNode; measure?: DatasetMeasure; definition?: DatasetDefinition; defaultLocale: string
+  onClose: () => void; children?: ReactNode; footer?: ReactNode
 }) {
   const { t, locale } = useI18n()
   const field = node?.column ?? measure
   const title = field ? node?.role ? t(fieldRoleLabels[node.role]) : fieldDisplayName(field, defaultLocale, locale) : definition ? definitionReference(definition) : ''
-  return <Drawer open onClose={onClose} title={t('datasets.fieldProperties')} description={title}>
-    <DatasetFieldProperties node={node} measure={measure} definition={definition} defaultLocale={defaultLocale}>{children}</DatasetFieldProperties>
+  return <Drawer open className="dataset-field-drawer" onClose={onClose} title={t('datasets.fieldProperties')} description={title} footer={footer}>
+    <DatasetFieldProperties node={node} measure={measure} definition={definition} defaultLocale={defaultLocale} />
+    {children}
   </Drawer>
 }

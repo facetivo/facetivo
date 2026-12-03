@@ -1,6 +1,6 @@
-import { Fragment, useState, type ReactNode } from 'react'
+import { useId, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronDownIcon, DashboardIcon, FolderIcon, MoreIcon, PlusIcon } from '@console/components/icons'
+import { ChevronDownIcon, ChevronRightIcon, DashboardIcon, FolderIcon, PlusIcon } from '@console/components/icons'
 import { Button, EmptyState, Field, Input, Menu, Modal, Spinner } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { useToast } from '@console/state/toast'
@@ -16,11 +16,11 @@ import { DirectoryToolbar } from '../../../components/ResourceDirectory'
  * top. Its body and its version are untouched either way: where a thing is listed is not what it is.
  */
 export default function DashboardsPanel({
+  readOnly,
   items,
-  total,
   search,
   onSearch,
-  filtered,
+  query,
   folders,
   loading,
   error,
@@ -35,12 +35,11 @@ export default function DashboardsPanel({
   onDeleteFolder,
   onMove,
 }: {
+  readOnly: boolean
   items: DashboardSummary[]
-  /** How many the reader may open, arrived or not: folders are their own count. */
-  total: number
   search: string
   onSearch: (value: string) => void
-  filtered: boolean
+  query: string
   folders: DashboardFolder[]
   loading: boolean
   error?: unknown
@@ -57,8 +56,12 @@ export default function DashboardsPanel({
 }) {
   const { t, locale, errorText } = useI18n()
   const index = activeId === null
+  const filtered = query !== ''
+  const canMove = !readOnly && !filtered
+  const directoryId = useId()
   const { push } = useToast()
-  const [expanded, setExpanded] = useState<Set<string>>(new Set())
+  const [folderState, setFolderState] = useState<Record<string, { open: boolean; dashboard: string | null }>>({})
+  const [searchClosed, setSearchClosed] = useState<{ query: string; folders: Set<string> }>()
   const [naming, setNaming] = useState<{ parentId: string | null } | null>(null)
   const [name, setName] = useState('')
   const [pending, setPending] = useState(false)
@@ -81,19 +84,43 @@ export default function DashboardsPanel({
   const [dragging, setDragging] = useState<string | null>(null)
   const [over, setOver] = useState<string | 'top' | null>(null)
 
-  const toggle = (id: string) =>
-    setExpanded((current) => {
-      const next = new Set(current)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
+  const foldersById = new Map(folders.map((folder) => [folder.id, folder]))
+  const ancestorsOf = (boards: DashboardSummary[]) => {
+    const ancestors = new Set<string>()
+    for (const board of boards) {
+      let parentId = board.folderId
+      while (parentId && !ancestors.has(parentId)) {
+        ancestors.add(parentId)
+        parentId = foldersById.get(parentId)?.parentId
+      }
+    }
+    return ancestors
+  }
+  const active = items.find((item) => item.id === activeId)
+  const activeFolders = ancestorsOf(active ? [active] : [])
+  const matchedFolders = filtered ? ancestorsOf(items) : null
+
+  const setFolderOpen = (id: string, open: boolean) => {
+    if (!filtered) {
+      setFolderState((current) => ({ ...current, [id]: { open, dashboard: activeId } }))
+      return
+    }
+    setSearchClosed((current) => {
+      const closedFolders = new Set(current?.query === query ? current.folders : undefined)
+      if (open) closedFolders.delete(id)
+      else closedFolders.add(id)
+      return { query, folders: closedFolders }
     })
+  }
 
   const dropOn = (folderId: string | null) => {
-    if (dragging && !pending) {
+    if (canMove && dragging && !pending) {
       const board = items.find((one) => one.id === dragging)
-      const folder = folders.find((one) => one.id === folderId)
-      if (!folder || (folder.groupId ?? '') === (board?.groupId ?? '')) void run(() => onMove(dragging, folderId))
+      const folder = folderId ? foldersById.get(folderId) : undefined
+      if (!folder || (folder.groupId ?? '') === (board?.groupId ?? '')) void run(async () => {
+        await onMove(dragging, folderId)
+        if (folderId) setFolderOpen(folderId, true)
+      })
     }
     setDragging(null)
     setOver(null)
@@ -101,11 +128,12 @@ export default function DashboardsPanel({
 
   const row = (one: DashboardSummary, depth: number) => (
     <div
-      className={`access-row wb-leaf${one.id === activeId ? ' is-active' : ''}`}
+      className={`wb-row wb-directory-entry wb-leaf${one.id === activeId ? ' wb-row-on' : ''}`}
       role="listitem"
+      style={{ '--directory-entry-indent': `min(${depth * 14}px, 4rem)` } as CSSProperties}
       key={one.id}
-      draggable
-      onDragStart={() => setDragging(one.id)}
+      draggable={canMove}
+      onDragStart={() => { if (canMove) setDragging(one.id) }}
       onDragEnd={() => {
         setDragging(null)
         setOver(null)
@@ -113,38 +141,34 @@ export default function DashboardsPanel({
     >
       <button
         type="button"
-        className="access-row-main"
+        className="wb-row-main"
         aria-current={one.id === activeId ? 'page' : undefined}
-        style={{ paddingLeft: `${0.75 + depth * 0.875}rem` }}
         onClick={() => onSelect(one.id)}
       >
-        <span className="access-row-name">
-          {/* Where a branch has its chevron: without it, a dashboard sits 18px left of a folder at
-              the same depth. */}
-          <span className="wb-fold-mark is-empty" />
-          <DashboardIcon size={14} className="wb-row-icon" />
-          <span className="wb-leaf-name" title={one.name}>{one.name}</span>
-        </span>
-        {index ? <>
-          <span className="wb-board-panel-count">{t('dashboards.panelCount', { count: one.panelCount })}</span>
-          <time dateTime={one.updatedAt} title={one.updatedAt}>{new Date(one.updatedAt).toLocaleDateString(locale)}</time>
-        </> : null}
+        <span className="wb-row-twist" aria-hidden="true" />
+        <DashboardIcon size={15} />
+        <span className="wb-row-name wb-leaf-name" title={one.name}>{one.name}</span>
+        {index ? <time className="wb-directory-entry-meta" dateTime={one.updatedAt}>{new Date(one.updatedAt).toLocaleDateString(locale)}</time> : null}
       </button>
     </div>
   )
 
   const branch = (folder: DashboardFolder, depth: number): ReactNode => {
-    if (depth > folders.length) return null
+    if (depth > folders.length || (matchedFolders && !matchedFolders.has(folder.id))) return null
     const inside = folders.filter((one) => one.parentId === folder.id)
     const here = items.filter((one) => one.folderId === folder.id)
-    const open = expanded.has(folder.id)
-    const empty = inside.length === 0 && here.length === 0
+    const state = folderState[folder.id]
+    const browsingOpen = state && (state.open || state.dashboard === activeId) ? state.open : activeFolders.has(folder.id)
+    const open = filtered ? !(searchClosed?.query === query && searchClosed.folders.has(folder.id)) : browsingOpen
+    const childrenId = `${directoryId}-${folder.id}`
     return (
-      <Fragment key={folder.id}>
+      <div key={folder.id} role="listitem">
         <div
-          className={`access-row wb-fold${over === folder.id ? ' is-drop' : ''}`}
-          role="listitem"
+          className={`wb-row wb-directory-entry wb-fold${canMove && over === folder.id ? ' is-drop' : ''}`}
+          role="group"
+          style={{ '--directory-entry-indent': `min(${depth * 14}px, 4rem)` } as CSSProperties}
           onDragOver={(event) => {
+            if (!canMove || !dragging) return
             // It stops here: the list behind this row would otherwise claim the same drop and take
             // the dashboard back out to the top.
             event.preventDefault()
@@ -152,6 +176,7 @@ export default function DashboardsPanel({
             setOver(folder.id)
           }}
           onDrop={(event) => {
+            if (!canMove || !dragging) return
             event.preventDefault()
             event.stopPropagation()
             dropOn(folder.id)
@@ -159,23 +184,20 @@ export default function DashboardsPanel({
         >
           <button
             type="button"
-            className="wb-fold-toggle"
-            style={{ paddingLeft: `${0.75 + depth * 0.875}rem` }}
+            className="wb-row-main"
             aria-expanded={open}
-            onClick={() => toggle(folder.id)}
+            aria-controls={childrenId}
+            onClick={() => setFolderOpen(folder.id, !open)}
           >
-            <span className={`wb-fold-mark${open ? '' : ' is-closed'}${empty ? ' is-empty' : ''}`}>
-              <ChevronDownIcon size={12} />
+            <span className="wb-row-twist" aria-hidden="true">
+              {open ? <ChevronDownIcon size={14} /> : <ChevronRightIcon size={14} />}
             </span>
-            <FolderIcon size={14} className="wb-row-icon" />
-            <span className="wb-fold-name">{folder.name}</span>
+            <FolderIcon size={15} />
+            <span className="wb-row-name" title={folder.name}>{folder.name}</span>
           </button>
-          <Menu
-            label={folder.name}
+          {readOnly || filtered ? null : <Menu
+            label={t('dashboards.folderActions', { name: folder.name })}
             panelWidth={168}
-            trigger={
-              <span className="wb-fold-more"><MoreIcon size={15} /></span>
-            }
             items={[
               { label: t('dashboards.new'), onSelect: () => { void run(() => onNew(folder.id)) } },
               { label: t('dashboards.newFolder'), onSelect: () => setNaming({ parentId: folder.id }) },
@@ -185,27 +207,25 @@ export default function DashboardsPanel({
                 onSelect: () => { setProblem(''); setDeleting(folder) },
               },
             ]}
-          />
+          />}
         </div>
-        {open ? (
-          <>
+        <div role="list" id={childrenId} aria-label={folder.name} hidden={!open}>
+          {open ? <>
             {inside.map((one) => branch(one, depth + 1))}
             {here.map((one) => row(one, depth + 1))}
-          </>
-        ) : null}
-      </Fragment>
+          </> : null}
+        </div>
+      </div>
     )
   }
 
-  const roots = folders.filter((one) => !one.parentId || !folders.some((parent) => parent.id === one.parentId))
-  const top = items.filter((one) => !one.folderId || !folders.some((folder) => folder.id === one.folderId))
+  const roots = folders.filter((one) => !one.parentId || !foldersById.has(one.parentId))
+  const top = items.filter((one) => !one.folderId || !foldersById.has(one.folderId))
 
   return (
     <div className="resource-directory">
-      <DirectoryToolbar value={search} onChange={onSearch} placeholder={t('dashboards.searchPlaceholder')}
-        controls={!index && total > 0
-          ? <span className="resource-directory-count" aria-label={t('workbench.resultCount', { count: total })}>{total}</span> : null} />
-      {createSlot ? createPortal(
+      <DirectoryToolbar value={search} onChange={onSearch} placeholder={t('dashboards.searchPlaceholder')} />
+      {!readOnly && createSlot ? createPortal(
         <Menu label={t('dashboards.create')} panelWidth={176}
           trigger={<Button variant={index ? 'primary' : 'secondary'} size="sm" loading={pending} iconLabel={t('dashboards.create')} icon={<PlusIcon size={16} />} />}
           items={[
@@ -214,32 +234,33 @@ export default function DashboardsPanel({
           ]} />,
         createSlot
       ) : null}
-      {pending ? <p className="field-hint" role="status">{t('dashboards.saving')}</p> : null}
-      {problem && !naming && !deleting ? <p className="field-error" role="alert">{problem}</p> : null}
+      {!readOnly && pending ? <p className="field-hint" role="status">{t('dashboards.saving')}</p> : null}
+      {!readOnly && problem && !naming && !deleting ? <p className="field-error" role="alert">{problem}</p> : null}
       {error ? <div className="content"><p className="field-error">{error instanceof Error ? error.message : String(error)}</p></div> : loading ? (
         <div className="panel-loading">
           <Spinner />
         </div>
       ) : !items.length && (!folders.length || filtered) ? (
-        <EmptyState title={t(filtered ? 'common.nothingMatches' : 'dashboards.emptyTitle')} description={t(filtered ? 'dashboards.emptyFilteredHint' : 'dashboards.emptyHint')} />
+        <EmptyState title={t(filtered ? 'common.nothingMatches' : 'dashboards.emptyTitle')}
+          description={filtered ? t('dashboards.emptyFilteredHint') : readOnly ? '' : t('dashboards.emptyHint')} />
       ) : (
         <div
-          className={`access-list wb-tree${over === 'top' ? ' is-drop' : ''}`}
+          className={`wb-pane-scroll wb-directory-scroll wb-tree${canMove && over === 'top' ? ' is-drop' : ''}`}
           role="list"
           aria-label={t('dashboards.title')}
           onDragOver={(event) => {
+            if (!canMove || !dragging) return
             event.preventDefault()
             setOver('top')
           }}
           onDrop={(event) => {
+            if (!canMove || !dragging) return
             event.preventDefault()
             dropOn(null)
           }}
         >
-          {filtered ? items.map((one) => row(one, 0)) : <>
-            {roots.map((one) => branch(one, 0))}
-            {top.map((one) => row(one, 0))}
-          </>}
+          {roots.map((one) => branch(one, 0))}
+          {top.map((one) => row(one, 0))}
           {hasMore ? <>
             <LoadMore fetching={fetching} onReach={onLoadMore} />
             <Button size="sm" disabled={fetching} onClick={onLoadMore}>{t('common.loadMore')}</Button>
@@ -248,7 +269,7 @@ export default function DashboardsPanel({
       )}
 
       <Modal
-        open={naming !== null}
+        open={!readOnly && naming !== null}
         onClose={() => { if (!pending) setNaming(null) }}
         title={t('dashboards.newFolder')}
         footer={
@@ -261,6 +282,7 @@ export default function DashboardsPanel({
               disabled={pending || name.trim() === ''}
               onClick={async () => {
                 if (naming && await run(() => onNewFolder(name.trim(), naming.parentId))) {
+                  if (naming.parentId) setFolderOpen(naming.parentId, true)
                   setName('')
                   setNaming(null)
                 }
@@ -276,7 +298,7 @@ export default function DashboardsPanel({
         </Field>
         {problem ? <p className="field-error" role="alert">{problem}</p> : null}
       </Modal>
-      <Modal open={deleting !== null} onClose={() => { if (!pending) setDeleting(null) }}
+      <Modal open={!readOnly && deleting !== null} onClose={() => { if (!pending) setDeleting(null) }}
         title={t('common.delete')} description={deleting?.name}
         footer={<Button variant="danger" disabled={pending} onClick={async () => {
           if (deleting && await run(() => onDeleteFolder(deleting.id))) setDeleting(null)

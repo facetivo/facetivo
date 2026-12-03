@@ -49,15 +49,15 @@ export function DatasetDescription({ result }: { result: Record<string, unknown>
   return <div className="tool-dataset">
     {name ? <strong className="tool-dataset-name">{name}</strong> : null}
     {description ? <p className="tool-dataset-description">{description}</p> : null}
-    {columns.length ? <details className="tool-dataset-section" open><summary>{t('datasets.tabColumns')} · {columns.length}</summary>
+    {columns.length ? <details className="tool-dataset-section" open><summary>{t('datasets.tabColumns')}</summary>
       <DatasetFieldTree nodes={columns} defaultLocale={defaultLocale} onSelect={node => setSelection({ node })} />
     </details> : null}
-    {measures.length ? <details className="tool-dataset-section"><summary>{t('datasets.tabMeasures')} · {measures.length}</summary>
+    {measures.length ? <details className="tool-dataset-section"><summary>{t('datasets.tabMeasures')}</summary>
       <ul className="dataset-field-tree">{measures.map(measure => <DatasetFieldEntry key={measure.name}
         name={fieldDisplayName(measure, defaultLocale, locale)} title={measure.name}
         type={t('datasets.fieldMeasure')} onSelect={() => setSelection({ measure })} />)}</ul>
     </details> : null}
-    {definitions.length ? <details className="tool-dataset-section" open><summary>{t('datasets.dataDefinitions')} · {definitions.length}</summary>
+    {definitions.length ? <details className="tool-dataset-section" open><summary>{t('datasets.dataDefinitions')}</summary>
       <ul className="dataset-field-tree">{definitions.map(row => {
         const name = text(row.name)
         if (!name) return null

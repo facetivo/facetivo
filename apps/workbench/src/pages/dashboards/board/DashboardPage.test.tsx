@@ -11,17 +11,18 @@ import { ApiError } from '@console/lib/api'
 import { DashboardPage } from './DashboardPage'
 import { dashboardDrafts } from '../../../state/dashboardDraft'
 
-const mocks = vi.hoisted(() => ({ dashboard: vi.fn(), update: vi.fn(), list: vi.fn(), folders: vi.fn(), shape: vi.fn(), values: vi.fn(), datasets: vi.fn(), chart: vi.fn() }))
+const mocks = vi.hoisted(() => ({ dashboard: vi.fn(), update: vi.fn(), list: vi.fn(), folders: vi.fn(), shape: vi.fn(), values: vi.fn(), datasets: vi.fn(), chart: vi.fn(), phone: false }))
 vi.mock('@console/lib/analytics', () => ({ press: () => {} }))
 vi.mock('@console/lib/api', async (original) => ({ ...(await original<typeof import('@console/lib/api')>()), workbenchApi: {
   dashboard: mocks.dashboard, updateDashboard: mocks.update, listDashboards: mocks.list, listFolders: mocks.folders,
   datasetShape: mocks.shape, listColumnValues: mocks.values, listDatasets: mocks.datasets,
 } }))
 vi.mock('../../../state/space', () => ({ useSpace: () => ({ homeKey: '', href: (path: string) => `/s/me${path}` }) }))
+vi.mock('../../shell/Shell', () => ({ useShell: () => ({ phone: mocks.phone }) }))
 vi.mock('@console/i18n', async (original) => ({ ...(await original<typeof import('@console/i18n')>()),
   useI18n: () => ({
     locale: 'en',
-    t: (key: string, args?: { count?: number }) => key === 'dashboards.panelCount' ? `${args?.count} panels` : key,
+    t: (key: string) => key,
     fieldText: (error: unknown) => error instanceof ApiError ? error.fields : {},
     errorText: (error: unknown) => error instanceof Error ? error.message : String(error),
   }),
@@ -64,6 +65,7 @@ async function nameEditor(user: ReturnType<typeof userEvent.setup>) {
 }
 
 beforeEach(() => {
+  mocks.phone = false
   dashboardDrafts.clear('', 'test')
   mocks.dashboard.mockResolvedValue({ dashboard: board })
   mocks.list.mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
@@ -82,7 +84,7 @@ it('preserves name/description/body/baseVersion when returning from Explore to D
   expect((name as HTMLInputElement).value).toBe('Planned')
   await user.clear(name)
   await user.type(name, 'Edited')
-  await user.click(screen.getByRole('button', { name: 'dashboards.addPanel' }))
+  await user.click(screen.getByRole('button', { name: 'dashboards.addToBoard' }))
   await user.click(await screen.findByRole('menuitem', { name: 'dashboards.addDataPanel' }))
   await user.click(await screen.findByRole('button', { name: 'Return' }))
   expect((await screen.findByRole('textbox', { name: 'dashboards.name' }) as HTMLInputElement).value).toBe('Edited')
@@ -167,23 +169,70 @@ it('failed loading preserves PageHead and provides retry instead of remaining pe
   expect(screen.getByRole('heading', { name: 'dashboards.title' })).toBeTruthy()
 })
 
+it('reads the saved dashboard on a phone without applying or clearing an existing layout draft', async () => {
+  mocks.phone = true
+  dashboardDrafts.set('', board.id, { name: 'Draft name', description: 'Draft description', body: board.body, baseVersion: board.version })
+  mount()
+  expect(await screen.findByRole('heading', { name: board.name })).toBeVisible()
+  expect(screen.queryByText('Draft description')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'common.edit' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'dashboards.save' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'dashboards.export' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'workbench.copyLink' })).toBeVisible()
+  expect(dashboardDrafts.get('', board.id)?.name).toBe('Draft name')
+})
+
 const panel: DashboardPanel = { id: 'panel', title: 'Actual panel', dataset: 'orders',
   question: { select: [{ key: 'region', expr: { kind: 'column', name: 'region' } }] },
   x: 0, y: 0, w: 6, h: 7, viz: { kind: 'number' } }
 
-it('shows names, panel counts and timestamps from the current space and opens the selected dashboard', async () => {
+it('shows names and timestamps from the current space and opens the selected dashboard', async () => {
   mocks.list.mockResolvedValue({ items: [{ ...board, panelCount: 2 }], total: 1, page: 1, pageSize: 20 })
   const user = userEvent.setup()
   const router = mount('/s/me/dashboard')
   const row = await screen.findByRole('listitem')
   expect(within(row).getByText('Original')).toBeTruthy()
-  expect(within(row).getByText('2 panels')).toBeTruthy()
+  expect(within(row).queryByText(/panels/i)).toBeNull()
   expect(row.querySelector('time')?.getAttribute('dateTime')).toBe(board.updatedAt)
   expect(mocks.dashboard).not.toHaveBeenCalled()
   expect(mocks.list).toHaveBeenCalledWith({ group: '', page: 1, pageSize: 20 })
   await user.click(within(row).getByRole('button'))
   await waitFor(() => expect(router.state.location.pathname).toBe('/s/me/dashboard/test'))
   expect(await screen.findByRole('heading', { name: board.name })).toBeTruthy()
+})
+
+it('keeps matching dashboards in their folder path through search and detail loading', async () => {
+  const matched = { ...board, folderId: 'regions', panelCount: 0 }
+  const other = { ...board, id: 'other', name: 'Another dashboard', folderId: 'archive', panelCount: 0 }
+  const folders = [
+    { id: 'operations', name: 'Operations' },
+    { id: 'regions', name: 'Regions', parentId: 'operations' },
+    { id: 'archive', name: 'Archive' },
+  ]
+  mocks.folders.mockResolvedValue({ items: folders, total: folders.length })
+  mocks.list.mockImplementation(async ({ q }) => ({
+    items: q ? [matched] : [matched, other], total: q ? 1 : 2, page: 1, pageSize: 20,
+  }))
+  let finishLoading!: (value: { dashboard: Dashboard }) => void
+  mocks.dashboard.mockImplementationOnce(() => new Promise((resolve) => { finishLoading = resolve }))
+  const user = userEvent.setup()
+  mount('/s/me/dashboard')
+  const operations = await screen.findByRole('button', { name: 'Operations' })
+  expect(operations).toHaveAttribute('aria-expanded', 'false')
+  const search = screen.getByRole('textbox', { name: 'dashboards.searchPlaceholder' })
+  await user.type(search, 'Original')
+  const regions = await screen.findByRole('list', { name: 'Regions' })
+  const result = within(regions).getByRole('button', { name: /^Original/ })
+  expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull()
+  await user.click(result)
+  await waitFor(() => expect(mocks.dashboard).toHaveBeenCalledWith('test'))
+  expect(search).toHaveValue('Original')
+  expect(within(regions).getByRole('button', { name: /^Original/ })).toHaveAttribute('aria-current', 'page')
+  await act(async () => finishLoading({ dashboard: board }))
+  expect(await screen.findByRole('heading', { name: 'Original' })).toBeVisible()
+  await user.clear(search)
+  expect(await screen.findByRole('button', { name: 'Archive' })).toBeVisible()
+  expect(within(screen.getByRole('list', { name: 'Regions' })).getByRole('button', { name: /^Original/ })).toHaveAttribute('aria-current', 'page')
 })
 
 it('resolves enum values from the group dataset and applies them only to that group', async () => {
@@ -260,7 +309,7 @@ function ChromeProbe({ report, refresh }: { report: (chrome: ChartChrome | null)
   return <div>Live result</div>
 }
 
-it('shows card editing and sizing only in configuration mode and keeps manual refresh in reading mode', async () => {
+it('shows card editing controls only in configuration mode and keeps manual refresh in reading mode', async () => {
   const user = userEvent.setup()
   const onPlace = vi.fn(), onOpen = vi.fn(), onRemove = vi.fn(), refresh = vi.fn()
   const renderPanel = (_: DashboardPanel, report: (chrome: ChartChrome | null) => void) => <ChromeProbe report={report} refresh={refresh} />
@@ -273,7 +322,7 @@ it('shows card editing and sizing only in configuration mode and keeps manual re
   expect(refresh).toHaveBeenCalledTimes(1)
   rerender(<DashboardGrid {...props} editable />)
   expect(container.querySelector('.wb-dashboard-card-grip')).toBeTruthy()
-  expect(screen.getByText('6 × 7')).toBeTruthy()
+  expect(screen.queryByText('6 × 7')).toBeNull()
   await user.click(screen.getByRole('button', { name: 'dashboards.editPanel' }))
   expect(onOpen).toHaveBeenCalledWith(panel)
   await user.click(screen.getByRole('button', { name: 'dashboards.panelActions' }))
