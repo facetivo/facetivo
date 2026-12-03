@@ -12,10 +12,8 @@ export function MeasureTable({
   legacyMeasures,
   disabled = false,
   expanded,
-  contentLocale,
   defaultLocale,
   onChange,
-  onContentLocale,
   onExpand,
   onAdd,
   onRemove,
@@ -24,10 +22,8 @@ export function MeasureTable({
   legacyMeasures?: DatasetMeasure[]
   disabled?: boolean
   expanded: number | null
-  contentLocale: Locale
   defaultLocale: Locale
   onChange: (index: number, patch: Partial<DatasetMeasure>) => void
-  onContentLocale: (next: Locale) => void
   onExpand: (index: number | null) => void
   onAdd: () => void
   onRemove: (index: number) => void
@@ -150,8 +146,8 @@ export function MeasureTable({
           </Field>
 
           <DatasetFieldContent name={measure.name} labels={measure.labels} description={measure.description}
-            descriptionLabel="datasets.measureDescription" value={contentLocale} defaultLocale={defaultLocale}
-            onLocale={onContentLocale} onChange={(patch) => onChange(expanded, patch)} disabled={disabled} />
+            descriptionLabel="datasets.measureDescription" defaultLocale={defaultLocale}
+            onChange={(patch) => onChange(expanded, patch)} disabled={disabled} />
         </div>
       </Drawer> : null}
     </div>

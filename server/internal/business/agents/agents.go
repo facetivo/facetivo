@@ -13,6 +13,7 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/business/accounts"
 
+	"github.com/facetivo/facetivo/server/internal/business/contentlanguage"
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/authorization"
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
@@ -161,6 +162,13 @@ func (s *Service) Get(ctx context.Context, actor *domain.User, id string) (*doma
 }
 
 func (s *Service) Create(ctx context.Context, actor *domain.User, in AgentInput) (*domain.Agent, error) {
+	locale, err := contentlanguage.Locale(ctx, s.repo.db)
+	if err != nil {
+		return nil, err
+	}
+	if locale != "" {
+		in.DefaultLocale = locale
+	}
 	write, err := s.normalize(ctx, in, nil)
 	if err != nil {
 		return nil, err
@@ -194,6 +202,13 @@ func (s *Service) Update(ctx context.Context, actor *domain.User, id string,
 	}
 	if current.Access != domain.AgentAccessOwner {
 		return nil, httpx.ErrForbidden
+	}
+	locale, err := contentlanguage.Locale(ctx, s.repo.db)
+	if err != nil {
+		return nil, err
+	}
+	if locale != "" {
+		in.DefaultLocale = locale
 	}
 	write, err := s.normalize(ctx, in, current)
 	if err != nil {

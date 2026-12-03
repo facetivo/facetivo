@@ -19,7 +19,12 @@ vi.mock('@console/lib/api', async (original) => ({ ...(await original<typeof imp
 } }))
 vi.mock('../../../state/space', () => ({ useSpace: () => ({ homeKey: '', href: (path: string) => `/s/me${path}` }) }))
 vi.mock('@console/i18n', async (original) => ({ ...(await original<typeof import('@console/i18n')>()),
-  useI18n: () => ({ locale: 'en', t: (key: string, args?: { count?: number }) => key === 'dashboards.panelCount' ? `${args?.count} panels` : key }),
+  useI18n: () => ({
+    locale: 'en',
+    t: (key: string, args?: { count?: number }) => key === 'dashboards.panelCount' ? `${args?.count} panels` : key,
+    fieldText: (error: unknown) => error instanceof ApiError ? error.fields : {},
+    errorText: (error: unknown) => error instanceof Error ? error.message : String(error),
+  }),
 }))
 vi.mock('../../shell/Pane', async (original) => ({
   ...(await original<typeof import('../../shell/Pane')>()),

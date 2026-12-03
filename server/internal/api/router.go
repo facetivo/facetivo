@@ -16,6 +16,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/business/audit"
 
 	"github.com/facetivo/facetivo/server/internal/business/connectors"
+	"github.com/facetivo/facetivo/server/internal/business/contentlanguage"
 	"github.com/facetivo/facetivo/server/internal/business/conversations"
 	"github.com/facetivo/facetivo/server/internal/business/presets"
 
@@ -58,6 +59,7 @@ type API struct {
 	conversations    *conversations.Service
 	conversationHTTP *transport.Handler
 	connectors       *connectors.ConnectorService
+	contentLanguage  *contentlanguage.Service
 	presets          *presets.Service
 	titles           *titles.Handler
 	memories         *memories.Handler
@@ -90,6 +92,11 @@ func New(cfg config.Config, users *accounts.UserService, groups *groups.Service,
 
 func (a *API) WithConnectors(connectors *connectors.ConnectorService) *API {
 	a.connectors = connectors
+	return a
+}
+
+func (a *API) WithContentLanguage(service *contentlanguage.Service) *API {
+	a.contentLanguage = service
 	return a
 }
 
@@ -157,6 +164,7 @@ func (a *API) mountShared(routes surfaceRoutes) {
 	routes.handleFunc("GET /auth/config", a.handleAuthConfig)
 	routes.handle("GET /auth/me", a.requireAuth(a.handleMe))
 	routes.handle("PATCH /auth/me", a.requireAuth(a.handleUpdateProfile))
+	routes.handle("GET /settings/content-language", a.requireAuth(a.getContentLanguage))
 	if a.cfg.IsStandalone() {
 		routes.handleFunc("POST /auth/login", a.handleLogin)
 		routes.handleFunc("POST /auth/logout", a.handleLogout)

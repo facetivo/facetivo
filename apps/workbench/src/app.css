@@ -6156,25 +6156,6 @@ body {
   border-top: 1px solid rgb(var(--border-light));
 }
 
-.ag-default-language {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.375rem;
-  color: rgb(var(--text-tertiary));
-  font-size: var(--font-size-xs);
-}
-
-.ag-default-language .select-wrap {
-  width: 6.5rem;
-}
-
-.ag-default-language .select {
-  height: var(--wb-control-height, 2rem);
-  padding-inline-start: 0.5rem;
-  font-size: 0.8125rem;
-}
-
 @media (max-width: 767px) {
   .ag-share-row {
     flex-direction: column;

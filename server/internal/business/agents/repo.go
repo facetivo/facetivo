@@ -10,7 +10,9 @@ import (
 
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 
+	"github.com/facetivo/facetivo/server/internal/business/contentlanguage"
 	"github.com/facetivo/facetivo/server/internal/domain"
+	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 )
 
 // ErrNameTaken is an agent whose name is already in use in the same space. A name is how a person
@@ -153,11 +155,26 @@ func (r *Repo) GetAgent(ctx context.Context, id string) (*domain.Agent, error) {
 func (r *Repo) CreateAgent(ctx context.Context, ownerID string, in Write) (*domain.Agent, error) {
 	id := platformdb.NewID()
 	now := time.Now().UTC().Truncate(time.Second)
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	platformLocale, err := contentlanguage.Lock(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	if platformLocale != "" {
+		in.DefaultLocale = platformLocale
+		if strings.TrimSpace(in.Name[platformLocale]) == "" {
+			return nil, httpx.ValidationError(map[string]string{"name": contentlanguage.MissingTranslation})
+		}
+	}
 	visibility := in.Visibility
 	if !visibility.Valid() {
 		visibility = domain.AgentPrivate
 	}
-	_, err := r.db.ExecContext(ctx, `
+	_, err = tx.ExecContext(ctx, `
 		INSERT INTO agents (id, owner_id, group_id, name, name_key, description, system_prompt,
 			default_locale, icon, provider_id, model_id, context_window, reasoning_effort,
 			tools, asks, starters, visibility, version, created_at, updated_at)
@@ -176,16 +193,37 @@ func (r *Repo) CreateAgent(ctx context.Context, ownerID string, in Write) (*doma
 		}
 		return nil, fmt.Errorf("create agent: %w", err)
 	}
+	if err := contentlanguage.Validate(ctx, tx, platformLocale, "agent", id); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
 	return r.GetAgent(ctx, id)
 }
 
 func (r *Repo) UpdateAgent(ctx context.Context, id string, in Write,
 	expectedVersion int64) (*domain.Agent, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	platformLocale, err := contentlanguage.Lock(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	if platformLocale != "" {
+		in.DefaultLocale = platformLocale
+		if strings.TrimSpace(in.Name[platformLocale]) == "" {
+			return nil, httpx.ValidationError(map[string]string{"name": contentlanguage.MissingTranslation})
+		}
+	}
 	visibility := in.Visibility
 	if !visibility.Valid() {
 		visibility = domain.AgentPrivate
 	}
-	result, err := r.db.ExecContext(ctx, `
+	result, err := tx.ExecContext(ctx, `
 		UPDATE agents SET
 			name             = $1,
 			name_key         = $2,
@@ -222,10 +260,20 @@ func (r *Repo) UpdateAgent(ctx context.Context, id string, in Write,
 		return nil, err
 	}
 	if affected == 0 {
-		if _, err := r.GetAgent(ctx, id); err != nil {
+		var exists bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM agents WHERE id=$1)`, id).Scan(&exists); err != nil {
 			return nil, err
 		}
+		if !exists {
+			return nil, platformdb.ErrNotFound
+		}
 		return nil, platformdb.ErrConflict
+	}
+	if err := contentlanguage.Validate(ctx, tx, platformLocale, "agent", id); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
 	}
 	return r.GetAgent(ctx, id)
 }

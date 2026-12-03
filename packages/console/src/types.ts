@@ -34,7 +34,18 @@ export interface RoleTranslation {
   description: string
 }
 
+export interface ContentLanguageSetting {
+  locale: string
+  version: number
+}
+
+export interface ContentLanguageReview {
+  gaps: { kind: 'agent' | 'dataset' | 'dashboard' | 'role'; id: string; name: string; field: string }[]
+  total: number
+}
+
 export interface RoleInfo {
+  defaultLocale?: string
   key: RoleKey
   name: string
   description: string

@@ -12,6 +12,7 @@ import { QueryLogPage } from './pages/observability/QueryLogPage'
 import { DatasetsPage } from './pages/datasets/DatasetsPage'
 import { LoginPage } from './pages/auth/LoginPage'
 import { ProvidersPage } from './pages/ProvidersPage'
+import { SettingsPage } from './pages/SettingsPage'
 import { UsersPage } from './pages/people/UsersPage'
 import { useAuth } from '@console/state/auth'
 import { Spinner } from '@console/components/ui'
@@ -62,6 +63,7 @@ export function App() {
         <Route path="/users" element={<UsersPage />} />
         <Route path="/users/:userId" element={<UsersPage />} />
         <Route path="/access" element={<AccessPage />} />
+        <Route path="/settings" element={<SettingsPage />} />
         <Route path="/providers" element={<ProvidersPage />} />
         <Route path="/datasources" element={<DataSourcesPage />} />
         <Route path="/datasources/:dataSourceId/sql" element={<Suspense fallback={<Spinner />}><DataSourceSQLPage /></Suspense>} />

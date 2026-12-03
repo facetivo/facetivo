@@ -65,17 +65,17 @@ func (u User) RankOf() int {
 	return u.Role.Rank()
 }
 
-// RoleTranslation is one language's rendering of a role. A role with no row for
-// the requested locale falls back to its key, never to another language's text.
+// RoleTranslation is one language’s rendering of a role.
 type RoleTranslation struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 }
 
 type RoleInfo struct {
-	Key         string `json:"key"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
+	DefaultLocale string `json:"defaultLocale,omitempty"`
+	Key           string `json:"key"`
+	Name          string `json:"name"`
+	Description   string `json:"description"`
 	// Translations carries every language at once so a locale switch in the
 	// console does not need another round trip.
 	Translations map[string]RoleTranslation `json:"translations"`

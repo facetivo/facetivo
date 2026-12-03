@@ -1,9 +1,16 @@
-import { useId, useState, type ReactNode, type RefObject } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useI18n } from '@console/i18n'
-import { catalogs, locales, type Locale } from '@console/i18n/locales'
-import { Field, Input, Tabs } from './ui'
+import { catalogs, locales, type Locale, type MessageKey } from '@console/i18n/locales'
+import { useContentLanguage } from '@console/state/contentLanguage'
+import { Field, IconButton, Input, Menu, Tabs } from './ui'
+import { PlusIcon, StarIcon } from './icons'
 
 export type LocalizedValue = string | Record<string, string>
+
+const languageMessages: Record<Locale, MessageKey> = {
+  en: 'contentLanguage.english',
+  zh: 'contentLanguage.chinese',
+}
 
 export function languageEntry(values: Record<string, string> | undefined, locale: Locale): string {
   return Object.keys(values ?? {}).find((key) => key.toLowerCase() === locale) ?? locale
@@ -25,41 +32,69 @@ export function trimLocalizedValue(value: LocalizedValue | undefined): Localized
   return entries.length ? Object.fromEntries(entries) : undefined
 }
 
+export function DefaultLanguageStar() {
+  const { t } = useI18n()
+  const label = t('contentLanguage.defaultLanguage')
+  return <span className="localized-content-default" role="img" aria-label={label} title={label}>
+    <StarIcon size={13} fill="currentColor" />
+  </span>
+}
+
 export function LocalizedContent({
-  value, onChange, written, defaultLocale, hint, aside, label, children,
+  primary, written, defaultLocale, hint, errorLocale, readOnly, children,
 }: {
-  value: Locale
-  onChange: (locale: Locale) => void
+  primary: Locale
   written: (locale: Locale) => boolean
   defaultLocale?: Locale
   hint?: string
-  aside?: ReactNode
-  label?: string
-  children: ReactNode
+  errorLocale?: Locale
+  readOnly?: boolean
+  children: (locale: Locale) => ReactNode
 }) {
   const { t } = useI18n()
   const id = useId()
+  const toolbar = useRef<HTMLDivElement>(null)
+  const [selection, setSelection] = useState<Locale>()
+  const [added, setAdded] = useState<Locale[]>([])
+  const available = (language: Locale) => language === primary || language === defaultLocale ||
+    language === errorLocale || added.includes(language) || written(language)
+  const languages = [primary, ...locales.filter((language) => language !== primary && available(language))]
+  const language = selection && languages.includes(selection) ? selection : primary
+  const missing = readOnly ? [] : locales.filter((language) => !available(language))
+
+  useEffect(() => {
+    if (errorLocale) setSelection(errorLocale)
+  }, [errorLocale])
+
+  function addLanguage(next: Locale) {
+    setAdded((current) => [...current, next])
+    setSelection(next)
+    requestAnimationFrame(() => toolbar.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus())
+  }
+
   return <div className="localized-content">
-    <div className="localized-content-toolbar">
-      {label ? null : <span className="localized-content-label">{t('contentLanguage.label')}</span>}
-      <Tabs value={value} onChange={onChange} label={label ?? t('contentLanguage.label')} id={id}
-        className="localized-content-tabs" items={locales.map((locale) => ({
-          value: locale,
-          label: catalogs[locale].name,
-          detail: <>
-            {locale === defaultLocale ? <span className="localized-content-default">{t('contentLanguage.default')}</span> : null}
-            {written(locale) ? <span className="localized-content-filled" role="img" aria-label={t('contentLanguage.filled')} title={t('contentLanguage.filled')} /> : null}
-          </>,
+    <div ref={toolbar} className="localized-content-toolbar">
+      <Tabs id={id} value={language} onChange={(next) => {
+        setSelection(next)
+        if (next !== primary) setAdded((current) => current.includes(next) ? current : [...current, next])
+      }} label={t('contentLanguage.label')}
+        className="localized-content-tabs" items={languages.map((language) => ({
+          value: language,
+          label: catalogs[language].name,
+          detail: language === defaultLocale ? <DefaultLanguageStar /> : undefined,
         }))} />
-      {aside}
+      {missing.length === 1 ? <IconButton type="button" className="localized-content-add"
+        label={t('contentLanguage.addTranslation', { language: t(languageMessages[missing[0]]) })}
+        onClick={() => addLanguage(missing[0])}><PlusIcon size={15} /></IconButton> : null}
+      {missing.length > 1 ? <Menu label={t('contentLanguage.addLanguage')}
+        trigger={<IconButton type="button" className="localized-content-add" label={t('contentLanguage.addLanguage')}><PlusIcon size={15} /></IconButton>}
+        items={missing.map((language) => ({ label: catalogs[language].name, onSelect: () => addLanguage(language) }))} /> : null}
     </div>
-    {locales.map((locale) => <div key={locale} className="localized-content-fields"
-      role="tabpanel" id={`${id}-panel-${locale}`} aria-labelledby={`${id}-tab-${locale}`} hidden={locale !== value}>
-      {locale === value ? <>
-        {hint ? <p className="localized-content-hint">{hint}</p> : null}
-        {children}
-      </> : null}
+    {languages.map((one) => <div key={one} className="localized-content-fields" role="tabpanel"
+      id={`${id}-panel-${one}`} aria-labelledby={`${id}-tab-${one}`} hidden={one !== language}>
+      {one === language ? children(one) : null}
     </div>)}
+    {hint ? <p className="localized-content-hint">{hint}</p> : null}
   </div>
 }
 
@@ -74,14 +109,24 @@ export function LocalizedTextField({
   maxLength?: number
   inputRef?: RefObject<HTMLInputElement | null>
 }) {
-  const { locale } = useI18n()
-  const [language, setLanguage] = useState(locale)
-  return <LocalizedContent value={language} onChange={setLanguage} label={label} hint={hint}
-    written={(one) => Boolean(languageValue(value, one).trim())}>
-    <Field label={label}>
-      <Input ref={inputRef} value={languageValue(value, language)} placeholder={placeholder?.(language)}
-        onFocus={inputRef ? (event) => event.currentTarget.select() : undefined}
-        lang={language} maxLength={maxLength} onChange={(event) => onChange(setLanguageValue(value, language, event.target.value))} />
-    </Field>
-  </LocalizedContent>
+  const { locale, t } = useI18n()
+  const platformLanguage = useContentLanguage()
+  const id = useId()
+  const primary = platformLanguage ?? locale
+  const languages = [primary, ...locales.filter((language) => language !== primary)]
+  return <div className="localized-text" role="group" aria-labelledby={id} aria-describedby={hint ? `${id}-hint` : undefined}>
+    <span id={id} className="localized-text-label">{label}</span>
+    <div className="localized-text-fields">
+      {languages.map((language) => <Field key={language}
+        error={language === platformLanguage && !languageValue(value, language).trim() && trimLocalizedValue(value)
+          ? t('contentLanguage.translationRequired') : undefined}
+        label={<span className="localized-text-language">{catalogs[language].name}
+        {language === platformLanguage ? <DefaultLanguageStar /> : null}</span>}>
+        <Input ref={language === primary ? inputRef : undefined} value={languageValue(value, language)} placeholder={placeholder?.(language)}
+          onFocus={inputRef ? (event) => event.currentTarget.select() : undefined}
+          lang={language} maxLength={maxLength} onChange={(event) => onChange(setLanguageValue(value, language, event.target.value))} />
+      </Field>)}
+    </div>
+    {hint ? <p id={`${id}-hint`} className="localized-content-hint">{hint}</p> : null}
+  </div>
 }

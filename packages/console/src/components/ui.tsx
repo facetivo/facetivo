@@ -78,7 +78,7 @@ export function IconButton({
 }
 
 interface FieldProps {
-  label: string
+  label: ReactNode
   htmlFor?: string
   hint?: string
   error?: string

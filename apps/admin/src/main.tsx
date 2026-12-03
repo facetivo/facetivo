@@ -6,6 +6,7 @@ import { App } from './App'
 import { I18nProvider } from '@console/i18n'
 import { adminApi } from '@console/lib/api'
 import { AuthProvider } from '@console/state/auth'
+import { ContentLanguageProvider } from '@console/state/contentLanguage'
 import { RolesProvider } from './state/roles'
 import { ToastProvider } from '@console/state/toast'
 import '@console/styles.css'
@@ -27,9 +28,11 @@ createRoot(document.getElementById('root')!).render(
         <I18nProvider>
           <ToastProvider>
             <AuthProvider api={adminApi}>
-              <RolesProvider>
-                <App />
-              </RolesProvider>
+              <ContentLanguageProvider load={adminApi.contentLanguage}>
+                <RolesProvider>
+                  <App />
+                </RolesProvider>
+              </ContentLanguageProvider>
             </AuthProvider>
           </ToastProvider>
         </I18nProvider>

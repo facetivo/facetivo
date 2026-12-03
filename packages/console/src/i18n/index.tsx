@@ -37,6 +37,8 @@ const errorKeys: Record<string, MessageKey> = {
 // Field-level validation carries no code yet, only prose. These are the exact
 // strings the services emit today; unknown ones render verbatim.
 const fieldKeys: Record<string, MessageKey> = {
+  'Add a translation in the platform default language.': 'contentLanguage.translationRequired',
+  'Give the agent a name in its default language.': 'agents.defaultNameRequired',
   'The directory subject is required; it is what opens this account.': 'drawer.subjectRequired',
   'This identity already opens another account.': 'drawer.subjectTaken',
   'Set a password: it is how this account signs in.': 'drawer.passwordRequired',

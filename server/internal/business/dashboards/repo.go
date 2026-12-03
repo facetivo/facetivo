@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 
+	"github.com/facetivo/facetivo/server/internal/business/contentlanguage"
 	"github.com/facetivo/facetivo/server/internal/domain"
 )
 
@@ -129,13 +131,30 @@ func (r *Repo) GetDashboard(ctx context.Context, id, userID string, visibleGroup
 func (r *Repo) CreateDashboard(ctx context.Context, in DashboardWrite) (*domain.Dashboard, error) {
 	now := time.Now().UTC().Truncate(time.Second)
 	id := platformdb.NewID()
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	platformLocale, err := contentlanguage.Lock(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
 	body := in.Body
+	if platformLocale != "" {
+		body.Panels = slices.Clone(body.Panels)
+		for i := range body.Panels {
+			if panel := &body.Panels[i]; len(panel.Title) != 0 || len(panel.Labels) != 0 || panel.DefaultLocale != "" {
+				panel.DefaultLocale = platformLocale
+			}
+		}
+	}
 	body.Normalize()
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
-	_, err = r.db.ExecContext(ctx, `
+	_, err = tx.ExecContext(ctx, `
 		INSERT INTO dashboards (id, name, description, group_id, folder_id, body, version, created_by,
 			created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, 1, $7, $8, $8)`,
@@ -143,18 +162,41 @@ func (r *Repo) CreateDashboard(ctx context.Context, in DashboardWrite) (*domain.
 	if err != nil {
 		return nil, fmt.Errorf("create dashboard: %w", err)
 	}
+	if err := contentlanguage.Validate(ctx, tx, platformLocale, "dashboard", id); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
 	return r.dashboardByID(ctx, id)
 }
 
 func (r *Repo) UpdateDashboard(ctx context.Context, id string, in DashboardWrite,
 	expectedVersion int64) (*domain.Dashboard, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	platformLocale, err := contentlanguage.Lock(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
 	body := in.Body
+	if platformLocale != "" {
+		body.Panels = slices.Clone(body.Panels)
+		for i := range body.Panels {
+			if panel := &body.Panels[i]; len(panel.Title) != 0 || len(panel.Labels) != 0 || panel.DefaultLocale != "" {
+				panel.DefaultLocale = platformLocale
+			}
+		}
+	}
 	body.Normalize()
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
-	result, err := r.db.ExecContext(ctx, `
+	result, err := tx.ExecContext(ctx, `
 		UPDATE dashboards SET
 			name        = $2,
 			description = $3,
@@ -173,6 +215,12 @@ func (r *Repo) UpdateDashboard(ctx context.Context, id string, in DashboardWrite
 	}
 	if affected == 0 {
 		return nil, httpx.ErrConflict
+	}
+	if err := contentlanguage.Validate(ctx, tx, platformLocale, "dashboard", id); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
 	}
 	return r.dashboardByID(ctx, id)
 }

@@ -7,6 +7,7 @@ import { dashboardDrafts } from './state/dashboardDraft'
 import { I18nProvider } from '@console/i18n'
 import { workbenchApi } from '@console/lib/api'
 import { AuthProvider } from '@console/state/auth'
+import { ContentLanguageProvider } from '@console/state/contentLanguage'
 import { ToastProvider } from '@console/state/toast'
 import { applyTheme, storedThemeChoice, ThemeProvider } from '@console/state/theme'
 import '@console/styles.css'
@@ -29,7 +30,9 @@ createRoot(document.getElementById('root')!).render(
         <ThemeProvider>
           <ToastProvider>
             <AuthProvider api={workbenchApi} onIdentityChange={dashboardDrafts.setReader}>
-              <RouterProvider router={router} />
+              <ContentLanguageProvider load={workbenchApi.contentLanguage}>
+                <RouterProvider router={router} />
+              </ContentLanguageProvider>
             </AuthProvider>
           </ToastProvider>
         </ThemeProvider>

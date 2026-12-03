@@ -12,6 +12,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/platform/authorization"
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 
+	"github.com/facetivo/facetivo/server/internal/business/contentlanguage"
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 )
@@ -46,16 +47,31 @@ func (s *RoleService) List(ctx context.Context, locale string) ([]domain.RoleInf
 	if err != nil {
 		return nil, err
 	}
+	platformLocale, err := contentlanguage.Locale(ctx, s.repo.db)
+	if err != nil {
+		return nil, err
+	}
 	for i := range roles {
+		roles[i].DefaultLocale = platformLocale
 		localizeRole(&roles[i], locale)
 	}
 	return roles, nil
 }
 
-// localizeRole resolves each field from the reader's language, then English, then the stored translations.
+func (s *RoleService) localize(ctx context.Context, role *domain.RoleInfo, locale string) error {
+	platformLocale, err := contentlanguage.Locale(ctx, s.repo.db)
+	if err != nil {
+		return err
+	}
+	role.DefaultLocale = platformLocale
+	localizeRole(role, locale)
+	return nil
+}
+
+// localizeRole resolves each field from the reader’s language and the platform fallback.
 func localizeRole(role *domain.RoleInfo, locale string) {
 	role.Name, role.Description = "", ""
-	languages := append([]string{locale, strings.SplitN(locale, "-", 2)[0], "en"}, slices.Sorted(maps.Keys(role.Translations))...)
+	languages := append([]string{locale, strings.SplitN(locale, "-", 2)[0], role.DefaultLocale, "en"}, slices.Sorted(maps.Keys(role.Translations))...)
 	for _, language := range languages {
 		translation := role.Translations[language]
 		if role.Name == "" {
@@ -221,7 +237,9 @@ func (s *RoleService) SetPermissions(ctx context.Context, actor *domain.User, lo
 	case err != nil:
 		return nil, err
 	}
-	localizeRole(role, locale)
+	if err := s.localize(ctx, role, locale); err != nil {
+		return nil, err
+	}
 	httpx.Logger(ctx).Info("role permissions set", "actor_id", actor.ID, "role", key, "count", len(granted))
 	return role, nil
 }
@@ -281,7 +299,9 @@ func (s *RoleService) Create(ctx context.Context, actor *domain.User, locale str
 	case err != nil:
 		return nil, err
 	}
-	localizeRole(role, locale)
+	if err := s.localize(ctx, role, locale); err != nil {
+		return nil, err
+	}
 	httpx.Logger(ctx).Info("role created", "actor_id", actor.ID, "role", role.Key, "rank", role.Rank)
 	return role, nil
 }
@@ -355,7 +375,9 @@ func (s *RoleService) Update(ctx context.Context, actor *domain.User, locale, ke
 	case err != nil:
 		return nil, err
 	}
-	localizeRole(role, locale)
+	if err := s.localize(ctx, role, locale); err != nil {
+		return nil, err
+	}
 	httpx.Logger(ctx).Info("role updated", "actor_id", actor.ID, "role", key)
 	return role, nil
 }

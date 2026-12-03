@@ -374,11 +374,20 @@ try {
       await page.locator(`#ag-${id} > summary`).click()
     }
     await page.locator('.ag-scroll').evaluate(node => { node.scrollTop = 0 })
-    const contentLanguages = page.locator('#ag-identity .localized-content-tabs')
-    const chinese = contentLanguages.getByRole('tab', { name: /中文/ })
-    await chinese.click()
-    check('Content language switches independently of the interface language', await chinese.getAttribute('aria-selected') === 'true' && await page.locator('html').getAttribute('lang') !== 'zh')
-    await contentLanguages.getByRole('tab', { name: /English/ }).click()
+    const identity = page.locator('#ag-identity')
+    const translations = identity.getByRole('tablist', { name: 'Content language' })
+    const originalLanguage = await identity.locator('input[id^="ag-name"]').getAttribute('lang')
+    const target = originalLanguage === 'en' ? /中文/ : /English/
+    const translatedTab = translations.getByRole('tab', { name: target })
+    if (!(await translatedTab.count())) await identity.getByRole('button', { name: /^Add .* translation$/ }).click()
+    await translatedTab.click()
+    check('Content language switches independently of the interface language',
+      await translatedTab.getAttribute('aria-selected') === 'true' &&
+      await identity.locator('input[id^="ag-name"]').getAttribute('lang') !== originalLanguage &&
+      await page.locator('html').getAttribute('lang') !== 'zh')
+    const inactive = translations.getByRole('tab', { selected: false })
+    if (await inactive.count()) await inactive.first().click()
+    check('The original language remains available', await identity.locator('input[id^="ag-name"]').getAttribute('lang') === originalLanguage)
     await geometry('agents 1440 light', '.access-row, .wb-row')
   })
 

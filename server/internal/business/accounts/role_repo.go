@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/facetivo/facetivo/server/internal/business/contentlanguage"
 	"github.com/facetivo/facetivo/server/internal/domain"
 )
 
@@ -50,6 +51,10 @@ func (r *Repo) CreateRole(ctx context.Context, key string, translations map[stri
 		return nil, fmt.Errorf("begin role create: %w", err)
 	}
 	defer tx.Rollback()
+	platformLocale, err := contentlanguage.Lock(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
 
 	now := time.Now().UTC()
 	_, err = tx.ExecContext(ctx, `
@@ -65,6 +70,9 @@ func (r *Repo) CreateRole(ctx context.Context, key string, translations map[stri
 	if err := saveRoleTranslations(ctx, tx, key, translations); err != nil {
 		return nil, fmt.Errorf("create role translation: %w", err)
 	}
+	if err := contentlanguage.Validate(ctx, tx, platformLocale, "role", key); err != nil {
+		return nil, err
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit role create: %w", err)
 	}
@@ -78,6 +86,10 @@ func (r *Repo) UpdateRole(ctx context.Context, key string, translations map[stri
 		return nil, fmt.Errorf("begin role update: %w", err)
 	}
 	defer tx.Rollback()
+	platformLocale, err := contentlanguage.Lock(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
 
 	if isDefault != nil && *isDefault {
 		if _, err := tx.ExecContext(ctx, `UPDATE roles SET is_default = false WHERE is_default`); err != nil {
@@ -110,6 +122,9 @@ func (r *Repo) UpdateRole(ctx context.Context, key string, translations map[stri
 		return nil, fmt.Errorf("update role translation: %w", err)
 	}
 
+	if err := contentlanguage.Validate(ctx, tx, platformLocale, "role", key); err != nil {
+		return nil, err
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit role update: %w", err)
 	}

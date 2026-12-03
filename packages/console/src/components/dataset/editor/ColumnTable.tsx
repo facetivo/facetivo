@@ -124,18 +124,16 @@ type ColumnTableProps = {
   reading: boolean
   canReadSource: boolean
   hint?: string
-  contentLocale: Locale
   defaultLocale: Locale
   onChange: (index: number, patch: Partial<DatasetColumn>) => void
-  onContentLocale: (next: Locale) => void
   onRead: () => void
   onAdd: () => void
   onRemove: (index: number) => void
 }
 
 export function ColumnTable({
-  columns, disabled = false, reading, canReadSource, hint, contentLocale, defaultLocale,
-  onChange, onContentLocale, onRead, onAdd, onRemove,
+  columns, disabled = false, reading, canReadSource, hint, defaultLocale,
+  onChange, onRead, onAdd, onRemove,
 }: ColumnTableProps) {
   const { t, locale } = useI18n()
   const [selection, setSelection] = useState<{ id: string; focus: boolean } | null>(null)
@@ -268,7 +266,7 @@ export function ColumnTable({
         </button>
       </div>
       {selected ? <ColumnProperties key={selected.id} row={selected} columns={columns} disabled={disabled}
-        contentLocale={contentLocale} defaultLocale={defaultLocale} onContentLocale={onContentLocale}
+        defaultLocale={defaultLocale}
         focusName={Boolean(selection?.focus)} onClose={() => setSelection(null)}
         change={(patch) => changeField(selected, patch)} /> : null}
     </>
@@ -316,9 +314,9 @@ function ColumnFlags({ row, disabled, change, openProperties }: {
   })
 }
 
-function ColumnProperties({ row, columns, disabled, contentLocale, defaultLocale, onContentLocale,
+function ColumnProperties({ row, columns, disabled, defaultLocale,
   focusName, onClose, change,
-}: Pick<ColumnTableProps, 'columns' | 'contentLocale' | 'defaultLocale' | 'onContentLocale'> & {
+}: Pick<ColumnTableProps, 'columns' | 'defaultLocale'> & {
   row: TreeRow
   disabled: boolean
   focusName: boolean
@@ -488,8 +486,8 @@ function ColumnProperties({ row, columns, disabled, contentLocale, defaultLocale
         ) : null}
 
         <DatasetFieldContent name={rowName} labels={column.labels} description={column.description}
-          descriptionLabel="datasets.columnDescription" value={contentLocale} defaultLocale={defaultLocale}
-          onLocale={onContentLocale} onChange={change} disabled={disabled} />
+          descriptionLabel="datasets.columnDescription" defaultLocale={defaultLocale}
+          onChange={change} disabled={disabled} />
       </> : null}
     </div>
   </Drawer>

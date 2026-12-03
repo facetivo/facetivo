@@ -24,6 +24,7 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/business/agents"
 	"github.com/facetivo/facetivo/server/internal/business/connectors"
+	"github.com/facetivo/facetivo/server/internal/business/contentlanguage"
 
 	"github.com/facetivo/facetivo/server/internal/business/conversations"
 
@@ -308,7 +309,7 @@ func main() {
 			documents.NewHandler(documentsService), threads, presetsService, titles.NewHandler(titlesService),
 			memories.NewHandler(memory), notes.NewHandler(notesService),
 			objects.NewHandler(objectsService),
-			signIn, session).WithConnectors(connectorsService).Router(),
+			signIn, session).WithConnectors(connectorsService).WithContentLanguage(contentlanguage.New(conn, accountsRepo)).Router(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		// A turn is a stream, and a stream is as long as the work: a write deadline here would

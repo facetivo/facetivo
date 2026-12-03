@@ -5,7 +5,8 @@ import { press } from '@console/lib/analytics'
 import { DatasetImportSection, mergeColumns } from '../transfer/DatasetPort'
 import { expressionProblem, nameProblem, slugProblem, timeProblem } from '../../../lib/validation'
 import type { DatasetFile, MergeMode } from '../transfer/DatasetPort'
-import { catalogs, isLocale, locales, type Locale } from '@console/i18n/locales'
+import { isLocale, type Locale } from '@console/i18n/locales'
+import { useContentLanguage } from '@console/state/contentLanguage'
 import { ApiError, adminApi as api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
@@ -145,10 +146,7 @@ export function DatasetEditor({
   // The language the columns' display names are written in. It is what a reader whose own language
   // has no name for a column falls back to, so it is a language and not a switch.
   const [defaultLocale, setDefaultLocale] = useState<Locale>(locale)
-  // Which language the name and the description of the open row are being written in. One value
-  // for the whole editor, the way an agent's editor has one for the whole page: switching tabs or
-  // rows is not a reason to change the language you are writing.
-  const [contentLocale, setContentLocale] = useState<Locale>(locale)
+  const contentLocale = useContentLanguage() ?? defaultLocale
   const [enabled, setEnabled] = useState(true)
   const [restricted, setRestricted] = useState(false)
   const [resultMode, setResultMode] = useState<DatasetResultMode>('detail')
@@ -248,7 +246,6 @@ export function DatasetEditor({
       }
       if (isLocale(file.dataset.defaultLocale)) {
         setDefaultLocale(file.dataset.defaultLocale)
-        setContentLocale(file.dataset.defaultLocale)
       }
       if (!name.trim()) setName(file.dataset.name)
     }
@@ -359,7 +356,6 @@ export function DatasetEditor({
     // The rows open in the language the content is declared to be in, not the one this person
     // happens to read: opening an English dataset in Chinese would show an empty name box while the
     // real header sat one tab away.
-    setContentLocale(isLocale(full?.defaultLocale) ? full.defaultLocale : locale)
     setEnabled(full?.enabled ?? true)
     setRestricted(full?.restricted ?? false)
     setResultMode(full?.resultMode ?? 'detail')
@@ -545,7 +541,7 @@ export function DatasetEditor({
       // that left the rows out would mean "empty it".
       rows: kind === 'table' ? rows : undefined,
       description,
-      defaultLocale,
+      defaultLocale: contentLocale,
       enabled,
       restricted,
       resultMode,
@@ -579,8 +575,8 @@ export function DatasetEditor({
         setFields(fieldText(err))
         const wrong = Object.keys(err.fields)
         if (wrong.some((key) => SOURCE_FIELDS.includes(key))) setTab('source')
-        if (wrong.includes('columns')) setTab('columns')
-        if (wrong.includes('measures')) setTab('measures')
+        if (wrong.some((key) => key === 'columns' || key.startsWith('columns['))) setTab('columns')
+        if (wrong.some((key) => key === 'measures' || key.startsWith('measures['))) setTab('measures')
         if (wrong.includes('grants')) setTab('access')
         if (wrong.includes('resultMode')) setTab('access')
       } else {
@@ -937,34 +933,12 @@ export function DatasetEditor({
                 </div>
               )}
 
-              {/* Last on the tab, and stated as a language rather than a switch: it is the one the
-                  columns' names and descriptions are written in, and what a reader whose own
-                  language has none falls back to. Not "content language": that is the switch inside
-                  a column, this is which language it falls back to. */}
-              <div className="form-row">
-                <Field
-                  label={t('datasets.defaultLanguage')}
-                  htmlFor="dataset-locale"
-                  hint={t('datasets.defaultLanguageHint')}
-                  error={fields.defaultLocale}
-                >
-                  <Select disabled={formDisabled}
-                    id="dataset-locale"
-                    value={defaultLocale}
-                    invalid={Boolean(fields.defaultLocale)}
-                    onChange={(event) => setDefaultLocale(event.target.value as Locale)}
-                  >
-                    {locales.map((language) => (
-                      <option key={language} value={language}>
-                        {catalogs[language].name}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-              </div>
-
             </div>
           ) : null}
+
+          {tab === 'columns' || tab === 'measures' ? Object.entries(fields)
+            .filter(([field]) => field.startsWith(`${tab}[`))
+            .map(([field, message]) => <p className="form-warning" key={field} role="alert">{field} · {message}</p>) : null}
 
           {tab === 'columns' ? (
             <>
@@ -980,10 +954,8 @@ export function DatasetEditor({
               disabled={formDisabled}
               reading={reading || autoReading}
               canReadSource={canDescribe && !autoReading}
-              contentLocale={contentLocale}
-              defaultLocale={defaultLocale}
+              defaultLocale={contentLocale}
               onChange={updateColumn}
-              onContentLocale={setContentLocale}
               onRead={readColumns}
               onAdd={() =>
                 setColumns((current) => [
@@ -1019,10 +991,8 @@ export function DatasetEditor({
               legacyMeasures={(detailQuery.data?.dataset ?? dataset)?.measures?.filter((one) => one.bindExpression === false)}
               disabled={formDisabled}
               expanded={measureExpanded}
-              contentLocale={contentLocale}
-              defaultLocale={defaultLocale}
+              defaultLocale={contentLocale}
               onChange={updateMeasure}
-              onContentLocale={setContentLocale}
               onExpand={setMeasureExpanded}
               onAdd={() =>
                 setMeasures((current) => [

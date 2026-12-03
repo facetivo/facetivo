@@ -22,9 +22,10 @@ import {
   TrashIcon,
 } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
+import { useContentLanguage } from '@console/state/contentLanguage'
 import { LocalizedContent } from '@console/components/LocalizedContent'
 import { press } from '@console/lib/analytics'
-import { catalogs, isLocale, locales, type Locale } from '@console/i18n/locales'
+import { catalogs, isLocale, type Locale } from '@console/i18n/locales'
 import type { MessageKey } from '@console/i18n/locales'
 import { ApiError, workbenchApi as api } from '@console/lib/api'
 import { localizedText } from '@console/lib/text'
@@ -208,7 +209,7 @@ export default function AgentEditor({
   onBack,
   headSlot,
 }: Props) {
-  const { t, errorText, locale } = useI18n()
+  const { t, errorText, fieldText, locale } = useI18n()
   const { push } = useToast()
   const queryClient = useQueryClient()
   const { user } = useAuth()
@@ -230,13 +231,13 @@ export default function AgentEditor({
   const agent = agentQuery.data?.agent
 
   const [form, setForm] = useState<FormState>(() => emptyForm(locale))
+  const contentLocale = useContentLanguage() ?? form.defaultLocale
   const [baseline, setBaseline] = useState<string | null>(null)
   const [touched, setTouched] = useState(false)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
   const [scopeOpen, setScopeOpen] = useState(false)
-  const [contentLocale, setContentLocale] = useState<Locale>(locale)
   const interfaceLanguage = useRef(locale)
   interfaceLanguage.current = locale
   const currentForm = useRef(form)
@@ -259,7 +260,6 @@ export default function AgentEditor({
     setTouched(false)
     setErrors({})
     setConflict(false)
-    setContentLocale(next.defaultLocale)
   }
 
   useEffect(() => {
@@ -278,7 +278,6 @@ export default function AgentEditor({
     setBaseline(null)
     setTouched(false)
     setErrors({})
-    setContentLocale(interfaceLanguage.current)
   }, [agentId])
 
   const choices = useMemo(() => {
@@ -435,36 +434,13 @@ export default function AgentEditor({
     setCollapsedGroups((current) => ({ ...current, [provider]: !current[provider] }))
   }
 
-  const starterSet = form.starters[contentLocale] ?? []
-
-  const patchStarterSet = (values: string[]) => {
-    patch({ starters: { ...form.starters, [contentLocale]: values } })
-  }
-
-  const addStarter = () => {
-    if (starterSet.length >= MAX_STARTERS) return
-    patchStarterSet([...starterSet, ''])
-  }
-
-  const setStarter = (index: number, value: string) => {
-    patchStarterSet(starterSet.map((starter, at) => (at === index ? value : starter)))
-  }
-
-  const removeStarter = (index: number) => {
-    patchStarterSet(starterSet.filter((_, at) => at !== index))
-  }
-
-  const setName = (value: string) => {
-    patch({ name: { ...form.name, [contentLocale]: value } })
-  }
-
-  const setDescription = (value: string) => {
-    patch({ description: { ...form.description, [contentLocale]: value } })
+  const patchStarterSet = (language: Locale, values: string[]) => {
+    patch({ starters: { ...form.starters, [language]: values } })
   }
 
   const save = useMutation({
     mutationFn: (sent: FormState) => {
-      const payload = payloadOf(sent)
+      const payload = payloadOf({ ...sent, defaultLocale: contentLocale })
       press(editingId ? 'agent.update' : 'agent.create')
       if (editingId) return api.updateAgent(editingId, { ...payload, expectedVersion: saveVersion.current })
       return api.createAgent({ ...payload, groupId: home })
@@ -494,7 +470,7 @@ export default function AgentEditor({
           setConflict(true)
           void agentQuery.refetch()
         }
-        setErrors(failure.fields)
+        setErrors(fieldText(failure))
         push('error', t('agents.saveFailed'), failure.message)
         return
       }
@@ -559,9 +535,8 @@ export default function AgentEditor({
 
   const providerName = currentProvider?.name ?? ''
   const modelName = currentModel?.displayName || currentModel?.id || form.modelId
-  const headerName = form.name[contentLocale] ?? ''
-  const identityDescription = form.description[contentLocale] ?? ''
-  const defaultNameMissing = !form.name[form.defaultLocale]?.trim()
+  const headerName = localizedText(form.name, contentLocale, locale)
+  const defaultNameMissing = !form.name[contentLocale]?.trim()
   const accessMeta = readOnly
     ? agent?.access === 'platform'
       ? t('agents.platformAgent')
@@ -593,7 +568,7 @@ export default function AgentEditor({
           <AgentGlyph icon={form.icon} size={18} />
         </span>
         <div className="ag-header-text">
-          <h1 className="configuration-editor-title">{headerName.trim() || localizedText(form.name, form.defaultLocale, locale) || t('agents.new')}</h1>
+          <h1 className="configuration-editor-title">{headerName.trim() || t('agents.new')}</h1>
           <p className={`ag-header-meta${errors.name ? ' ag-header-error' : ''}`}>
             {errors.name || meta}
           </p>
@@ -657,30 +632,28 @@ export default function AgentEditor({
               <h2 className="ag-section-title">{t('agents.identity')}</h2>
               {editingId ? <span className="configuration-inline-meta">{actualHomeName}</span> : null}
             </header>
-            <LocalizedContent value={contentLocale} onChange={setContentLocale} defaultLocale={form.defaultLocale}
-              written={(language) => Boolean(form.name[language]?.trim() || form.description[language]?.trim())}
-              hint={t('contentLanguage.agentHint')}
-              aside={<label className="ag-default-language">
-                <span>{t('agents.defaultLanguage')}</span>
-                <Select value={form.defaultLocale} disabled={readOnly} aria-label={t('agents.defaultLanguage')}
-                  onChange={(event) => patch({ defaultLocale: event.target.value as Locale })}>
-                  {locales.map((language) => <option key={language} value={language}>{catalogs[language].name}</option>)}
-                </Select>
-              </label>}>
-              <Field label={t('agents.name')} htmlFor="ag-name"
-                error={errors.name || (defaultNameMissing && contentLocale === form.defaultLocale && touched ? t('agents.defaultNameRequired') : undefined)}>
-                <Input id="ag-name" lang={contentLocale} value={headerName}
-                  placeholder={localizedText(form.name, form.defaultLocale, contentLocale).trim() || t('agents.namePlaceholder')}
-                  maxLength={80} spellCheck={false} readOnly={readOnly} onChange={(event) => setName(event.target.value)} />
-              </Field>
-              <Field label={t('agents.description')} htmlFor="ag-description" error={errors.description}>
-                <Input id="ag-description" lang={contentLocale} value={identityDescription} disabled={readOnly} maxLength={500}
-                  placeholder={localizedText(form.description, form.defaultLocale, contentLocale).trim() || t('agents.descriptionPlaceholder')}
-                  onChange={(event) => setDescription(event.target.value)} />
-              </Field>
-              {defaultNameMissing && contentLocale !== form.defaultLocale ? (
-                <p className="field-error">{t('agents.defaultNameRequired')}</p>
-              ) : null}
+            <LocalizedContent primary={contentLocale} defaultLocale={contentLocale} readOnly={readOnly}
+              errorLocale={errors.name || errors.description ? contentLocale : undefined}
+              written={(language) => Boolean(form.name[language]?.trim() || form.description[language]?.trim())}>
+              {(language) => {
+                const primary = language === contentLocale
+                const nameId = primary ? 'ag-name' : `ag-name-${language}`
+                const descriptionId = primary ? 'ag-description' : `ag-description-${language}`
+                return <>
+                  <Field label={t('agents.name')} htmlFor={nameId}
+                    error={primary ? errors.name || (defaultNameMissing && touched ? t('agents.defaultNameRequired') : undefined) : undefined}>
+                    <Input id={nameId} lang={language} value={form.name[language] ?? ''}
+                      placeholder={(!primary ? localizedText(form.name, contentLocale, language).trim() : '') || t('agents.namePlaceholder')}
+                      maxLength={80} spellCheck={false} readOnly={readOnly}
+                      onChange={(event) => patch({ name: { ...form.name, [language]: event.target.value } })} />
+                  </Field>
+                  <Field label={t('agents.description')} htmlFor={descriptionId} error={primary ? errors.description : undefined}>
+                    <Input id={descriptionId} lang={language} value={form.description[language] ?? ''} disabled={readOnly} maxLength={500}
+                      placeholder={(!primary ? localizedText(form.description, contentLocale, language).trim() : '') || t('agents.descriptionPlaceholder')}
+                      onChange={(event) => patch({ description: { ...form.description, [language]: event.target.value } })} />
+                  </Field>
+                </>
+              }}
             </LocalizedContent>
             <Field label={t('agents.icon')}>
               <div className="ag-icon-row" role="radiogroup" aria-label={t('agents.icon')}>
@@ -959,31 +932,40 @@ export default function AgentEditor({
           <details id="ag-starters" className="ag-section configuration-disclosure">
             <summary className="configuration-summary">
               <span>{t('agents.starters')}</span>
-              <span className="configuration-inline-meta">{starterSet.length} / {MAX_STARTERS}</span>
+              <span className="configuration-inline-meta">{form.starters[contentLocale]?.length ?? 0} / {MAX_STARTERS}</span>
               <ChevronDownIcon size={14} />
             </summary>
-            <LocalizedContent value={contentLocale} onChange={setContentLocale} defaultLocale={form.defaultLocale}
+            <LocalizedContent primary={contentLocale} defaultLocale={contentLocale} readOnly={readOnly}
+              errorLocale={errors.starters ? contentLocale : undefined}
               written={(language) => Boolean(form.starters[language]?.some((starter) => starter.trim()))}
               hint={t('contentLanguage.startersHint')}>
-              <div className="ag-starter-list">
-                {starterSet.map((starter, index) => (
-                  <div className="ag-starter" key={index}>
-                    <Input lang={contentLocale} value={starter} placeholder={t('agents.starterPlaceholder')}
-                      maxLength={200} disabled={readOnly}
-                      aria-label={`${t('agents.starters')} ${catalogs[contentLocale].name} ${index + 1}`}
-                      onChange={(event) => setStarter(index, event.target.value)} />
-                    {!readOnly ? <IconButton label={t('agents.removeStarter')} onClick={() => removeStarter(index)}>
-                      <CloseIcon size={14} />
-                    </IconButton> : null}
-                  </div>
-                ))}
-              </div>
-              {!readOnly && starterSet.length < MAX_STARTERS ? (
-                <Button variant="ghost" size="sm" icon={<PlusIcon size={13} />} onClick={addStarter}>
-                  {t('agents.addStarter')}
-                </Button>
-              ) : null}
-              {errors.starters ? <p className="field-error">{errors.starters}</p> : null}
+              {(language) => {
+                const starters = form.starters[language] ?? []
+                return <>
+                  {starters.length ? <div className="ag-starter-list">
+                    {starters.map((starter, index) => (
+                      <div className="ag-starter" key={index}>
+                        <Input lang={language} value={starter} placeholder={t('agents.starterPlaceholder')}
+                          maxLength={200} disabled={readOnly}
+                          aria-label={`${t('agents.starters')} ${catalogs[language].name} ${index + 1}`}
+                          onChange={(event) => patchStarterSet(language, starters.map((item, at) =>
+                            at === index ? event.target.value : item))} />
+                        {!readOnly ? <IconButton label={t('agents.removeStarter')}
+                          onClick={() => patchStarterSet(language, starters.filter((_, at) => at !== index))}>
+                          <CloseIcon size={14} />
+                        </IconButton> : null}
+                      </div>
+                    ))}
+                  </div> : null}
+                  {!readOnly && starters.length < MAX_STARTERS ? (
+                    <Button variant="ghost" size="sm" icon={<PlusIcon size={13} />}
+                      onClick={() => patchStarterSet(language, [...starters, ''])}>
+                      {t('agents.addStarter')}
+                    </Button>
+                  ) : null}
+                  {errors.starters && language === contentLocale ? <p className="field-error">{errors.starters}</p> : null}
+                </>
+              }}
             </LocalizedContent>
           </details>
 

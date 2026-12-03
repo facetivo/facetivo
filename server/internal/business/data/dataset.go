@@ -11,6 +11,7 @@ import (
 
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 
+	"github.com/facetivo/facetivo/server/internal/business/contentlanguage"
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 )
@@ -112,6 +113,13 @@ func (r *Repo) CreateDataset(ctx context.Context, in DatasetWrite) (*domain.Data
 		return nil, fmt.Errorf("begin dataset create: %w", err)
 	}
 	defer tx.Rollback()
+	platformLocale, err := contentlanguage.Lock(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	if platformLocale != "" {
+		in.DefaultLocale = platformLocale
+	}
 
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO datasets (id, slug, name, datasource_id, kind, schema_name, table_name,
@@ -136,6 +144,9 @@ func (r *Repo) CreateDataset(ctx context.Context, in DatasetWrite) (*domain.Data
 	if err := writeDatasetChildren(ctx, tx, id, in); err != nil {
 		return nil, err
 	}
+	if err := contentlanguage.Validate(ctx, tx, platformLocale, "dataset", id); err != nil {
+		return nil, err
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit dataset create: %w", err)
 	}
@@ -150,6 +161,13 @@ func (r *Repo) UpdateDataset(ctx context.Context, id string, in DatasetWrite,
 		return nil, fmt.Errorf("begin dataset update: %w", err)
 	}
 	defer tx.Rollback()
+	platformLocale, err := contentlanguage.Lock(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	if platformLocale != "" {
+		in.DefaultLocale = platformLocale
+	}
 
 	result, err := tx.ExecContext(ctx, `
 		UPDATE datasets SET
@@ -217,6 +235,9 @@ func (r *Repo) UpdateDataset(ctx context.Context, id string, in DatasetWrite,
 		}
 	}
 	if err := writeDatasetChildren(ctx, tx, id, in); err != nil {
+		return nil, err
+	}
+	if err := contentlanguage.Validate(ctx, tx, platformLocale, "dataset", id); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {

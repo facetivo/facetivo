@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DataSource, Dataset, DatasetColumn } from '../../../types'
+import { ContentLanguageProvider } from '@console/state/contentLanguage'
 import { DatasetEditor } from './DatasetEditor'
 import { TableGrid } from './TableGrid'
 import { DatasetImportSection, datasetFileOf, parse } from '../transfer/DatasetPort'
@@ -30,7 +31,7 @@ vi.mock('../../../i18n', () => ({
 }))
 vi.mock('../../../lib/api', () => ({ adminApi: mocks.api, ApiError: class extends Error { fields = {} } }))
 vi.mock('../../../lib/analytics', () => ({ press: vi.fn() }))
-vi.mock('../../../state/auth', () => ({ useAuth: () => ({ can: () => true }) }))
+vi.mock('../../../state/auth', () => ({ useAuth: () => ({ can: () => true, user: { id: 'editor' } }) }))
 vi.mock('../../../state/toast', () => ({ useToast: () => ({ push: mocks.push }) }))
 vi.mock('../../../lib/monaco', () => ({}))
 vi.mock('@monaco-editor/react', () => ({
@@ -63,17 +64,21 @@ beforeEach(() => {
   mocks.api.setDatasetGrants.mockResolvedValue({ grants: [] })
 })
 
-function mount(props: Partial<Parameters<typeof DatasetEditor>[0]> = {}) {
+function mount(props: Partial<Parameters<typeof DatasetEditor>[0]> = {}, load?: () => Promise<{ locale: string; version: number }>) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
   const onClose = vi.fn()
   const onSaved = vi.fn()
   const options = { open: true, dataset, sources: [], onClose, onSaved, onDelete: vi.fn(), ...props }
-  const view = render(<QueryClientProvider client={client}><DatasetEditor {...options} /></QueryClientProvider>)
+  const wrapped = (changes?: Partial<Parameters<typeof DatasetEditor>[0]>) => {
+    const editor = <DatasetEditor {...options} {...changes} />
+    return <QueryClientProvider client={client}>
+      {load ? <ContentLanguageProvider load={load}>{editor}</ContentLanguageProvider> : editor}
+    </QueryClientProvider>
+  }
+  const view = render(wrapped())
   return {
     ...view, client, onClose, onSaved,
-    rerenderEditor: (changes: Partial<Parameters<typeof DatasetEditor>[0]>) => view.rerender(
-      <QueryClientProvider client={client}><DatasetEditor {...options} {...changes} /></QueryClientProvider>,
-    ),
+    rerenderEditor: (changes: Partial<Parameters<typeof DatasetEditor>[0]>) => view.rerender(wrapped(changes)),
   }
 }
 
@@ -169,6 +174,7 @@ describe('dataset editing permissions and saving', () => {
     await user.click(screen.getByRole('button', { name: 'datasets.openColumnProperties' }))
     const drawer = within(screen.getByRole('dialog', { name: 'amount' }))
     expect(drawer.getByLabelText('datasets.displayName')).toBeDisabled()
+    expect(drawer.queryByRole('button', { name: 'contentLanguage.addTranslation' })).not.toBeInTheDocument()
     await user.click(drawer.getByRole('button', { name: 'common.close' }))
     await user.click(screen.getByRole('tab', { name: /datasets.tabMeasures/ }))
     expect(screen.getByDisplayValue('revenue')).toBeDisabled()
@@ -186,6 +192,53 @@ describe('dataset editing permissions and saving', () => {
     expect(screen.getByRole('button', { name: 'datasets.addPerson' })).toBeDisabled()
     expect(mocks.api.listUsers).not.toHaveBeenCalled()
     expect(mocks.api.updateDataset).not.toHaveBeenCalled()
+  })
+
+  it('adds a translation tab and keeps unsaved names in each language when switching', async () => {
+    const user = userEvent.setup()
+    mount()
+    await user.click(await screen.findByRole('tab', { name: /datasets.tabColumns/ }))
+    await user.click(await screen.findByRole('button', { name: 'datasets.openColumnProperties' }))
+    const drawer = within(screen.getByRole('dialog', { name: 'amount' }))
+    const english = drawer.getByRole('tab', { name: /English/ })
+    expect(english).toHaveAttribute('aria-selected', 'true')
+    expect(drawer.queryByRole('tab', { name: '中文' })).not.toBeInTheDocument()
+    await user.type(drawer.getByLabelText('datasets.displayName'), 'Amount')
+    await user.click(drawer.getByRole('button', { name: 'contentLanguage.addTranslation' }))
+    const chinese = drawer.getByRole('tab', { name: '中文' })
+    expect(chinese).toHaveAttribute('aria-selected', 'true')
+    await waitFor(() => expect(chinese).toHaveFocus())
+    expect(drawer.getByLabelText('datasets.displayName')).toHaveAttribute('placeholder', 'Amount')
+    await user.type(drawer.getByLabelText('datasets.displayName'), '金额')
+    await user.click(chinese)
+    await user.keyboard('{ArrowLeft}')
+    expect(english).toHaveFocus()
+    expect(drawer.getByLabelText('datasets.displayName')).toHaveValue('Amount')
+    await user.keyboard('{ArrowRight}')
+    expect(drawer.getByLabelText('datasets.displayName')).toHaveValue('金额')
+
+    await user.click(drawer.getByRole('button', { name: 'common.close' }))
+    await user.click(screen.getByRole('tab', { name: 'datasets.tabSource' }))
+    expect(screen.queryByRole('combobox', { name: 'contentLanguage.defaultLanguage' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: /datasets.tabColumns/ }))
+    await user.click(screen.getByRole('button', { name: 'datasets.openColumnProperties' }))
+    const reopened = within(screen.getByRole('dialog', { name: 'amount' }))
+    expect(reopened.getByRole('tab', { name: /English.*contentLanguage.defaultLanguage/ })).toHaveAttribute('aria-selected', 'true')
+    expect(reopened.getByLabelText('datasets.displayName')).toHaveValue('Amount')
+    await user.click(reopened.getByRole('tab', { name: '中文' }))
+    expect(reopened.getByLabelText('datasets.displayName')).toHaveValue('金额')
+  })
+
+  it('marks the platform language even when the dataset was created with another default', async () => {
+    const user = userEvent.setup()
+    mount({}, async () => ({ locale: 'zh', version: 2 }))
+    await user.click(await screen.findByRole('tab', { name: /datasets.tabColumns/ }))
+    await user.click(await screen.findByRole('button', { name: 'datasets.openColumnProperties' }))
+    const drawer = within(screen.getByRole('dialog', { name: 'amount' }))
+    const chinese = await drawer.findByRole('tab', { name: /中文.*contentLanguage.defaultLanguage/ })
+    expect(chinese).toHaveTextContent(/^中文$/)
+    expect(chinese).toHaveAttribute('aria-selected', 'true')
+    expect(within(chinese).getByRole('img', { name: 'contentLanguage.defaultLanguage' })).toBeInTheDocument()
   })
 
   it.each(['physical', 'virtual'] as const)('read-only %s disables column discovery and SQL editing', async (kind) => {

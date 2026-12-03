@@ -16,6 +16,8 @@ import type {
   AgentPayload,
   AgentShareTargets,
   AuthConfig,
+  ContentLanguageReview,
+  ContentLanguageSetting,
   Dashboard,
   DashboardBody,
   DashboardFolder,
@@ -450,6 +452,13 @@ function sqlRunEndpoints(request: typeof adminRequest) {
 }
 
 export const adminApi = {
+  contentLanguage: () => adminRequest<ContentLanguageSetting>('/settings/content-language'),
+  reviewContentLanguage: (locale: string) =>
+    adminRequest<ContentLanguageReview>(`/settings/content-language/review${toQuery({ locale })}`),
+  setContentLanguage: (setting: ContentLanguageSetting) =>
+    adminRequest<ContentLanguageReview & { setting: ContentLanguageSetting }>('/settings/content-language', {
+      method: 'PUT', body: JSON.stringify(setting),
+    }),
   ...sqlRunEndpoints(adminRequest),
   dataSource: (id: string) => adminRequest<{ dataSource: DataSource }>(`/datasources/${encodeURIComponent(id)}`),
   sqlCatalog: <T>(id: string, scope?: { schema?: string; table?: string }) =>
@@ -745,6 +754,7 @@ function conversationHeaders(id?: string): HeadersInit | undefined {
 }
 
 export const workbenchApi = {
+  contentLanguage: () => workbenchRequest<ContentLanguageSetting>('/settings/content-language'),
   ...sqlRunEndpoints(workbenchRequest),
   submitSQLRun: (input: SQLRunInput) => workbenchRequest<{ run: SQLRun }>('/datasets/sql/runs', {
     method: 'POST', body: JSON.stringify(input),

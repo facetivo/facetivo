@@ -41,6 +41,8 @@ func (a *API) mountAdmin(routes surfaceRoutes) {
 
 	routes.handle("GET /settings/title-model", a.requireAuth(a.titles.GetTitleModel))
 	routes.handle("PUT /settings/title-model", a.requireAuth(a.titles.SetTitleModel))
+	routes.scoped("GET /settings/content-language/review", a.requireAuth(a.reviewContentLanguage))
+	routes.scoped("PUT /settings/content-language", a.requireAuth(a.setContentLanguage))
 
 	routes.handle("POST /providers", a.requireAuth(a.providers.CreateProvider))
 	routes.handle("GET /providers/{providerID}", a.requireAuth(a.providers.GetProvider))

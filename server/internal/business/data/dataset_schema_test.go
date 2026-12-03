@@ -340,6 +340,9 @@ func (c *datasetSchemaWriteConn) ExecContext(_ context.Context, query string, ar
 }
 
 func (c *datasetSchemaWriteConn) QueryContext(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	if c.tx != 0 && strings.Contains(query, "FROM settings WHERE key=$1 FOR SHARE") && len(args) == 1 && args[0].Value == "content.language" {
+		return &datasetSnapshotRows{columns: []string{"locale", "version"}, values: []driver.Value{"", int64(1)}}, nil
+	}
 	if c.tx == 0 || len(args) != 1 || args[0].Value != c.id {
 		return nil, errors.New("read has no transaction snapshot for the same ID")
 	}

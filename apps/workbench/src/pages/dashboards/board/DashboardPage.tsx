@@ -94,7 +94,7 @@ function newID(): string {
 
 export function DashboardPage() {
   const { id = '' } = useParams()
-  const { t, locale } = useI18n()
+  const { t, locale, errorText, fieldText } = useI18n()
   const space = useSpace()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -209,8 +209,8 @@ export function DashboardPage() {
       // A layout somebody else changed is not a value to overwrite: the page says so and waits.
       if (currentIdentity.current !== identity) return
       if (error instanceof ApiError && error.status === 409) setConflict(true)
-      setSaveProblem(error instanceof ApiError && Object.keys(error.fields).length
-        ? Object.values(error.fields).join('; ') : error instanceof Error ? error.message : String(error))
+      const fields = Object.entries(fieldText(error))
+      setSaveProblem(fields.length ? fields.map(([path, message]) => `${path} · ${message}`).join(' / ') : errorText(error))
     } finally {
       setSaving(false)
     }

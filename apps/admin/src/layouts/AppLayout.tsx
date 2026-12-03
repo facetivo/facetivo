@@ -5,6 +5,7 @@ import { cn, Avatar, IconButton, Menu } from '@console/components/ui'
 import { RoleBadge } from '../components/RoleBadge'
 import {
   NotePenIcon,
+  SettingsIcon,
   SchemaIcon,
   AccessIcon,
   ArrowLeftIcon,
@@ -57,6 +58,7 @@ const navigation: { label: MessageKey | null; items: NavEntry[] }[] = [
       { to: '/users', key: 'nav.users', icon: <UsersIcon size={16} /> },
       { to: '/access', key: 'nav.access', icon: <AccessIcon size={16} /> },
       { to: '/audit', key: 'nav.audit', icon: <AccessIcon size={16} /> },
+      { to: '/settings', key: 'nav.settings', icon: <SettingsIcon size={16} />, needs: 'platform:settings:update' },
     ],
   },
   {

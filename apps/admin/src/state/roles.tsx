@@ -6,13 +6,13 @@ import { adminApi as api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
 import type { RoleInfo, RoleTranslation } from '@console/types'
 
-export function roleTranslation(translations: Record<string, RoleTranslation>, field: keyof RoleTranslation, locale: string): string | undefined {
-  const languages = [locale, locale.split('-')[0], 'en', ...Object.keys(translations).sort()]
+export function roleTranslation(translations: Record<string, RoleTranslation>, field: keyof RoleTranslation, locale: string, defaultLocale = 'en'): string | undefined {
+  const languages = [locale, locale.split('-')[0], defaultLocale, 'en', ...Object.keys(translations).sort()]
   return languages.map((language) => translations[language]?.[field].trim()).find(Boolean)
 }
 
 export function roleText(role: RoleInfo | undefined, field: keyof RoleTranslation, locale: string): string {
-  return roleTranslation(role?.translations ?? {}, field, locale) ?? role?.[field] ?? ''
+  return roleTranslation(role?.translations ?? {}, field, locale, role?.defaultLocale) ?? role?.[field] ?? ''
 }
 
 interface RolesContextValue {
