@@ -1,20 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { createPortal } from 'react-dom'
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { workbenchApi as api, ApiError } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import { press } from '@console/lib/analytics'
 import type { MessageKey } from '@console/i18n/locales'
-import { Button, Field, IconButton, InfoTip, Input, Menu, Modal, Select } from '@console/components/ui'
+import { Button, Drawer, Field, IconButton, InfoTip, Input, Menu, Modal, Select } from '@console/components/ui'
 import { CodeField } from '@console/components/editor/CodeField'
 import { AlertIcon, BookOpenIcon, CheckIcon, ChevronDownIcon, ConnectorIcon, PlusIcon, RefreshIcon, SendIcon, TrashIcon, WeComIcon, WebhookIcon } from '@console/components/icons'
 import type { Connector, ConnectorInput, IMConnectorSettings, IntegrationEndpoint } from '@console/types'
 import { DiscardChangesDialog } from '../../components/DiscardChangesDialog'
 import { useSpace } from '../../state/space'
 import { workspaceRouteID } from '../../routing/workspaceUrl'
-import { useHeadSlot, usePaneOpen, useUnsavedNavigation, WorkPane } from '../shell/Pane'
+import { useUnsavedNavigation, WorkPane } from '../shell/Pane'
 import { type DirectorySection, ResourceDirectory, ResourceDirectoryLink } from '../../components/ResourceDirectory'
 import { integrationKeys } from '../integrations/integrationsModel'
 import { WeComDebugDialog } from './WeComDebugDialog'
@@ -88,18 +87,25 @@ function connectionFailed(status: ReturnType<typeof connectionStatus>) {
   return status === 'invalid_credentials' || status === 'replaced' || status === 'error'
 }
 
-function ConnectionStatus({ connector, editable = false }: { connector: Connector; editable?: boolean }) {
+function ConnectionSummary({ connector, control }: { connector: Connector; control?: ReactNode }) {
   const { t } = useI18n()
   const status = connectionStatus(connector)
   const failed = connectionFailed(status)
-  const help = connector.kind === 'wecom' && editable && failed ? t(`connector.recovery.${status}`) : undefined
-  return <div className="connector-health" data-status={status} role="status">
-    {failed ? <AlertIcon size={16} /> : <span className="connector-status-dot" aria-hidden="true" />}
+  const kind = connectionTypes.find((choice) => choice.kind === connector.kind)
+  const help = connector.kind === 'wecom' && control && failed ? t(`connector.recovery.${status}`) : undefined
+  return <div className="connector-summary">
     <div>
-      <strong>{t(`connector.status.${status}`)}</strong>
-      {help && <p>{help}</p>}
-      {connector.kind !== 'wecom' && failed && connector.lastError && <p>{connector.lastError}</p>}
+      {kind && <p className="connector-summary-kind">{t(kind.title)}</p>}
+      <div className="connector-health" data-status={status} role="status">
+        {failed ? <AlertIcon size={16} /> : <span className="connector-status-dot" aria-hidden="true" />}
+        <div>
+          <strong>{t(`connector.status.${status}`)}</strong>
+          {help && <p>{help}</p>}
+          {connector.kind !== 'wecom' && failed && connector.lastError && <p>{connector.lastError}</p>}
+        </div>
+      </div>
     </div>
+    {control}
   </div>
 }
 
@@ -118,9 +124,7 @@ export function ConnectorsPage({ id, route, sections, endpointRows = [], endpoin
   const space = useSpace()
   const canManage = space.personal || space.canManage
   const href = route ?? ((ref?: string) => space.href('/connectors' + (ref ? '/' + encodeURIComponent(ref) : '')))
-  const [open, setOpen] = usePaneOpen('connectors')
   const [search, setSearch] = useState('')
-  const head = useHeadSlot()
   const connectors = useQuery({ queryKey: ['connectors', space.homeKey, 'list'], queryFn: () => api.listConnectors(space.homeKey), refetchInterval: 10000 })
   const items = connectors.data?.items ?? []
   const term = search.trim().toLocaleLowerCase(locale)
@@ -130,14 +134,14 @@ export function ConnectorsPage({ id, route, sections, endpointRows = [], endpoin
   const label = t(route ? 'integrations.connections' : 'connector.title')
   const showNew = (kind?: ConnectorKind) => navigate(href('new') + (kind ? '?' + new URLSearchParams({ kind }) : ''))
   const picker = onCreateEndpoint ? <Menu label={t('integrations.newConnection')} panelWidth={256}
-    trigger={<Button variant={connectorId ? 'secondary' : 'primary'} size="sm" iconLabel={t('integrations.newConnection')} icon={<PlusIcon size={16} />} />}
+    trigger={<Button variant="primary" size="sm" iconLabel={t('integrations.newConnection')} icon={<PlusIcon size={16} />} />}
     items={[
       ...connectionTypes.map(({ kind, title, icon: Icon, usage }) => ({
         label: kind === 'custom_webhook' ? t('connector.kind.customWebhookOutbound') : t(title),
         title: t(usage), icon: <Icon size={15} />, onSelect: () => showNew(kind),
       })),
       { label: t('integrations.newEndpoint'), icon: <WebhookIcon size={15} />, onSelect: onCreateEndpoint },
-    ]} /> : <Button variant={connectorId ? 'secondary' : 'primary'} size="sm" iconLabel={t('connector.new')}
+    ]} /> : <Button variant="primary" size="sm" iconLabel={t('connector.new')}
     icon={<PlusIcon size={16} />} onClick={() => showNew()} />
   const selectedConnector = items.find((item) => item.id === connectorId)
   const directoryError = connectors.error || endpointError
@@ -146,14 +150,12 @@ export function ConnectorsPage({ id, route, sections, endpointRows = [], endpoin
     if (endpointError) onRetryEndpoints?.()
   }
   const checkingEndpoint = !!connectorId && connectorId !== 'new' && !selectedEndpoint && !selectedConnector && (endpointPending || Boolean(endpointError))
-  const newConnection = canManage && connectorId !== 'new' ? picker : null
+  const newConnection = canManage ? picker : null
+  const close = () => navigate(href(), { replace: true })
   if (!canManage && connectorId === 'new') return <Navigate to={href()} replace />
-  return <WorkPane directoryIndex detailSelected={Boolean(connectorId)} className={`configuration-page configuration-connectors${sections ? ' integration-page' : ''}`} label={label}
-    listHref={href()} open={open} onOpenChange={setOpen}
-    headSlot={head} head={selectedEndpoint ? <h1 className="wb-resource-title" title={selectedEndpoint.name}>{selectedEndpoint.name}</h1>
-      : !canManage && selectedConnector ? <h1 className="wb-resource-title" title={selectedConnector.name}>{selectedConnector.name}</h1>
-      : canManage && connectorId && !checkingEndpoint ? null : <h1 className="wb-page-title">{sections ? t('integrations.title') : label}</h1>}
-    action={selectedEndpoint ? endpointAction : undefined}
+  return <><WorkPane directoryIndex detailSelected={false} className={`configuration-page configuration-connectors${sections ? ' integration-page' : ''}`} label={label}
+    listHref={href()} open onOpenChange={() => {}}
+    head={<h1 className="wb-page-title">{sections ? t('integrations.title') : label}</h1>}
     listAction={sections ? null : newConnection}
     panel={<ResourceDirectory columns={{ name: t('connector.name'), detail: t('connector.kind'), meta: t('drawer.status') }}
       placeholder={t('connector.search')}
@@ -176,24 +178,25 @@ export function ConnectorsPage({ id, route, sections, endpointRows = [], endpoin
       })}
       {endpointMatches.map((endpoint) => <ResourceDirectoryLink key={endpoint.id} href={href(endpoint.id)} current={endpoint.id === connectorId}
         name={endpoint.name} icon={<WebhookIcon size={16} />} detail={t('integrations.webhook')} />)}
-    </ResourceDirectory>}>
-    {selectedEndpoint ? endpointDetail : checkingEndpoint ? <div className="automation-main">
+    </ResourceDirectory>}>{null}</WorkPane>
+    {selectedEndpoint ? <Drawer open title={selectedEndpoint.name} onClose={close} headerActions={endpointAction} className="integration-drawer">
+      {endpointDetail}
+    </Drawer> : checkingEndpoint ? <Drawer open title={label} onClose={close} className="integration-drawer">
       <QueryFeedback pending={endpointPending} error={endpointError} onRetry={retryDirectory} />
-    </div> : connectorId && !canManage ? <div className="automation-main">
+    </Drawer> : connectorId && !canManage ? <Drawer open title={selectedConnector?.name || label} onClose={close} className="integration-drawer configuration-connectors">
       <QueryFeedback pending={connectors.isPending} error={directoryError} onRetry={retryDirectory} />
       {selectedConnector ? <div className="automation-content connector-content">
-        <ConnectionStatus connector={selectedConnector} />
+        <ConnectionSummary connector={selectedConnector} />
         {connectorDetails?.(selectedConnector)}
       </div> : connectors.isSuccess ? <p className="wb-pane-empty">{t('error.notFound')}</p> : null}
-    </div> : connectorId ? <div className="automation-main">
-      <ConnectorEditor key={`${space.key}:${connectorId}`} connectorId={connectorId} headSlot={head.node}
+    </Drawer> : connectorId ? <ConnectorEditor key={`${space.key}:${connectorId}`} connectorId={connectorId} onClose={close}
         initialKind={connectorId === 'new' ? initialKind : undefined} route={href} connectorDetails={connectorDetails} />
-    </div> : null}
-  </WorkPane>
+    : null}
+  </>
 }
 
-function ConnectorEditor({ connectorId, headSlot, route, connectorDetails, initialKind }: {
-  connectorId: string; headSlot?: HTMLElement | null; route: (id?: string) => string; connectorDetails?: (connector: Connector) => ReactNode
+function ConnectorEditor({ connectorId, onClose, route, connectorDetails, initialKind }: {
+  connectorId: string; onClose: () => void; route: (id?: string) => string; connectorDetails?: (connector: Connector) => ReactNode
   initialKind?: ConnectorKind
 }) {
   const { t, errorText, fieldText } = useI18n()
@@ -387,25 +390,34 @@ function ConnectorEditor({ connectorId, headSlot, route, connectorDetails, initi
     }
   }
 
-  const head = <header className="configuration-resource-head configuration-connector-head">
-    <h1 className="wb-resource-title" title={draft.name.trim() || current?.name}>{draft.name.trim() || current?.name || t(editingId ? 'connector.title' : 'connector.new')}</h1>
-    {current && kindOption ? <span className="configuration-inline-meta">{t(kindOption.title)}</span> : null}
+  const actions = <>
     {dirty ? <span className="configuration-dirty connector-dirty" title={t('agents.unsaved')} role="status">
       <span className="wb-visually-hidden">{t('agents.unsaved')}</span>
     </span> : null}
-    {current && <IconButton label={t('common.delete')} disabled={saving || deleting || testing} onClick={() => {
-      setDeleteTarget(current)
-      setDeleteError('')
-    }}><TrashIcon size={16} /></IconButton>}
-    <Button type="submit" form="connector-settings" variant="primary" size="sm" loading={saving} disabled={deleting || testing || !visibleKind}>{t('common.save')}</Button>
-  </header>
+    {current && <Menu label={t('workbench.moreActions')}
+      items={[{ label: t('common.delete'), tone: 'danger', icon: <TrashIcon size={15} />, disabled: saving || deleting || testing,
+        onSelect: () => { setDeleteTarget(current); setDeleteError('') } }]} />}
+  </>
+  const enableConnection = <label className="automation-check connector-enable">
+    <input type="checkbox" form="connector-settings" checked={draft.enabled} onChange={(e) => patch('enabled', e.target.checked)} />
+    {t(draft.kind === 'wecom' ? 'connector.enabled' : 'connector.webhookEnabled')}
+  </label>
+  const groupChats = [...new Set([
+    ...(destinations.data?.items ?? []).filter((destination) => destination.chatType === 'group').map((destination) => destination.chatId),
+    ...draft.im.allowedChats,
+  ])]
 
   return <>
-    {headSlot ? createPortal(head, headSlot) : head}
+    <Drawer open title={current?.name || t(editingId ? 'connector.title' : 'connector.new')} onClose={onClose}
+      className="integration-drawer configuration-connectors" headerActions={actions} closeDisabled={saving || deleting || testing}
+      footer={(!editingId || current) && <Button type="submit" form="connector-settings" variant="primary" size="sm"
+        loading={saving} disabled={deleting || testing || !visibleKind}>{t('common.save')}</Button>}>
     <QueryFeedback pending={!!editingId && detail.isPending} error={detail.error} onRetry={() => void detail.refetch()} />
-    {debugOpen && current?.kind === 'wecom' && <WeComDebugDialog group={group} connector={current} onClose={() => setDebugOpen(false)} />}
     {(!editingId || current) && <div className="automation-content connector-content">
-        {current && <ConnectionStatus connector={current} editable />}
+        {current && <>
+          <ConnectionSummary connector={current} control={enableConnection} />
+          {connectorDetails?.(current)}
+        </>}
         <form id="connector-settings" className="automation-form" onSubmit={save}>
           {!current && !initialKind && <section className="connector-section" aria-labelledby="connector-type-heading">
             <h2 id="connector-type-heading" className="connector-section-title">{t('connector.kind')}</h2>
@@ -466,28 +478,6 @@ function ConnectorEditor({ connectorId, headSlot, route, connectorDetails, initi
                 <p className="connector-test-result connector-test-error" role="alert"><AlertIcon size={14} />{connectionTest.message}</p>}
               {showTestHint && <p id="connector-test-hint" className="automation-hint connector-test-hint">{t('connector.testSingleSession')}</p>}
             </div>
-            {current && <section className="connector-chat-access" aria-labelledby="connector-chat-access-heading">
-              <div className="heading-with-info">
-                <h3 id="connector-chat-access-heading">{t('connector.approvedGroups')}</h3>
-                <InfoTip label={t('connector.approvedGroups')}>{t('connector.groupHint')}</InfoTip>
-                <IconButton type="button" label={t('connector.refreshGroups')} disabled={destinations.isFetching}
-                  onClick={() => void destinations.refetch()}><RefreshIcon size={14} /></IconButton>
-              </div>
-              <QueryFeedback pending={destinations.isPending} error={destinations.error} onRetry={() => void destinations.refetch()} />
-              <div className="connector-chat-list">
-                {[...new Set([
-                  ...(destinations.data?.items ?? []).filter((destination) => destination.chatType === 'group').map((destination) => destination.chatId),
-                  ...draft.im.allowedChats,
-                ])].map((chatId) => <label key={chatId} className="automation-check" title={chatId}>
-                  <input type="checkbox" checked={draft.im.allowedChats.includes(chatId)} onChange={(event) => patchIM('allowedChats', event.target.checked
-                    ? [...draft.im.allowedChats, chatId]
-                    : draft.im.allowedChats.filter((id) => id !== chatId))} /><span>{chatId}</span>
-                </label>)}
-                {destinations.isSuccess && !destinations.data.items.some((destination) => destination.chatType === 'group') && !draft.im.allowedChats.length &&
-                  <span className="automation-hint">{t('connector.noGroups')}</span>}
-              </div>
-              {fields.allowedChats && <p className="field-error" role="alert">{fields.allowedChats}</p>}
-            </section>}
           </> : draft.kind === 'wecom_webhook' ? <>
             <Field label={t('connector.webhookUrl')} htmlFor="connector-webhook-url" error={fields.webhookUrl} help={current ? t('connector.webhookKeep') : undefined}>
               <Input id="connector-webhook-url" type="password" required={!current} value={draft.webhookUrl} onChange={(e) => patch('webhookUrl', e.target.value)}
@@ -516,15 +506,30 @@ function ConnectorEditor({ connectorId, headSlot, route, connectorDetails, initi
               </div> : null}
             </details>
           </>}
-          <label className="automation-check">
-            <input type="checkbox" checked={draft.enabled} onChange={(e) => patch('enabled', e.target.checked)} />
-            {t(draft.kind === 'wecom' ? 'connector.enabled' : 'connector.webhookEnabled')}
-          </label>
-          {error && <p className="automation-error" role="alert">{error}</p>}
           </section>}
+          {!!current && draft.kind === 'wecom' && <section className="connector-section connector-chat-access" aria-labelledby="connector-chat-access-heading">
+            <div className="heading-with-info">
+              <h2 id="connector-chat-access-heading" className="connector-section-title">{t('connector.approvedGroups')}</h2>
+              <InfoTip label={t('connector.approvedGroups')}>{t('connector.groupHint')}</InfoTip>
+              <IconButton type="button" label={t('connector.refreshGroups')} disabled={destinations.isFetching}
+                onClick={() => void destinations.refetch()}><RefreshIcon size={14} /></IconButton>
+            </div>
+            <QueryFeedback pending={destinations.isPending} error={destinations.error} onRetry={() => void destinations.refetch()} />
+            {groupChats.length > 0 ? <div className="connector-chat-list">
+              {groupChats.map((chatId) => <label key={chatId} className="automation-check" title={chatId}>
+                <input type="checkbox" checked={draft.im.allowedChats.includes(chatId)} onChange={(event) => patchIM('allowedChats', event.target.checked
+                  ? [...draft.im.allowedChats, chatId]
+                  : draft.im.allowedChats.filter((id) => id !== chatId))} /><span>{chatId}</span>
+              </label>)}
+            </div> : destinations.isSuccess && <p className="automation-hint">{t('connector.noGroups')}</p>}
+            {fields.allowedChats && <p className="field-error" role="alert">{fields.allowedChats}</p>}
+          </section>}
+          {!current && visibleKind && enableConnection}
+          {error && <p className="automation-error" role="alert">{error}</p>}
         </form>
-        {current && connectorDetails?.(current)}
       </div>}
+    </Drawer>
+    {debugOpen && current?.kind === 'wecom' && <WeComDebugDialog group={group} connector={current} onClose={() => setDebugOpen(false)} />}
     <DiscardChangesDialog {...navigation.discardPrompt} />
     <Modal open={!!deleteTarget} onClose={closeDelete} title={t('common.delete')} size="sm" busy={deleting}
       footer={<>

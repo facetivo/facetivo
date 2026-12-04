@@ -78,7 +78,7 @@ export function ResourceDirectoryLink({ href, current, name, icon, tag, detail, 
   name: string
   icon: ReactNode
   tag?: string
-  time?: string
+  time?: ReactNode
   /** Additional context fits in the full-width directory. */
   detail?: string
   meta?: ReactNode

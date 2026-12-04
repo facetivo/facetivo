@@ -7,6 +7,19 @@ import { civilInstants, toSchedule, type Frequency, type ScheduleDraft } from '.
 
 const frequencies: Frequency[] = ['daily', 'weekly', 'monthly', 'once', 'cron']
 const week = [1, 2, 3, 4, 5, 6, 0]
+
+export function formatScheduleDate(value: string, locale: string, timezone: string) {
+  try { return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone: timezone }).format(new Date(value)) }
+  catch { return value }
+}
+
+export function ScheduleRunList({ runs, timezone }: { runs: string[]; timezone: string }) {
+  const { locale } = useI18n()
+  return <ul className="integration-schedule-runs">{runs.map((run) => <li key={run}>
+    <time dateTime={run}>{formatScheduleDate(run, locale, timezone)}</time>
+  </li>)}</ul>
+}
+
 export function ScheduleFields({ value, change, error }: { value: ScheduleDraft; change: (value: ScheduleDraft) => void; error?: string }) {
   const { homeKey: group } = useSpace()
   const { t, locale, errorText } = useI18n()
@@ -18,10 +31,6 @@ export function ScheduleFields({ value, change, error }: { value: ScheduleDraft;
   })
   const zone = value.timezone.trim()
   const instants = value.frequency === 'once' ? civilInstants(value.localRunAt, zone) : []
-  const formatDate = (date: string) => {
-    try { return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone: zone }).format(new Date(date)) }
-    catch { return date }
-  }
   const describeDay = (day: number) => new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone: 'UTC' }).format(new Date(Date.UTC(2026, 0, 4 + day)))
   return <div className="integration-form-grid">
     <Field label={t('integrations.frequency')} error={error && value.frequency !== 'cron' ? error : undefined}><Select value={value.frequency} onChange={(e) => {
@@ -49,9 +58,10 @@ export function ScheduleFields({ value, change, error }: { value: ScheduleDraft;
       error={error ?? (preview.error ? errorText(preview.error) : undefined)}>
       <Input className="mono" required value={value.cron} placeholder="30 9 * * 1,3" spellCheck={false} onChange={(e) => update('cron', e.target.value)} />
     </Field></div>}
-    {schedule && !(value.frequency === 'cron' && preview.error) && <output className="field-hint integration-schedule-preview integration-span" aria-live="polite">
-      <span>{t('integrations.nextRuns')}</span> {preview.isFetching ? t('workbench.resourcesWait') : preview.error ? errorText(preview.error)
-        : preview.data?.nextRuns?.length ? preview.data.nextRuns.map(formatDate).join(' · ') : t('integrations.noNextRuns')}
-    </output>}
+    {schedule && !(value.frequency === 'cron' && preview.error) && <div className="trigger-upcoming integration-span" aria-live="polite">
+      <h3>{t('integrations.schedulePreview')}</h3>
+      {preview.data?.nextRuns?.length && !preview.isFetching ? <ScheduleRunList runs={preview.data.nextRuns} timezone={zone} />
+        : <p className="field-hint">{preview.isFetching ? t('workbench.resourcesWait') : preview.error ? errorText(preview.error) : t('integrations.noNextRuns')}</p>}
+    </div>}
   </div>
 }

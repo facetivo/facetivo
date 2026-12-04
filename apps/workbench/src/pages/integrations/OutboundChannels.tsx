@@ -1,14 +1,14 @@
-import { useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, IconButton, InfoTip, Modal } from '@console/components/ui'
-import { ChevronRightIcon, ConnectorIcon, PencilIcon, PlusIcon, StopIcon, TrashIcon, WebhookIcon, WeComIcon } from '@console/components/icons'
+import { Button, IconButton, InfoTip, Menu, Modal, type MenuItem } from '@console/components/ui'
+import { AlertIcon, ConnectorIcon, MoreIcon, PencilIcon, PlusIcon, RefreshIcon, StopIcon, TrashIcon, WebhookIcon, WeComIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { workbenchApi as api } from '@console/lib/api'
 import type { ChannelBinding, ChannelBindingInput, Connector } from '@console/types'
 import { useSpace } from '../../state/space'
 import { BindingEditor, type BindingTarget } from './BindingEditor'
-import { integrationKeys, integrationPath } from './integrationsModel'
+import { integrationKeys, integrationPath, outboundConnectionState } from './integrationsModel'
 import './integrations.css'
 
 type DraftConversation = { agentId?: string; persist: () => Promise<string>; onSaved: () => void }
@@ -23,7 +23,7 @@ export function OutboundChannels({ owner, onClose, agentHref, draft }: {
 }) {
   const space = useSpace()
   const group = space.homeKey
-  const { t, errorText } = useI18n()
+  const { t, locale, errorText } = useI18n()
   const cache = useQueryClient()
   const canEdit = owner.ownerType === 'conversation' || space.personal || space.canManage
   const key = ['outbound-channels', group, draft ? 'draft' : owner.ownerType, draft?.agentId ?? owner.ownerId] as const
@@ -36,6 +36,10 @@ export function OutboundChannels({ owner, onClose, agentHref, draft }: {
   const connections = configuration.data?.connections ?? []
   const bindings = configuration.data?.bindings ?? []
   const inherited = configuration.data?.inherited ?? []
+  const overridden = configuration.data?.overridden ?? []
+  const configured = bindings.filter((binding) => !overridden.some((source) => sameDestination(binding, source)))
+  const defaults = [...inherited, ...overridden].sort((one, other) => one.name.localeCompare(other.name, locale))
+  const connectionFor = (binding: ChannelBinding) => connections.find((connection) => connection.id === binding.connectionId)
   const listChanged = () => Promise.all([
     cache.invalidateQueries({ queryKey: ['outbound-channels', group] }),
     cache.invalidateQueries({ queryKey: integrationKeys.index(group) }),
@@ -59,7 +63,14 @@ export function OutboundChannels({ owner, onClose, agentHref, draft }: {
       name: binding.name, connectionId: binding.connectionId, recipient: binding.recipient,
       outboundInstructions: binding.outboundInstructions, enabled: false }),
   })
-  const restored = deleting && configuration.data?.overridden?.find((binding) => sameDestination(deleting, binding))
+  const restored = deleting && overridden.find((binding) => sameDestination(deleting, binding))
+  const confirmRemoval = (binding: ChannelBinding) => {
+    remove.reset()
+    setDeleting(binding)
+  }
+  const editAction = (binding: ChannelBinding): MenuItem => ({
+    label: t('common.edit'), icon: <PencilIcon size={14} />, onSelect: () => setEditor(binding),
+  })
   const closeEditor = () => { setEditor(undefined); setOverride(undefined) }
   if (canEdit && (editor !== undefined || override)) return <BindingEditor owner={owner} binding={editor ?? undefined} override={override}
     kinds={['send']} connectors={connections} endpoints={[]} onClose={closeEditor} manageConnections={manageConnections}
@@ -78,24 +89,16 @@ export function OutboundChannels({ owner, onClose, agentHref, draft }: {
           <p className="field-error">{errorText(configuration.error)}</p>
           <div><Button size="sm" onClick={() => void configuration.refetch()}>{t('common.retry')}</Button></div>
         </div>}
-        {Boolean(configuration.data && !bindings.length) && <p className="field-hint">{t(canEdit ? 'integrations.noOutbound' : 'integrations.noConfiguredOutbound')}</p>}
-        {bindings.length > 0 && <ul className="outbound-channel-list">
-          {bindings.map((binding) => <li key={binding.id}>
-            {canEdit ? <><button type="button" className="outbound-channel-row"
-              aria-label={t('integrations.editOutboundNamed', { name: binding.name })} onClick={() => setEditor(binding)}>
-              <ChannelRow binding={binding} connection={connections.find((connection) => connection.id === binding.connectionId)} />
-              <ChevronRightIcon size={14} />
-            </button>
-            <IconButton label={t('integrations.unbindNamed', { name: binding.name })} onClick={() => {
-              remove.reset()
-              setDeleting(binding)
-            }}><TrashIcon size={14} /></IconButton></> : <div className="outbound-channel-row">
-              <ChannelRow binding={binding} connection={connections.find((connection) => connection.id === binding.connectionId)} />
-            </div>}
-          </li>)}
+        {configuration.data && !configured.length && <p className="field-hint">{t(defaults.length ? 'integrations.noConversationOutbound'
+          : canEdit ? 'integrations.noOutbound' : 'integrations.noConfiguredOutbound')}</p>}
+        {configured.length > 0 && <ul className="outbound-channel-list">
+          {configured.map((binding) => <ChannelRow key={binding.id} binding={binding} connection={connectionFor(binding)}
+            onEdit={canEdit ? () => setEditor(binding) : undefined}
+            actions={canEdit ? [editAction(binding), { label: t('integrations.unbind'), icon: <TrashIcon size={14} />,
+              tone: 'danger', onSelect: () => confirmRemoval(binding) }] : []} />)}
         </ul>}
         {mute.error && <p role="alert" className="field-error">{errorText(mute.error)}</p>}
-        {(inherited.length > 0 || Boolean((agentHref || draft?.agentId) && configuration.data)) && <section className="outbound-channel-inherited">
+        {(defaults.length > 0 || Boolean((agentHref || draft?.agentId) && configuration.data)) && <section className="outbound-channel-inherited">
           <div className="outbound-channel-heading">
             <div className="heading-with-info">
               <h3>{t('integrations.inheritedOutbound')}</h3>
@@ -103,26 +106,35 @@ export function OutboundChannels({ owner, onClose, agentHref, draft }: {
             </div>
             {agentHref && <Link className="btn btn-ghost btn-sm" to={agentHref}>{t('integrations.openAgent')}</Link>}
           </div>
-          {!inherited.length && <p className="field-hint">{t(configuration.data?.overridden?.length
-            ? 'integrations.allInheritedOverridden' : 'integrations.noInheritedOutbound')}</p>}
-          {inherited.length > 0 && <ul className="outbound-channel-list">
-            {inherited.map((binding) => <li key={binding.id}>
-              <div className="outbound-channel-row">
-                <ChannelRow binding={binding} connection={connections.find((connection) => connection.id === binding.connectionId)} />
-              </div>
-              <IconButton label={t('integrations.overrideOutboundNamed', { name: binding.name })} disabled={mute.isPending}
-                onClick={() => { mute.reset(); setOverride(binding) }}><PencilIcon size={14} /></IconButton>
-              <IconButton label={t('integrations.disableInheritedNamed', { name: binding.name })} disabled={mute.isPending}
-                onClick={() => mute.mutate(binding)}><StopIcon size={14} /></IconButton>
-            </li>)}
+          {!defaults.length && <p className="field-hint">{t('integrations.noInheritedOutbound')}</p>}
+          {defaults.length > 0 && <ul className="outbound-channel-list">
+            {defaults.map((source) => {
+              const local = bindings.find((binding) => sameDestination(binding, source))
+              const binding = local ?? source
+              return <ChannelRow key={source.id} binding={binding} connection={connectionFor(binding)}
+                note={local ? t(local.enabled ? 'integrations.overriddenHere' : 'integrations.disabledHere') : undefined}
+                defaultName={local && local.name !== source.name ? source.name : undefined}
+                onEdit={local && canEdit ? () => setEditor(local) : undefined}
+                actions={!canEdit ? [] : local ? [editAction(local), {
+                  label: t('integrations.restoreInherited'), icon: <RefreshIcon size={14} />, onSelect: () => confirmRemoval(local),
+                }] : [{
+                  label: t('integrations.overrideHere'), icon: <PencilIcon size={14} />,
+                  disabled: mute.isPending, onSelect: () => { mute.reset(); setOverride(source) },
+                }, {
+                  label: t('integrations.disableHere'), icon: <StopIcon size={14} />,
+                  disabled: mute.isPending, onSelect: () => mute.mutate(source),
+                }]} />
+            })}
           </ul>}
         </section>}
       </div>
     </Modal>
-    <Modal open={canEdit && Boolean(deleting)} size="sm" title={t('integrations.unbind')} busy={remove.isPending}
+    <Modal open={canEdit && Boolean(deleting)} size="sm" title={t(restored ? 'integrations.restoreInherited' : 'integrations.unbind')} busy={remove.isPending}
       onClose={() => setDeleting(undefined)} footer={<>
         <Button variant="ghost" disabled={remove.isPending} onClick={() => setDeleting(undefined)}>{t('common.cancel')}</Button>
-        <Button variant="danger" loading={remove.isPending} onClick={() => deleting && remove.mutate(deleting.id)}>{t('integrations.unbind')}</Button>
+        <Button variant={restored ? 'primary' : 'danger'} loading={remove.isPending} onClick={() => deleting && remove.mutate(deleting.id)}>
+          {t(restored ? 'integrations.restoreInherited' : 'integrations.unbind')}
+        </Button>
       </>}>
       {deleting && <p>{restored
         ? t('integrations.restoreInheritedConfirm', { name: deleting.name, inherited: restored.name })
@@ -132,23 +144,32 @@ export function OutboundChannels({ owner, onClose, agentHref, draft }: {
   </>
 }
 
-function ChannelRow({ binding, connection }: { binding: ChannelBinding; connection?: Connector }) {
+function ChannelRow({ binding, connection, note, defaultName, onEdit, actions }: {
+  binding: ChannelBinding; connection?: Connector; note?: string; defaultName?: string; onEdit?: () => void; actions: MenuItem[]
+}) {
   const { t } = useI18n()
+  const descriptionId = useId()
   const Icon = connection?.kind.startsWith('wecom') ? WeComIcon : connection ? WebhookIcon : ConnectorIcon
-  let status = ''
-  if (!binding.enabled) status = t('integrations.disabled')
-  else if (connection && !connection.enabled) status = t('integrations.connectionDisabled')
-  else if (connection?.kind === 'wecom' && connection.status !== 'connected') status = t(`connector.status.${connection.status}`)
+  const statusKey = binding.enabled ? outboundConnectionState(connection) : note ? undefined : 'integrations.disabled'
+  const status = statusKey && t(statusKey)
   const recipient = binding.recipient && t(binding.recipient.chatType === 'group' ? 'integrations.groupRecipient' : 'integrations.singleRecipient', { name: binding.recipient.chatId })
-  const destination = [connection?.name, recipient].filter(Boolean).join(' · ')
-  return <>
-    <span className="outbound-channel-name"><Icon size={16} /><span title={binding.name}>{binding.name}</span></span>
-    <span className="outbound-channel-destination" title={destination} data-has-recipient={Boolean(recipient) || undefined}>
-      {connection?.name && <span className="outbound-connection-name">{connection.name}</span>}
-      {recipient && <span className="outbound-recipient-name" aria-label={recipient}>
-        <span>{recipient}</span><span className="outbound-recipient-compact" aria-hidden="true">{binding.recipient?.chatId}</span>
-      </span>}
-    </span>
-    {status && <span className="outbound-channel-status">{status}</span>}
+  const title = [binding.name, connection?.name !== binding.name && connection?.name, recipient].filter(Boolean).join('\n')
+  const label = t('integrations.channelActions', { name: binding.name })
+  const noteId = note ? `${descriptionId}-note` : undefined
+  const defaultLabel = defaultName ? t('integrations.originalOutbound', { name: defaultName }) : undefined
+  const content = <>
+    <span className="outbound-channel-name"><Icon size={16} aria-hidden="true" /><span title={title}>{binding.name}</span></span>
+    {note && <span className="outbound-channel-note" id={noteId} title={defaultLabel ?? note}>{note}</span>}
+    {status && <span className="outbound-channel-status" title={status}>
+      {binding.enabled ? <AlertIcon size={14} aria-hidden="true" /> : <StopIcon size={14} aria-hidden="true" />}
+    </span>}
+    <span id={descriptionId} className="wb-visually-hidden">{[connection?.name, recipient, status, defaultLabel].filter(Boolean).join(' · ')}</span>
   </>
+  return <li>
+    {onEdit ? <button type="button" className="outbound-channel-row" aria-label={t('integrations.editOutboundNamed', { name: binding.name })}
+      aria-describedby={noteId ? `${descriptionId} ${noteId}` : descriptionId} onClick={onEdit}>{content}</button>
+      : <div className="outbound-channel-row">{content}</div>}
+    {actions.length > 0 && <Menu label={label} panelWidth={248}
+      trigger={<IconButton label={label}><MoreIcon size={16} /></IconButton>} items={actions} />}
+  </li>
 }

@@ -1,5 +1,5 @@
 import type { MessageKey } from '@console/i18n/locales'
-import type { ChannelBinding } from '@console/types'
+import type { ChannelBinding, Connector } from '@console/types'
 import { spaceHref } from '../../state/space'
 
 export const integrationTabs = ['connections', 'triggers', 'runs'] as const
@@ -14,6 +14,12 @@ export const wecomReplyLabels = {
 
 export function wecomReplyMode(binding: Pick<ChannelBinding, 'outboundEnabled' | 'replyMode'>): keyof typeof wecomReplyLabels {
   return binding.replyMode ?? (binding.outboundEnabled ? 'tool' : 'off')
+}
+
+export function outboundConnectionState(connection?: Connector): MessageKey | undefined {
+  if (!connection) return undefined
+  if (!connection.enabled) return 'integrations.connectionDisabled'
+  if (connection.kind === 'wecom' && connection.status !== 'connected') return `connector.status.${connection.status}`
 }
 
 export function integrationPath(group: string, tab: IntegrationTab, id?: string) {

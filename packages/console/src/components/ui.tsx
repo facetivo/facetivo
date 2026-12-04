@@ -369,17 +369,23 @@ export function Combobox({
     if (!open) return
     // Editable: the control is the field. A second field in the panel would be the same text typed
     // into two boxes, one of them a few pixels below the other.
-    inputRef.current?.focus()
+    const control = editable ? typedRef.current : buttonRef.current
+    const anchor = control?.getBoundingClientRect()
+    inputRef.current?.focus({ preventScroll: true })
     // A panel anchored to a rectangle is wrong the moment that rectangle moves, and closing is
     // better than a list floating over what it no longer belongs to. The list's own scrolling is
     // not that: it is the one place inside the panel where things move.
     const onMove = (event: Event) => {
       if (panelRef.current?.contains(event.target as Node)) return
+      if (event.type === 'scroll' && control && anchor) {
+        const next = control.getBoundingClientRect()
+        // A queued scroll event may arrive after the picker was already positioned.
+        if (next.left === anchor.left && next.top === anchor.top && next.width === anchor.width && next.height === anchor.height) return
+      }
       close()
     }
     const onDown = (event: MouseEvent) => {
       const target = event.target as Node
-      const control = editable ? typedRef.current : buttonRef.current
       if (panelRef.current?.contains(target) || control?.contains(target)) return
       close()
     }
@@ -747,8 +753,13 @@ export function useLayer({ open, rootRef, dialogRef, onClose, initialFocusRef, r
         firstControl ?? layer.dialog).focus()
     }
     return () => {
-      const wasTop = layers.at(-1) === layer
-      layers.splice(layers.indexOf(layer), 1)
+      const index = layers.indexOf(layer)
+      const wasTop = index === layers.length - 1
+      const coveringDialog = restoreFocus && layer.dialog ? layers.slice(index + 1).find((one) => one.dialog) : undefined
+      if (coveringDialog && (!coveringDialog.restoreFocus?.isConnected || layer.root.contains(coveringDialog.restoreFocus))) {
+        coveringDialog.restoreFocus = layer.restoreFocus
+      }
+      layers.splice(index, 1)
       if (layer.dialog && --scrollLocks === 0) {
         document.body.style.overflow = bodyOverflow
         backgroundObserver?.disconnect()
@@ -763,7 +774,7 @@ export function useLayer({ open, rootRef, dialogRef, onClose, initialFocusRef, r
         const remaining = activeDialog()
         if (layer.restoreFocus?.isConnected && !layer.restoreFocus.closest('[inert]') &&
           (!remaining || remaining.root.contains(layer.restoreFocus))) {
-          layer.restoreFocus.focus()
+          layer.restoreFocus.focus({ preventScroll: true })
         } else if (remaining?.dialog) {
           ;(focusableElements(remaining.dialog)[0] ?? remaining.dialog).focus()
         }
@@ -795,11 +806,11 @@ interface OverlayProps {
 // styles.css); a dialog that needs more than `xl` is a different surface, not a bigger dialog.
 export type ModalSize = 'sm' | 'md' | 'lg' | 'xl'
 
-type DrawerProps = OverlayProps & { insideDialog?: boolean; className?: string }
+type DrawerProps = OverlayProps & { insideDialog?: boolean; className?: string; headerActions?: ReactNode }
 
 function OverlaySurface({
   open, onClose, title, description, help, children, footer, wide, busy = false, closeDisabled = false,
-  onBeforeClose, initialFocusRef, size = 'md', side = false, insideDialog = false, className,
+  onBeforeClose, initialFocusRef, size = 'md', side = false, insideDialog = false, className, headerActions,
 }: DrawerProps & { size?: ModalSize; side?: boolean }) {
   const { t } = useI18n()
   const parentSurface = useContext(DialogSurfaceContext)
@@ -849,6 +860,7 @@ function OverlaySurface({
               </div> : <h2 id={titleId} className={`${prefix}-title`}>{title}</h2>}
               {description ? <p id={descriptionId} className={`${prefix}-description`}>{description}</p> : null}
             </div>
+            {headerActions && <div className={`${prefix}-header-actions`}>{headerActions}</div>}
             <IconButton type="button" label={t('common.close')} onClick={requestClose} disabled={busy || closeDisabled}>
               <CloseIcon size={15} />
             </IconButton>

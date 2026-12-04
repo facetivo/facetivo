@@ -1,12 +1,13 @@
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, workbenchApi as api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import { Button, Combobox, Field, IconButton, Input, Select, Textarea } from '@console/components/ui'
 import type { ChannelBinding, ChannelBindingInput, ChannelContext, ChannelKind, Connector, ConnectorDestination, IntegrationEndpoint } from '@console/types'
 import { useSpace } from '../../state/space'
-import { ConfigurationDrawer, ConfigurationModal } from '../../components/ConfigurationDrawer'
-import { integrationKeys, integrationPath, wecomReplyLabels, wecomReplyMode } from './integrationsModel'
+import { ConfigurationModal } from '../../components/ConfigurationDrawer'
+import { integrationKeys, integrationPath, outboundConnectionState, wecomReplyLabels, wecomReplyMode } from './integrationsModel'
 import { ArrowUpRightIcon, RefreshIcon } from '@console/components/icons'
 import { ScheduleFields } from './ScheduleFields'
 import { scheduleDraft, toSchedule } from './schedule'
@@ -38,7 +39,7 @@ const initial = (owner: Pick<ChannelBindingInput, 'ownerId' | 'ownerType'>, kind
 export interface BindingTarget { ownerType: ChannelBindingInput['ownerType']; ownerId: string; name: string }
 
 export function BindingEditor({ owner, binding, connectors, endpoints, kinds = allKinds, onClose, onSave, manageConnections,
-  inbound, initialSource, onChangeTarget, override }: {
+  inbound, initialSource, onChangeTarget, override, trigger }: {
   owner: BindingTarget
   binding?: ChannelBinding
   override?: ChannelBinding
@@ -51,6 +52,7 @@ export function BindingEditor({ owner, binding, connectors, endpoints, kinds = a
   inbound?: { occupied: string[]; bindings: ChannelBinding[] }
   initialSource?: { kind: ChannelKind; connectionId?: string }
   onChangeTarget?: () => void
+  trigger?: { footer: HTMLElement | null; onDirtyChange: (dirty: boolean) => void; onSavingChange: (saving: boolean) => void }
 }) {
   const { homeKey: group, personal, canManage } = useSpace()
   const { t, errorText, fieldText } = useI18n()
@@ -77,6 +79,15 @@ export function BindingEditor({ owner, binding, connectors, endpoints, kinds = a
   const signature = JSON.stringify([draft, owner.ownerId, draft.kind === 'schedule' ? schedule : null,
     draft.kind !== 'send' ? [conditionValue, filter] : null])
   const [initialSignature] = useState(signature)
+  const dirty = signature !== initialSignature
+  const onDirtyChange = trigger?.onDirtyChange
+  const onSavingChange = trigger?.onSavingChange
+  const triggerEditor = Boolean(trigger)
+  const formId = useId()
+  useEffect(() => { onDirtyChange?.(dirty) }, [dirty, onDirtyChange])
+  useEffect(() => { onSavingChange?.(saving) }, [saving, onSavingChange])
+  useEffect(() => () => { onDirtyChange?.(false); onSavingChange?.(false) }, [onDirtyChange, onSavingChange])
+  useEffect(() => { if (triggerEditor) nameInput.current?.focus({ preventScroll: true }) }, [triggerEditor])
   const update = <K extends keyof ChannelBindingInput>(key: K, value: ChannelBindingInput[K]) => {
     setDraft((current) => ({ ...current, [key]: value }))
   }
@@ -105,6 +116,7 @@ export function BindingEditor({ owner, binding, connectors, endpoints, kinds = a
   const missingConnection = usesInboundConnection && Boolean(draft.connectionId && !connections.some((connection) => connection.id === draft.connectionId))
   const bot = draft.kind === 'send' && selectedConnector?.kind === 'wecom' ? selectedConnector : undefined
   const fixedDestination = draft.kind === 'send' && Boolean(binding || override)
+  const status = fixedDestination ? outboundConnectionState(selectedConnector) : undefined
   const destinations = useQuery({
     queryKey: ['connectors', group, 'destinations', bot?.id, 'available'], enabled: Boolean(bot) && !fixedDestination,
     queryFn: () => api.listConnectorDestinations(group, bot!.id, 'available'),
@@ -178,31 +190,42 @@ export function BindingEditor({ owner, binding, connectors, endpoints, kinds = a
   const chatTypeCondition = draft.kind === 'wecom' && draft.condition?.field === 'chatType'
   const invalidChatType = chatTypeCondition && conditionValue !== '' && conditionValue !== 'group' && conditionValue !== 'single'
   const targetLabel = useId()
-  const Configuration = outboundOnly ? ConfigurationModal : ConfigurationDrawer
-  return <Configuration title={t(outboundOnly
-    ? override ? 'integrations.overrideOutbound' : binding ? 'integrations.editOutbound' : 'integrations.addOutbound'
-    : binding ? 'integrations.editBinding' : 'integrations.bind')}
-    initialFocusRef={nameInput} onClose={onClose} busy={saving} dirty={signature !== initialSignature}
-    canSave={!selectedOccupied && !missingConnection && (fixedDestination || !bot || Boolean(recipient))}
-    saveLabel={binding ? undefined : t('common.save')} onSave={() => void save()}>
-      <fieldset className="integration-editor" data-outbound-only={outboundOnly || undefined} disabled={saving}>
+  const canSave = !selectedOccupied && !missingConnection && (fixedDestination || !bot || Boolean(recipient))
+  const saveLabel = t(binding ? 'common.saveChanges' : 'common.save')
+  const fieldsContent = <fieldset className="integration-editor" data-outbound-only={outboundOnly || undefined} disabled={saving}>
         {!outboundOnly && <div className="integration-selected-target" aria-labelledby={targetLabel}>
           <div><span id={targetLabel}>{t(`integrations.target.${owner.ownerType}`)}</span><strong title={owner.name}>{owner.name}</strong></div>
           {onChangeTarget && <Button type="button" variant="ghost" size="sm" onClick={onChangeTarget}>{t('integrations.changeTarget')}</Button>}
         </div>}
         <div className="integration-form-grid" data-outbound-only={outboundOnly || undefined}>
-          <Field label={t('integrations.name')} error={fields.name}><Input ref={nameInput} value={draft.name} onChange={(e) => update('name', e.target.value)} maxLength={120} required /></Field>
-          {!outboundOnly && <Field label={t('integrations.kind')} error={fields.kind}><Select value={draft.kind} disabled={!!binding} onChange={(e) => changeKind(e.target.value as ChannelKind)}>
+          <Field label={t(outboundOnly ? 'integrations.name' : 'integrations.triggerNameLabel')} error={fields.name}>
+            <Input ref={nameInput} value={draft.name} onChange={(e) => update('name', e.target.value)} maxLength={120} required />
+          </Field>
+          {!outboundOnly && !binding && <Field label={t('integrations.triggerType')} error={fields.kind}><Select value={draft.kind} onChange={(e) => changeKind(e.target.value as ChannelKind)}>
             {kinds.map((kind) => <option key={kind} value={kind}>{t(`integrations.${kind}`)}</option>)}
           </Select></Field>}
-          <label className="wb-checkbox integration-span"><input type="checkbox" checked={draft.enabled} onChange={(e) => update('enabled', e.target.checked)} />{t('integrations.enabled')}</label>
+          <label className="wb-checkbox integration-span"><input type="checkbox" checked={draft.enabled} onChange={(e) => update('enabled', e.target.checked)} />{t(outboundOnly ? 'integrations.enabled' : 'integrations.enableTrigger')}</label>
         </div>
         {draft.kind === 'schedule' ? <section className="integration-editor-section">
-          <h3>{t('integrations.schedule')}</h3><ScheduleFields value={schedule} change={setSchedule} error={fields.schedule} />
-        </section> : <Field label={t('integrations.connection')}
+          <h2>{t('integrations.schedule')}</h2><ScheduleFields value={schedule} change={setSchedule} error={fields.schedule} />
+        </section> : fixedDestination ? <dl className="outbound-fixed-destination">
+          <div>
+            <dt>{t('integrations.connection')}</dt>
+            <dd>{selectedConnector ? <a className="outbound-connection-link" href={integrationPath(group, 'connections', selectedConnector.id)}
+              target="_blank" rel="noreferrer">{selectedConnector.name}<ArrowUpRightIcon size={13} aria-hidden="true" /></a>
+              : t('integrations.connectionMissing')}</dd>
+            {status && <dd className="field-hint">{t(status)}</dd>}
+            {fields.connectionId && <dd className="field-error">{fields.connectionId}</dd>}
+          </div>
+          {draft.recipient && <div>
+            <dt>{t('integrations.recipient')}</dt>
+            <dd>{t(draft.recipient.chatType === 'group' ? 'integrations.groupRecipient' : 'integrations.singleRecipient', { name: draft.recipient.chatId })}</dd>
+            {fields.recipient && <dd className="field-error">{fields.recipient}</dd>}
+          </div>}
+        </dl> : <Field label={t('integrations.connection')}
           help={usesInboundConnection ? t('integrations.inboundConnectionLimit') : undefined}
           error={fields.connectionId || (selectedOccupied ? t('integrations.inboundConnectionConflict') : undefined)}>
-          <Select value={draft.connectionId ?? ''} required disabled={fixedDestination} onChange={(e) => {
+          <Select value={draft.connectionId ?? ''} required onChange={(e) => {
             const connectionId = e.target.value
             setDraft((current) => ({ ...current, connectionId, recipient: undefined }))
             setFields((current) => ({ ...current, connectionId: '' }))
@@ -237,9 +260,6 @@ export function BindingEditor({ owner, binding, connectors, endpoints, kinds = a
               </li>
             })}</ul>
           </details>}
-        </Field>}
-        {fixedDestination && draft.recipient && <Field label={t('integrations.recipient')} error={fields.recipient}>
-          <Input value={t(draft.recipient.chatType === 'group' ? 'integrations.groupRecipient' : 'integrations.singleRecipient', { name: draft.recipient.chatId })} readOnly />
         </Field>}
         {bot && !fixedDestination && <Field label={t('integrations.recipient')} error={fields.recipient || (destinations.error ? errorText(destinations.error) : undefined)}>
           <div className="outbound-recipient-picker">
@@ -279,7 +299,7 @@ export function BindingEditor({ owner, binding, connectors, endpoints, kinds = a
             </div>}
           </section>
           <section className="integration-editor-section">
-            <h3>{t('integrations.agentInput')}</h3>
+            <h2>{t('integrations.agentInput')}</h2>
             <Field label={t('integrations.input')} help={t(draft.kind === 'webhook' ? 'integrations.webhookInputHelp' : 'integrations.inputHelp')} error={fields.input}>
               <Textarea ref={template} rows={3} value={draft.input ?? ''} onChange={(e) => update('input', e.target.value)} />
               {variables.length > 0 && <div className="integration-template-variables" role="group" aria-label={t('integrations.templateVariables')}>
@@ -304,7 +324,7 @@ export function BindingEditor({ owner, binding, connectors, endpoints, kinds = a
           </section>
         </>}
         {(draft.kind === 'wecom' || draft.kind === 'send') && <section className={outboundOnly ? undefined : 'integration-editor-section'}>
-          {!outboundOnly && <h3>{t(draft.kind === 'wecom' ? 'integrations.reply' : 'integrations.send')}</h3>}
+          {!outboundOnly && <h2>{t(draft.kind === 'wecom' ? 'integrations.reply' : 'integrations.send')}</h2>}
           {draft.kind === 'wecom' && <Field label={t('integrations.replyMode')} error={fields.replyMode}>
             <Select value={replyMode} onChange={(e) => update('replyMode', e.target.value as keyof typeof wecomReplyLabels)}>
               {Object.entries(wecomReplyLabels).map(([mode, label]) => <option key={mode} value={mode}>{t(label)}</option>)}
@@ -317,5 +337,18 @@ export function BindingEditor({ owner, binding, connectors, endpoints, kinds = a
         </section>}
         {error && <p role="alert" className="field-error">{error}</p>}
       </fieldset>
-  </Configuration>
+  if (!trigger) return <ConfigurationModal title={t(override ? 'integrations.overrideOutbound' : binding ? 'integrations.editOutbound' : 'integrations.addOutbound')}
+    initialFocusRef={nameInput} onClose={onClose} busy={saving} dirty={dirty} canSave={canSave} saveLabel={saveLabel} onSave={() => void save()}>
+    {fieldsContent}
+  </ConfigurationModal>
+  return <>
+    {trigger.footer && createPortal(<>
+      <Button size="sm" variant="ghost" type="button" disabled={saving} onClick={onClose}>{t('common.cancel')}</Button>
+      <Button size="sm" variant="primary" type="submit" form={formId} disabled={!canSave} loading={saving}>{saveLabel}</Button>
+    </>, trigger.footer)}
+    <form id={formId} className="trigger-editor" onSubmit={(event) => {
+      event.preventDefault()
+      if (canSave) void save()
+    }}>{fieldsContent}</form>
+  </>
 }

@@ -1,79 +1,127 @@
 import { useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Field, IconButton, Modal, Select, Spinner, Textarea } from '@console/components/ui'
-import { ChevronDownIcon, PencilIcon, PlayIcon } from '@console/components/icons'
+import { Button, Drawer, Field, IconButton, Menu, Modal, Select, Spinner, Textarea } from '@console/components/ui'
+import { ArrowUpRightIcon, ChevronDownIcon, ChevronRightIcon, ClockIcon, PencilIcon, PlayIcon, RobotIcon, TrashIcon, WebhookIcon, WeComIcon } from '@console/components/icons'
 import { CodeField } from '@console/components/editor/CodeField'
 import { workbenchApi as api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
+import type { MessageKey } from '@console/i18n/locales'
 import type { ChannelBinding, ChannelRun, Connector, IntegrationEndpoint } from '@console/types'
 import { spaceHref, useSpace } from '../../state/space'
-import { ConfigurationDrawer } from '../../components/ConfigurationDrawer'
 import type { BindingTarget } from './BindingEditor'
 import { deliveryState, integrationKeys, integrationPath, runState, triggerConnectionState, wecomChatFilter, wecomReplyLabels, wecomReplyMode } from './integrationsModel'
+import { formatScheduleDate, ScheduleRunList } from './ScheduleFields'
+import { scheduleDraft } from './schedule'
 
 function Readout({ label, children }: { label: string; children: React.ReactNode }) {
   return <div className="integration-fact"><dt>{label}</dt><dd>{children}</dd></div>
 }
 
-function Data({ label, value }: { label: string; value: string }) {
-  return <section className="integration-inspector-section"><h3>{label}</h3><p className="integration-run-text">{value}</p></section>
+function RunTextSection({ label, value }: { label: string; value: string }) {
+  return <section className="integration-run-section"><h2>{label}</h2><p className="integration-run-text">{value}</p></section>
 }
 
-export function ChannelInspector({ owner, ownerHref, binding, connectors, endpoints, onClose, onEdit, onTest, onDelete }: {
+function StatusMark({ tone, children }: { tone: 'active' | 'idle' | 'issue' | 'pending'; children: string }) {
+  return <span className="integration-status" title={children} data-tone={tone}><span aria-hidden="true" /><span>{children}</span></span>
+}
+
+export function TriggerStatus({ state }: { state: MessageKey }) {
+  const { t } = useI18n()
+  const tone = state === 'integrations.active' ? 'active' : state === 'integrations.disabled' ? 'idle' : 'issue'
+  return <StatusMark tone={tone}>{t(state)}</StatusMark>
+}
+
+function TriggerSchedule({ schedule, nextRuns = [], enabled }: {
+  schedule: NonNullable<ChannelBinding['schedule']>; nextRuns?: string[]; enabled: boolean
+}) {
+  const { t, locale } = useI18n()
+  const { frequency, time, days, dayOfMonth } = scheduleDraft(schedule)
+  const timeLabel = new Intl.DateTimeFormat(locale, { timeStyle: 'short', timeZone: 'UTC' })
+    .format(new Date(`2000-01-01T${time}:00Z`))
+  const weekday = new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone: 'UTC' })
+  const weekdays = new Intl.ListFormat(locale).format([1, 2, 3, 4, 5, 6, 0]
+    .filter((day) => days.includes(day)).map((day) => weekday.format(new Date(Date.UTC(2000, 0, 2 + day)))))
+  const rule = frequency === 'daily' ? t('integrations.scheduleDailyAt', { time: timeLabel })
+    : frequency === 'weekly' ? t('integrations.scheduleWeeklyAt', { days: weekdays, time: timeLabel })
+      : frequency === 'monthly' ? t('integrations.scheduleMonthlyAt', { day: dayOfMonth, time: timeLabel })
+        : frequency === 'once' && schedule.runAt ? formatScheduleDate(schedule.runAt, locale, schedule.timezone) : undefined
+  const showRuns = frequency !== 'once' && nextRuns.length > 0
+  return <>
+    <p className="trigger-schedule-rule">{rule ?? (frequency === 'cron' ? <code>{schedule.cron}</code> : t('integrations.once'))}</p>
+    <p className="trigger-timezone">{schedule.timezone}</p>
+    {showRuns && <div className="trigger-upcoming">
+      <h3>{t(enabled ? 'integrations.nextRuns' : 'integrations.schedulePreview')}</h3>
+      <ScheduleRunList runs={nextRuns} timezone={schedule.timezone} />
+    </div>}
+  </>
+}
+
+export function TriggerReader({ owner, ownerHref, binding, connectors, endpoints, actions, onEdit, onTest, onDelete }: {
   owner: BindingTarget; ownerHref?: string; binding: ChannelBinding; connectors: Connector[]; endpoints: IntegrationEndpoint[]
-  onClose: () => void; onEdit: () => void; onTest: () => void; onDelete: () => Promise<void>
+  actions: HTMLElement | null; onEdit: () => void; onTest: () => void; onDelete: () => Promise<void>
 }) {
   const space = useSpace()
   const group = space.homeKey
   const canManage = space.personal || space.canManage
-  const { t, locale, errorText } = useI18n()
+  const { t, errorText } = useI18n()
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const direction = binding.kind === 'send' ? 'out' : binding.kind === 'wecom' && binding.outboundEnabled ? 'both' : 'in'
   const connection = [...connectors, ...endpoints].find((item) => item.id === binding.connectionId)
   const connectionState = triggerConnectionState(binding, connectors.find((item) => item.id === binding.connectionId))
   const chatFilter = binding.kind === 'wecom' ? wecomChatFilter(binding.condition) : undefined
   const testBlocked = connectionState === 'integrations.connectionMissing' || chatFilter === 'integrations.invalidChatType'
   const schedule = binding.schedule
   const agentTrigger = binding.ownerType === 'agent'
+  const SourceIcon = binding.kind === 'schedule' ? ClockIcon : binding.kind === 'wecom' ? WeComIcon : WebhookIcon
+  const replyMode = wecomReplyMode(binding)
+  const targetName = <><RobotIcon size={15} /><span>{owner.name}</span></>
   return <>
-    <ConfigurationDrawer title={binding.name} onClose={onClose} footer={canManage && <>
-      <Button size="sm" variant="danger" onClick={() => setConfirm(true)}>{t('integrations.deleteTrigger')}</Button>
-      <div className="dialog-actions">
+    {canManage && actions && createPortal(<>
         {agentTrigger && <IconButton label={t('integrations.editBinding')} onClick={onEdit}><PencilIcon size={16} /></IconButton>}
-        {agentTrigger && binding.kind !== 'send' && <Button size="sm" variant="primary" icon={<PlayIcon size={15} />}
+        {agentTrigger && binding.kind !== 'send' && <Button size="sm" iconLabel={t('integrations.test')} icon={<PlayIcon size={15} />}
           disabled={testBlocked} title={testBlocked ? t(chatFilter === 'integrations.invalidChatType' ? chatFilter : 'integrations.inboundConnectionUnavailable') : undefined}
-          onClick={onTest}>{t('integrations.test')}</Button>}
-      </div>
-    </>}>
-      <dl className="integration-facts">
-        <Readout label={t('integrations.target')}>{ownerHref ? <Link to={ownerHref}>{owner.name}</Link> : owner.name}</Readout>
-        <Readout label={t('integrations.kind')}>{t(`integrations.${binding.kind}`)}</Readout>
-        <Readout label={t('integrations.direction')}>{t(`integrations.${direction}`)}</Readout>
-        {binding.kind === 'wecom' && <Readout label={t('integrations.replyMode')}>{t(wecomReplyLabels[wecomReplyMode(binding)])}</Readout>}
-        <Readout label={t('drawer.status')}>{t(connectionState)}</Readout>
-        {(binding.kind === 'wecom' || binding.kind === 'webhook') && !binding.connectionId &&
-          <Readout label={t('integrations.connection')}>{t('integrations.inboundConnectionUnavailable')}</Readout>}
-        {connection && <Readout label={t('integrations.connection')}><Link to={integrationPath(group, 'connections', connection.id)}>{connection.name}</Link></Readout>}
-        {agentTrigger && <Readout label={t('integrations.context')}>{t(binding.kind === 'wecom'
-          ? binding.context === 'external' ? 'integrations.wecomContinue' : 'integrations.wecomFresh' : 'integrations.fresh')}</Readout>}
-        {!agentTrigger && <Readout label={t('integrations.context')}>{t('integrations.agentRequired')}</Readout>}
-        {schedule && <>
-          <Readout label={t('integrations.frequency')}>{schedule.mode === 'once' ? t('integrations.once') : schedule.cron}</Readout>
-          <Readout label={t('integrations.timezone')}>{schedule.timezone}</Readout>
-          {binding.nextRuns?.length ? <Readout label={t('integrations.nextRuns')}>{binding.nextRuns.map((value) =>
-            new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone: schedule.timezone }).format(new Date(value))).join(' · ')}</Readout> : null}
-        </>}
-        {chatFilter ? <Readout label={t('integrations.testChatType')}>{t(chatFilter)}</Readout> :
-          binding.condition && <Readout label={t('integrations.filter')}>{binding.condition.field} = {JSON.stringify(binding.condition.equals)}</Readout>}
-      </dl>
-      {binding.input && <Data label={t('integrations.input')} value={binding.input} />}
-      {binding.instructions && <Data label={t('integrations.instructions')} value={binding.instructions} />}
-      {binding.outboundInstructions && (binding.kind === 'send' || (binding.kind === 'wecom' && wecomReplyMode(binding) === 'tool')) &&
-        <Data label={t(binding.kind === 'wecom' ? 'integrations.replyInstructions' : 'integrations.sendInstructions')} value={binding.outboundInstructions} />}
-    </ConfigurationDrawer>
+          onClick={onTest} />}
+        <Menu label={t('workbench.moreActions')} items={[{ label: t('integrations.deleteTrigger'), icon: <TrashIcon size={15} />,
+          tone: 'danger', onSelect: () => { setError(''); setConfirm(true) } }]} />
+    </>, actions)}
+    <article className="trigger-reader">
+      <section className="trigger-read-section trigger-read-source">
+        <div className="trigger-overview">
+          <h2 className="trigger-source"><SourceIcon size={16} aria-hidden="true" />{t(`integrations.${binding.kind}`)}</h2>
+          <TriggerStatus state={connectionState} />
+        </div>
+        {schedule && <TriggerSchedule schedule={schedule} nextRuns={binding.nextRuns} enabled={binding.enabled} />}
+        {connection && <Link className="trigger-resource" title={connection.name} to={integrationPath(group, 'connections', connection.id)}>
+          <span>{connection.name}</span><ChevronRightIcon size={14} aria-hidden="true" />
+        </Link>}
+        {(binding.kind === 'wecom' || binding.kind === 'webhook') && !connection &&
+          <p className="trigger-timezone">{t('integrations.inboundConnectionUnavailable')}</p>}
+        {binding.condition && <dl className="trigger-fields"><Readout label={t(chatFilter ? 'integrations.testChatType' : 'integrations.filter')}>
+          {chatFilter ? t(chatFilter) : <code>{binding.condition.field} = {JSON.stringify(binding.condition.equals)}</code>}
+        </Readout></dl>}
+      </section>
+      <section className="trigger-read-section">
+        <h2>{t(agentTrigger ? 'integrations.target.agent' : 'integrations.target')}</h2>
+        {ownerHref ? <Link className="trigger-resource" title={owner.name} to={ownerHref}>{targetName}<ChevronRightIcon size={14} aria-hidden="true" /></Link>
+          : <span className="trigger-resource" title={owner.name}>{targetName}</span>}
+        {!agentTrigger ? <p className="trigger-timezone">{t('integrations.agentRequired')}</p> : binding.kind === 'wecom' &&
+          <p className="trigger-timezone">{t(binding.context === 'external' ? 'integrations.wecomContinue' : 'integrations.wecomFresh')}</p>}
+        {(binding.input || binding.instructions) && <dl className="trigger-fields">
+          {binding.input && <Readout label={t('integrations.input')}>{binding.input}</Readout>}
+          {binding.instructions && <Readout label={t('integrations.instructions')}>{binding.instructions}</Readout>}
+        </dl>}
+      </section>
+      {binding.kind === 'wecom' && <section className="trigger-read-section">
+        <h2>{t('integrations.reply')}</h2>
+        <p>{t(wecomReplyLabels[replyMode])}</p>
+        {replyMode === 'tool' && binding.outboundInstructions && <dl className="trigger-fields">
+          <Readout label={t('integrations.replyInstructions')}>{binding.outboundInstructions}</Readout>
+        </dl>}
+      </section>}
+    </article>
     <Modal open={confirm} size="sm" title={t('integrations.deleteTrigger')} description={t('integrations.deleteTriggerConfirm', { name: binding.name })}
       busy={busy} onClose={() => setConfirm(false)} footer={<>
       <Button variant="ghost" onClick={() => setConfirm(false)}>{t('common.cancel')}</Button>
@@ -168,6 +216,15 @@ function firstDeliveryError(raw?: string): string | undefined {
   return raw
 }
 
+const pendingStates = ['accepted', 'queued', 'running', 'pending', 'waiting', 'submitted', 'sending']
+
+function runTone(status: string | undefined) {
+  if (status === 'completed' || status === 'sent' || status === 'ok') return 'active'
+  if (status === 'failed' || status === 'interrupted' || status === 'mixed') return 'issue'
+  if (status && pendingStates.includes(status)) return 'pending'
+  return 'idle'
+}
+
 export function RunInspector({ id, onClose }: { id: string; onClose: () => void }) {
   const { homeKey: group, personal, canManage } = useSpace()
   const { t, locale, errorText } = useI18n()
@@ -176,7 +233,7 @@ export function RunInspector({ id, onClose }: { id: string; onClose: () => void 
   const [retrying, setRetrying] = useState(false)
   const [delivery, setDelivery] = useState<string>()
   const detail = useQuery({ queryKey: integrationKeys.run(group, id), queryFn: () => api.channelRun(group, id),
-    refetchInterval: (query) => ['accepted', 'queued', 'running', 'pending', 'waiting', 'submitted'].includes(query.state.data?.run.status ?? '') ||
+    refetchInterval: (query) => pendingStates.includes(query.state.data?.run.status ?? '') ||
       query.state.data?.run.deliveryRetries?.some((item) => item.status === 'sending') ? 1200 : false,
   })
   const run = detail.data?.run
@@ -188,8 +245,12 @@ export function RunInspector({ id, onClose }: { id: string; onClose: () => void 
   const found = conversation.data?.conversation
   const thread = found && (found.groupId || '') === group ? found : undefined
   const refresh = () => Promise.all([detail.refetch(), cache.invalidateQueries({ queryKey: integrationKeys.runs(group) })])
-  return <><ConfigurationDrawer title={t('integrations.runDetail')} onClose={onClose} busy={retrying} footer={run && (thread || canRetryRun) && <>
-    {thread && <Link className="btn btn-secondary btn-sm" to={spaceHref(group, `/c/${thread.id}`)}>{t('integrations.openConversation')}</Link>}
+  const title = run?.name || t('integrations.runDetail')
+  const actions = <>
+    {thread && <Link className="btn btn-secondary btn-sm run-open-conversation" aria-label={t('integrations.openConversation')}
+      title={t('integrations.openConversation')} to={spaceHref(group, `/c/${thread.id}`)}>
+      <ArrowUpRightIcon size={15} aria-hidden="true" /><span>{t('integrations.openConversation')}</span>
+    </Link>}
     {canRetryRun && <Button size="sm" loading={retrying} onClick={async () => {
       setRetrying(true)
       setRetryError('')
@@ -197,61 +258,69 @@ export function RunInspector({ id, onClose }: { id: string; onClose: () => void 
       catch (err) { setRetryError(errorText(err)) }
       finally { setRetrying(false) }
     }}>{t('integrations.retryRun')}</Button>}
-  </>}>
-    {detail.isPending && <div className="wb-blank" role="status"><Spinner /></div>}
-    {detail.error && <div role="alert"><p className="field-error">{errorText(detail.error)}</p>
-      <Button size="sm" variant="ghost" onClick={() => void detail.refetch()}>{t('common.retry')}</Button>
-    </div>}
-    {run && <>
-      <dl className="integration-facts">
-        <Readout label={t('integrations.source')}>{run.name}</Readout>
-        <Readout label={t('integrations.time')}>{new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'medium' }).format(new Date(run.createdAt))}</Readout>
-        <Readout label={t('integrations.agentExecution')}>{status ? t(status) : run.status}</Readout>
-        <Readout label={t('integrations.delivery')}>{t(deliveryState(run.test ? 'test' : run.deliveryStatus))}</Readout>
-        {run.test && <Readout label={t('integrations.runMode')}>{t('integrations.dryRun')}</Readout>}
-      </dl>
-      {run.error && <p className="field-error" role="alert">{run.error}</p>}
-      {retryError && <p className="field-error" role="alert">{retryError}</p>}
-      {run.sourceRemoved && <p className="wb-pane-empty">{t('integrations.sourceRemoved')}</p>}
-      {!run.sourceRemoved && !run.test && <section className="integration-inspector-section">
-        <h3>{t('integrations.toolCalls')}</h3>
-        {run.toolCalls?.length ? run.toolCalls.map((call) => {
-          const result = call.errorCode === 'delivery_unconfirmed' ? 'integrations.deliveryUnconfirmed' : runState(call.status)
-          const retries = run.deliveryRetries?.filter((item) => item.toolCallId === call.id) ?? []
-          let content = call.arguments
-          let channelId: string | undefined
-          try {
-            const args = JSON.parse(call.arguments)
-            if (typeof args?.content === 'string') content = args.content
-            if (typeof args?.channelId === 'string') channelId = args.channelId
-          } catch { /* Invalid arguments remain visible as recorded. */ }
-          const target = frozenChannelName(run, channelId) ?? (call.name === 'channel_reply' ? run.name : undefined)
-          const failure = call.status === 'failed' ? firstDeliveryError(call.result) : undefined
-          return <div className="integration-call" key={call.id}>
-            <div><span>{target || <code>{call.name}</code>}</span><span>{result ? t(result) : call.status}</span></div>
-            {failure && <p className="field-error">{failure}</p>}
-            <p className="integration-run-text">{content}</p>
-            {retries.map((retry) => {
-              const state = t(deliveryState(retry.status))
-              return <p key={retry.createdAt}>{t('integrations.retryOutcome', { state })}{retry.error && ` · ${retry.error}`}</p>
-            })}
-            {run.retryableDeliveryIds?.includes(call.id) && <Button size="sm"
-              onClick={() => { setRetryError(''); setDelivery(call.id) }}>{t('integrations.retryDelivery')}</Button>}
-          </div>
-        }) : <p>{t('integrations.noSendCalls')}</p>}
-      </section>}
-      {run.input && !run.sourceRemoved && <Data label={t(run.turnId ? 'integrations.modelInput' : 'integrations.preparedInput')} value={run.input} />}
-      {run.output && <Data label={t('integrations.agentOutput')} value={run.output} />}
-      {run.payload != null && run.kind !== 'workbench' && <details className="configuration-disclosure"><summary className="configuration-summary">{t('integrations.rawEvent')}<ChevronDownIcon size={14} /></summary>
-        <pre className="integration-raw">{JSON.stringify(run.payload, null, 2)}</pre></details>}
-      {run.channelTools?.length ? <details className="configuration-disclosure"><summary className="configuration-summary">{t('integrations.availableTools')}<ChevronDownIcon size={14} /></summary>
-        {run.channelTools.map((tool) => <div className="integration-inspector-section" key={tool.name}>
-          <h3><code>{tool.name}</code></h3><p>{tool.description}</p><pre className="integration-raw">{JSON.stringify(tool.parameters, null, 2)}</pre>
-        </div>)}
-      </details> : null}
-    </>}
-  </ConfigurationDrawer>
-  <Modal size="sm" open={!!delivery} title={t('integrations.retryDelivery')} description={t('integrations.retryDeliveryHelp')}
+  </>
+  return <>
+    <Drawer open title={title} onClose={onClose} className="integration-drawer" headerActions={actions}>
+    <article className="integration-run-reader" aria-label={title}>
+      {detail.isPending && <div className="wb-blank" role="status"><Spinner /></div>}
+      {detail.error && <div role="alert"><p className="field-error">{errorText(detail.error)}</p>
+        <Button size="sm" variant="ghost" onClick={() => void detail.refetch()}>{t('common.retry')}</Button>
+      </div>}
+      {run && <>
+        <div className="integration-run-context">
+          <time dateTime={run.createdAt}>{new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'medium' }).format(new Date(run.createdAt))}</time>
+          {run.test && <span>{t('integrations.dryRun')}</span>}
+        </div>
+        <dl className="integration-run-states" aria-live="polite">
+          <Readout label={t('integrations.agentExecution')}><StatusMark tone={runTone(run.status)}>{status ? t(status) : run.status}</StatusMark></Readout>
+          <Readout label={t('integrations.delivery')}><StatusMark tone={runTone(run.test ? 'test' : run.deliveryStatus)}>
+            {t(deliveryState(run.test ? 'test' : run.deliveryStatus))}
+          </StatusMark></Readout>
+        </dl>
+        {run.error && <p className="field-error" role="alert">{run.error}</p>}
+        {retryError && !delivery && <p className="field-error" role="alert">{retryError}</p>}
+        {run.sourceRemoved && <p className="integration-run-hint">{t('integrations.sourceRemoved')}</p>}
+        {run.output && <RunTextSection label={t('integrations.agentOutput')} value={run.output} />}
+        {!run.sourceRemoved && !run.test && <section className="integration-run-section">
+          <h2>{t('integrations.toolCalls')}</h2>
+          {run.toolCalls?.length ? run.toolCalls.map((call) => {
+            const result = call.errorCode === 'delivery_unconfirmed' ? 'integrations.deliveryUnconfirmed' : runState(call.status)
+            const retries = run.deliveryRetries?.filter((item) => item.toolCallId === call.id) ?? []
+            let content = call.arguments
+            let channelId: string | undefined
+            try {
+              const args = JSON.parse(call.arguments)
+              if (typeof args?.content === 'string') content = args.content
+              if (typeof args?.channelId === 'string') channelId = args.channelId
+            } catch { /* Invalid arguments remain visible as recorded. */ }
+            const target = frozenChannelName(run, channelId) ?? (call.name === 'channel_reply' ? run.name : undefined)
+            const failure = call.status === 'failed' ? firstDeliveryError(call.result) : undefined
+            return <div className="integration-call" key={call.id}>
+              <div><h3>{target ? <span>{target}</span> : <code>{call.name}</code>}</h3>
+                <StatusMark tone={call.errorCode === 'delivery_unconfirmed' ? 'idle' : runTone(call.status)}>{result ? t(result) : call.status}</StatusMark></div>
+              <p className="integration-run-text">{content}</p>
+              {failure && <p className="field-error">{failure}</p>}
+              {retries.map((retry) => {
+                const state = t(deliveryState(retry.status))
+                return <p key={retry.createdAt}>{t('integrations.retryOutcome', { state })}{retry.error && ` · ${retry.error}`}</p>
+              })}
+              {run.retryableDeliveryIds?.includes(call.id) && <Button size="sm"
+                onClick={() => { setRetryError(''); setDelivery(call.id) }}>{t('integrations.retryDelivery')}</Button>}
+            </div>
+          }) : <p className="integration-run-hint">{t('integrations.noSendCalls')}</p>}
+        </section>}
+        {run.input && !run.sourceRemoved && <RunTextSection label={t(run.turnId ? 'integrations.modelInput' : 'integrations.preparedInput')} value={run.input} />}
+        {run.payload != null && run.kind !== 'workbench' && <details className="configuration-disclosure"><summary className="configuration-summary">{t('integrations.rawEvent')}<ChevronDownIcon size={14} /></summary>
+          <pre className="integration-raw">{JSON.stringify(run.payload, null, 2)}</pre></details>}
+        {run.channelTools?.length ? <details className="configuration-disclosure"><summary className="configuration-summary">{t('integrations.availableTools')}<ChevronDownIcon size={14} /></summary>
+          {run.channelTools.map((tool) => <div className="integration-run-section" key={tool.name}>
+            <h3><code>{tool.name}</code></h3><p>{tool.description}</p><pre className="integration-raw">{JSON.stringify(tool.parameters, null, 2)}</pre>
+          </div>)}
+        </details> : null}
+      </>}
+    </article>
+    </Drawer>
+    <Modal size="sm" open={!!delivery} title={t('integrations.retryDelivery')} description={t('integrations.retryDeliveryHelp')}
     busy={retrying} onClose={() => setDelivery(undefined)} footer={<>
       <Button variant="ghost" disabled={retrying} onClick={() => setDelivery(undefined)}>{t('common.cancel')}</Button>
       <Button variant="primary" loading={retrying} onClick={async () => {

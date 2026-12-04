@@ -294,6 +294,27 @@ describe('shared overlays', () => {
     expect(background).toHaveAttribute('inert')
     background.remove()
   })
+
+  it('returns focus to the original launcher when a confirmation closes its drawer', async () => {
+    const user = userEvent.setup()
+    function Example() {
+      const [open, setOpen] = useState(false)
+      const [confirm, setConfirm] = useState(false)
+      return <><Button onClick={() => setOpen(true)}>Open details</Button>
+        <Drawer open={open} onClose={() => setConfirm(true)} title="Details" />
+        <Modal open={confirm} onClose={() => setConfirm(false)} title="Discard edits?">
+          <Button onClick={() => { setOpen(false); setConfirm(false) }}>Discard</Button>
+        </Modal>
+      </>
+    }
+    render(<Example />)
+    const launcher = screen.getByRole('button', { name: 'Open details' })
+    await user.click(launcher)
+    await user.click(within(screen.getByRole('dialog', { name: 'Details' })).getByRole('button', { name: 'Close' }))
+    await user.click(screen.getByRole('button', { name: 'Discard' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(launcher).toHaveFocus()
+  })
 })
 
 describe('shared Field and associated controls', () => {
@@ -351,6 +372,21 @@ describe('shared Field and associated controls', () => {
     await user.tab()
     expect(screen.queryByRole('listbox')).toBeNull()
     expect(screen.getByRole('button', { name: 'Next' })).toHaveFocus()
+  })
+
+  it('keeps Combobox options open for a queued scroll event and closes them when the field moves', async () => {
+    const user = userEvent.setup()
+    render(<section data-testid="scrolling-form"><Combobox value="" onChange={() => {}}
+      options={[{ value: 'one', label: 'Recipient' }]} aria-label="Recipients" /></section>)
+    const trigger = screen.getByRole('combobox', { name: 'Recipients' })
+    const bounds = vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 100, 180, 32))
+    await user.click(trigger)
+    const scroller = screen.getByTestId('scrolling-form')
+    fireEvent.scroll(scroller)
+    expect(screen.getByRole('option', { name: 'Recipient' })).toBeVisible()
+    bounds.mockReturnValue(new DOMRect(20, 80, 180, 32))
+    fireEvent.scroll(scroller)
+    expect(screen.queryByRole('listbox')).toBeNull()
   })
 })
 

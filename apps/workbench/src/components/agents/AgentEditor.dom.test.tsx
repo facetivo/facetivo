@@ -142,7 +142,7 @@ it('shows inherited team Agent channels without mutation controls to a team memb
   expect(await screen.findByText('Operations')).toBeVisible()
   expect(declarations).toHaveBeenCalledWith(testSpace.homeKey, 'agent', agent.id)
   expect(screen.queryByRole('button', { name: 'integrations.addOutbound' })).not.toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: 'integrations.unbindNamed' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'integrations.channelActions Operations' })).not.toBeInTheDocument()
 })
 
 it('opens the Agent’s own outbound settings when following a connection link', async () => {

@@ -29,9 +29,12 @@ const run: ChannelRun = {
 
 it('separates delivery from the Agent result and reads the historical name and original rejection', async () => {
   inspect(run)
-  const panel = within(await screen.findByRole('dialog'))
+  const panel = within(await screen.findByRole('article', { name: 'Operators' }))
   expect(await panel.findByText('Report generated.')).toBeVisible()
   expect(panel.getByText('Report to the operators.')).toBeVisible()
+  expect(panel.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)).toEqual([
+    'Agent answer', 'Delivery attempts', 'Agent input',
+  ])
   expect(panel.getByText('Completed')).toBeVisible()
   expect(panel.getByText('Original label', { selector: '.integration-call span' })).toBeVisible()
   expect(panel.getByText('The bot was removed from the chat.')).toBeVisible()
@@ -52,5 +55,5 @@ it('labels a skipped sample without reporting that prepared text actually went t
   expect(await screen.findByText('Prepared input')).toBeVisible()
   expect(screen.getByText('Test run')).toBeVisible()
   expect(screen.getByText('External delivery skipped')).toBeVisible()
-  expect(screen.queryByText('Send tool calls')).toBeNull()
+  expect(screen.queryByRole('heading', { name: 'Delivery attempts' })).toBeNull()
 })
