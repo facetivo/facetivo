@@ -1326,13 +1326,19 @@ export interface DatasetMeasureShape {
 
 export interface DatasetDefinitionRef {
   name: string
-  version: number
+  version?: number
 }
 
-export interface DatasetDefinition extends DatasetDefinitionRef {
+export interface DatasetDefinitionMetadata {
+  name: string
   kind: 'metric' | 'filter'
+  labels?: Record<string, string>
   description: string
   expression: string
+}
+
+export interface DatasetDefinition extends DatasetDefinitionMetadata {
+  version: number
 }
 
 /**
@@ -1344,7 +1350,7 @@ export interface DatasetShape extends DatasetMetadata {
   defaultLocale: string
   columns: DatasetColumnShape[]
   measures: DatasetMeasureShape[]
-  dataDefinitions?: DatasetDefinition[]
+  dataDefinitions?: DatasetDefinitionMetadata[]
 }
 
 export interface ConnectorInput {

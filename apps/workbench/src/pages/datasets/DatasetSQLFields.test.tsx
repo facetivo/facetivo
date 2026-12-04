@@ -79,3 +79,23 @@ it('finds and inserts named children while keeping anonymous collection paths ou
   fireEvent.click(detail.getByRole('button', { name: /插入/ }))
   expect(insertName).toHaveBeenCalledWith(`"profile"."${longName}"`, true)
 })
+
+it('finds a definition by its localized label and inserts its unversioned SQL reference from the row and the drawer', () => {
+  localStorage.setItem('facetivo.locale', 'zh')
+  const legacy = { name: 'net_revenue', labels: { en: 'Net revenue', zh: '净收入' },
+    kind: 'metric' as const, version: 2, description: '', expression: 'SUM(amount)' }
+  const dataset: DatasetShape = {
+    slug: 'orders', name: '订单', defaultLocale: 'en', columns: [], measures: [],
+    dataDefinitions: [legacy],
+  }
+  const insertName = vi.fn()
+  render(<I18nProvider><DatasetSQLFields dataset={dataset} insertName={insertName} /></I18nProvider>)
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: '净收入' } })
+  fireEvent.click(screen.getByRole('button', { name: /插入.*@net_revenue/ }))
+  fireEvent.click(screen.getByRole('button', { name: '净收入' }))
+  const detail = within(screen.getByRole('dialog', { name: '字段属性' }))
+  expect(detail.getByText('@net_revenue')).toBeVisible()
+  expect(detail.queryByText(/#2/)).toBeNull()
+  fireEvent.click(detail.getByRole('button', { name: /插入.*@net_revenue/ }))
+  expect(insertName.mock.calls).toEqual([['@net_revenue', true], ['@net_revenue', true]])
+})

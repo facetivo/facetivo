@@ -72,7 +72,7 @@ func TestDatasetQueryInstructionsReachTheAgent(t *testing.T) {
 	registry := testRegistry(t).For([]string{"dataset_describe", "dataset_ask"}, false)
 	instructions := strings.Join(registry.Instructions(), "\n")
 	for _, text := range []string{
-		"dataDefinitions", "@name#2", "o.@name#2", "o.revenue", "single-source CTE",
+		"dataDefinitions", "@name", "o.@name", "o.revenue", "single-source CTE",
 		"CROSS JOIN UNNEST(o.items) AS i(item)", "2 items and 3 payments produce 6 rows",
 		"count(distinct i.item.sku)",
 	} {
@@ -84,10 +84,13 @@ func TestDatasetQueryInstructionsReachTheAgent(t *testing.T) {
 	for _, tool := range registry.Catalogue() {
 		descriptions[tool.Name] = tool.Description
 	}
-	for _, text := range []string{"@name#2", "o.revenue", "single-source CTE", "CROSS JOIN UNNEST(o.items) AS i(item)"} {
+	for _, text := range []string{"@name", "o.@name", "o.revenue", "single-source CTE", "CROSS JOIN UNNEST(o.items) AS i(item)"} {
 		if !strings.Contains(descriptions["dataset_ask"], text) {
 			t.Errorf("dataset_ask description is missing %q", text)
 		}
+	}
+	if strings.Contains(instructions, "@name#") || strings.Contains(descriptions["dataset_ask"], "@name#") {
+		t.Error("the agent must reference current data definitions by name")
 	}
 	for _, text := range []string{"dataDefinitions", "Published array fields support row expansion"} {
 		if !strings.Contains(descriptions["dataset_describe"], text) {
@@ -778,10 +781,12 @@ func (c *datasetGroupConn) QueryContext(_ context.Context, query string, args []
 	case strings.Contains(query, "FROM dataset_definitions d JOIN"):
 		if item, ok := state.definitions[definitions.Scope{Kind: domain.PrincipalType(arg(0)), ID: arg(1)}][arg(2)]; ok {
 			if arg(3) == "" || arg(3) == item.Name {
-				return datasetGroupRow(item.Name, item.Kind, item.Description, item.Expression, item.Version), nil
+				if len(args) < 5 || args[4].Value == int64(0) || args[4].Value == item.Version {
+					return datasetGroupRow(item.Name, item.Kind, item.Description, item.Expression, platformdb.EncodeTextMap(item.Labels), item.Version), nil
+				}
 			}
 		}
-		return &datasetGroupRows{count: 5}, nil
+		return &datasetGroupRows{count: 6}, nil
 	case strings.Contains(query, "SELECT EXISTS (SELECT 1 FROM datasets d WHERE d.enabled"):
 		id := arg(len(args) - 2)
 		group := ""

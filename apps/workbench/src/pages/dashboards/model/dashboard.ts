@@ -24,7 +24,6 @@ import type {
   PanelTotals,
   QueryFilter,
 } from '@console/types'
-import { definitionReference } from '@console/components/dataset/fields/fieldMetadata'
 import { SLOTS, parseChartSpec } from '../../../chart-spec/model/spec'
 import { arrayParents, dimensionFieldOf, EXPANDED_COUNT, EXPANDED_COUNT_KEY, fieldExpression, fieldPathOf, isNestedField, isScalarField } from '../../../chart-spec/model/field'
 import type { ChartKind, ChartPanel, PanelFormat } from '../../../chart-spec/model/spec'
@@ -68,7 +67,7 @@ function validMetadata(value: Record<string, unknown>): boolean {
 
 function validDefinitionRef(value: unknown): value is DatasetDefinitionRef {
   return object(value) && typeof value.name === 'string' && /^[a-z_][a-z0-9_]{0,63}$/.test(value.name) &&
-    integer(value.version, 1, Number.MAX_SAFE_INTEGER)
+    (value.version === undefined || integer(value.version, 1, Number.MAX_SAFE_INTEGER))
 }
 
 function validDefinitionFilters(value: unknown): boolean {
@@ -546,11 +545,33 @@ export const DISTINCT_COUNT = 'count distinct'
  * having declared a measure for it — and it is the only spelling that survives a round trip through
  * a select key, because a key is a plain name and `sum(quantity)` is not.
  */
-function definitionKey(name: string, version: string): string {
-  const key = `definition_${name}_v${version}`
+function definitionKey(name: string): string {
+  const key = `definition_${name}`
   // Use a stable short alias for long references so it fits even on PostgreSQL.
   if (key.length <= 63) return key
   return `definition_${fieldHash(key)}`
+}
+
+function definitionMeasure(name: string, key?: string): string {
+  return key && key !== definitionKey(name) ? `definition:${name}:${key}` : `definition:${name}`
+}
+
+function definitionSelection(spec: string): { name: string; key: string } | undefined {
+  const choice = /^definition:([a-z_][a-z0-9_]{0,63})(?::(.+))?$/.exec(spec)
+  if (choice) return { name: choice[1], key: choice[2] ?? definitionKey(choice[1]) }
+}
+
+export function definitionMeasureName(spec: string): string | undefined {
+  return definitionSelection(spec)?.name
+}
+
+export function newDefinitionMeasure(name: string, occupied: Set<string>): string {
+  const preferred = definitionKey(name)
+  if (!occupied.has(preferred)) return definitionMeasure(name)
+  for (let suffix = 0; ; suffix++) {
+    const key = `definition_${fieldHash(`${name}:${suffix}`)}`
+    if (!occupied.has(key)) return definitionMeasure(name, key)
+  }
 }
 
 function fieldHash(key: string): string {
@@ -568,10 +589,9 @@ function columnKey(path: string): string {
 
 export function measureExpr(spec: string): { expr: DatasetQueryModel; key: string } {
   if (spec === EXPANDED_COUNT) return { expr: { kind: 'call', fn: 'count', args: [] }, key: EXPANDED_COUNT_KEY }
-  const reference = /^@([a-z_][a-z0-9_]*)#([1-9][0-9]*)$/.exec(spec)
+  const reference = definitionSelection(spec)
   if (reference) {
-    const [, name, pinned] = reference
-    return { expr: { kind: 'definition', name, version: Number(pinned) }, key: definitionKey(name, pinned) }
+    return { expr: { kind: 'definition', name: reference.name }, key: reference.key }
   }
   const at = spec.indexOf(':')
   const name = at <= 0 ? spec : spec.slice(at + 1)
@@ -598,12 +618,15 @@ export function measureExpr(spec: string): { expr: DatasetQueryModel; key: strin
 }
 
 export function measureBase(spec: string): string {
+  const definition = definitionMeasureName(spec)
+  if (definition) return definition
   const at = spec.indexOf(':')
   return at < 0 ? spec : spec.slice(at + 1)
 }
 
 /** The aggregate a slot applies, or empty for a measure used as it was declared. */
 export function measureFn(spec: string): string {
+  if (definitionMeasureName(spec)) return ''
   const at = spec.indexOf(':')
   return at < 0 ? '' : spec.slice(0, at)
 }
@@ -806,7 +829,9 @@ function orderOf(question: DatasetPanelQuestion | undefined): PanelForm['order']
   const group = question?.group ?? []
   const groupedNames = new Set(group.map((at) => dimensionFieldOf(select[at - 1]?.expr)?.path).filter(Boolean))
   if (expr.kind === 'definition' && validDefinitionRef(expr)) {
-    return { by: definitionReference(expr), desc: Boolean(order.desc) }
+    const matches = select.filter((one) => one.expr.kind === 'definition' && one.expr.name === expr.name)
+    const metric = matches.find((one) => one.expr.version === expr.version) ?? matches[0]
+    return { by: definitionMeasure(expr.name, metric?.key), desc: Boolean(order.desc) }
   }
   const dimension = dimensionFieldOf(expr)
   if (dimension && groupedNames.has(dimension.path)) return { by: '', desc: Boolean(order.desc) }
@@ -878,7 +903,7 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
   const measures = select
     .filter((one) => !one.key || !keys.includes(one.key))
     .map((one) => {
-      if (one.expr.kind === 'definition' && validDefinitionRef(one.expr)) return definitionReference(one.expr)
+      if (one.expr.kind === 'definition' && validDefinitionRef(one.expr)) return definitionMeasure(one.expr.name, one.key)
       const call = one.expr?.fn
       const column = fieldPathOf(one.expr.args?.[0])
       if (panel.question?.expandArrays?.length && call === 'count' && !one.expr.args?.length) return EXPANDED_COUNT
@@ -900,7 +925,7 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
     // nowhere else, and a form that did not read it dropped it on the next apply.
     order: orderOf(panel.question),
     filters: panel.filters ?? [],
-    definitionFilters: panel.question?.definitionFilters,
+    definitionFilters: definitionFiltersByName(panel.question?.definitionFilters),
     limit: panel.question?.limit,
     rightAxis: (panel.viz.series ?? [])
       .filter((one) => one.axis === 'right')
@@ -972,6 +997,11 @@ export function answerKeys(form: PanelForm): string[] {
   return select.map((one) => one.key)
 }
 
+function definitionFiltersByName(filters?: DatasetDefinitionRef[]): DatasetDefinitionRef[] | undefined {
+  if (!filters?.length) return undefined
+  return [...new Set(filters.map(({ name }) => name))].map((name) => ({ name }))
+}
+
 export function buildQuestion(form: PanelForm): DatasetPanelQuestion {
 
   // A slot this kind does not read is not part of the question, even when it still holds a field from
@@ -983,8 +1013,9 @@ export function buildQuestion(form: PanelForm): DatasetPanelQuestion {
     columns: slots.columns ? form.columns : [],
   }
   const measures = slots.measures ? form.measures : []
+  const definitionFilters = definitionFiltersByName(form.definitionFilters)
   const inputs = {
-    ...(form.definitionFilters?.length ? { definitionFilters: form.definitionFilters } : {}),
+    ...(definitionFilters ? { definitionFilters } : {}),
     ...(form.expandArrays?.length ? { expandArrays: form.expandArrays } : {}),
   }
 

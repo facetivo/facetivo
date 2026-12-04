@@ -300,6 +300,31 @@ it('keeps all five categories in order and opens only one, including during sear
   expect(headings).toHaveLength(5)
 })
 
+it('finds and adds data definitions by display name and previews their structured references', async () => {
+  const user = userEvent.setup()
+  const { dataset } = await mocks.shape()
+  mocks.shape.mockResolvedValue({ dataset: { ...dataset, defaultLocale: 'zh', dataDefinitions: [
+    { name: 'net_revenue', kind: 'metric', labels: { zh: '净收入' }, description: '', expression: 'SUM(amount)' },
+    { name: 'east_orders', kind: 'filter', labels: { zh: '华东订单' }, description: '', expression: "region = 'east'" },
+  ] } })
+  mount()
+
+  const search = await screen.findByRole('textbox', { name: 'datasets.content.searchFields' })
+  await user.type(search, '净收入')
+  const definitions = () => within(screen.getByRole('group', { name: 'dashboards.fieldGroupDefinitions' }))
+  expect(definitions().getByRole('button', { name: '净收入' })).toBeVisible()
+  await user.click(definitions().getByRole('button', { name: 'dashboards.addFieldNamed 净收入' }))
+  await user.clear(search)
+  await user.type(search, '华东订单')
+  await user.click(definitions().getByRole('button', { name: 'dashboards.addFieldNamed 华东订单' }))
+  expect(within(screen.getByRole('group', { name: 'dashboards.conditions' })).getByRole('button', { name: '华东订单' })).toBeVisible()
+  expect(screen.queryByText(/@net_revenue|@east_orders/)).toBeNull()
+  expect(mocks.chart.mock.calls.at(-1)?.[0].panel.question).toMatchObject({
+    select: [...buildQuestion(form).select, { key: 'definition_net_revenue', expr: { kind: 'definition', name: 'net_revenue' } }],
+    definitionFilters: [{ name: 'east_orders' }],
+  })
+})
+
 it('finds a nested field under its declared role and opens the parent for inspection', async () => {
   const user = userEvent.setup()
   const container = { show: false, filter: false, aggregate: false, time: false }

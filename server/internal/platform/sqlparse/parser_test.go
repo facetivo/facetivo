@@ -61,6 +61,17 @@ func TestPostfixPaths(t *testing.T) {
 	}
 }
 
+func TestDataDefinitionRejectsVersionSuffix(t *testing.T) {
+	for _, ref := range []string{"@net_revenue", "o.@net_revenue"} {
+		statement := "select " + ref
+		parsed(t, statement+" as amount, '@net_revenue#2' as example from orders o /* @net_revenue#2 */")
+		_, err := Parse(statement + "#2 from orders o")
+		if syntax, ok := err.(*Error); !ok || syntax.Offset != len(statement) {
+			t.Errorf("expected a syntax error at the suffix in %s#2, got %v", ref, err)
+		}
+	}
+}
+
 func TestReads(t *testing.T) {
 	cases := []struct {
 		name string

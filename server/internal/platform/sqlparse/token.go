@@ -208,7 +208,7 @@ func (l *lexer) bareName(start int) token {
 // and run another.
 var twoChar = []string{"<=", ">=", "<>", "!=", "||"}
 
-const oneChar = "=<>+-*/%,().;[]@#"
+const oneChar = "=<>+-*/%,().;[]@"
 
 func (l *lexer) punct(start int) (token, error) {
 	if l.at+1 < len(l.src) {

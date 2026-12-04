@@ -118,8 +118,14 @@ export function fieldLabelsOf(
     byName.set(one.name, one.labels)
     labels[one.name] = one.labels
   }
+  const definitions = new Map(shape?.dataDefinitions?.map(({ name, labels }) => [name, labels]))
 
   for (const entry of question?.select ?? []) {
+    if (entry.expr.kind === 'definition' && entry.expr.name) {
+      const declared = definitions.get(entry.expr.name)
+      labels[entry.key] = declared && Object.keys(declared).length > 0 ? declared : entry.expr.name
+      continue
+    }
     if (question?.expandArrays?.length && entry.key === EXPANDED_COUNT_KEY && entry.expr.fn === 'count' && !entry.expr.args?.length) {
       const key = question.expandArrays.length === 1 ? 'dashboards.elementCount' : 'dashboards.expandedRowCount'
       labels[entry.key] = Object.fromEntries(locales.map((locale) => [locale, catalogs[locale].messages[key]]))
@@ -127,18 +133,16 @@ export function fieldLabelsOf(
     }
     const path = dimensionFieldOf(entry.expr)?.path ?? fieldPathOf(entry.expr.args?.[0])
     if (semantic) {
-      const { expr } = entry
-      const source = path ?? (expr.kind === 'definition' ? expr.name : undefined)
-      const aggregate = aggregateLabel(expr)
+      const aggregate = aggregateLabel(entry.expr)
       const fallback = shape?.defaultLocale ?? 'en'
-      const named = source ? byName.get(source) : undefined
-      if (source || aggregate) {
+      const named = path ? byName.get(path) : undefined
+      if (path || aggregate) {
         const languages = named ? Object.keys(named).filter((tag) => pickLanguage(named, tag)) : locales
         labels[entry.key] = Object.fromEntries(languages.map((language) => {
           const locale = locales.find((tag) => language.toLowerCase().split('-')[0] === tag) ?? 'en'
-          const text = !source ? '' : isNestedField(source)
-            ? fieldPathLabel(shape, source, (column) => pickText(column.labels, locale, fallback) ?? readableKey(column.name, locale))
-            : pickLanguage(named, language) ?? readableKey(source, locale)
+          const text = !path ? '' : isNestedField(path)
+            ? fieldPathLabel(shape, path, (column) => pickText(column.labels, locale, fallback) ?? readableKey(column.name, locale))
+            : pickLanguage(named, language) ?? readableKey(path, locale)
           return [language, aggregate ? [catalogs[locale].messages[aggregate], text].filter(Boolean).join(' · ') : text]
         }))
         continue
@@ -156,7 +160,7 @@ export function fieldLabelsOf(
       }
       continue
     }
-    const text = entry.expr.kind === 'definition' ? '@' + entry.expr.name : byName.get(path ?? '')
+    const text = byName.get(path ?? '')
     if (text) labels[entry.key] = text
   }
   return labels

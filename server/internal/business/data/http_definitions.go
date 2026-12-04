@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/facetivo/facetivo/server/internal/business/data/definitions"
-
+	"github.com/facetivo/facetivo/server/internal/business/data/schema"
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 	"github.com/facetivo/facetivo/server/internal/platform/sqlparse"
@@ -60,10 +60,11 @@ func (s *DatasetService) writeDataDefinition(w http.ResponseWriter, r *http.Requ
 		return httpx.ValidationError(map[string]string{"name": "Use up to 64 lowercase letters, numbers and underscores, starting with a letter or underscore."})
 	}
 	var input struct {
-		Kind            string `json:"kind"`
-		Description     string `json:"description"`
-		Expression      string `json:"expression"`
-		ExpectedVersion int64  `json:"expectedVersion"`
+		Kind            string            `json:"kind"`
+		Description     string            `json:"description"`
+		Expression      string            `json:"expression"`
+		Labels          map[string]string `json:"labels"`
+		ExpectedVersion int64             `json:"expectedVersion"`
 	}
 	if err := httpx.DecodeJSON(r, &input); err != nil {
 		return err
@@ -85,6 +86,13 @@ func (s *DatasetService) writeDataDefinition(w http.ResponseWriter, r *http.Requ
 	}
 	if item.Expression == "" || len(item.Expression) > 4000 {
 		return httpx.ValidationError(map[string]string{"expression": "Enter one expression up to 4000 bytes."})
+	}
+	if input.Labels != nil {
+		labels, problem := domain.NormalizeContent(input.Labels, schema.MaxLabelRunes)
+		if problem != "" {
+			return httpx.ValidationError(map[string]string{"labels": problem})
+		}
+		item.Labels = labels
 	}
 	if err := s.validateDataDefinition(ctx, dataset, item); err != nil {
 		return err

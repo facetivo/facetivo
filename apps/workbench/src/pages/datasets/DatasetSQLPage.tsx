@@ -7,7 +7,7 @@ import { SQLWorkbench } from '@console/components/sql/SQLWorkbench'
 import { useI18n } from '@console/i18n'
 import { workbenchApi as api } from '@console/lib/api'
 import type { DatasetShape } from '@console/types'
-import { allFieldNodes, columnFromShape, datasetFieldNodes, quoteFieldName as quote } from '@console/components/dataset/fields/fieldMetadata'
+import { allFieldNodes, columnFromShape, datasetFieldNodes, definitionReference, fieldDisplayName, quoteFieldName as quote } from '@console/components/dataset/fields/fieldMetadata'
 import { fieldTypeLabel } from '@console/components/dataset/fields/DatasetFieldTree'
 import { DatasetSQLFields } from './DatasetSQLFields'
 import { PanelSearch, useContainerWidth } from '../shell/Pane'
@@ -42,7 +42,7 @@ export function DatasetSQLPage() {
 }
 
 function DatasetSQL({ home, directory }: { home: string; directory: string }) {
-  const { t, errorText } = useI18n()
+  const { t, locale, errorText } = useI18n()
   const location = useLocation()
   const { ref, width } = useContainerWidth<HTMLElement>()
   const back = (location.state as { datasetReturn?: { id?: string; directory: DirectoryView } } | null)?.datasetReturn
@@ -91,7 +91,10 @@ function DatasetSQL({ home, directory }: { home: string; directory: string }) {
     ...allFieldNodes(datasetFieldNodes((inspected?.columns ?? []).map(columnFromShape))).flatMap(node =>
       node.sql ? [{ label: node.path, text: node.sql, detail: fieldTypeLabel(node.column, t) }] : []),
     ...(inspected?.measures ?? []).map((one) => ({ label: one.name, text: quote(one.name) })),
-    ...(inspected?.dataDefinitions ?? []).map((one) => ({ label: '@' + one.name, text: '@' + one.name, detail: t('datasets.dataDefinitions') })),
+    ...(inspected?.dataDefinitions ?? []).map((definition) => {
+      const reference = definitionReference(definition)
+      return { label: reference, text: reference, detail: fieldDisplayName(definition, inspected?.defaultLocale ?? locale, locale) }
+    }),
     ...(inspected ? shape.data?.sqlFunctions ?? [] : []).map((one) => ({ label: one.name, text: `${one.name}(`, detail: one.signature })),
     ...(inspected ? shape.data?.sqlFeatures ?? [] : []).map((one) => ({ label: one.name, text: one.name, detail: one.signature })),
   ]

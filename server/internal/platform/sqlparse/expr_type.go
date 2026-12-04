@@ -22,8 +22,6 @@ type Expr struct {
 	Whens    []When
 	Else     *Expr
 	At       Position // Location of a data definition reference.
-	Version  int64
-	End      int // Byte offset immediately after the reference name.
 	Clause   string
 	// Query preserves the tree shape but is neither parsed nor accepted by conversion.
 	Query *Query

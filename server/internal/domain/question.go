@@ -102,9 +102,9 @@ type Expr struct {
 	Kind string `json:"kind" enum:"column,field,index,literal,call,binary,unary,case,list" desc:"Which kind of node this is. The fields below that matter follow from it."`
 	// Name is a column or a measure of the source this expression names.
 	Name string `json:"name,omitempty" desc:"A column or a measure of the source this expression names."`
-	// DefinitionVersion is used by the structured panel binder before compilation.
-	DefinitionVersion int64  `json:"version,omitempty"`
-	Field             string `json:"field,omitempty" desc:"One field of the base value. Field nodes take args=[base]; index nodes take args=[base,selector]."`
+	// LegacyDefinitionVersion lets structured panels read and replace previously stored pins.
+	LegacyDefinitionVersion int64  `json:"version,omitempty"`
+	Field                   string `json:"field,omitempty" desc:"One field of the base value. Field nodes take args=[base]; index nodes take args=[base,selector]."`
 	// From is which source the name belongs to: empty means this question's own, and anything else
 	// is the `as` of a joined answer. It is a field rather than a `a.b` string because a name is not
 	// a path, and writing one as text would be parsing again — the one thing this tree exists to

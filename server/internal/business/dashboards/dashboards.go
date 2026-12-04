@@ -418,6 +418,15 @@ func checkDashboard(fields map[string]string, name, description string, body *do
 			fields[path+".question"] = err.Error()
 		} else if len(question.Where) != 0 || len(question.Having) != 0 {
 			fields[path+".question"] = "Use group filters or fixed panel filters."
+		} else if question.clearLegacyDefinitionVersions() {
+			// The panel stores its dataset separately. Keep the source out of the question.
+			panel.Question, err = json.Marshal(struct {
+				dashboardQuestion
+				From *domain.Source `json:"from,omitempty"`
+			}{dashboardQuestion: question})
+			if err != nil {
+				fields[path+".question"] = "The panel question could not be written."
+			}
 		}
 		checkPanelFilters(fields, path+".filters", panel.Filters)
 	}

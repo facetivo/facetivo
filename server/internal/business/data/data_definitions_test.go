@@ -39,7 +39,7 @@ func TestDataDefinitionsUseOnlyTheCurrentWorkspace(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, _, _, err := s.resolveSQL(ctx, actor, tc.group, "", "SELECT @score#1 FROM orders")
+			got, _, _, err := s.resolveSQL(ctx, actor, tc.group, "", "SELECT @score FROM orders")
 			if tc.formula == "" {
 				if len(shape.DataDefinitions) != 0 || err == nil {
 					t.Fatalf("unexpected definition available across scopes: %+v, %v", shape.DataDefinitions, got)
@@ -64,7 +64,7 @@ func TestDataDefinitionExpansionKeepsDatasetPermissions(t *testing.T) {
 	datasets := testquery.Fixture()
 	orders := datasets["orders"]
 	orders.Columns = append(orders.Columns, domain.DatasetColumn{Name: "private_amount", DataType: datasource.TypeNumber})
-	lookup := func(dataset *domain.Dataset, name string, _ int64, _ int) (domain.Expr, bool, error) {
+	lookup := func(dataset *domain.Dataset, name string) (domain.Expr, bool, error) {
 		formulas := map[string]string{
 			"revenue": "sum(amount) - 1", "paid": "status = 'paid'",
 			"private_total": "sum(private_amount)", "private_filter": "secret = 'test'",
@@ -177,27 +177,57 @@ func TestPublishedMeasureBindsPrivateAggregateToEachAlias(t *testing.T) {
 	}
 }
 
-func TestPinnedDataDefinitionPreservesSQLTokens(t *testing.T) {
-	sql := "with a as (select @revenue /* comment */ as v from orders) select v, 'a@b' as literal from a"
-	q, err := sqlparse.Parse(sql)
+func TestQueriesResolveTheCurrentDefinitionAfterRevision(t *testing.T) {
+	s, store := newDatasetGroupService(t)
+	actor := &domain.User{ID: "reader", Role: domain.RoleMember}
+	scope := definitions.ForWorkspace(actor, "team")
+	orders := store.items["orders"]
+	store.definitions = map[definitions.Scope]map[string]domain.DataDefinition{
+		scope: {orders.ID: {Name: "score", Kind: "metric", Expression: "count(*) * 2", Version: 1}},
+	}
+	ctx := context.Background()
+	statement := "SELECT @score AS score FROM orders"
+	queued, err := s.PrepareDatasetSQL(ctx, actor, "team", "", statement)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pins := map[int]int64{}
-	lookup := func(_ *domain.Dataset, _ string, version int64, insertion int) (domain.Expr, bool, error) {
-		if version == 0 {
-			pins[insertion] = 2
-		}
-		return testquery.Call("sum", testquery.Column("amount")), true, nil
-	}
-	if _, err := sqlparse.ToQuestionWithDataDefinitions(q, testquery.Fixture(), lookup); err != nil {
+	compareContext := WithDataDefinitionSnapshot(ctx)
+	if _, err := s.currentDataDefinition(compareContext, scope, orders.ID, "score"); err != nil {
 		t.Fatal(err)
 	}
-	want := "with a as (select @revenue#2 /* comment */ as v from orders) select v, 'a@b' as literal from a"
-	if got := pinDefinitions(sql, pins); got != want {
-		t.Fatalf("got %q, want %q", got, want)
+	store.definitions[scope][orders.ID] = domain.DataDefinition{Name: "score", Kind: "metric", Expression: "count(*) * 3", Version: 2}
+	if definition, err := s.currentDataDefinition(compareContext, scope, orders.ID, "score"); err != nil || definition.Version != 1 {
+		t.Fatalf("a comparison should reuse the first resolved expression: %+v, %v", definition, err)
 	}
-	if sqlparse.HasDataDefinitionToken("select 'contact@domain' as contact from orders /* @ignored */") {
-		t.Fatal("a literal or comment activated definition binding")
+	current, err := s.PrepareDatasetSQL(ctx, actor, "team", "", statement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !current.MatchesBinding(queued.Binding) || current.plan.answerKey() == queued.plan.answerKey() {
+		t.Fatal("a revised expression should preserve the run provenance and change the answer cache key")
+	}
+	want, err := sqlparse.ParseDatasetExpression("count(*) * 3", orders)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(current.plan.question.Select[0].Expr, want) {
+		t.Fatalf("async SQL should use the current expression: %+v", current.plan.question.Select[0].Expr)
+	}
+	qualifiedSQL, _, _, err := s.resolveSQL(ctx, actor, "team", "", "SELECT o.@score AS score FROM orders o")
+	if err != nil || !reflect.DeepEqual(qualifiedSQL.Select[0].Expr, want) {
+		t.Fatalf("a qualified reference should use the current expression: %+v, %v", qualifiedSQL, err)
+	}
+	for _, oldVersion := range []int64{0, 1} {
+		panel := domain.Question{Select: []domain.Select{{Key: "score", Expr: domain.Expr{
+			Kind: domain.ExprDataDefinition, Name: "score", LegacyDefinitionVersion: oldVersion,
+		}}}}
+		if err := s.bindStructuredDefinitions(ctx, scope, orders, &panel); err != nil || !reflect.DeepEqual(panel.Select[0].Expr, want) {
+			t.Fatalf("structured panels should use the current expression: %+v, %v", panel, err)
+		}
+	}
+	orders.Version++
+	changed, err := s.PrepareDatasetSQL(ctx, actor, "team", "", statement)
+	if err != nil || changed.MatchesBinding(queued.Binding) {
+		t.Fatalf("an updated dataset should change run provenance: %+v, %v", changed, err)
 	}
 }

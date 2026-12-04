@@ -5,13 +5,13 @@ import (
 	"database/sql"
 	"errors"
 
-	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
-
+	"github.com/facetivo/facetivo/server/internal/business/contentlanguage"
 	"github.com/facetivo/facetivo/server/internal/domain"
+	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 )
 
-const dataDefinitionFields = `v.name, v.kind, v.description, v.expression, v.version`
+const dataDefinitionFields = `v.name, v.kind, v.description, v.expression, v.labels, v.version`
 const dataDefinitionJoin = ` FROM dataset_definitions d JOIN dataset_definition_versions v
 	USING (scope_type, scope_id, dataset_id, name)
 	WHERE d.scope_type = $1 AND d.scope_id = $2 AND d.dataset_id = $3`
@@ -31,8 +31,12 @@ func ForWorkspace(actor *domain.User, groupID string) Scope {
 
 func scanDataDefinition(from interface{ Scan(...any) error }) (domain.DataDefinition, error) {
 	var item domain.DataDefinition
-	err := from.Scan(&item.Name, &item.Kind, &item.Description, &item.Expression, &item.Version)
-	return item, err
+	var labels []byte
+	if err := from.Scan(&item.Name, &item.Kind, &item.Description, &item.Expression, &labels, &item.Version); err != nil {
+		return item, err
+	}
+	item.Labels = platformdb.DecodeTextMap(labels)
+	return item, nil
 }
 
 func (r *Repo) List(ctx context.Context, scope Scope, datasetID string) ([]domain.DataDefinition, error) {
@@ -66,6 +70,13 @@ func (r *Repo) Save(ctx context.Context, scope Scope, datasetID string, item dom
 		return item, err
 	}
 	defer tx.Rollback()
+	platformLocale, err := contentlanguage.Lock(ctx, tx)
+	if err != nil {
+		return item, err
+	}
+	if len(item.Labels) > 0 && platformLocale != "" && item.Labels[platformLocale] == "" {
+		return item, httpx.ValidationError(map[string]string{"labels": contentlanguage.MissingTranslation})
+	}
 	if expectedVersion == 0 {
 		err = tx.QueryRowContext(ctx, `
 			INSERT INTO dataset_definitions (group_id, owner_id, dataset_id, name, version)
@@ -87,12 +98,21 @@ func (r *Repo) Save(ctx context.Context, scope Scope, datasetID string, item dom
 	if err != nil {
 		return item, err
 	}
-	if _, err = tx.ExecContext(ctx, `
-		INSERT INTO dataset_definition_versions (scope_type, scope_id, dataset_id, name, version, kind, description, expression)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, scope.Kind, scope.ID, datasetID, item.Name, item.Version, item.Kind,
-		item.Description, item.Expression); err != nil {
+	// Clients that omit labels on update keep the display names from the previous revision.
+	var labels []byte
+	if item.Labels != nil {
+		labels = platformdb.EncodeTextMap(item.Labels)
+	}
+	if err = tx.QueryRowContext(ctx, `
+		INSERT INTO dataset_definition_versions (scope_type, scope_id, dataset_id, name, version, kind, description, expression, labels)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9::jsonb, (
+			SELECT labels FROM dataset_definition_versions
+			WHERE scope_type = $1 AND scope_id = $2 AND dataset_id = $3 AND name = $4 AND version = $10
+		), '{}'::jsonb)) RETURNING labels`, scope.Kind, scope.ID, datasetID, item.Name, item.Version, item.Kind,
+		item.Description, item.Expression, labels, expectedVersion).Scan(&labels); err != nil {
 		return item, err
 	}
+	item.Labels = platformdb.DecodeTextMap(labels)
 	return item, tx.Commit()
 }
 

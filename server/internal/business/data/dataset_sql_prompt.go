@@ -35,11 +35,10 @@ Use these rules when writing a statement:
   The statement decides whether and how to aggregate before a join.
 - The dataDefinitions field in dataset_describe lists reusable metrics and filters for this dataset
   in the current workspace (personal or group). Use the current workspace's definitions when
-  composing a statement. With one source, use @name for its current version. With multiple sources, qualify
-  it as o.@name. To reproduce a known version, write @name#2 or o.@name#2. Use the version returned
-  by dataset_describe or one explicitly supplied by the user. For example:
+  composing a statement. Use @name with one source and qualify it as o.@name with multiple sources.
+  Each reference uses the current definition. For example:
 
-      SELECT @net_revenue#2 AS net_revenue FROM orders WHERE @valid_order
+      SELECT @net_revenue AS net_revenue FROM orders WHERE @valid_order
 
   Expanded expressions follow normal field permissions and aggregation rules. If the query uses
   a CTE, reference the definition inside the SELECT that reads its published dataset, then use the

@@ -1,7 +1,6 @@
 package sqlparse
 
 import (
-	"strconv"
 	"strings"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
@@ -332,20 +331,10 @@ func (p *parser) dataDefinition(from string) (Expr, error) {
 	if name.quoted || !ValidDataDefinitionName(name.ident()) {
 		return Expr{}, p.failAt(name.at, "use an unquoted data definition name with letters, digits and underscores")
 	}
-	result := Expr{
+	return Expr{
 		Kind: exprDataDefinition, Name: name.ident(), From: from, At: positionIn(p.src, at),
-		End: name.at + len(name.text), Clause: p.clause,
-	}
-	if p.eat("#") {
-		number := p.peek()
-		n, err := strconv.ParseInt(number.text, 10, 64)
-		if number.kind != kindNumber || err != nil || n < 1 {
-			return Expr{}, p.fail("expected a positive data definition version after `#`")
-		}
-		p.at++
-		result.Version = n
-	}
-	return result, nil
+		Clause: p.clause,
+	}, nil
 }
 
 func (p *parser) primary() (Expr, error) {

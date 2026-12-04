@@ -258,6 +258,21 @@ export default function ChartCard({
   const inline = panel.data
   const askLive = !inline && !panel.objectId && space !== null && Boolean(panel.sql || panel.dataset)
   const comparing = askLive && compareActive(panel.viz.compare)
+  const question = panel.question
+  const usesDefinitions = Boolean(question?.definitionFilters?.length ||
+    question?.select.some(({ expr }) => expr.kind === 'definition') ||
+    question?.order?.some(({ expr }) => expr.kind === 'definition'))
+  const revalidate = Boolean(conversationId) || usesDefinitions
+  // Answer keys are stable. Their display names come from the dataset's current declarations.
+  const datasetSlug = panel.dataset?.trim() ?? ''
+  const shapeQuery = useQuery({
+    queryKey: ['dataset-shape', homeKey, datasetSlug, ...conversationArg],
+    queryFn: () => api.datasetShape(datasetSlug, { group: homeKey }, ...conversationArg),
+    enabled: Boolean(datasetSlug) && space !== null,
+    staleTime: revalidate ? 0 : Infinity,
+    refetchOnWindowFocus: usesDefinitions,
+    retry: false,
+  })
   const live = useQuery({
     queryKey: ['chart', homeKey, asked, ...conversationArg],
     queryFn: async (): Promise<{ answer: DatasetAnswer; compare: PanelCompareAnswer | null }> => {
@@ -292,14 +307,19 @@ export default function ChartCard({
       return { answer: await plain(), compare: null }
     },
     enabled: askLive && Boolean(panel.sql || panel.dataset),
-    staleTime: conversationId ? 0 : Infinity,
+    staleTime: revalidate ? 0 : Infinity,
     retry: false,
-    refetchOnWindowFocus: Boolean(conversationId),
-    refetchOnMount: Boolean(conversationId),
-    refetchOnReconnect: Boolean(conversationId),
+    refetchOnWindowFocus: revalidate,
+    refetchOnMount: revalidate,
+    refetchOnReconnect: revalidate,
   })
   const refetch = live.refetch
-  const refresh = useCallback(() => { if (askLive) void refetch() }, [askLive, refetch])
+  const refetchShape = shapeQuery.refetch
+  const refresh = useCallback(() => {
+    if (!askLive) return
+    void refetch()
+    if (usesDefinitions && datasetSlug) void refetchShape()
+  }, [askLive, datasetSlug, refetch, refetchShape, usesDefinitions])
   const lastRefresh = useRef(refreshKey)
   useEffect(() => {
     if (lastRefresh.current === refreshKey) return
@@ -328,17 +348,6 @@ export default function ChartCard({
   const refreshing = askLive && live.isFetching && !live.isPending
   const chromeRefreshing = askLive && live.isFetching
 
-  // The answer carries keys, not names. A declaration says what each field is called in the
-  // reader's language, so the dataset this panel named is asked for its shape — the same query
-  // the dashboard and the panel editor already made, whose cached answer this one shares.
-  const datasetSlug = panel.dataset?.trim() ?? ''
-  const shapeQuery = useQuery({
-    queryKey: ['dataset-shape', homeKey, datasetSlug, ...conversationArg],
-    queryFn: () => api.datasetShape(datasetSlug, { group: homeKey }, ...conversationArg),
-    enabled: Boolean(datasetSlug) && space !== null,
-    staleTime: conversationId ? 0 : Infinity,
-    retry: false,
-  })
   const shape = shapeQuery.data?.dataset
   const fieldLabels = useMemo(
     () => fieldLabelsOf(shape, panel.question, { semantic: Boolean(panel.question) }),

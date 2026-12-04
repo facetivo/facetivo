@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useI18n } from '@console/i18n'
-import type { DatasetColumnShape, DatasetDefinition, DatasetMeasure, DatasetMeasureShape } from '@console/types'
-import { columnFromShape, datasetFieldNodes, definitionKindLabel, definitionReference, fieldDisplayName, measureFromShape, type DatasetFieldNode } from '@console/components/dataset/fields/fieldMetadata'
+import type { DatasetColumnShape, DatasetDefinitionMetadata, DatasetMeasure, DatasetMeasureShape } from '@console/types'
+import { columnFromShape, datasetFieldNodes, definitionKindLabel, fieldDisplayName, measureFromShape, type DatasetFieldNode } from '@console/components/dataset/fields/fieldMetadata'
 import { DatasetFieldDrawer, DatasetFieldTree, DatasetFieldEntry } from '@console/components/dataset/fields/DatasetFieldTree'
 import { flag, list, object, text } from './shared'
 
@@ -38,7 +38,7 @@ function measureShape(row: Record<string, unknown>): DatasetMeasureShape {
 
 export function DatasetDescription({ result }: { result: Record<string, unknown> }) {
   const { t, locale } = useI18n()
-  const [selection, setSelection] = useState<{ node?: DatasetFieldNode; measure?: DatasetMeasure; definition?: DatasetDefinition }>()
+  const [selection, setSelection] = useState<{ node?: DatasetFieldNode; measure?: DatasetMeasure; definition?: DatasetDefinitionMetadata }>()
   const defaultLocale = text(result.defaultLocale) ?? 'en'
   const columns = datasetFieldNodes(fields(result.columns).map(columnShape).map(columnFromShape))
   const measures = fields(result.measures).map(measureShape).map(measureFromShape)
@@ -61,12 +61,11 @@ export function DatasetDescription({ result }: { result: Record<string, unknown>
       <ul className="dataset-field-tree">{definitions.map(row => {
         const name = text(row.name)
         if (!name) return null
-        const definition: DatasetDefinition = {
-          name, kind: row.kind === 'filter' ? 'filter' : 'metric', version: typeof row.version === 'number' ? row.version : 0,
-          expression: text(row.expression) ?? '', description: text(row.description) ?? '',
+        const definition: DatasetDefinitionMetadata = {
+          name, kind: row.kind === 'filter' ? 'filter' : 'metric',
+          expression: text(row.expression) ?? '', description: text(row.description) ?? '', labels: textMap(row.labels),
         }
-        const reference = definitionReference(definition)
-        return <DatasetFieldEntry key={reference} name={reference} type={t(definitionKindLabel(definition))}
+        return <DatasetFieldEntry key={name} name={fieldDisplayName(definition, defaultLocale, locale)} type={t(definitionKindLabel(definition))}
           onSelect={() => setSelection({ definition })} />
       })}</ul>
     </details> : null}

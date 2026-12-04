@@ -6,20 +6,6 @@ import (
 	"github.com/facetivo/facetivo/server/internal/domain"
 )
 
-// HasDataDefinitionToken ignores @ in comments, string literals and quoted identifiers.
-func HasDataDefinitionToken(text string) bool {
-	l := &lexer{src: text}
-	for {
-		token, err := l.next()
-		if err != nil || token.kind == kindEOF {
-			return false
-		}
-		if token.kind == kindPunct && token.text == "@" {
-			return true
-		}
-	}
-}
-
 // ParseDatasetExpression reads a single expression relative to one dataset declaration.
 func ParseDatasetExpression(text string, dataset *domain.Dataset) (domain.Expr, error) {
 	l := &lexer{src: text}
@@ -65,7 +51,7 @@ func (c *converter) expandDataDefinition(e Expr) (domain.Expr, error) {
 		if item == nil {
 			break
 		}
-		body, found, err := c.dataDefinition(item, e.Name, e.Version, e.End)
+		body, found, err := c.dataDefinition(item, e.Name)
 		if err != nil {
 			return domain.Expr{}, err
 		}

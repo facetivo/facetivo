@@ -62,19 +62,39 @@ func readPanelQuestion(raw json.RawMessage) (dashboardQuestion, error) {
 		return question, sourcesError
 	}
 	for _, ref := range question.DefinitionFilters {
-		if !sqlparse.ValidDataDefinitionName(ref.Name) || ref.Version <= 0 {
-			return question, fmt.Errorf("select a versioned filter definition")
+		if !sqlparse.ValidDataDefinitionName(ref.Name) {
+			return question, fmt.Errorf("select a filter definition")
 		}
 	}
 	for _, expr := range panelExpressions(&question.Question) {
-		if expr.Kind == domain.ExprDataDefinition && (!sqlparse.ValidDataDefinitionName(expr.Name) || expr.DefinitionVersion <= 0) {
-			return question, fmt.Errorf("select a versioned data definition")
+		if expr.Kind == domain.ExprDataDefinition && !sqlparse.ValidDataDefinitionName(expr.Name) {
+			return question, fmt.Errorf("select a data definition")
 		}
 		if walkPanelExpr(expr, func(node *domain.Expr) bool { return node.From != "" || node.Query != nil }) {
 			return question, sourcesError
 		}
 	}
 	return question, nil
+}
+
+func (q *dashboardQuestion) clearLegacyDefinitionVersions() bool {
+	changed := false
+	for i := range q.DefinitionFilters {
+		if q.DefinitionFilters[i].LegacyVersion != 0 {
+			q.DefinitionFilters[i].LegacyVersion = 0
+			changed = true
+		}
+	}
+	for _, expr := range panelExpressions(&q.Question) {
+		walkPanelExpr(expr, func(node *domain.Expr) bool {
+			if node.LegacyDefinitionVersion != 0 {
+				node.LegacyDefinitionVersion = 0
+				changed = true
+			}
+			return false
+		})
+	}
+	return changed
 }
 
 func panelExpressions(question *domain.Question) []*domain.Expr {
@@ -157,7 +177,7 @@ func panelQuestion(panel structuredPanelQuery, conditions []panelCondition, decl
 	}
 	for _, ref := range input.DefinitionFilters {
 		question.Where = append(question.Where, domain.Expr{
-			Kind: domain.ExprDataDefinition, Name: ref.Name, DefinitionVersion: ref.Version,
+			Kind: domain.ExprDataDefinition, Name: ref.Name,
 		})
 	}
 	zone := strings.TrimSpace(panel.TimeZone)

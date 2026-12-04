@@ -68,6 +68,32 @@ func TestDashboardRejectsQuestionsWithOtherSources(t *testing.T) {
 	}
 }
 
+func TestDashboardSavesDefinitionsByName(t *testing.T) {
+	p := panel("one", "orders")
+	p.Question = json.RawMessage(`{
+		"select":[{"expr":{"kind":"definition","name":"score","version":1},"key":"original_alias"}],
+		"definitionFilters":[{"name":"valid_order","version":2}]
+	}`)
+	body := domain.DashboardBody{Panels: []domain.DashboardPanel{p}}
+	if fields := check("Growth", &body); len(fields) > 0 {
+		t.Fatalf("a legacy panel must remain editable: %v", fields)
+	}
+	if strings.Contains(string(body.Panels[0].Question), `"version"`) {
+		t.Fatalf("saved panel still selects a revision: %s", body.Panels[0].Question)
+	}
+	if strings.Contains(string(body.Panels[0].Question), `"from"`) {
+		t.Fatalf("saved panel question contains a source: %s", body.Panels[0].Question)
+	}
+	question, err := panelQuestion(structuredPanelQuery{Dataset: p.Dataset, Question: body.Panels[0].Question}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if question.Select[0].Key != "original_alias" || question.Select[0].Expr.Name != "score" ||
+		len(question.Where) != 1 || question.Where[0].Name != "valid_order" {
+		t.Fatalf("saved panel changed its references or output alias: %+v", question)
+	}
+}
+
 func TestDashboardValidatesLayoutAndGroupFilterDefinitions(t *testing.T) {
 	badPlacement := panel("one", "orders")
 	badPlacement.X = 8

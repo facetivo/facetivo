@@ -20,7 +20,7 @@ func ToQuestion(q *Query, declared map[string]*domain.Dataset) (*domain.Question
 	return ToQuestionWithDataDefinitions(q, declared, nil)
 }
 
-type DataDefinitionLookup func(dataset *domain.Dataset, name string, version int64, insertion int) (domain.Expr, bool, error)
+type DataDefinitionLookup func(dataset *domain.Dataset, name string) (domain.Expr, bool, error)
 
 func ToQuestionWithDataDefinitions(q *Query, declared map[string]*domain.Dataset, lookup DataDefinitionLookup) (*domain.Question, error) {
 	c := &converter{declared: declared, dataDefinition: lookup, cteRefs: map[*Query]string{}, usedNames: map[string]bool{}}
@@ -410,7 +410,7 @@ func emptyExpr(e Expr) bool {
 	return e.Kind == "" && e.Name == "" && e.Field == "" && e.From == "" && e.Grain == "" &&
 		e.Zone == "" && e.Type == "" && e.Value == "" && e.Fn == "" && e.Op == "" &&
 		len(e.Args) == 0 && !e.Distinct && e.Filter == nil && e.Window == nil && len(e.Whens) == 0 && e.Else == nil && e.Query == nil &&
-		e.At == (Position{}) && e.Version == 0 && e.End == 0 && e.Clause == ""
+		e.At == (Position{}) && e.Clause == ""
 }
 
 // Reject extra fields and wrong arity so handcrafted nodes are not silently truncated.

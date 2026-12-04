@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Button, IconButton, InfoTip } from '@console/components/ui'
 import { PlusIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
-import type { DatasetDefinition, DatasetMeasure, DatasetShape } from '@console/types'
+import type { DatasetDefinitionMetadata, DatasetMeasure, DatasetShape } from '@console/types'
 import { allFieldNodes, columnFromShape, datasetFieldNodes, definitionKindLabel, definitionReference, fieldDescription, fieldDisplayName, measureFromShape, type DatasetFieldNode } from '@console/components/dataset/fields/fieldMetadata'
 import { DatasetFieldDrawer, DatasetFieldTree, DatasetFieldEntry, fieldNodeMatches } from '@console/components/dataset/fields/DatasetFieldTree'
 import { FieldCatalogFilter, acceptsCatalogColumn, type FieldCatalogKind } from '@console/components/dataset/fields/FieldCatalogFilter'
@@ -15,7 +15,7 @@ export function DatasetSQLFields({ dataset, insertName }: {
   const { t, locale } = useI18n()
   const [filter, setFilter] = useState<FieldCatalogKind>('all')
   const [search, setSearch] = useState('')
-  const [selection, setSelection] = useState<{ node?: DatasetFieldNode; measure?: DatasetMeasure; definition?: DatasetDefinition }>()
+  const [selection, setSelection] = useState<{ node?: DatasetFieldNode; measure?: DatasetMeasure; definition?: DatasetDefinitionMetadata }>()
   const nodes = datasetFieldNodes(dataset.columns.map(columnFromShape))
   const acceptsColumn = (node: DatasetFieldNode) => acceptsCatalogColumn(node, filter)
   const term = search.trim().toLocaleLowerCase(locale)
@@ -23,7 +23,7 @@ export function DatasetSQLFields({ dataset, insertName }: {
   const measures = filter === 'all' || filter === 'measure' ? dataset.measures.map(measureFromShape).filter(measure =>
     matches(measure.name, fieldDisplayName(measure, dataset.defaultLocale, locale), fieldDescription(measure.description, dataset.defaultLocale, locale))) : []
   const definitions = filter === 'all' || filter === 'definition'
-    ? (dataset.dataDefinitions ?? []).filter(definition => matches('@' + definition.name, definition.description)) : []
+    ? (dataset.dataDefinitions ?? []).filter(definition => matches(definitionReference(definition), definition.description, ...Object.values(definition.labels ?? {}))) : []
   const showsColumns = allFieldNodes(nodes).some(node => acceptsColumn(node) && fieldNodeMatches(node, search, dataset.defaultLocale, locale, t))
   const insertButton = (name: string, insert: () => void) => <IconButton type="button" label={t('sql.insertField', { name })} onClick={insert}><PlusIcon size={13} /></IconButton>
   const insertColumn = (node: DatasetFieldNode) => {
@@ -54,17 +54,17 @@ export function DatasetSQLFields({ dataset, insertName }: {
         </DatasetFieldEntry>
       })}
       {definitions.map(definition => {
-        const name = '@' + definition.name
-        return <DatasetFieldEntry key={'definition:' + definition.name} name={name} title={definitionReference(definition)}
+        const reference = definitionReference(definition)
+        return <DatasetFieldEntry key={'definition:' + definition.name} name={fieldDisplayName(definition, dataset.defaultLocale, locale)} title={reference}
           type={t(definitionKindLabel(definition))} onSelect={() => setSelection({ definition })}>
-          {insertButton(name, () => insertName(name, true))}
+          {insertButton(reference, () => insertName(reference, true))}
         </DatasetFieldEntry>
       })}
     </ul> : null}
     {!showsColumns && !measures.length && !definitions.length ? <p className="muted">{t('common.nothingMatches')}</p> : null}
-    {selection ? <DatasetFieldDrawer {...selection} defaultLocale={dataset.defaultLocale} onClose={() => setSelection(undefined)}
+    {selection ? <DatasetFieldDrawer {...selection} defaultLocale={dataset.defaultLocale} sqlDefinitionReference onClose={() => setSelection(undefined)}
       footer={selection.node?.sql || selection.measure || selection.definition ? <Button size="sm" type="button"
-        aria-label={t('sql.insertField', { name: selection.node?.path ?? selection.measure?.name ?? ('@' + selection.definition?.name) })}
+        aria-label={t('sql.insertField', { name: selection.node?.path ?? selection.measure?.name ?? (selection.definition ? definitionReference(selection.definition) : '') })}
         icon={<PlusIcon size={13} />} onClick={() => {
           if (selection.node) insertColumn(selection.node)
           if (selection.measure) insertName(selection.measure.name)

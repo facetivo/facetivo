@@ -37,7 +37,7 @@ func (s *DatasetService) QueryStructuredDataset(ctx context.Context, actor *doma
 	if !validBase || len(question.With)+len(question.UnionAll) != 0 || !onlyArrayExpansions(question.Joins) {
 		return nil, httpx.ValidationError(map[string]string{"from.dataset": "A structured panel reads its selected dataset. Use Dataset SQL for multiple sources."})
 	}
-	if err := s.bindStructuredDefinitions(ctx, definitions.ForWorkspace(actor, groupID), decl, &question); err != nil {
+	if err := s.bindStructuredDefinitions(WithDataDefinitionSnapshot(ctx), definitions.ForWorkspace(actor, groupID), decl, &question); err != nil {
 		return nil, err
 	}
 	question.From.Dataset = decl.Slug
@@ -61,34 +61,34 @@ func (s *DatasetService) bindStructuredDefinitions(ctx context.Context, scope de
 		kind string
 		body domain.Expr
 	}
-	seen := map[domain.DataDefinitionRef]resolved{}
+	seen := map[string]resolved{}
 	bind := func(expr *domain.Expr, kind string) error {
 		if expr.Kind != domain.ExprDataDefinition {
 			return nil
 		}
-		ref := domain.DataDefinitionRef{Name: expr.Name, Version: expr.DefinitionVersion}
+		name := expr.Name
 		field := "panel.question"
-		if !sqlparse.ValidDataDefinitionName(ref.Name) || ref.Version <= 0 {
-			return httpx.ValidationError(map[string]string{field: "Select a versioned data definition."})
+		if !sqlparse.ValidDataDefinitionName(name) {
+			return httpx.ValidationError(map[string]string{field: "Select a data definition."})
 		}
-		item, found := seen[ref]
+		item, found := seen[name]
 		if !found {
-			definition, err := s.repo.definitions.Get(ctx, scope, dataset.ID, ref.Name, ref.Version)
+			definition, err := s.currentDataDefinition(ctx, scope, dataset.ID, name)
 			if errors.Is(err, sql.ErrNoRows) {
-				return httpx.ValidationError(map[string]string{field: fmt.Sprintf("Data definition @%s#%d is unavailable in this dataset and workspace.", ref.Name, ref.Version)})
+				return httpx.ValidationError(map[string]string{field: fmt.Sprintf("Data definition %q is unavailable in this dataset and workspace.", name)})
 			}
 			if err != nil {
 				return err
 			}
-			body, err := dataDefinitionBody(definition, dataset)
+			body, err := sqlparse.ParseDatasetExpression(definition.Expression, dataset)
 			if err != nil {
-				return err
+				return httpx.ValidationError(map[string]string{field: fmt.Sprintf("Data definition %q: %s", name, err)})
 			}
 			item = resolved{kind: definition.Kind, body: body}
-			seen[ref] = item
+			seen[name] = item
 		}
 		if item.kind != kind {
-			return httpx.ValidationError(map[string]string{field: fmt.Sprintf("Data definition @%s#%d must be a %s here.", ref.Name, ref.Version, kind)})
+			return httpx.ValidationError(map[string]string{field: fmt.Sprintf("Data definition %q must be a %s here.", name, kind)})
 		}
 		*expr = item.body
 		return nil

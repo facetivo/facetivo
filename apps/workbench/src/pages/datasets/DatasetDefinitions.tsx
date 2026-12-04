@@ -3,12 +3,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Field, Input, Modal, Select, Spinner, Textarea } from '@console/components/ui'
 import { CodeField } from '@console/components/editor/CodeField'
 import { PencilIcon, PlusIcon, SearchIcon, TrashIcon } from '@console/components/icons'
+import { languageValue, LocalizedTextField, trimLocalizedValue } from '@console/components/LocalizedContent'
 import { useI18n } from '@console/i18n'
 import { ApiError, workbenchApi as api } from '@console/lib/api'
+import { useContentLanguage } from '@console/state/contentLanguage'
 import type { DatasetDefinition } from '@console/types'
 import { DatasetFieldEmpty, DatasetFieldEntry, DatasetFieldProperties } from '@console/components/dataset/fields/DatasetFieldTree'
-import { DatasetFieldReference } from '@console/components/dataset/fields/DatasetFieldReference'
-import { definitionKindLabel } from '@console/components/dataset/fields/fieldMetadata'
+import { definitionKindLabel, fieldDisplayName } from '@console/components/dataset/fields/fieldMetadata'
 import { ConfigurationDrawer } from '../../components/ConfigurationDrawer'
 import { PanelSearch } from '../shell/Pane'
 
@@ -21,6 +22,7 @@ export function DatasetDefinitions({ home, dataset, defaultLocale, canEdit }: {
   canEdit: boolean
 }) {
   const { t, errorText, fieldText, locale } = useI18n()
+  const platformLocale = useContentLanguage()
   const client = useQueryClient()
   const key = ['dataset-definitions', home, dataset]
   const listing = useQuery({ queryKey: key, queryFn: () => api.datasetDefinitions(home, dataset) })
@@ -35,12 +37,13 @@ export function DatasetDefinitions({ home, dataset, defaultLocale, canEdit }: {
   const draft = editor?.draft
   const definitions = listing.data?.items ?? []
   const selected = definitions.find((definition) => definition.name === selectedName)
+  const displayName = (definition: DatasetDefinition) => fieldDisplayName(definition, defaultLocale, locale)
   const term = search.trim().toLocaleLowerCase(locale)
-  const shown = definitions.filter((definition) => [`@${definition.name}`, definition.description, t(definitionKindLabel(definition))]
+  const shown = definitions.filter((definition) => [definition.name, ...Object.values(definition.labels ?? {}), definition.description, t(definitionKindLabel(definition))]
     .some((part) => part.toLocaleLowerCase(locale).includes(term)))
 
   const invalidate = () => {
-    for (const queryKey of [key, ['dataset-sql-shape', home], ['dataset-shape', home]]) {
+    for (const queryKey of [key, ['dataset-sql-shape', home], ['dataset-shape', home], ['chart', home]]) {
       void client.invalidateQueries({ queryKey })
     }
   }
@@ -80,9 +83,12 @@ export function DatasetDefinitions({ home, dataset, defaultLocale, canEdit }: {
   const retireConflict = retire.error instanceof ApiError && retire.error.status === 409
   const fields = fieldText(save.error)
   const invalidName = Boolean(draft?.name && !/^[a-z_][a-z0-9_]*$/.test(draft.name.trim()))
+  const labels = trimLocalizedValue(draft?.labels)
+  const hasRequiredLabel = platformLocale ? Boolean(languageValue(labels, platformLocale)) : Boolean(labels)
   const dirty = Boolean(editor && (
     editor.original.name.trim() !== draft?.name.trim() || editor.original.kind !== draft?.kind ||
-    editor.original.expression !== draft?.expression || editor.original.description !== draft?.description
+    editor.original.expression !== draft?.expression || editor.original.description !== draft?.description ||
+    JSON.stringify(trimLocalizedValue(editor.original.labels)) !== JSON.stringify(labels)
   ))
   const set = (patch: Partial<DatasetDefinition>) => {
     if (!conflict || !draft?.version) save.reset()
@@ -125,24 +131,16 @@ export function DatasetDefinitions({ home, dataset, defaultLocale, canEdit }: {
         {term ? t('common.nothingMatches') : t('datasets.dataDefinitionEmpty')}
       </DatasetFieldEmpty> : null}
       {shown.length ? <ul className="dataset-field-tree">
-        {shown.map((definition) => {
-          const reference = '@' + definition.name
-          return <DatasetFieldEntry key={definition.name} name={reference}
-            title={definition.description ? `${reference} · ${definition.description}` : reference}
-            type={t(definitionKindLabel(definition))} onSelect={() => setSelectedName(definition.name)}>
-            <DatasetFieldReference value={reference} label={t('datasets.content.copyField', { name: reference })} />
-          </DatasetFieldEntry>
-        })}
+        {shown.map((definition) => <DatasetFieldEntry key={definition.name} name={displayName(definition)}
+          type={t(definitionKindLabel(definition))} onSelect={() => setSelectedName(definition.name)} />)}
       </ul> : null}
     </div>
     {draft || selected ? <ConfigurationDrawer
-      title={draft ? t(draft.version ? 'datasets.dataDefinitionEdit' : 'datasets.dataDefinitionNew') : '@' + selected?.name}
-      description={draft?.version ? '@' + draft.name : undefined}
-      help={!draft && selected ? t('datasets.dataDefinitionSQLHint') : undefined}
+      title={draft ? t(draft.version ? 'datasets.dataDefinitionEdit' : 'datasets.dataDefinitionNew') : selected ? displayName(selected) : ''}
       initialFocusRef={focusTarget}
       onClose={closeDrawer} dirty={dirty} busy={save.isPending || reloading}
-      canSave={dirty && !(draft?.version && conflict) && !invalidName && Boolean(draft?.name.trim() && draft.expression.trim())}
-      onSave={draft ? () => save.mutate({ ...draft, name: draft.name.trim() }) : undefined}
+      canSave={dirty && !(draft?.version && conflict) && !invalidName && hasRequiredLabel && Boolean(draft?.name.trim() && draft.expression.trim())}
+      onSave={draft ? () => save.mutate({ ...draft, name: draft.name.trim(), labels: typeof labels === 'object' ? labels : undefined }) : undefined}
       footer={selected && canEdit ? <>
         <Button type="button" variant="ghost" icon={<TrashIcon size={15} />} onClick={() => { retire.reset(); setRetiring(selected) }}>
           {t('datasets.dataDefinitionRetire')}
@@ -152,6 +150,9 @@ export function DatasetDefinitions({ home, dataset, defaultLocale, canEdit }: {
         </Button>
       </> : undefined}>
       {draft ? <>
+        <LocalizedTextField key={draft.name && draft.version ? draft.name : 'new'} tabs label={t('datasets.displayName')}
+          value={draft.labels} maxLength={80} onChange={(value) => set({ labels: typeof value === 'object' ? value : undefined })} />
+        {fields.labels ? <p role="alert" className="field-error">{fields.labels}</p> : null}
         <div className="wb-definition-form-row">
           <Field label={t('datasets.dataDefinitionKey')} help={draft.version || invalidName ? undefined : t('datasets.dataDefinitionKeyHint')}
             error={conflict && !draft.version ? t('datasets.dataDefinitionTaken') : fields.name || (invalidName ? t('datasets.dataDefinitionKeyHint') : undefined)}
@@ -197,7 +198,7 @@ export function DatasetDefinitions({ home, dataset, defaultLocale, canEdit }: {
         }}>{t('datasets.dataDefinitionReload')}</Button>
           : <Button variant="danger" loading={retire.isPending} onClick={() => retire.mutate(retiring)}>{t('datasets.dataDefinitionRetire')}</Button>}
       </>}>
-      <p>{t('datasets.dataDefinitionRetireHint', { name: retiring.name })}</p>
+      <p>{t('datasets.dataDefinitionRetireHint', { name: displayName(retiring) })}</p>
       {retire.isError ? <p role="alert" className="field-error">{errorText(retire.error)}</p> : null}
     </Modal> : null}
   </section>

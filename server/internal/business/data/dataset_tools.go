@@ -106,7 +106,7 @@ func NewDatasetDescribeTool(datasets *DatasetService) tooling.Tool {
 	return tooling.Define("dataset_describe",
 		"Describe one dataset: every column with what it may be used for (shown in an answer, named "+
 			"in a condition, aggregated, read at a grain), its published measures, and any dataDefinitions "+
-			"available in the current personal or group workspace with their name, kind, expression and version. Read this "+
+			"available in the current personal or group workspace with their name, kind, expression and display labels. Read this "+
 			"before asking a dataset anything. Take every name in a question from here. "+
 			"Fields, array elements and map values carry their own declarations. Use original field paths "+
 			"such as profile.spending.total, orders[1].amount or metrics['key'].amount. Array indices start at 1. "+
@@ -132,8 +132,8 @@ func NewDatasetAskTool(datasets *DatasetService) tooling.Tool {
 		"Run a SELECT over published datasets. When reading multiple distinct datasets, choose their shared "+
 			"domain from dataset_list, pass its domainId, and read each schema with dataset_describe. The statement is "+
 			"the platform's SQL, not the database's: from names a dataset, * means the columns the "+
-			"dataset declares. Use @name for the latest data definition or @name#2 for version 2; "+
-			"qualify it as o.@name or o.@name#2 when there are multiple sources. Reference published measures "+
+			"dataset declares. Use @name for the current data definition; "+
+			"qualify it as o.@name when there are multiple sources. Reference published measures "+
 			"directly (revenue or o.revenue in a join), without aggregating them again. "+
 			"If a legacy measure cannot bind in a JOIN, project it in a single-source CTE first. "+
 			"Expand a published array field using CROSS JOIN UNNEST(o.items) AS i(item). "+

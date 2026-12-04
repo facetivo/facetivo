@@ -978,7 +978,7 @@ export const workbenchApi = {
   saveDatasetDefinition: (groupId: string, datasetId: string, item: DatasetDefinition) =>
     workbenchRequest<DatasetDefinition>(`${datasetDefinitionsPath(groupId, datasetId)}/${encodeURIComponent(item.name)}`, {
       method: 'PUT',
-      body: JSON.stringify({ kind: item.kind, description: item.description, expression: item.expression, expectedVersion: item.version }),
+      body: JSON.stringify({ kind: item.kind, labels: item.labels, description: item.description, expression: item.expression, expectedVersion: item.version }),
     }),
 
   deleteDatasetDefinition: (groupId: string, datasetId: string, item: Pick<DatasetDefinition, 'name' | 'version'>) =>

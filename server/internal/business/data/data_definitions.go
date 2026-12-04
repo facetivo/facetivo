@@ -3,8 +3,9 @@ package data
 import (
 	"context"
 	"errors"
-	"fmt"
+	"sync"
 
+	"github.com/facetivo/facetivo/server/internal/business/data/definitions"
 	"github.com/facetivo/facetivo/server/internal/platform/dialect"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
@@ -71,12 +72,45 @@ func (s *DatasetService) validateDataDefinition(ctx context.Context, dataset *do
 	return nil
 }
 
-func dataDefinitionBody(item domain.DataDefinition, dataset *domain.Dataset) (domain.Expr, error) {
-	body, err := sqlparse.ParseDatasetExpression(item.Expression, dataset)
-	if err != nil {
-		return domain.Expr{}, httpx.ValidationError(map[string]string{
-			"sql": fmt.Sprintf("Data definition @%s#%d: %s", item.Name, item.Version, err),
-		})
+type dataDefinitionSnapshotKey struct{}
+
+type dataDefinitionKey struct {
+	scope     definitions.Scope
+	datasetID string
+	name      string
+}
+
+type dataDefinitionSnapshot struct {
+	mu    sync.Mutex
+	items map[dataDefinitionKey]domain.DataDefinition
+}
+
+// WithDataDefinitionSnapshot shares the first resolution of each current definition across related
+// queries, such as the two periods of a dashboard comparison.
+func WithDataDefinitionSnapshot(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(dataDefinitionSnapshotKey{}).(*dataDefinitionSnapshot); ok {
+		return ctx
 	}
-	return body, nil
+	return context.WithValue(ctx, dataDefinitionSnapshotKey{}, &dataDefinitionSnapshot{
+		items: make(map[dataDefinitionKey]domain.DataDefinition),
+	})
+}
+
+func (s *DatasetService) currentDataDefinition(ctx context.Context, scope definitions.Scope,
+	datasetID, name string) (domain.DataDefinition, error) {
+	snapshot, ok := ctx.Value(dataDefinitionSnapshotKey{}).(*dataDefinitionSnapshot)
+	if !ok {
+		return s.repo.definitions.Get(ctx, scope, datasetID, name, 0)
+	}
+	key := dataDefinitionKey{scope, datasetID, name}
+	snapshot.mu.Lock()
+	defer snapshot.mu.Unlock()
+	if definition, found := snapshot.items[key]; found {
+		return definition, nil
+	}
+	definition, err := s.repo.definitions.Get(ctx, scope, datasetID, name, 0)
+	if err == nil {
+		snapshot.items[key] = definition
+	}
+	return definition, err
 }

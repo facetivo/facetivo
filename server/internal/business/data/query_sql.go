@@ -5,10 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
-	"slices"
-	"strings"
 
 	"github.com/facetivo/facetivo/server/internal/business/data/definitions"
 
@@ -36,10 +33,6 @@ func (s *DatasetService) AskSQLInDomain(ctx context.Context, actor *domain.User,
 }
 
 func (s *DatasetService) resolveSQL(ctx context.Context, actor *domain.User, groupID, domainID, text string) (*domain.Question, map[string]*domain.Dataset, string, error) {
-	return s.resolveSQLWithPins(ctx, actor, groupID, domainID, text, nil)
-}
-
-func (s *DatasetService) resolveSQLWithPins(ctx context.Context, actor *domain.User, groupID, domainID, text string, pins map[int]int64) (*domain.Question, map[string]*domain.Dataset, string, error) {
 	if err := s.RequireQueryGroup(ctx, actor, groupID); err != nil {
 		return nil, nil, "", err
 	}
@@ -55,7 +48,7 @@ func (s *DatasetService) resolveSQLWithPins(ctx context.Context, actor *domain.U
 	if err != nil {
 		return nil, nil, "", err
 	}
-	question, err := sqlparse.ToQuestionWithDataDefinitions(query, declared, s.definitionLookup(ctx, definitions.ForWorkspace(actor, groupID), pins))
+	question, err := sqlparse.ToQuestionWithDataDefinitions(query, declared, s.definitionLookup(WithDataDefinitionSnapshot(ctx), definitions.ForWorkspace(actor, groupID)))
 	if err != nil {
 		var parseError *sqlparse.Error
 		if !errors.As(err, &parseError) {
@@ -66,71 +59,28 @@ func (s *DatasetService) resolveSQLWithPins(ctx context.Context, actor *domain.U
 	return question, declared, domainID, nil
 }
 
-func (s *DatasetService) definitionLookup(ctx context.Context, scope definitions.Scope, pins map[int]int64) sqlparse.DataDefinitionLookup {
-	type key struct {
-		dataset, name string
-		version       int64
-	}
-	type resolved struct {
-		body    domain.Expr
-		version int64
-	}
-	seen := map[key]resolved{}
-	return func(dataset *domain.Dataset, name string, version int64, insertion int) (domain.Expr, bool, error) {
-		k := key{dataset.ID, name, version}
-		value, found := seen[k]
-		if !found {
-			item, err := s.repo.definitions.Get(ctx, scope, dataset.ID, name, version)
-			if errors.Is(err, sql.ErrNoRows) {
-				return domain.Expr{}, false, nil
-			}
-			if err != nil {
-				return domain.Expr{}, false, err
-			}
-			body, err := dataDefinitionBody(item, dataset)
-			if err != nil {
-				return domain.Expr{}, false, err
-			}
-			value = resolved{body, item.Version}
-			seen[k] = value
+func (s *DatasetService) definitionLookup(ctx context.Context, scope definitions.Scope) sqlparse.DataDefinitionLookup {
+	type key struct{ datasetID, name string }
+	parsed := make(map[key]domain.Expr)
+	return func(dataset *domain.Dataset, name string) (domain.Expr, bool, error) {
+		ref := key{dataset.ID, name}
+		if body, found := parsed[ref]; found {
+			return body, true, nil
 		}
-		if pins != nil && version == 0 {
-			pins[insertion] = value.version
+		item, err := s.currentDataDefinition(ctx, scope, dataset.ID, name)
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.Expr{}, false, nil
 		}
-		return value.body, true, nil
+		if err != nil {
+			return domain.Expr{}, false, err
+		}
+		body, err := sqlparse.ParseDatasetExpression(item.Expression, dataset)
+		if err != nil {
+			return domain.Expr{}, false, sqlRefusal(fmt.Errorf("data definition @%s: %w", name, err))
+		}
+		parsed[ref] = body
+		return body, true, nil
 	}
-}
-
-// PinDataDefinitions returns platform SQL with the versions of the current workspace's definitions.
-// SQL without data definition references retains its original save behavior.
-func (s *DatasetService) PinDataDefinitions(ctx context.Context, actor *domain.User, groupID, domainID, text string) (string, error) {
-	if !strings.Contains(text, "@") || !sqlparse.HasDataDefinitionToken(text) {
-		return text, nil
-	}
-	pins := map[int]int64{}
-	question, declared, domainID, err := s.resolveSQLWithPins(ctx, actor, groupID, domainID, text, pins)
-	if err != nil {
-		return "", err
-	}
-	if _, err := s.prepareBound(ctx, actor, *question, declared, domainID); err != nil {
-		return "", err
-	}
-	return pinDefinitions(text, pins), nil
-}
-
-func pinDefinitions(text string, pins map[int]int64) string {
-	if len(pins) == 0 {
-		return text
-	}
-	var out strings.Builder
-	last := 0
-	for _, at := range slices.Sorted(maps.Keys(pins)) {
-		out.WriteString(text[last:at])
-		fmt.Fprintf(&out, "#%d", pins[at])
-		last = at
-	}
-	out.WriteString(text[last:])
-	return out.String()
 }
 
 func (s *DatasetService) declarations(ctx context.Context, actor *domain.User, groupID string,

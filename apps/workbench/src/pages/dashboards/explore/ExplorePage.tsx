@@ -33,8 +33,8 @@ import {
   PencilIcon,
   PlusIcon,
 } from '@console/components/icons'
-import type { DashboardPanel, DatasetDefinition, DatasetShape, DatasetMeasure, PanelFilter } from '@console/types'
-import { definitionReference, fieldDescription, fieldDisplayName, fieldTooltip, fieldUsageLabels, measureFromShape, type DatasetFieldNode } from '@console/components/dataset/fields/fieldMetadata'
+import type { DashboardPanel, DatasetDefinitionMetadata, DatasetShape, DatasetMeasure, PanelFilter } from '@console/types'
+import { fieldDescription, fieldDisplayName, fieldTooltip, fieldUsageLabels, measureFromShape, type DatasetFieldNode } from '@console/components/dataset/fields/fieldMetadata'
 import { DatasetFieldDrawer, DatasetFieldTree, fieldNodeMatches } from '@console/components/dataset/fields/DatasetFieldTree'
 import ChartCard from '../../../chart-spec/render/ChartCard'
 import { fieldLabelsOf, outputLabel, pickText, structuredChartTitle, type Localized } from '../../../chart-spec/model/text'
@@ -50,6 +50,7 @@ import {
   buildQuestion,
   DISTINCT_COUNT,
   defaultsOf,
+  definitionMeasureName,
   dimensionKey,
   displaySlots,
   emptyForm,
@@ -59,6 +60,7 @@ import {
   measureBase,
   measureFn,
   measureKey,
+  newDefinitionMeasure,
   panelPosition,
   groupConditions,
   readFilters,
@@ -382,7 +384,7 @@ export function ExplorePage() {
   }>()
   const [mapPaths, setMapPaths] = useState<{ scope: string; paths: string[] }>({ scope: '', paths: [] })
   const [pendingArray, setPendingArray] = useState<{ path: string; role: ColumnRole; warn: boolean; remember: boolean }>()
-  const [fieldDetails, setFieldDetails] = useState<{ dataset?: string; root?: DatasetFieldNode; node?: DatasetFieldNode; measure?: DatasetMeasure; definition?: DatasetDefinition }>()
+  const [fieldDetails, setFieldDetails] = useState<{ dataset?: string; root?: DatasetFieldNode; node?: DatasetFieldNode; measure?: DatasetMeasure; definition?: DatasetDefinitionMetadata }>()
   const [problem, setProblem] = useState('')
   const [sourceOpen, setSourceOpen] = useState(false)
   const [sourceDraft, setSourceDraft] = useState('')
@@ -453,7 +455,6 @@ export function ExplorePage() {
     queryKey: ['dataset-shape', homeKey, form?.dataset ?? '', 'metadata'],
     queryFn: () => api.datasetShape(form!.dataset, { group: homeKey, expressions: true }),
     enabled: Boolean(form?.dataset),
-    staleTime: Infinity,
   })
   const shape = shapeQuery.data?.dataset
   const arraySupported = Boolean(shapeQuery.data?.sqlFeatures?.some((one) => one.name === 'UNNEST'))
@@ -534,7 +535,7 @@ export function ExplorePage() {
   const [tab, setTab] = useState<'chart' | 'content' | 'style'>('chart')
 
   const [dragging, setDragging] = useState<
-    { name: string; kind: 'dimension' | 'measure' | 'filterable' } | { kind: 'definitionFilter'; definition: DatasetDefinition } | null>(
+    { name: string; kind: 'dimension' | 'measure' | 'filterable' } | { kind: 'definitionFilter'; definition: DatasetDefinitionMetadata } | null>(
     null,
   )
 
@@ -639,7 +640,8 @@ export function ExplorePage() {
     //
     // A declared measure is already a fold under a name: `impressions` is not a column to count, it is
     // `sum(impressions)` written down, and wrapping it again asks for a column nobody has.
-    const declared = measures.some((one) => one.name === spec) || spec.startsWith('@')
+    if (definitionMeasureName(spec)) return addMeasure(spec)
+    const declared = measures.some((one) => one.name === spec)
     const field = fieldOf(measureBase(spec))
     if (rawChart && (!field?.show || field.type !== 'number')) return
     const count = elementGrain && !arrayParents(spec).length ? DISTINCT_COUNT : 'count'
@@ -649,7 +651,8 @@ export function ExplorePage() {
 
   const addMeasure = (name: string) => {
     if (!form) return
-    if (name.startsWith('@') && !acceptsMetricDefinition) return
+    const definition = definitionMeasureName(name)
+    if (definition && (!acceptsMetricDefinition || form.measures.some((spec) => definitionMeasureName(spec) === definition))) return
     if (elementGrain && !supportsElementGrain(name)) return
     if (form.kind === 'scatter' || form.kind === 'histogram') name = `col:${measureBase(name)}`
     // A scatter plots columns, so the column is what goes in — `sum:amount` would be one point.
@@ -668,7 +671,7 @@ export function ExplorePage() {
       const keep = isRaw(current.kind) === isRaw(kind)
       const single = kind === 'number' || kind === 'histogram' || SLOTS[kind].series === 1
       const compatible = keep ? current.measures.filter((spec) => kind !== 'boxplot' ||
-        !spec.startsWith('@') && (!current.expandArrays?.length || arrayParents(measureBase(spec)).length)) : []
+        !definitionMeasureName(spec) && (!current.expandArrays?.length || arrayParents(measureBase(spec)).length)) : []
       const measures = single ? compatible.slice(0, 1) : compatible
       return { ...current, kind, measures, rightAxis: keep && !single ? current.rightAxis : [] }
     })
@@ -693,8 +696,13 @@ export function ExplorePage() {
   }
 
   const expandedCountLabel = t((expandArrays?.length ?? 0) > 1 ? 'dashboards.expandedRowCount' : 'dashboards.elementCount')
-  const measureLabel = (spec: string) => spec === EXPANDED_COUNT ? expandedCountLabel
-    : label(measures.find((one) => one.name === measureBase(spec))) || fieldLabel(measureBase(spec))
+  const measureLabel = (spec: string) => {
+    if (spec === EXPANDED_COUNT) return expandedCountLabel
+    const definition = definitionMeasureName(spec)
+    if (definition) return label(dataDefinitions.find((one) => one.name === definition)) || definition
+    const name = measureBase(spec)
+    return label(measures.find((one) => one.name === name)) || fieldLabel(name)
+  }
 
   const setMeasureFn = (at: number, fn: string) => {
     if (!form) return
@@ -894,7 +902,7 @@ export function ExplorePage() {
   const columnGroups = { dimension: columnsFor('dimension'), aggregatable: columnsFor('aggregatable'), filterable: columnsFor('filterable') }
   const matchingMeasures = measures.filter((one) =>
     matches(one.name, label(one), fieldDescription(one.descriptions ?? one.description, localeOfFields, locale)))
-  const matchingDefinitions = dataDefinitions.filter((one) => matches(definitionReference(one), one.description, one.expression))
+  const matchingDefinitions = dataDefinitions.filter((one) => matches(one.name, label(one), one.description, one.expression))
   const fieldSections: { kind: FieldGroup; label: MessageKey; hasFields: boolean }[] = [
     { kind: 'dimension', label: fieldUsageLabels.dimension, hasFields: columnGroups.dimension.length > 0 },
     { kind: 'aggregatable', label: fieldUsageLabels.aggregatable, hasFields: columnGroups.aggregatable.length > 0 || showExpandedCount },
@@ -909,17 +917,21 @@ export function ExplorePage() {
   const kept = <T extends { name: string; labels?: Record<string, string> }>(list: T[]) =>
     needleLower ? list.filter((one) => matches(one.name, label(one))) : list
 
-  const hasDefinition = (definition: DatasetDefinition) => definition.kind === 'metric'
-    ? form.measures.includes(definitionReference(definition))
-    : form.definitionFilters?.some((ref) => ref.name === definition.name && ref.version === definition.version) ?? false
+  const hasDefinition = (definition: DatasetDefinitionMetadata) => definition.kind === 'metric'
+    ? form.measures.some((spec) => definitionMeasureName(spec) === definition.name)
+    : form.definitionFilters?.some((ref) => ref.name === definition.name) ?? false
 
-  const addDefinition = (definition: DatasetDefinition) => {
+  const definitionMetricSpec = (name: string) => newDefinitionMeasure(name, new Set([
+    ...columns.map((one) => one.name), ...measures.map((one) => one.name), ...keysOfAnswer,
+  ]))
+
+  const addDefinition = (definition: DatasetDefinitionMetadata) => {
     if (hasDefinition(definition)) return
     if (definition.kind === 'metric') {
-      addMeasure(definitionReference(definition))
+      addMeasure(definitionMetricSpec(definition.name))
       return
     }
-    patch({ definitionFilters: [...(form.definitionFilters ?? []), { name: definition.name, version: definition.version }] })
+    patch({ definitionFilters: [...(form.definitionFilters ?? []), { name: definition.name }] })
   }
 
   const canAddMeasure = oneMeasure || form.measures.filter(Boolean).length < 4
@@ -1044,13 +1056,13 @@ export function ExplorePage() {
       </div>
     })
     if (kind === 'definitions') return matchingDefinitions.map((definition) => {
-      const reference = definitionReference(definition)
+      const name = label(definition)
       const selected = hasDefinition(definition)
       const canAdd = !selected && (definition.kind === 'filter' || acceptsMetricDefinition && canAddMeasure)
-      return <div className="wb-explore-field-row" key={reference}>
-        {catalogEntry(reference, reference, () => setFieldDetails({ dataset: form.dataset, definition }),
-          canAdd ? definition.kind === 'filter' ? { kind: 'definitionFilter', definition } : { kind: 'measure', name: reference } : null)}
-        {addFieldAction(reference, canAdd ? () => addDefinition(definition) : undefined, selected)}
+      return <div className="wb-explore-field-row" key={definition.name}>
+        {catalogEntry(name, name, () => setFieldDetails({ dataset: form.dataset, definition }),
+          canAdd ? definition.kind === 'filter' ? { kind: 'definitionFilter', definition } : { kind: 'measure', name: definitionMetricSpec(definition.name) } : null)}
+        {addFieldAction(name, canAdd ? () => addDefinition(definition) : undefined, selected)}
       </div>
     })
     return <>
@@ -1095,8 +1107,8 @@ export function ExplorePage() {
         ? [{ label: expandedCountLabel, onSelect: () => addMeasure(EXPANDED_COUNT) }] : []),
       ...kept(elementGrain ? [] : measures).filter((one) => !taken.has(one.name))
         .map((one) => ({ label: label(one), onSelect: () => addMeasure(one.name) })),
-      ...matchingDefinitions.filter((one) => acceptsMetricDefinition && one.kind === 'metric' && !taken.has(definitionReference(one)))
-        .map((one) => ({ label: definitionReference(one), onSelect: () => addDefinition(one) })),
+      ...matchingDefinitions.filter((one) => acceptsMetricDefinition && one.kind === 'metric' && !hasDefinition(one))
+        .map((one) => ({ label: label(one), onSelect: () => addDefinition(one) })),
       ...kept(summable).filter((one) => !taken.has(`sum:${one.name}`))
         .map((one) => ({ label: `${t('dashboards.aggregateSum')} · ${fieldLabel(one.name)}`, onSelect: () => addMeasure(`sum:${one.name}`) })),
     ]
@@ -1114,7 +1126,7 @@ export function ExplorePage() {
 
   const measureOptions = (name: string, at: number): MenuItem[] => {
     const options: MenuItem[] = []
-    const column = fieldOf(measureBase(name))
+    const column = definitionMeasureName(name) ? undefined : fieldOf(measureBase(name))
     if (column && !rawChart) {
       const available: [string, MessageKey][] = []
       if (!aggregateOnly && column.show && form.rows.length + form.columns.length === 0) {
@@ -1419,7 +1431,8 @@ export function ExplorePage() {
                   const aggregate = AGGREGATE_LABELS[measureFn(name)]
                   const operation = aggregate ? `${t(aggregate)} · ${original}` : original
                   const customized = number !== (pickText(declaredLabels[key], locale, shape?.defaultLocale) ?? original)
-                  const summary = <span className="wb-explore-chip-label" title={fieldTooltip(customized ? number : operation, customized ? operation : measureBase(name))}>
+                  const caption = customized ? number : operation
+                  const summary = <span className="wb-explore-chip-label" title={definitionMeasureName(name) ? caption : fieldTooltip(caption, customized ? operation : measureBase(name))}>
                     {customized ? number : operation}
                   </span>
                   return (
@@ -1503,16 +1516,15 @@ export function ExplorePage() {
                   </div>
                 })}
                 {form.definitionFilters?.map((ref) => {
-                  const reference = definitionReference(ref)
-                  const definition = dataDefinitions.find((one) => one.name === ref.name && one.version === ref.version)
-                  return <div className="wb-explore-condition-row" key={reference}>
+                  const definition = dataDefinitions.find((one) => one.name === ref.name)
+                  const name = label(definition) || ref.name
+                  return <div className="wb-explore-condition-row" key={ref.name}>
                     {definition ? <button type="button" className="wb-explore-condition-summary" aria-haspopup="dialog"
-                      title={reference} onClick={() => setFieldDetails({ dataset: form.dataset, definition })}>{reference}</button>
-                      : <span className="wb-explore-condition-summary" title={reference}>{reference}</span>}
+                      title={name} onClick={() => setFieldDetails({ dataset: form.dataset, definition })}>{name}</button>
+                      : <span className="wb-explore-condition-summary" title={name}>{name}</span>}
                     <button type="button" className="wb-explore-chip-drop"
-                      aria-label={t('dashboards.removeConditionValue', { value: reference })}
-                      onClick={() => patch({ definitionFilters: form.definitionFilters?.filter((one) =>
-                        one.name !== ref.name || one.version !== ref.version) })}><CloseIcon size={12} /></button>
+                      aria-label={t('dashboards.removeConditionValue', { value: name })}
+                      onClick={() => patch({ definitionFilters: form.definitionFilters?.filter((one) => one.name !== ref.name) })}><CloseIcon size={12} /></button>
                   </div>
                 })}
                 <button

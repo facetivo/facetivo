@@ -65,7 +65,6 @@ type SQLRun struct {
 	actorID      string
 	surface      string
 	binding      string
-	boundSQL     string
 	queueTimeout int
 }
 
@@ -159,7 +158,6 @@ func (s *Service) submit(ctx context.Context, actor *domain.User, surface, sourc
 		run.DomainID = plan.DomainID
 		run.SourceID, run.Engine = plan.SourceID, plan.Engine
 		run.binding = plan.Binding
-		run.boundSQL = plan.BoundSQL
 		datasetTimeout = plan.Timeout
 	}
 	policy, err := s.repo.sqlRunPolicy(ctx, run.SourceID, run.Engine)
@@ -195,11 +193,7 @@ func rawSQLBinding(source *domain.DataSource) string {
 }
 
 func (s *Service) datasetPlan(ctx context.Context, actor *domain.User, run *SQLRun) (*data.PreparedDatasetSQL, error) {
-	statement := run.boundSQL
-	if statement == "" {
-		statement = run.SQL
-	}
-	return s.datasets.PrepareDatasetSQL(ctx, actor, run.GroupID, run.DomainID, statement)
+	return s.datasets.PrepareDatasetSQL(ctx, actor, run.GroupID, run.DomainID, run.SQL)
 }
 
 func (s *Service) authorizeResult(ctx context.Context, actor *domain.User, run *SQLRun) error {
@@ -217,7 +211,7 @@ func (s *Service) authorizeResult(ctx context.Context, actor *domain.User, run *
 	if err != nil {
 		return err
 	}
-	if plan.Binding != run.binding {
+	if !plan.MatchesBinding(run.binding) {
 		return changedSQLBinding()
 	}
 	return nil
@@ -379,7 +373,7 @@ func (s *Service) executeRun(ctx context.Context, run *SQLRun, emit func(datasou
 	if err != nil {
 		return err
 	}
-	if plan.Binding != run.binding {
+	if !plan.MatchesBinding(run.binding) {
 		return changedSQLBinding()
 	}
 	result, err := s.datasets.RunDatasetSQL(ctx, actor, plan, run.MaxRows, time.Duration(run.TimeoutSeconds)*time.Second)

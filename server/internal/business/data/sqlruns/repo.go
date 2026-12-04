@@ -38,14 +38,14 @@ func (r *Repo) saveSQLRunPolicy(ctx context.Context, sourceID string, policy SQL
 
 const sqlRunColumns = `id::text, actor_id::text, surface, group_id, domain_id, source_id, engine,
 	statement, script, max_rows, binding, timeout_seconds, status, queued_at, started_at, finished_at,
-	error, results_truncated, bound_statement`
+	error, results_truncated`
 
 func scanSQLRun(row interface{ Scan(...any) error }) (*SQLRun, error) {
 	var run SQLRun
 	var failure []byte
 	if err := row.Scan(&run.ID, &run.actorID, &run.surface, &run.GroupID, &run.DomainID, &run.SourceID,
 		&run.Engine, &run.SQL, &run.Script, &run.MaxRows, &run.binding, &run.TimeoutSeconds, &run.Status,
-		&run.QueuedAt, &run.StartedAt, &run.FinishedAt, &failure, &run.ResultsTruncated, &run.boundSQL); err != nil {
+		&run.QueuedAt, &run.StartedAt, &run.FinishedAt, &failure, &run.ResultsTruncated); err != nil {
 		return nil, err
 	}
 	if len(failure) > 0 {
@@ -92,9 +92,9 @@ func (r *Repo) enqueueSQLRun(ctx context.Context, run SQLRun, key string) (*SQLR
 	}
 	found, err = scanSQLRun(tx.QueryRowContext(ctx, `INSERT INTO sql_runs
 		(id, actor_id, surface, group_id, domain_id, source_id, engine, statement, script, max_rows,
-		binding, timeout_seconds, submit_key, queue_timeout_seconds, bound_statement) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+		binding, timeout_seconds, submit_key, queue_timeout_seconds) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
 		RETURNING `+sqlRunColumns, run.ID, run.actorID, run.surface, run.GroupID, run.DomainID,
-		run.SourceID, run.Engine, run.SQL, run.Script, run.MaxRows, run.binding, run.TimeoutSeconds, key, run.queueTimeout, run.boundSQL))
+		run.SourceID, run.Engine, run.SQL, run.Script, run.MaxRows, run.binding, run.TimeoutSeconds, key, run.queueTimeout))
 	if err != nil {
 		return nil, err
 	}

@@ -100,6 +100,30 @@ it('only manual refreshKey changes trigger requests, not parent updates', async 
   await waitFor(() => expect(mocks.ask).toHaveBeenCalledTimes(2))
 })
 
+it('refreshes a definition-backed panel on reopen and resolves the latest name under its saved alias', async () => {
+  mocks.home = { homeKey: 'team' }
+  const alias = 'definition_net_revenue_v2'
+  const panel: ChartPanel = { ...query, question: { select: [{ key: alias, expr: { kind: 'definition', name: 'net_revenue', version: 2 } }] } }
+  const initialShape = { ...(await mocks.shape()).dataset, defaultLocale: 'zh', dataDefinitions: [
+    { name: 'net_revenue', kind: 'metric', labels: { zh: '净收入' }, expression: 'SUM(amount)', description: '' },
+  ] }
+  mocks.ask.mockResolvedValue({ ...data, columns: [alias], rows: [[5]] })
+  mocks.shape.mockResolvedValue({ dataset: initialShape })
+  const cache = client()
+  const first = render(wrap(<ChartCard panel={panel} />, cache))
+  expect(await screen.findByRole('columnheader', { name: '净收入' })).toBeVisible()
+  first.unmount()
+
+  mocks.ask.mockResolvedValue({ ...data, columns: [alias], rows: [[12]] })
+  mocks.shape.mockResolvedValue({ dataset: { ...initialShape, dataDefinitions: [
+    { ...initialShape.dataDefinitions[0], labels: { zh: '净销售额' } },
+  ] } })
+  render(wrap(<ChartCard panel={panel} />, cache))
+  expect(await screen.findByRole('columnheader', { name: '净销售额' })).toBeVisible()
+  expect(await screen.findByRole('cell', { name: '12' })).toBeVisible()
+  expect(mocks.ask).toHaveBeenCalledTimes(2)
+})
+
 it('narrows the returned rows and CSV by typed result values without rerunning the panel or changing its report', async () => {
   mocks.home = { homeKey: 'team' }
   const rows = [[1, true, 'number and true'], ['1', true, 'string and true'], [1, 'true', 'number and string'],

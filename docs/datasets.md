@@ -251,8 +251,9 @@ an explicitly approved statistical result.
 Use the **Data definitions** tab on a queryable dataset in Workbench. Definitions belong to a
 workspace and a dataset. A person manages their own definitions in their personal workspace. Group
 editors manage definitions in a group workspace. The same dataset can have an independent definition
-with the same name in each workspace. Metrics are numeric expressions, and filters are boolean
-row predicates. Each body is one Dataset SQL expression over published fields and approved Measures.
+with the same name in each workspace. A definition has a stable SQL name and can have display names
+in multiple languages. Metrics are numeric expressions, and filters are boolean row predicates.
+Each body is one Dataset SQL expression over published fields and approved Measures.
 
 ```sql
 SELECT @net_revenue AS net_revenue
@@ -270,11 +271,9 @@ as an inline expression. Dataset Access, group data admission and an Agent's ana
 checked at invocation, including before a cache hit. Lookups use only the current workspace.
 Discover its definitions in `dataset_describe` and the Workbench SQL sidebar.
 
-Temporary queries use the latest version by default. `@net_revenue#2` selects a specific published
-version. Saving SQL to a dashboard or submitting a background Dataset SQL run pins any unversioned
-references. To update a dashboard formula, edit its SQL and remove the suffix or select the intended
-version explicitly. Retiring a definition removes its unversioned reference from discovery. Pinned
-references can still use that version while the underlying dataset and expression remain authorized.
+Every execution resolves the current active definition, including background Dataset SQL and saved
+dashboard panels. SQL references use the name alone. Retiring a definition takes it out of discovery
+and makes references to it unavailable.
 
 ## Two names, and they are not the same word
 

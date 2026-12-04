@@ -37,10 +37,10 @@ opens. A date range includes its last date by using the next day as an exclusive
 
 ## Data definitions
 
-The field catalog lists data definitions available in the dashboard's workspace. A metric can occupy
-a chart's measure slot, and a filter definition acts as a fixed condition on the chart. A dashboard
-saves the selected definition version. The Dataset compiler expands the definition and checks
-the fields and operations against the current dataset declaration each time the panel runs.
+The field catalog shows localized names of data definitions available in the dashboard's workspace.
+A metric can occupy a chart's measure slot, and a filter definition acts as a fixed condition on the
+chart. A dashboard saves the selected definition's stable name. Each panel run expands the current
+definition and checks the fields and operations against the current dataset declaration.
 
 ## Execution and access
 

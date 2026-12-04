@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/facetivo/facetivo/server/internal/business/data"
 	"github.com/facetivo/facetivo/server/internal/domain"
 )
 
@@ -17,14 +18,11 @@ type sqlPanelQuery struct {
 
 func (s *Service) compareSQLPanel(ctx context.Context, actor *domain.User, groupID string,
 	panel sqlPanelQuery, bounds []panelCondition, spec compareSpec, now time.Time) (*compareResult, error) {
-	statement, err := s.declarations.PinDataDefinitions(ctx, actor, groupID, panel.DomainID, panel.SQL)
-	if err != nil {
-		return nil, err
-	}
+	ctx = data.WithDataDefinitionSnapshot(ctx)
 	field := strings.TrimSpace(spec.TimeField)
 	return comparePeriods(spec, panel.TimeZone, panelConditions(panel.Filters, bounds), now,
 		func(period *span) (*domain.QueryResult, error) {
-			sql := statement
+			sql := panel.SQL
 			if period != nil {
 				sql = wrapStatement(sql, field, *period)
 			}

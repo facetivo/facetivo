@@ -15,15 +15,19 @@ type PreparedDatasetSQL struct {
 	SourceID string
 	Engine   string
 	Binding  string
-	BoundSQL string
 	Timeout  time.Duration
 	plan     *askedQuestion
 }
 
+// MatchesBinding accepts the expanded-query fingerprint used by runs queued before SQL run
+// provenance was separated from the answer cache key.
+func (p *PreparedDatasetSQL) MatchesBinding(binding string) bool {
+	return binding == p.Binding || binding == p.plan.answerKey()
+}
+
 // PrepareDatasetSQL authorizes and binds one governed statement for an asynchronous run.
 func (s *DatasetService) PrepareDatasetSQL(ctx context.Context, actor *domain.User, groupID, domainID, statement string) (*PreparedDatasetSQL, error) {
-	pins := map[int]int64{}
-	question, declared, domainID, err := s.resolveSQLWithPins(ctx, actor, groupID, domainID, statement, pins)
+	question, declared, domainID, err := s.resolveSQL(ctx, actor, groupID, domainID, statement)
 	if err != nil {
 		return nil, err
 	}
@@ -36,12 +40,21 @@ func (s *DatasetService) PrepareDatasetSQL(ctx context.Context, actor *domain.Us
 			return nil, err
 		}
 	}
-	var saved string
-	if len(pins) != 0 {
-		saved = pinDefinitions(statement, pins)
-	}
+	// Every worker prepares and checks the current expressions. Compare the underlying dataset and
+	// connection versions so revising a workspace definition does not invalidate the queued SQL.
+	binding := "dataset-sql-v2:" + digestAnswer(struct {
+		Compiler      string
+		Statement     string
+		GroupID       string
+		DomainID      string
+		Source        string
+		SourceVersion int64
+		Engine        string
+		Versions      map[string]int64
+	}{queryCompilerVersion, statement, groupID, domainID, plan.source.ID, plan.source.Version,
+		plan.written.Name, plan.read.Versions()})
 	return &PreparedDatasetSQL{DomainID: domainID, SourceID: plan.source.ID, Engine: plan.source.Engine,
-		Binding: plan.answerKey(), BoundSQL: saved, Timeout: plan.read.ConfiguredTimeout(), plan: plan}, nil
+		Binding: binding, Timeout: plan.read.ConfiguredTimeout(), plan: plan}, nil
 }
 
 // RunDatasetSQL executes a prepared governed query without reading or writing the answer cache.

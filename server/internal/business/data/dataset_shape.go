@@ -18,7 +18,7 @@ import (
 // Not the dataset itself. Where the rows live — a table, a statement — is not something a question
 // may name, and handing it over would invite a question to reason about storage instead of meaning.
 type datasetShape struct {
-	DataDefinitions []domain.DataDefinition  `json:"dataDefinitions,omitempty"`
+	DataDefinitions []dataDefinitionShape    `json:"dataDefinitions,omitempty"`
 	DomainID        string                   `json:"domainId,omitempty"`
 	DomainName      string                   `json:"domainName,omitempty"`
 	ResultMode      domain.DatasetResultMode `json:"resultMode"`
@@ -36,6 +36,15 @@ type datasetShape struct {
 	EngineNotes  string                    `json:"engineNotes,omitempty"`
 	SQLFunctions []querylang.SQLCapability `json:"sqlFunctions,omitempty"`
 	SQLFeatures  []querylang.SQLCapability `json:"sqlFeatures,omitempty"`
+}
+
+// dataDefinitionShape describes a current definition in query and panel authoring.
+type dataDefinitionShape struct {
+	Name        string            `json:"name"`
+	Kind        string            `json:"kind"`
+	Description string            `json:"description"`
+	Expression  string            `json:"expression"`
+	Labels      map[string]string `json:"labels,omitempty"`
 }
 
 // columnShape says what a column may be used for, in the words of the thing a question does with it.
@@ -192,8 +201,11 @@ func (s *DatasetService) describeShape(ctx context.Context, actor *domain.User,
 	if err != nil {
 		return datasetShape{}, err
 	}
-	if len(published) != 0 {
-		shape.DataDefinitions = published
+	for _, definition := range published {
+		shape.DataDefinitions = append(shape.DataDefinitions, dataDefinitionShape{
+			Name: definition.Name, Kind: definition.Kind, Description: definition.Description,
+			Expression: definition.Expression, Labels: definition.Labels,
+		})
 	}
 	if expressions {
 		for i, column := range item.Columns {

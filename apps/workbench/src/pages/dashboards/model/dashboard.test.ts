@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { DashboardBody, DashboardFilter, DashboardPanel } from '@console/types'
 import { dashboardDrafts } from '../../../state/dashboardDraft'
 import { mapKeySuffix } from '../../../chart-spec/model/field'
-import { buildQuestion, datasetOf, DISTINCT_COUNT, emptyForm, figure, isDashboardBody, groupConditions, parseDashboardBody, readPanelForm } from './dashboard'
+import { buildQuestion, datasetOf, DISTINCT_COUNT, emptyForm, figure, isDashboardBody, groupConditions, newDefinitionMeasure, parseDashboardBody, readPanelForm } from './dashboard'
 
 const panel: DashboardPanel = { id: 'one', x: 0, y: 0, w: 6, h: 7, dataset: 'orders',
   question: { select: [{ key: 'amount', expr: { kind: 'column', name: 'amount' } }] }, viz: { kind: 'number' } }
@@ -123,23 +123,37 @@ describe('filter and chart editing semantics', () => {
     expect(buildQuestion(form)).not.toHaveProperty('order')
   })
 
-  it('reopens versioned metric and filter definitions without losing their roles', () => {
-    const measure = '@gross_total#2'
-    const filters = [{ name: 'business_orders', version: 3 }]
-    const form = { ...emptyForm('orders'), kind: 'table' as const, rows: ['region'], measures: [measure],
-      order: { by: measure, desc: true }, definitionFilters: filters }
-    const question = buildQuestion(form)
-    const metric = { kind: 'definition', name: 'gross_total', version: 2 }
-    expect(question).toMatchObject({
-      definitionFilters: filters, select: [{ key: 'region' }, { key: 'definition_gross_total_v2', expr: metric }],
-      order: [{ expr: metric, desc: true }],
-    })
-    const stored = { ...panel, viz: figure(form), question }
+  it('upgrades legacy definition references while keeping output aliases and field configuration', () => {
+    const key = 'definition_gross_total_v2'
+    const metric = { kind: 'definition' as const, name: 'gross_total' }
+    const pinned = { ...metric, version: 2 }
+    const filters = [{ name: 'business_orders' }]
+    const region = { key: 'region', expr: { kind: 'column' as const, name: 'region' } }
+    const labels = { [key]: { zh: '总金额' } }
+    const stored: DashboardPanel = { ...panel, labels, viz: { kind: 'bar', x: 'region', y: key }, question: {
+      definitionFilters: [{ ...filters[0], version: 3 }, { ...filters[0], version: 4 }],
+      select: [region, { key, expr: pinned }], group: [1], order: [{ expr: pinned, desc: true }],
+    } }
     expect(isDashboardBody({ ...body, panels: [stored] })).toBe(true)
-    expect(readPanelForm(stored)).toMatchObject({ measures: [measure], rows: ['region'], definitionFilters: filters, order: form.order })
-    const long = buildQuestion({ ...form, kind: 'number', measures: [`@${'a'.repeat(64)}#9`] }).select[0]
+    const form = readPanelForm(stored)
+    expect(form).toMatchObject({ rows: ['region'], definitionFilters: filters, labels, order: { by: form.measures[0], desc: true } })
+    const question = buildQuestion(form)
+    expect(question).toEqual({ definitionFilters: filters, select: [region, { key, expr: metric }],
+      group: [1], order: [{ expr: metric, desc: true }] })
+    expect(figure(form)).toMatchObject({ x: 'region', y: key })
+    expect(isDashboardBody({ ...body, panels: [{ ...stored, question }] })).toBe(true)
+  })
+
+  it('uses versionless definition references and chooses an alias that fits and is free', () => {
+    const form = { ...emptyForm('orders'), kind: 'number' as const }
+    const reference = (name: string, taken: string[] = []) =>
+      buildQuestion({ ...form, measures: [newDefinitionMeasure(name, new Set(taken))] }).select[0]
+    expect(reference('gross_total')).toEqual({ key: 'definition_gross_total', expr: { kind: 'definition', name: 'gross_total' } })
+    expect(reference('gross_total', ['definition_gross_total']).key).not.toBe('definition_gross_total')
+    const name = 'a'.repeat(64)
+    const long = reference(name)
     expect(long.key.length).toBeLessThanOrEqual(63)
-    expect(long.expr.name).toBe('a'.repeat(64))
+    expect(long.expr).toEqual({ kind: 'definition', name })
   })
 
   it('saves and reopens distinct counts in both measures and sort order', () => {

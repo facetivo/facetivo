@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/facetivo/facetivo/server/internal/business/data"
 	"github.com/facetivo/facetivo/server/internal/domain"
 )
 
@@ -388,6 +389,7 @@ func panelConditions(own []domain.DashboardPanelFilter, given []panelCondition) 
 
 func (s *Service) compareStructuredPanel(ctx context.Context, actor *domain.User, groupID string,
 	panel structuredPanelQuery, conditions []panelCondition, spec compareSpec, now time.Time) (*compareResult, error) {
+	ctx = data.WithDataDefinitionSnapshot(ctx)
 	bounds := panelConditions(panel.Filters, conditions)
 	field := strings.TrimSpace(spec.TimeField)
 	return comparePeriods(spec, panel.TimeZone, bounds, now, func(period *span) (*domain.QueryResult, error) {
