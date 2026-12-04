@@ -1463,13 +1463,40 @@ export interface ConnectorInput {
 export interface IMConnectorSettings {
   botId: string
   allowedChats: string[]
-  mentionName: string
 }
 
 export interface ConnectorDestination {
   chatType: 'single' | 'group'
   chatId: string
   lastSeenAt: string
+}
+
+export interface WeComDebugSession {
+  id: string
+  status: 'waiting' | 'active' | 'expired' | 'revoked'
+  command?: string
+  chatType?: 'single' | 'group'
+  chatId?: string
+  includeHistory: boolean
+  durationMinutes: number
+  challengeExpiresAt: string
+  authorizedAt?: string
+  expiresAt?: string
+  next?: string
+  items?: {
+    id: string
+    receivedAt: string
+    messageId?: string
+    senderId?: string
+    input?: string
+    requestId?: string
+    streamId?: string
+    turnId?: string
+    turnStatus?: string
+    errorCode?: string
+    events?: { at: string; stage: string; outcome: string; elapsedMs?: number; bytes?: number; vendorCode?: number }[]
+    messages?: { role: 'user' | 'assistant' | 'reply'; content: string; createdAt?: string }[]
+  }[]
 }
 
 export interface Connector {

@@ -323,22 +323,21 @@ func TestWecomSocketStreamReplyKeepsReqID(t *testing.T) {
 	}
 }
 
-func TestWecomGroupQuestion(t *testing.T) {
+func TestWeComGroupText(t *testing.T) {
 	for _, tc := range []struct {
-		content, name, want string
-		ok                  bool
+		content, want string
 	}{
-		{"@团队助手 今天销售如何？", "团队助手", "今天销售如何？", true},
-		{" @团队助手\n今天呢？ ", "团队助手", "今天呢？", true},
-		{"@团队助手", "团队助手", "", false},
-		{"@团队助手A 今天销售如何？", "团队助手", "", false},
-		{"@同事 今天销售如何？", "团队助手", "", false},
-		{"今天销售如何？", "团队助手", "", false},
-		{"@团队助手 今天销售如何？", "", "", false},
+		{"@团队助手 今天销售如何？", "今天销售如何？"},
+		{" @团队助手\n今天呢？ ", "今天呢？"},
+		{"@团队助手", "@团队助手"},
+		{"@改名后的机器人 今天销售如何？", "今天销售如何？"},
+		{"今天销售如何？", "今天销售如何？"},
+		{"@Team Bot\u2005/facetivo debug stop", "/facetivo debug stop"},
+		{"@Robot 怎么使用 /facetivo debug stop", "怎么使用 /facetivo debug stop"},
+		{"/facetivo debug stop", "/facetivo debug stop"},
 	} {
-		got, ok := groupQuestion(tc.content, tc.name)
-		if got != tc.want || ok != tc.ok {
-			t.Errorf("groupQuestion(%q,%q)=(%q,%v), want (%q,%v)", tc.content, tc.name, got, ok, tc.want, tc.ok)
+		if got := weComGroupText(tc.content); got != tc.want {
+			t.Errorf("weComGroupText(%q)=%q, want %q", tc.content, got, tc.want)
 		}
 	}
 	body := map[string]any{"msgid": "g1", "aibotid": "bot1", "chattype": "group", "chatid": "group-23", "msgtype": "text", "from": map[string]any{"userid": "employee1"}, "text": map[string]any{"content": "@团队助手 昨日统计"}}

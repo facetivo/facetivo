@@ -97,14 +97,35 @@ Existing triggers with replies enabled use the reply tool.
 
 WeCom controls who can send a direct message to the bot. A direct message can start the
 connection's enabled trigger when the message matches its conditions. For group chats, ask a
-member to @mention the bot once. Refresh the group list in the connection settings, approve that
-chat, and enter the bot's WeCom display name. A group member can then start a request with an
+member to @mention the bot once. Refresh the group list in the connection settings and approve that
+chat. A group member can then start a request with an
 @mention followed by the question. Each chat's messages run in order, while separate chats can
 run independently.
 
 Temporary disconnects retry automatically. If credentials are rejected, check the Bot ID and
 Bot Secret and save the connection. If another WebSocket client has taken over the same bot,
 disconnect that client before saving to reconnect.
+
+## Debug a WeCom chat
+
+On a saved WeCom WebSocket connection, open **Debug** and generate a command. The connection
+owner or a team manager chooses whether to include history and how long the authorization
+lasts, from 1 to 120 minutes. The one-use command expires in five minutes.
+
+Send the `/facetivo debug <token>` command to the bot in the chat being debugged. In an approved
+group, @mention the bot before the command. The sender can override the initial options with
+`--history`, `--no-history`, or `--ttl=15m`. Authorization covers only that chat's messages
+with the bot and can be revoked in the chat with `/facetivo debug stop`. In a group, any member may
+revoke. The person who generated the command can also revoke it in Workbench.
+
+The message timeline shows WeCom input and Agent responses in time order. Open a message's
+diagnostics to see the message and sender IDs, request and stream IDs, and WeCom
+acknowledgement outcomes. A rejection shows the WeCom error code. An
+acknowledgement timeout indicates unknown delivery and should be checked in the original chat.
+The debugger captures frame diagnostics while a chat is authorized. History can include
+earlier turns traceable to that chat, including the current continuing conversation. Earlier
+individual new-conversation turns created before chat correlation was added cannot be recovered
+by chat. Ordinary conversation and run-history pages continue to exclude live WeCom chats.
 
 Run history shows delivery results and the first error. A delivery can be retried once when
 the original destination is still available and the receiver definitively rejected the request.

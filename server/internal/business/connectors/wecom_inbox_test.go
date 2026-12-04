@@ -24,7 +24,7 @@ func TestWeComSocketOrdersCallbacksPerChatAndDiscoversGroups(t *testing.T) {
 	}
 	s := New(ctx, NewRepo(pool), nil)
 	c := domain.Connector{ID: db.NewID(), OwnerID: owner.ID, Category: "im", Kind: "wecom", Name: "Agent", Enabled: true,
-		IM: &domain.IMConnector{BotID: "bot", MentionName: "Robot", AllowedChats: []string{"approved", "other-approved"}}}
+		IM: &domain.IMConnector{BotID: "bot", AllowedChats: []string{"approved", "other-approved"}}}
 	if err := s.store.SaveConnector(ctx, c, []byte("fixture"), true); err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestWeComSocketOrdersCallbacksPerChatAndDiscoversGroups(t *testing.T) {
 		callback("missing-sender", "malformed", "", "@Robot hello"), direct,
 		callback("a1", "approved", "a", "@Robot first"), callback("a2", "approved", "b", "@Robot second"),
 		callback("a2", "approved", "b", "@Robot second"), callback("a3", "approved", "a", "@Robot third"),
-		callback("b1", "other-approved", "b", "@Robot independent")}
+		callback("b1", "other-approved", "b", "Independent question without a mention")}
 	replies := make(chan wecomFrame, 16)
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
@@ -106,6 +106,9 @@ func TestWeComSocketOrdersCallbacksPerChatAndDiscoversGroups(t *testing.T) {
 			case <-release:
 			}
 		case "b1":
+			if msg.Content != "Independent question without a mention" {
+				t.Errorf("group body without an @ prefix was changed: %q", msg.Content)
+			}
 			replied <- reply(ctx, "reply from the Agent", true)
 		}
 		return nil
@@ -124,10 +127,10 @@ func TestWeComSocketOrdersCallbacksPerChatAndDiscoversGroups(t *testing.T) {
 		}
 	}
 	received := map[string]bool{}
-	for range 3 {
+	for range 4 {
 		received[next()] = true
 	}
-	if !received["a1"] || !received["b1"] || !received["direct"] {
+	if !received["plain"] || !received["a1"] || !received["b1"] || !received["direct"] {
 		t.Fatalf("admitted callbacks while the first group was active: %v", received)
 	}
 	select {
@@ -177,7 +180,7 @@ func TestWeComSocketOrdersCallbacksPerChatAndDiscoversGroups(t *testing.T) {
 		!choices[[2]string{"group", "approved"}] || !choices[[2]string{"group", "other-approved"}] {
 		t.Fatalf("available destinations include an unseen contact or unapproved room: %+v", available)
 	}
-	for _, id := range []string{"plain", "unapproved", "missing-sender", "assistant"} {
+	for _, id := range []string{"unapproved", "missing-sender", "assistant"} {
 		var handled bool
 		if err := pool.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM im_messages WHERE connector_id=$1 AND msg_id=$2)`, c.ID, id).Scan(&handled); err != nil || handled {
 			t.Fatalf("unexpected accepted callback %s: %t %v", id, handled, err)

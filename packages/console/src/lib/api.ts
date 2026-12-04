@@ -86,6 +86,7 @@ import type {
   Connector,
   ConnectorInput,
   ConnectorDestination,
+  WeComDebugSession,
   ChannelBinding,
   ChannelBindingInput,
   ChannelDeliveryRetry,
@@ -1077,6 +1078,14 @@ export const workbenchApi = {
     workbenchRequest<{ status: 'verified' | 'connected' }>(`/connectors${id ? `/${encodeURIComponent(id)}` : ''}/test${toQuery({ group })}`, {
       method: 'POST', body: JSON.stringify(payload), signal,
     }),
+  startWeComDebug: (group: string, id: string, options: { includeHistory: boolean; durationMinutes: number }) =>
+    workbenchRequest<{ session: WeComDebugSession }>(`/connectors/${encodeURIComponent(id)}/debug${toQuery({ group })}`,
+      { method: 'POST', body: JSON.stringify(options) }),
+  wecomDebug: (group: string, id: string, sessionId: string | undefined, before: string | undefined, signal: AbortSignal) =>
+    workbenchRequest<{ session: WeComDebugSession | null }>(
+      `/connectors/${encodeURIComponent(id)}/debug${sessionId ? '/' + encodeURIComponent(sessionId) : ''}${toQuery({ group, before })}`, { signal, cache: 'no-store' }),
+  stopWeComDebug: (group: string, id: string, sessionId: string) =>
+    workbenchRequest<void>(`/connectors/${encodeURIComponent(id)}/debug/${encodeURIComponent(sessionId)}${toQuery({ group })}`, { method: 'DELETE' }),
   createConnector: (group: string, payload: ConnectorInput) =>
     workbenchRequest<{ connector: Connector }>(`/connectors${toQuery({ group })}`, { method: 'POST', body: JSON.stringify(payload) }),
   updateConnector: (group: string, id: string, payload: ConnectorInput) =>

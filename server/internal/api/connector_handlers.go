@@ -7,6 +7,40 @@ import (
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 )
 
+func (a *API) startWeComDebug(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	var in connectors.WeComDebugInput
+	if err := httpx.DecodeJSON(r, &in); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	session, err := a.connectors.StartWeComDebug(r.Context(), actorFrom(r.Context()), r.PathValue("connectorID"), in)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusCreated, map[string]any{"session": session})
+}
+
+func (a *API) getWeComDebug(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	session, err := a.connectors.WeComDebug(r.Context(), actorFrom(r.Context()), r.PathValue("connectorID"), r.PathValue("sessionID"), r.URL.Query().Get("before"))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"session": session})
+}
+
+func (a *API) stopWeComDebug(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if err := a.connectors.StopWeComDebug(r.Context(), actorFrom(r.Context()), r.PathValue("connectorID"), r.PathValue("sessionID")); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.NoContent(w)
+}
+
 func (a *API) listConnectors(w http.ResponseWriter, r *http.Request) {
 	items, err := a.connectors.List(r.Context(), actorFrom(r.Context()))
 	if err != nil {

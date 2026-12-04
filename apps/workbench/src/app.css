@@ -5827,13 +5827,6 @@
 .connector-content .automation-heading { margin-bottom: 1.25rem; }
 .connector-content .automation-form { gap: 1rem; }
 .connector-config .automation-textarea { min-height: 3.5rem; }
-.connector-group-settings { border-top: 1px solid rgb(var(--border-light)); padding-top: 0.5rem; }
-.connector-group-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 0.5rem 0; border: 0; background: none; color: rgb(var(--text-primary)); font: inherit; font-size: 0.875rem; font-weight: 600; text-align: left; cursor: pointer; }
-.connector-group-toggle:focus-visible { outline: 2px solid rgb(var(--link)); outline-offset: 2px; }
-.connector-group-toggle svg { transition: transform 150ms ease; }
-.connector-group-toggle[aria-expanded='true'] svg { transform: rotate(180deg); }
-.connector-group-fields { display: grid; gap: 0.9rem; padding-top: 0.75rem; }
-.connector-group-fields[hidden] { display: none; }
 .connector-heading-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; min-width: 0; }
 .connector-heading-title h1 { overflow-wrap: anywhere; }
 .connector-kind-note { padding: 0.25rem 0.55rem; border-radius: 0.4rem; background: rgb(var(--surface-secondary)); color: rgb(var(--text-secondary)); font-size: 0.75rem; }

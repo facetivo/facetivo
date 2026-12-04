@@ -261,29 +261,28 @@ it('edits connection details without including channel declarations', async () =
   expect(payload).not.toHaveProperty('outboundInstructions')
 })
 
-it('keeps required fields visible and preserves optional group drafts across status updates', async () => {
+it('shows group chat access directly and preserves group approvals across status updates', async () => {
   const user = userEvent.setup()
   const bot: Connector = { ...connector, kind: 'wecom', status: 'connecting', im: {
-    botId: 'bot', allowedChats: [], mentionName: '', secretHint: '',
+    botId: 'bot', allowedChats: [], secretHint: '',
   } }
   vi.mocked(api.listConnectors).mockResolvedValue({ items: [bot, other] })
+  vi.mocked(api.listConnectorDestinations).mockResolvedValue({
+    items: [{ chatType: 'group', chatId: 'team-room', lastSeenAt: '2026-01-01' }],
+  })
   const { client } = mount()
   await nameField()
   expect(screen.getByLabelText('WeCom Bot ID')).toBeVisible()
   expect(screen.queryByText('Agents allowed to send')).not.toBeInTheDocument()
-  const access = screen.getByRole('button', { name: 'Group chats (optional)' })
-  await user.click(access)
-  expect(screen.getByRole('textbox', { name: 'Group @mention name' })).toBeVisible()
+  expect(screen.getByRole('heading', { name: 'Group chat access' })).toBeVisible()
+  const group = await screen.findByRole('checkbox', { name: 'team-room' })
+  expect(group).toBeVisible()
+  await user.click(group)
   await act(async () => { client.setQueryData(['connectors', '', 'detail', 'c1'], { ...bot, status: 'connected' }) })
-  expect(access).toHaveAttribute('aria-expanded', 'true')
-  await user.type(screen.getByRole('textbox', { name: 'Group @mention name' }), 'Team bot')
-  await user.click(access)
-  expect(screen.getByLabelText('WeCom Bot ID')).toBeVisible()
-  await user.click(access)
-  expect(screen.getByRole('textbox', { name: 'Group @mention name' })).toHaveValue('Team bot')
+  expect(screen.getByRole('checkbox', { name: 'team-room' })).toBeChecked()
   await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(api.updateConnector).toHaveBeenCalledWith('', 'c1', expect.objectContaining({ im: {
-    botId: 'bot', allowedChats: [], mentionName: 'Team bot',
+    botId: 'bot', allowedChats: ['team-room'],
   } })))
 })
 
@@ -301,7 +300,7 @@ it('shows an actionable WeCom authentication error and displays disabled connect
 it('shows that the bot secret is saved and sends a replacement only when one is entered', async () => {
   const user = userEvent.setup()
   const bot: Connector = { ...connector, kind: 'wecom', im: {
-    botId: 'bot', allowedChats: [], mentionName: '', secretHint: '••••abcd',
+    botId: 'bot', allowedChats: [], secretHint: '••••abcd',
   } }
   vi.mocked(api.listConnectors).mockResolvedValue({ items: [bot] })
   vi.mocked(api.updateConnector).mockResolvedValue({ connector: bot })
@@ -343,7 +342,7 @@ it('uses saved credentials when left blank and ignores results from credentials 
       code: 'wecom_auth_rejected', message: 'Vendor diagnostic',
     }))
   const bot: Connector = { ...connector, kind: 'wecom', status: 'connected', im: {
-    botId: 'bot', allowedChats: [], mentionName: '', secretHint: '••••abcd',
+    botId: 'bot', allowedChats: [], secretHint: '••••abcd',
   } }
   vi.mocked(api.listConnectors).mockResolvedValue({ items: [bot] })
   const user = userEvent.setup()
@@ -376,7 +375,7 @@ it('saves a WeCom connection without configuring senders or creating a trigger',
   expect(screen.queryByRole('combobox', { name: 'Agent' })).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(api.createConnector).toHaveBeenCalledWith('', expect.objectContaining({
-    kind: 'wecom', im: { botId: 'bot', allowedChats: [], mentionName: '' },
+    kind: 'wecom', im: { botId: 'bot', allowedChats: [] },
   })))
 })
 

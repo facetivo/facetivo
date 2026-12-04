@@ -104,12 +104,11 @@ func (i *wecomInbox) receive(ctx context.Context, callback wecomCallback) {
 	}
 	msg.Text.Content = strings.TrimSpace(msg.Text.Content)
 	if msg.ChatType == "group" {
-		question, mentioned := groupQuestion(msg.Text.Content, c.IM.MentionName)
-		if !mentioned || !containsIMID(c.IM.AllowedChats, msg.ChatID) {
-			i.debugCallback(ctx, "group_not_allowed_or_missing_mention")
+		if !containsIMID(c.IM.AllowedChats, msg.ChatID) {
+			i.debugCallback(ctx, "group_not_allowed")
 			return
 		}
-		msg.Text.Content = question
+		msg.Text.Content = weComGroupText(msg.Text.Content)
 	}
 	if msg.Text.Content == "" {
 		i.debugCallback(ctx, "empty_message")

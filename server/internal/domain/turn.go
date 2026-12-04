@@ -44,6 +44,7 @@ type TurnSource struct {
 	ConnectorID          string `json:"connectorId,omitempty"`
 	ChannelName          string `json:"channelName"`
 	ChatType             string `json:"chatType,omitempty"`
+	PeerKey              string `json:"peerKey,omitempty"`
 	BindingID            string `json:"bindingId,omitempty"`
 	EventID              string `json:"eventId,omitempty"`
 	TargetConversationID string `json:"targetConversationId,omitempty"`

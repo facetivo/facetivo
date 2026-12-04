@@ -1,6 +1,25 @@
 package domain
 
-import "time"
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"time"
+)
+
+func WeComPeerKey(chatType, chatID string) string {
+	return wecomKey(chatType, chatID)
+}
+
+func WeComThreadKey(actorID, agentID, groupID, connectorID, bindingID, chatType, chatID string) string {
+	return wecomKey(actorID, agentID, groupID, "wecom", connectorID, bindingID, chatType, chatID)
+}
+
+func wecomKey(fields ...string) string {
+	data, _ := json.Marshal(fields)
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
 
 type Connector struct {
 	ID        string    `json:"id"`
@@ -19,12 +38,11 @@ type Connector struct {
 }
 
 // IMConnector is the IM category's own settings. A webhook keeps only its
-// credential hint. A bot includes its ID, mention name and approved group chats.
+// credential hint. A bot includes its ID and approved group chats.
 type IMConnector struct {
 	BotID        string   `json:"botId"`
 	SecretHint   string   `json:"secretHint"`
 	AllowedChats []string `json:"allowedChats"`
-	MentionName  string   `json:"mentionName"`
 }
 
 type IMDestination struct {

@@ -16,7 +16,7 @@ import (
 )
 
 const connectorColumns = `c.id::text,COALESCE(c.owner_id::text,''),COALESCE(c.group_id::text,''),c.category,c.kind,c.name,c.enabled,c.status,c.last_error,c.created_at,c.updated_at,
- COALESCE(im.bot_id,''),COALESCE(im.secret_hint,''),COALESCE(im.allowed_chats,'[]'),COALESCE(im.mention_name,'')`
+ COALESCE(im.bot_id,''),COALESCE(im.secret_hint,''),COALESCE(im.allowed_chats,'[]')`
 const connectorTable = ` FROM connectors c LEFT JOIN im_connectors im ON im.connector_id=c.id`
 
 // The creator owns a personal connector. A team connector belongs to its workspace.
@@ -27,7 +27,7 @@ func scanConnector(row interface{ Scan(...any) error }) (*domain.Connector, erro
 	var im domain.IMConnector
 	var chats []byte
 	err := row.Scan(&c.ID, &c.OwnerID, &c.GroupID, &c.Category, &c.Kind, &c.Name, &c.Enabled, &c.Status, &c.LastError, &c.CreatedAt, &c.UpdatedAt,
-		&im.BotID, &im.SecretHint, &chats, &im.MentionName)
+		&im.BotID, &im.SecretHint, &chats)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, platformdb.ErrNotFound
@@ -188,8 +188,8 @@ func (s *Repo) SaveConnector(ctx context.Context, c domain.Connector, sealed []b
 			}
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE im_connectors SET bot_id=NULLIF($2,''),secret_ciphertext=COALESCE($3::bytea,secret_ciphertext),secret_hint=$4,
- allowed_chats=$5,mention_name=$6 WHERE connector_id=$1`,
-			c.ID, im.BotID, sealed, im.SecretHint, chats, im.MentionName)
+ allowed_chats=$5 WHERE connector_id=$1`,
+			c.ID, im.BotID, sealed, im.SecretHint, chats)
 		if err != nil {
 			return err
 		}
@@ -198,9 +198,9 @@ func (s *Repo) SaveConnector(ctx context.Context, c domain.Connector, sealed []b
  VALUES($1,NULLIF($2,'')::uuid,$3,$4,$5,$6,$7,NULLIF($8,'')::uuid)`, c.ID, c.OwnerID, c.Category, c.Kind, c.Name, c.Enabled, status, c.GroupID); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO im_connectors(connector_id,bot_id,secret_ciphertext,secret_hint,allowed_chats,mention_name)
- VALUES($1,NULLIF($2,''),$3,$4,$5,$6)`,
-			c.ID, im.BotID, sealed, im.SecretHint, chats, im.MentionName); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO im_connectors(connector_id,bot_id,secret_ciphertext,secret_hint,allowed_chats)
+ VALUES($1,NULLIF($2,''),$3,$4,$5)`,
+			c.ID, im.BotID, sealed, im.SecretHint, chats); err != nil {
 			return err
 		}
 	}

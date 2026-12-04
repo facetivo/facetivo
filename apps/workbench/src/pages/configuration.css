@@ -434,6 +434,13 @@
   margin-bottom: 0.75rem;
 }
 
+.connector-chat-access {
+  display: grid;
+  gap: 0.25rem;
+  border-block-start: 1px solid rgb(var(--border-light));
+  padding-block-start: 0.5rem;
+}
+
 .connector-chat-access h3 {
   margin: 0;
   font-size: var(--font-size-sm);
@@ -529,4 +536,159 @@
   .configuration-summary > svg {
     transition: none;
   }
+}
+
+.connector-debug-settings,
+.connector-debug-panel,
+.connector-debug-diagnostics {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.connector-debug-command {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5rem 0.625rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: var(--theme-control-radius);
+}
+
+.connector-debug-command code,
+.connector-debug-ids dd,
+.connector-debug-message p {
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+
+.connector-debug-timeline {
+  --debug-node-size: 1.75rem;
+
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.connector-debug-entry {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--debug-node-size) minmax(0, 1fr);
+  align-items: start;
+  gap: 0.625rem;
+  min-width: 0;
+  padding-block: 0.625rem;
+}
+
+.connector-debug-entry::before {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: calc(var(--debug-node-size) / 2);
+  border-inline-start: 1px solid rgb(var(--border-light));
+  content: "";
+}
+
+.connector-debug-node {
+  position: relative;
+  display: grid;
+  width: var(--debug-node-size);
+  height: var(--debug-node-size);
+  place-items: center;
+  border-radius: var(--theme-control-radius);
+  background: rgb(var(--surface-secondary));
+  color: rgb(var(--text-secondary));
+}
+
+.connector-debug-entry[data-role="assistant"] .connector-debug-node,
+.connector-debug-entry[data-role="reply"] .connector-debug-node {
+  background: rgb(var(--surface-nav-selected));
+}
+
+.connector-debug-day,
+.connector-debug-authorized {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding-block: 0.375rem;
+  color: rgb(var(--text-secondary));
+  font-size: 0.8125rem;
+}
+
+.connector-debug-day::after,
+.connector-debug-authorized::after {
+  flex: 1;
+  border-block-start: 1px solid rgb(var(--border-light));
+  content: "";
+}
+
+.connector-debug-message {
+  min-width: 0;
+}
+
+.connector-debug-message-meta {
+  display: flex;
+  min-height: var(--debug-node-size);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.625rem;
+  color: rgb(var(--text-secondary));
+  font-size: 0.8125rem;
+}
+
+.connector-debug-message-meta strong {
+  color: rgb(var(--text-primary));
+}
+
+.connector-debug-failure {
+  color: rgb(var(--status-error));
+  overflow-wrap: anywhere;
+}
+
+.connector-debug-message-meta .icon-btn {
+  margin-inline-start: auto;
+}
+
+.connector-debug-diagnostics {
+  margin-block-start: 0.5rem;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: var(--theme-control-radius);
+}
+
+.connector-debug-pagination {
+  display: flex;
+  justify-content: center;
+}
+
+.connector-debug-message p {
+  white-space: pre-wrap;
+}
+
+.connector-debug-ids {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+}
+
+.connector-debug-ids div {
+  display: grid;
+  grid-template-columns: minmax(5rem, 0.3fr) minmax(0, 1fr);
+  gap: 0.5rem;
+}
+
+.connector-debug-events {
+  display: grid;
+  gap: 0.375rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.connector-debug-events li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.625rem;
 }

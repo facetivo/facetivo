@@ -40,7 +40,7 @@ type ConnectorInput struct {
 type IMConnectorInput struct {
 	BotID        string   `json:"botId"`
 	AllowedChats []string `json:"allowedChats"`
-	MentionName  string   `json:"mentionName"`
+	MentionName  string   `json:"mentionName"` // Accepted from older clients.
 }
 
 // Inbound is an authenticated text callback after group admission and deduplication.
@@ -202,10 +202,6 @@ func (s *ConnectorService) Save(ctx context.Context, actor *domain.User, id stri
 	if in.Secret == "" && prev == nil {
 		fields["secret"] = "Enter the Bot Secret from WeCom."
 	}
-	in.IM.MentionName = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(in.IM.MentionName), "@"))
-	if len(in.IM.MentionName) > 100 {
-		fields["mentionName"] = "Enter the bot's displayed group name (up to 100 bytes)."
-	}
 	chats := []string{}
 	seenChats := map[string]bool{}
 	for _, raw := range in.IM.AllowedChats {
@@ -234,9 +230,6 @@ func (s *ConnectorService) Save(ctx context.Context, actor *domain.User, id stri
 	if len(chats) > 100 {
 		fields["allowedChats"] = "Approve at most 100 groups."
 	}
-	if len(chats) > 0 && in.IM.MentionName == "" {
-		fields["mentionName"] = "Enter the exact name members @ in WeCom groups."
-	}
 	if len(fields) > 0 {
 		return nil, httpx.ValidationError(fields)
 	}
@@ -254,7 +247,7 @@ func (s *ConnectorService) Save(ctx context.Context, actor *domain.User, id stri
 		hint = secret.Hint(in.Secret)
 	}
 	c := domain.Connector{Kind: "wecom", IM: &domain.IMConnector{BotID: in.IM.BotID, SecretHint: hint,
-		AllowedChats: chats, MentionName: in.IM.MentionName}}
+		AllowedChats: chats}}
 	return s.saveConnector(ctx, actor, prev, in, c, sealed)
 }
 
@@ -322,6 +315,9 @@ func (s *ConnectorService) pruneWeComRecords() {
 	}
 	if err := s.store.pruneSocketDeliveries(s.root); err != nil {
 		slog.Warn("prune old WeCom deliveries", "error", err)
+	}
+	if err := s.store.pruneWeComDebug(s.root); err != nil {
+		slog.Warn("prune old WeCom debug sessions", "error", err)
 	}
 }
 func (s *ConnectorService) stopAll() {
@@ -477,6 +473,8 @@ type wecomSocket struct {
 	pending map[string]chan error
 }
 
+var errWeComAckTimeout = errors.New("WeCom acknowledgement timed out")
+
 func (w *wecomSocket) send(ctx context.Context, cmd, reqID string, body any, ack bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -517,7 +515,7 @@ func (w *wecomSocket) send(ctx context.Context, cmd, reqID string, body any, ack
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-timer.C:
-		return errors.New("WeCom acknowledgement timed out")
+		return errWeComAckTimeout
 	}
 }
 func (w *wecomSocket) ack(frame wecomFrame) {
@@ -671,27 +669,21 @@ func containsIMID(ids []string, id string) bool {
 	return false
 }
 
-// WeCom text callbacks include the displayed @name, not a structured mention ID.
-// Requiring the exact configured leading mention avoids running on arbitrary group text.
-func groupQuestion(content, name string) (string, bool) {
-	if name == "" {
-		return "", false
-	}
+// WeCom routes ordinary group callbacks to the bot that was mentioned.
+// Remove the leading display mention when it is present, for the message sent to the Agent.
+func weComGroupText(content string) string {
 	text := strings.TrimSpace(content)
-	prefix := "@" + name
-	if !strings.HasPrefix(text, prefix) {
-		return "", false
+	if !strings.HasPrefix(text, "@") {
+		return text
 	}
-	rest := strings.TrimPrefix(text, prefix)
-	if rest == "" {
-		return "", false
+	// Clients can preserve the mention separator even when the display name has spaces.
+	if prefix, body, found := strings.Cut(text, "\u2005"); found && len(prefix) > 1 && !strings.ContainsAny(prefix, "\r\n") {
+		return strings.TrimSpace(body)
 	}
-	first, _ := utf8.DecodeRuneInString(rest)
-	if !unicode.IsSpace(first) {
-		return "", false
+	if boundary := strings.IndexFunc(text, unicode.IsSpace); boundary > 1 {
+		return strings.TrimSpace(text[boundary:])
 	}
-	question := strings.TrimSpace(rest)
-	return question, question != ""
+	return text
 }
 
 func parseWecomMessage(body map[string]any) (wecomMessage, error) {
@@ -723,27 +715,60 @@ func (s *ConnectorService) releaseUnacknowledged(id, msgID string) {
 // has already deduplicated it and checked group admission.
 func (s *ConnectorService) dispatch(ctx context.Context, c domain.Connector, w *wecomSocket,
 	reqID string, msg wecomMessage) {
+	ctx = workspace.WithGroup(ctx, c.GroupID)
+	in := Inbound{
+		ConnectorID: c.ID, ConnectorName: c.Name, OwnerID: c.OwnerID, GroupID: c.GroupID,
+		MsgID: msg.MsgID, ReqID: reqID,
+		ChatType: msg.ChatType, ChatID: msg.ChatID, UserID: msg.From.UserID, Content: msg.Text.Content, revision: c.UpdatedAt,
+	}
+	streamID := uuid.NewString()
+	reply := func(callCtx context.Context, content string, finish bool) error {
+		event := WeComDebugEvent{Stage: "stream_update"}
+		if finish {
+			event.Stage = "stream_finish"
+		}
+		if ctx.Err() != nil || callCtx.Err() != nil {
+			event.Outcome = "connection_closed"
+			DebugWeComEvent(ctx, event)
+			return errSocketDeliveryRejected
+		}
+		start := time.Now()
+		content = limitWecomReply(content)
+		err := w.send(callCtx, "aibot_respond_msg", reqID,
+			map[string]any{"msgtype": "stream", "stream": map[string]any{
+				"id": streamID, "content": content, "finish": finish}}, true)
+		event.Bytes, event.ElapsedMS = len(content), time.Since(start).Milliseconds()
+		var rejected wecomCommandRejected
+		switch {
+		case err == nil:
+			event.Outcome = "acknowledged"
+		case errors.As(err, &rejected):
+			event.Outcome, event.VendorCode = "rejected", int(rejected)
+		case errors.Is(err, errWeComAckTimeout):
+			event.Outcome = "ack_timeout"
+		case ctx.Err() != nil || callCtx.Err() != nil:
+			event.Outcome = "ack_interrupted"
+		default:
+			event.Outcome = "write_failed"
+		}
+		DebugWeComEvent(ctx, event)
+		return err
+	}
+	if s.handleDebugCommand(ctx, in, reply) {
+		return
+	}
+	ctx = s.beginWeComTrace(ctx, in, streamID)
+	DebugWeComEvent(ctx, WeComDebugEvent{Stage: "callback", Outcome: "admitted"})
 	s.mu.Lock()
 	handler := s.onMessage
 	s.mu.Unlock()
 	if handler == nil {
+		DebugWeComEvent(ctx, WeComDebugEvent{Stage: "trigger", Outcome: "unavailable"})
 		s.releaseUnacknowledged(c.ID, msg.MsgID)
 		return
 	}
-	streamID := uuid.NewString()
-	reply := func(callCtx context.Context, content string, finish bool) error {
-		if ctx.Err() != nil || callCtx.Err() != nil {
-			return errSocketDeliveryRejected
-		}
-		return w.send(callCtx, "aibot_respond_msg", reqID,
-			map[string]any{"msgtype": "stream", "stream": map[string]any{
-				"id": streamID, "content": limitWecomReply(content), "finish": finish}}, true)
-	}
-	if err := handler(workspace.WithGroup(ctx, c.GroupID), Inbound{
-		ConnectorID: c.ID, ConnectorName: c.Name, OwnerID: c.OwnerID, GroupID: c.GroupID,
-		MsgID: msg.MsgID, ReqID: reqID,
-		ChatType: msg.ChatType, ChatID: msg.ChatID, UserID: msg.From.UserID, Content: msg.Text.Content, revision: c.UpdatedAt,
-	}, reply); err != nil {
+	if err := handler(ctx, in, reply); err != nil {
+		DebugWeComEvent(ctx, WeComDebugEvent{Stage: "dispatch", Outcome: "failed"})
 		s.releaseUnacknowledged(c.ID, msg.MsgID)
 		slog.Warn("could not accept WeCom message", "connector_id", c.ID, "error", err)
 	}

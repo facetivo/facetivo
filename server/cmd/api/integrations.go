@@ -88,6 +88,7 @@ func wireIntegrations(threads *conversations.Service, conns *connectors.Connecto
 	conns.OnMessage(func(ctx context.Context, message connectors.Inbound, reply connectors.Reply) error {
 		ctx = workspace.WithGroup(ctx, message.GroupID)
 		if err := conns.AuthorizeInbound(ctx, message); err != nil {
+			connectors.DebugWeComEvent(ctx, connectors.WeComDebugEvent{Stage: "admission", Outcome: "denied"})
 			return err
 		}
 		rule, err := channels.ActiveWeComBinding(ctx, message.OwnerID, message.ConnectorID)
@@ -95,6 +96,7 @@ func wireIntegrations(threads *conversations.Service, conns *connectors.Connecto
 			return err
 		}
 		if rule == nil {
+			connectors.DebugWeComEvent(ctx, connectors.WeComDebugEvent{Stage: "trigger", Outcome: "no_trigger"})
 			slog.DebugContext(ctx, "WeCom callback has no active trigger", "connector_id", message.ConnectorID)
 			return nil
 		}
@@ -106,8 +108,13 @@ func wireIntegrations(threads *conversations.Service, conns *connectors.Connecto
 		}
 		payload := map[string]any{"text": message.Content, "chatType": message.ChatType}
 		content, matched, err := integrations.PrepareInput(binding, payload)
-		if err != nil || !matched {
+		if err != nil {
+			connectors.DebugWeComEvent(ctx, connectors.WeComDebugEvent{Stage: "trigger", Outcome: "invalid_input"})
 			return err
+		}
+		if !matched {
+			connectors.DebugWeComEvent(ctx, connectors.WeComDebugEvent{Stage: "trigger", Outcome: "filtered"})
+			return nil
 		}
 		actor, err := users.Get(ctx, binding.CreatedBy)
 		if err != nil {
@@ -115,7 +122,9 @@ func wireIntegrations(threads *conversations.Service, conns *connectors.Connecto
 		}
 		in.BindingID, in.Context, in.AgentID = binding.ID, binding.Context, binding.OwnerID
 		in.Content, in.Instructions = content, binding.Instructions
+		in.OnTurn = func(turnID string) { connectors.DebugWeComTurn(ctx, turnID) }
 		mode := binding.WeComReplyMode()
+		connectors.DebugWeComEvent(ctx, connectors.WeComDebugEvent{Stage: "reply_mode", Outcome: string(mode)})
 		checkReply := func(ctx context.Context) error {
 			ctx = workspace.WithGroup(ctx, message.GroupID)
 			current, err := channels.ActiveWeComBinding(ctx, message.OwnerID, message.ConnectorID)
@@ -136,10 +145,12 @@ func wireIntegrations(threads *conversations.Service, conns *connectors.Connecto
 			in.ReplyWithAssistant = true
 			in.Instructions += "\n\nYour final assistant message will be sent as the reply to the originating WeCom chat. Address its participants directly. Use begin_final_answer when ready so the response can appear as you write it."
 			send := func(ctx context.Context, content string, finish bool) error {
-				if err := checkReply(ctx); err != nil {
+				if err := conns.AuthorizeInbound(ctx, message); err != nil {
+					connectors.DebugWeComEvent(ctx, connectors.WeComDebugEvent{Stage: "stream_authorization", Outcome: "denied"})
 					return err
 				}
-				if err := conns.AuthorizeInbound(ctx, message); err != nil {
+				if err := checkReply(ctx); err != nil {
+					connectors.DebugWeComEvent(ctx, connectors.WeComDebugEvent{Stage: "stream_authorization", Outcome: "denied"})
 					return err
 				}
 				return reply(ctx, content, finish)
@@ -153,6 +164,9 @@ func wireIntegrations(threads *conversations.Service, conns *connectors.Connecto
 				}
 				if result.Turn.Status != domain.TurnCompleted {
 					return "", "回复未完成，请重试。", nil
+				}
+				if result.AssistantReply == "" {
+					connectors.DebugWeComEvent(ctx, connectors.WeComDebugEvent{Stage: "answer", Outcome: "empty"})
 				}
 				return result.AssistantReply, "本次没有生成回复。", nil
 			})

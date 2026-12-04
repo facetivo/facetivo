@@ -29,6 +29,7 @@ type InboundTurnInput struct {
 	ReplyWithAssistant                      bool
 	OnAccepted                              func()
 	OnAnswerDelta                           func(string)
+	OnTurn                                  func(string)
 }
 
 type ChannelTurnResult struct {
@@ -119,7 +120,7 @@ func (s *Service) RunChannelInbound(ctx context.Context, actor *domain.User, in 
 			if in.ChatType == "single" {
 				peerID = in.SenderID
 			}
-			key := externalKey(actor.ID, target.agent.ID, target.agent.GroupID, in.ChannelKind, in.ConnectorID, in.BindingID, in.ChatType, peerID)
+			key := domain.WeComThreadKey(actor.ID, target.agent.ID, target.agent.GroupID, in.ConnectorID, in.BindingID, in.ChatType, peerID)
 			conversation, err = s.externalConversation(ctx, actor, in.AgentID, in.ConnectorName, in.Locale, key, !in.Test)
 		} else {
 			conversation, err = s.create(ctx, actor, CreateConversationInput{AgentID: in.AgentID, Title: in.ConnectorName}, in.Locale, "", eventKey, !in.Test)
@@ -139,6 +140,9 @@ func (s *Service) RunChannelInbound(ctx context.Context, actor *domain.User, in 
 	}
 	source := domain.TurnSource{Kind: in.ChannelKind, ConnectorID: in.ConnectorID, ChannelName: in.ConnectorName, ChatType: in.ChatType,
 		BindingID: in.BindingID, EventID: in.EventID, CheckpointID: in.CheckpointID, Test: in.Test, TargetConversationID: in.ConversationID}
+	if in.ChannelKind == "wecom" && !in.Test {
+		source.PeerKey = domain.WeComPeerKey(in.ChatType, in.ChatID)
+	}
 	var fixedPeerKey string
 	if in.Context == "fixed" {
 		fixedPeerKey = externalKey(in.ChannelKind, in.ConnectorID, in.ChatType, in.ChatID, in.SenderID)
@@ -155,7 +159,10 @@ func (s *Service) RunChannelInbound(ctx context.Context, actor *domain.User, in 
 		runCtx := ctx
 		if in.Test {
 			tools = nil
-		} else if in.ReplyWithAssistant {
+		} else if in.OnTurn != nil {
+			in.OnTurn(turn.ID)
+		}
+		if !in.Test && in.ReplyWithAssistant {
 			if in.OnAccepted != nil {
 				in.OnAccepted()
 			}
