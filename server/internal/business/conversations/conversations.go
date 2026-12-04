@@ -36,7 +36,9 @@ type Service struct {
 	tools     *tooling.ToolRegistry
 	// presets is what a conversation may install into its own prompt. Optional: a build without them
 	// runs every conversation on the agent's instructions alone.
-	presets *presets.Service
+	presets  *presets.Service
+	briefs   BriefReader
+	handbook HandbookDefaultsReader
 	// users reloads the person a run is answering for, so a session suspended while they were
 	// removed stops rather than finishing as somebody who is no longer there.
 	users *accounts.UserService
@@ -311,6 +313,13 @@ func (s *Service) Create(ctx context.Context, actor *domain.User, in CreateConve
 		}
 	}
 
+	if s.handbook != nil {
+		defaults, err := s.handbook.Effective(ctx, actor, write.GroupID, write.AgentID)
+		if err != nil {
+			return nil, err
+		}
+		write.HandbookDefaults = defaults
+	}
 	item, err := s.repo.CreateConversation(ctx, actor.ID, write)
 	if errors.Is(err, platformdb.ErrNotFound) {
 		return nil, httpx.ValidationError(map[string]string{"providerId": "That provider no longer exists."})

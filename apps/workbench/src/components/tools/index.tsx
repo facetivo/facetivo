@@ -2,7 +2,7 @@ import { useI18n } from '@console/i18n'
 import { object, text } from './shared'
 import { QueryRequest, QueryResponse, queryResultPayload, queryStatement } from './QueryResult'
 import { DashboardView, DocumentListView, DocumentView } from './Documents'
-import { ContextView, NoteView, ObjectView, PresetView } from './Records'
+import { BriefView, ContextView, NoteView, ObjectView, PresetView } from './Records'
 import { hasShape, ShapeView, shapeFields } from './Shape'
 import { DatasetDescription } from './Datasets'
 
@@ -40,6 +40,8 @@ export function hasToolView(name: string | undefined, result: Record<string, unk
     'preset_list',
     'preset_install',
     'preset_drop',
+    'brief_search',
+    'brief_read',
     'note_search',
     'note_put',
     'note_forget',
@@ -116,6 +118,9 @@ export function ToolResultView({ name, result, onOpenPage }: ToolViewProps) {
     case 'preset_install':
     case 'preset_drop':
       return <PresetView result={result} />
+    case 'brief_search':
+    case 'brief_read':
+      return <BriefView result={result} />
     case 'note_search':
     case 'note_put':
     case 'note_forget':

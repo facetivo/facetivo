@@ -7,7 +7,7 @@ import { AssistantRuntimeProvider, SelectionToolbarPrimitive, SuggestionPrimitiv
 import { IconButton, Spinner } from '@console/components/ui'
 import { ArrowUpRightIcon, ChevronDownIcon, ClockIcon, PanelRightIcon, PlusIcon, RobotIcon, ShareIcon, WorkbenchIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
-import type { Agent, ChatMessage } from '@console/types'
+import type { Agent, BriefSummary, ChatMessage, Preset } from '@console/types'
 import { press } from '@console/lib/analytics'
 import { localizedList } from '@console/lib/text'
 import { ApiError, workbenchApi as api } from '@console/lib/api'
@@ -32,6 +32,7 @@ import { workspaceRouteID } from '../../routing/workspaceUrl'
 import { ConversationThread } from './thread/ConversationThread'
 import { QuestionPanel, questionDraftKey, type ModelChoice } from './composer/ChatControls'
 import ChatComposer, { type StagedPreset } from './composer/ChatComposer'
+import { MAX_BRIEFS_PER_MESSAGE } from './composer/HandbookPicker'
 import { useArtifactWorkspace } from './artifacts/useArtifactWorkspace'
 import { ConversationChartScope } from '../../chart-spec/render/ConversationChartScope'
 import { convertProjectedMessage, projectConversation, submissionText } from './state/conversationProjection'
@@ -40,6 +41,8 @@ import {
   conversationSpaceKey, getConversationStore, answerBlock, interactionMatchesQuestion, isVersionedQuestion, makeOptimistic, turnIsActive, useConversationStore,
   type ConversationState, type ConversationStore, type PendingSubmission,
 } from './state/conversationStore'
+
+type DraftBrief = Pick<BriefSummary, 'id' | 'title' | 'version'>
 
 // A fenced block that says it is SQL, counted rather than interpreted: the point is to tell somebody
 // "this answer contains queries" before they hand it to a reader, not to rewrite their answer.
@@ -71,7 +74,7 @@ export function ChatPage() {
 function ConversationPage({ scope, activeId, store, state }: {
   scope: string; activeId: string | null; store: ConversationStore; state: ConversationState
 }) {
-  const { t, errorText, locale, relative } = useI18n()
+  const { t, errorText, fieldText, locale, relative } = useI18n()
   const { push } = useToast()
   const space = useSpace()
   const navigate = useNavigate()
@@ -90,6 +93,9 @@ function ConversationPage({ scope, activeId, store, state }: {
   const artifactRoute = search.get('artifact')
   const [narrow, setNarrow] = useState(() => window.innerWidth < 768)
   const draftKey = `facetivo.chat.draft:${scope}:${activeId ?? 'new'}`
+  const briefKey = `${draftKey}:briefs`
+  const [briefs, setBriefs] = useState(() => readBriefDraft(briefKey))
+  useEffect(() => writeBriefDraft(briefKey, briefs), [briefKey, briefs])
   const [draft, setDraftState] = useState(() => readStorage(sessionStorage, draftKey).replace(/\[\[img:upload:[^\]]+\]\]/g, ''))
   const draftRef = useRef(draft)
   const setDraft = useCallback((value: string) => {
@@ -102,7 +108,7 @@ function ConversationPage({ scope, activeId, store, state }: {
     mounted.current = true
     return () => { mounted.current = false }
   }, [])
-  const notifyError = (error: unknown) => push('error', t('workbench.turnFailed'), errorText(error))
+  const notifyError = (error: unknown) => push('error', t('workbench.turnFailed'), fieldText(error).briefIds || errorText(error))
   const homeKey = space.personal ? '' : space.key
   const conversations = useConversations()
   const threads = useMemo(() => conversations.data?.pages.flatMap((page) => page.items) ?? [], [conversations.data])
@@ -186,17 +192,20 @@ function ConversationPage({ scope, activeId, store, state }: {
     } catch (error) { notifyError(error) } finally { store.release() }
   }
 
-  const presets = usePresets(activeId, homeKey, scope)
+  const presets = usePresets(activeId, homeKey, scope, pickedAgent?.id)
   const [staged, setStaged] = useState<StagedPreset[]>([])
+  const stagePreset = (item: StagedPreset) => setStaged((previous) => [...previous.filter((one) => one.key !== item.key &&
+    !(item.action === 'install' && item.kind === 'playbook' && one.action === 'install' && one.kind === 'playbook')), item])
+  const toggleBrief = ({ id, title, version }: DraftBrief) => setBriefs((previous) => {
+    if (previous.some((one) => one.id === id)) return previous.filter((one) => one.id !== id)
+    return previous.length < MAX_BRIEFS_PER_MESSAGE ? [...previous, { id, title, version }] : previous
+  })
   const stageCommand = async (line: string) => {
     const answer = await presets.run(line)
     if (!answer) return false
     if (!mounted.current) return true
     if (answer.ok) {
-      setStaged((previous) => [...previous.filter((one) => one.key !== answer.key), {
-        action: answer.action, key: answer.key, title: answer.title,
-      }])
-      push('success', t('workbench.presetDeferred'), answer.title)
+      stagePreset({ action: answer.action, key: answer.key, title: answer.title, kind: answer.kind })
     } else push('error', t('workbench.presetUnknown'), answer.key)
     if (mounted.current && draftRef.current.trim() === line.trim()) setDraft('')
     return true
@@ -205,9 +214,12 @@ function ConversationPage({ scope, activeId, store, state }: {
     if (inFlight || state.submission || !store.acquire()) return
     try { await stageCommand(line) } catch (error) { if (mounted.current) notifyError(error) } finally { store.release() }
   }
-  const dropPreset = async (key: string) => {
+  const dropPreset = async (preset: Preset) => {
     if (inFlight || state.submission || !store.acquire()) return
-    try { await presets.apply('drop', key) } catch (error) { notifyError(error) } finally { store.release() }
+    try {
+      if (activeId) await presets.apply('drop', preset.key)
+      else stagePreset({ action: 'drop', key: preset.key, title: preset.title, kind: preset.kind })
+    } catch (error) { notifyError(error) } finally { store.release() }
   }
 
   const postSubmission = async (submission: PendingSubmission) => {
@@ -216,11 +228,12 @@ function ConversationPage({ scope, activeId, store, state }: {
     target.dispatch({ type: 'requestError', error: null })
     target.dispatch({ type: 'submission', submission })
     if (target.getState().optimistic?.id !== submission.clientMessageId) {
-      target.dispatch({ type: 'optimistic', message: makeOptimistic(id, submission.clientMessageId, submission.content) })
+      target.dispatch({ type: 'optimistic', message: makeOptimistic(id, submission.clientMessageId, submission.content, submission.briefs) })
     }
     try {
       const result = await api.submitConversationTurn(id, {
         clientMessageId: submission.clientMessageId, content: submission.content,
+        ...(submission.briefs?.length ? { briefIds: submission.briefs.map((one) => one.id) } : {}),
       })
       target.dispatch({ type: 'ack', ...result })
       // The turn exists now, so this is the moment to read it: the stream that was open before the
@@ -235,6 +248,10 @@ function ConversationPage({ scope, activeId, store, state }: {
         const key = `facetivo.chat.draft:${scope}:${id}`
         if (mounted.current && !draftRef.current) setDraft(submission.content)
         if (!readStorage(sessionStorage, key)) writeStorage(sessionStorage, key, mounted.current ? draftRef.current || submission.content : submission.content)
+        if (submission.briefs?.length) {
+          writeBriefDraft(`${key}:briefs`, submission.briefs)
+          if (activeId && mounted.current) setBriefs(submission.briefs)
+        }
         target.dispatch({ type: 'requestError', error })
       }
       notifyError(error)
@@ -313,7 +330,8 @@ function ConversationPage({ scope, activeId, store, state }: {
       if (isPresetCommand(text) && await stageCommand(text)) return
       if (!activeId && !current && !pickedAgent) throw new Error(t('workbench.noModels'))
       const clientMessageId = newID()
-      store.dispatch({ type: 'optimistic', message: makeOptimistic(id ?? '', clientMessageId, text) })
+      const references = briefs.map((one) => ({ ...one, href: space.href(`/handbook/${encodeURIComponent(one.id)}?tab=briefs`) }))
+      store.dispatch({ type: 'optimistic', message: makeOptimistic(id ?? '', clientMessageId, text, references) })
       if (!id) {
         const result = await api.createConversation(pickedAgent
           ? { groupId: homeKey, agentId: pickedAgent.id, providerId: pickedAgent.providerId,
@@ -332,8 +350,12 @@ function ConversationPage({ scope, activeId, store, state }: {
       }
       if (mounted.current) setStaged([])
       void queryClient.invalidateQueries({ queryKey: ['presets', 'installed', id] })
-      const submission = { clientMessageId, content: text, conversationId: id }
+      const submission = { clientMessageId, content: text, conversationId: id, briefs: references }
       store.dispatch({ type: 'submission', submission })
+      if (references.length) {
+        writeBriefDraft(briefKey, [])
+        if (mounted.current) setBriefs([])
+      }
       await postSubmission(submission)
     } catch (error) {
       store.dispatch({ type: 'optimistic', message: null })
@@ -341,6 +363,7 @@ function ConversationPage({ scope, activeId, store, state }: {
         if (!draftRef.current) setDraft(text)
         if (!activeId && id) {
           writeStorage(sessionStorage, `facetivo.chat.draft:${scope}:${id}`, draftRef.current)
+          writeBriefDraft(`facetivo.chat.draft:${scope}:${id}:briefs`, briefs)
           navigate(space.href(`/c/${id}`))
         }
       }
@@ -457,12 +480,14 @@ function ConversationPage({ scope, activeId, store, state }: {
   const commandItems = prefix === null ? [] : presets.available.filter((preset) => preset.key.startsWith(prefix))
   const composer = <ChatComposer
     landing={!showThread}
-    onDraft={setDraft} inputRef={composerRef} richRef={richRef} draft={draft} pending={pending} busy={state.busy} uploading={uploading}
+    onDraft={setDraft} inputRef={composerRef} richRef={richRef} draft={draft} pending={pending} busy={state.busy || Boolean(state.submission)} uploading={uploading}
     inFlight={inFlight} running={Boolean(running)} stopping={stopping}
     cancelRequested={Boolean(turn?.cancelRequestedAt)}
     commands={commandItems} availablePresets={presets.available} onCommand={(line) => void pickCommand(line)}
-    installed={presets.installed} onDropPreset={(key) => void dropPreset(key)}
+    installed={presets.installed} defaults={presets.defaults} defaultBriefs={presets.defaultBriefs} onDropPreset={(preset) => void dropPreset(preset)}
+    onStagePreset={(preset) => stagePreset({ action: 'install', key: preset.key, title: preset.title, kind: preset.kind })}
     staged={staged} onUnstage={(preset) => setStaged((previous) => previous.filter((one) => one !== preset))}
+    home={homeKey} briefs={briefs} onToggleBrief={toggleBrief} onRemoveBrief={(id) => setBriefs((previous) => previous.filter((one) => one.id !== id))}
     onOpenMemory={(scope) => { setScratchScope(scope); setScratchOpen(true) }}
     onAddImages={(files) => void addImages(files)}
     agents={activeId ? undefined : agentChoices.data?.items} agent={pickedAgent}
@@ -700,4 +725,17 @@ function readStorage(storage: Storage, key: string): string {
 }
 function writeStorage(storage: Storage, key: string, value: string) {
   try { if (value) storage.setItem(key, value); else storage.removeItem(key) } catch {}
+}
+
+function readBriefDraft(key: string): DraftBrief[] {
+  try {
+    const values = JSON.parse(readStorage(sessionStorage, key)) as DraftBrief[]
+    if (!Array.isArray(values)) return []
+    return values.filter((one) => one && typeof one.id === 'string' && typeof one.title === 'string' &&
+      Number.isSafeInteger(one.version)).slice(0, MAX_BRIEFS_PER_MESSAGE)
+  } catch { return [] }
+}
+
+function writeBriefDraft(key: string, briefs: DraftBrief[]) {
+  writeStorage(sessionStorage, key, briefs.length ? JSON.stringify(briefs.map(({ id, title, version }) => ({ id, title, version }))) : '')
 }

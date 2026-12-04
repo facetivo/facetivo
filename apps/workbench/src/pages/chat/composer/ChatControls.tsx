@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
@@ -10,7 +10,7 @@ export interface ModelChoice {
   model: ProviderModel
 }
 
-export function usePickerPopover(widthRem = 20) {
+export function usePickerPopover(widthRem = 20, verticalAnchor?: RefObject<HTMLElement | null>) {
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
@@ -20,9 +20,11 @@ export function usePickerPopover(widthRem = 20) {
   const positioned = open && anchor !== null
   useEffect(() => {
     if (!open) return
+    const container = verticalAnchor?.current
     const place = () => {
       const rect = trigger.current?.getBoundingClientRect()
       if (!rect) return
+      const bounds = container?.getBoundingClientRect() ?? rect
       const viewport = window.visualViewport
       const left = viewport?.offsetLeft ?? 0
       const top = viewport?.offsetTop ?? 0
@@ -30,43 +32,50 @@ export function usePickerPopover(widthRem = 20) {
       const bottom = top + (viewport?.height ?? window.innerHeight)
       const fontSize = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
       const width = Math.max(0, Math.min(widthRem * fontSize, right - left - 16))
-      const above = rect.top - top > bottom - rect.bottom
-      const edge = above ? Math.min(bottom - 8, Math.max(top + 8, rect.top - 6))
-        : Math.max(top + 8, Math.min(bottom - 8, rect.bottom + 6))
+      // Keep the composer visible while there is space for the picker, including with the mobile keyboard.
+      const vertical = Math.max(bounds.top - top, bottom - bounds.bottom) < 9 * fontSize ? rect : bounds
+      const above = vertical.top - top > bottom - vertical.bottom
+      const edge = above ? Math.min(bottom - 8, Math.max(top + 8, vertical.top - 6))
+        : Math.max(top + 8, Math.min(bottom - 8, vertical.bottom + 6))
       setAnchor({ width, left: Math.max(left + 8, Math.min(rect.left, right - width - 8)),
         ...(above ? { bottom: window.innerHeight - edge } : { top: edge }),
         maxHeight: Math.max(0, Math.min(24 * fontSize, above ? edge - top - 8 : bottom - edge - 8)) })
     }
     const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); close() } }
     place()
+    const observer = container && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(place) : undefined
+    if (container) observer?.observe(container)
     window.addEventListener('resize', place)
     window.addEventListener('scroll', place, true)
     window.addEventListener('keydown', escape)
     window.visualViewport?.addEventListener('resize', place)
     window.visualViewport?.addEventListener('scroll', place)
     return () => {
+      observer?.disconnect()
       window.removeEventListener('resize', place)
       window.removeEventListener('scroll', place, true)
       window.removeEventListener('keydown', escape)
       window.visualViewport?.removeEventListener('resize', place)
       window.visualViewport?.removeEventListener('scroll', place)
     }
-  }, [open, close, widthRem])
+  }, [open, close, widthRem, verticalAnchor])
   useEffect(() => {
     if (!positioned) return
-    const control = panel.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]:not(:disabled)')
+    const control = panel.current?.querySelector<HTMLElement>('[data-picker-focus]')
+      ?? panel.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]:not(:disabled)')
       ?? panel.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')
     control?.focus()
   }, [positioned])
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const controls = [...event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), select:not(:disabled), input:not(:disabled)')]
+      .filter((control) => control.tabIndex >= 0 && !control.closest('[hidden]'))
     const index = controls.indexOf(document.activeElement as HTMLElement)
     if (event.key === 'Tab' && controls.length) {
       if (event.shiftKey && index === 0 || !event.shiftKey && index === controls.length - 1) {
         event.preventDefault()
         controls[event.shiftKey ? controls.length - 1 : 0]?.focus()
       }
-    } else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && event.target instanceof HTMLButtonElement) {
+    } else if (controls.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp') && event.target instanceof HTMLButtonElement) {
       event.preventDefault()
       controls[(index + (event.key === 'ArrowDown' ? 1 : -1) + controls.length) % controls.length]?.focus()
     }

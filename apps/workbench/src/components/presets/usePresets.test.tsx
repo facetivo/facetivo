@@ -8,6 +8,7 @@ import { usePresets } from './usePresets'
 
 const preset = { id: 'p', key: 'style.v2', title: 'Current space style', enabled: true, groupId: 'home' } as Preset
 function setup() {
+  vi.spyOn(api, 'effectiveHandbookDefaults').mockResolvedValue({ effective: { guidelineIds: [], briefIds: [] }, briefs: [] })
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
   return renderHook(() => usePresets(null, 'home', 'account:home'), { wrapper })

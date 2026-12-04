@@ -14,6 +14,7 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/business/analytics"
 	"github.com/facetivo/facetivo/server/internal/business/audit"
+	"github.com/facetivo/facetivo/server/internal/business/briefs"
 
 	"github.com/facetivo/facetivo/server/internal/business/connectors"
 	"github.com/facetivo/facetivo/server/internal/business/contentlanguage"
@@ -32,6 +33,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/business/documents"
 
 	"github.com/facetivo/facetivo/server/internal/business/groups"
+	"github.com/facetivo/facetivo/server/internal/business/handbook"
 
 	"github.com/facetivo/facetivo/server/internal/business/accounts"
 	"github.com/facetivo/facetivo/server/internal/business/objects"
@@ -60,6 +62,8 @@ type API struct {
 	conversationHTTP *transport.Handler
 	connectors       *connectors.ConnectorService
 	contentLanguage  *contentlanguage.Service
+	briefs           *briefs.Handler
+	handbook         *handbook.Handler
 	presets          *presets.Service
 	titles           *titles.Handler
 	memories         *memories.Handler
@@ -97,6 +101,16 @@ func (a *API) WithConnectors(connectors *connectors.ConnectorService) *API {
 
 func (a *API) WithContentLanguage(service *contentlanguage.Service) *API {
 	a.contentLanguage = service
+	return a
+}
+
+func (a *API) WithBriefs(handler *briefs.Handler) *API {
+	a.briefs = handler
+	return a
+}
+
+func (a *API) WithHandbook(handler *handbook.Handler) *API {
+	a.handbook = handler
 	return a
 }
 

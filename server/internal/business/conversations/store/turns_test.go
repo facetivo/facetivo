@@ -67,7 +67,7 @@ func turnTestStore(t *testing.T) (*Repo, string, string) {
 }
 func mustTurn(t *testing.T, s *Repo, cid, uid, key string) *domain.Turn {
 	t.Helper()
-	turn, _, err := s.SubmitTurn(context.Background(), cid, uid, key, "Test content", "zh")
+	turn, _, err := s.SubmitTurn(context.Background(), cid, uid, key, "Test content", "zh", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestTurnPostgresAtomicIdempotencyAndEvents(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			turn, _, err := s.SubmitTurn(ctx, cid, uid, "same", "Original content", "zh")
+			turn, _, err := s.SubmitTurn(ctx, cid, uid, "same", "Original content", "zh", nil)
 			if err != nil {
 				errs <- err
 			} else {
@@ -105,10 +105,10 @@ func TestTurnPostgresAtomicIdempotencyAndEvents(t *testing.T) {
 		}
 		id = got
 	}
-	if _, _, err := s.SubmitTurn(ctx, cid, uid, "same", "Different content", "zh"); !errors.Is(err, platformdb.ErrConflict) {
+	if _, _, err := s.SubmitTurn(ctx, cid, uid, "same", "Different content", "zh", nil); !errors.Is(err, platformdb.ErrConflict) {
 		t.Fatalf("different content did not conflict: %v", err)
 	}
-	if _, _, err := s.SubmitTurn(ctx, cid, uid, "other", "Original content", "zh"); !errors.Is(err, platformdb.ErrConflict) {
+	if _, _, err := s.SubmitTurn(ctx, cid, uid, "other", "Original content", "zh", nil); !errors.Is(err, platformdb.ErrConflict) {
 		t.Fatalf("active turn did not enforce mutual exclusion: %v", err)
 	}
 	messages, err := s.SnapshotMessages(ctx, cid)
@@ -139,7 +139,7 @@ func TestTurnPostgresAtomicIdempotencyAndEvents(t *testing.T) {
 	if err != nil || second.Version != first.Version {
 		t.Fatal("cancellation is not idempotent")
 	}
-	if _, _, err := s.SubmitTurn(ctx, cid, uid, "same", "Original content", "zh"); err != nil {
+	if _, _, err := s.SubmitTurn(ctx, cid, uid, "same", "Original content", "zh", nil); err != nil {
 		t.Fatal("idempotent replay failed after cancellation", err)
 	}
 	next := mustTurn(t, s, cid, uid, "next")

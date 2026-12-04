@@ -26,7 +26,7 @@ try {
       await context.addInitScript(theme => {
         localStorage.setItem('facetivo.theme', theme)
         localStorage.setItem('facetivo.locale', 'en')
-        for (const key of ['docs', 'presets', 'datasets', 'explore.fields', 'explore.config']) localStorage.setItem(`wb.pane.${key}`, '1')
+        for (const key of ['docs', 'handbook', 'datasets', 'explore.fields', 'explore.config']) localStorage.setItem(`wb.pane.${key}`, '1')
       }, theme)
       await context.route('**/*', async route => {
         const request = route.request(), url = new URL(request.url())
@@ -145,18 +145,18 @@ try {
         await fieldSearch.fill('')
         await geometry('datasets'); await shot('datasets')
 
-        await go(`/presets/${encodeURIComponent(preset.key)}`)
+        await go(`/handbook/${encodeURIComponent(preset.id)}?tab=${preset.kind}s&edit=1`)
         const title = page.locator('#preset-title')
         await title.waitFor()
         const original = await title.inputValue(), draft = `${original} layout draft`, identity = await title.elementHandle()
         await title.fill(draft)
         if (width === 390) {
-          await page.getByRole('button', { name: 'Back to Presets', exact: true }).click()
+          await page.getByRole('button', { name: 'Back to Handbook', exact: true }).click()
           check(`${label} list switch does not open an unsaved dialog`, await page.getByRole('dialog').count() === 0)
           await page.getByRole('button', { name: 'Back to content', exact: true }).click()
         } else {
-          await page.getByRole('button', { name: 'Hide Presets', exact: true }).click()
-          await page.getByRole('button', { name: 'Show Presets', exact: true }).click()
+          await page.getByRole('button', { name: 'Hide Handbook', exact: true }).click()
+          await page.getByRole('button', { name: 'Show Handbook', exact: true }).click()
         }
         check(`${label} editor survives directory switching`, await title.inputValue() === draft && await title.evaluate((node, previous) => node === previous, identity))
         const primary = await page.locator('.preset-actions .btn-primary').evaluate(node => ({ bg: getComputedStyle(node).backgroundColor, fg: getComputedStyle(node).color }))

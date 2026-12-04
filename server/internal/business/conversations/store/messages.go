@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -16,7 +17,7 @@ import (
 const messageColumns = `id, conversation_id, role, seq, tool_call_id, content,
 	reasoning_signature, status, error_code, provider, model_id, reasoning_effort, context_window,
 	prompt_tokens, completion_tokens, cached_tokens, cache_write_tokens, version,
-	replaces_through, created_at, COALESCE(turn_id::text,''), step_index`
+	replaces_through, created_at, COALESCE(turn_id::text,''), step_index, briefs`
 
 func (r *Repo) Messages(ctx context.Context, conversationID string) ([]domain.Message, error) {
 	// A `streaming` row is a reply still being written; its text is in message_chunks
@@ -45,6 +46,19 @@ func (r *Repo) Messages(ctx context.Context, conversationID string) ([]domain.Me
 func (r *Repo) GetMessage(ctx context.Context, id string) (*domain.Message, error) {
 	row := r.db.QueryRowContext(ctx, `SELECT `+messageColumns+` FROM messages WHERE id = $1`, id)
 	return scanMessage(row)
+}
+
+// BriefEvidence reads the body of a referenced Brief only for the model request using it.
+func (r *Repo) BriefEvidence(ctx context.Context, messageID string) ([]domain.BriefEvidence, error) {
+	var raw []byte
+	if err := r.db.QueryRowContext(ctx, `SELECT brief_evidence FROM messages WHERE id=$1`, messageID).Scan(&raw); err != nil {
+		return nil, err
+	}
+	var evidence []domain.BriefEvidence
+	if err := json.Unmarshal(raw, &evidence); err != nil {
+		return nil, fmt.Errorf("read brief evidence: %w", err)
+	}
+	return evidence, nil
 }
 
 // MessageConversation is which thread a message belongs to — the only thing a rating needs
@@ -382,17 +396,21 @@ func scanMessage(row scanner) (*domain.Message, error) {
 		role   string
 		status string
 		effort string
+		briefs []byte
 	)
 	err := row.Scan(&item.ID, &item.ConversationID, &role, &item.Seq, &item.ToolCallID,
 		&item.Content, &item.ReasoningSignature, &status, &item.ErrorCode,
 		&item.Provider, &item.ModelID, &effort, &item.ContextWindow, &item.Usage.PromptTokens,
 		&item.Usage.CompletionTokens, &item.Usage.CachedTokens, &item.Usage.CacheWriteTokens,
-		&item.Version, &item.ReplacesThrough, &item.CreatedAt, &item.TurnID, &item.StepIndex)
+		&item.Version, &item.ReplacesThrough, &item.CreatedAt, &item.TurnID, &item.StepIndex, &briefs)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, platformdb.ErrNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("scan message: %w", err)
+	}
+	if err := json.Unmarshal(briefs, &item.Briefs); err != nil {
+		return nil, fmt.Errorf("read brief references: %w", err)
 	}
 	item.Role = domain.MessageRole(role)
 	item.Status = domain.MessageStatus(status)

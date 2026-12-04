@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
@@ -143,19 +144,38 @@ func (r *Repo) LatestTurn(ctx context.Context, cid string) (*domain.Turn, error)
 	}
 	return t, err
 }
-func (r *Repo) SubmitTurn(ctx context.Context, cid, actor, key, content, locale string) (*domain.Turn, *domain.Message, error) {
+
+// SubmittedTurn finds an earlier request's receipt before the service resolves its references.
+func (r *Repo) SubmittedTurn(ctx context.Context, cid, key string) (*domain.Turn, *domain.Message, error) {
+	return submittedTurn(ctx, r.db, cid, key)
+}
+
+type turnReader interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func submittedTurn(ctx context.Context, reader turnReader, cid, key string) (*domain.Turn, *domain.Message, error) {
+	t, err := scanTurn(reader.QueryRowContext(ctx, `SELECT `+turnColumns+` FROM conversation_turns t WHERE conversation_id=$1 AND client_message_id=$2`, cid, key))
+	if err != nil {
+		return nil, nil, err
+	}
+	m, err := scanMessage(reader.QueryRowContext(ctx, `SELECT `+messageColumns+` FROM messages WHERE id=$1`, t.UserMessageID))
+	return t, m, err
+}
+
+func (r *Repo) SubmitTurn(ctx context.Context, cid, actor, key, content, locale string, evidence []domain.BriefEvidence) (*domain.Turn, *domain.Message, error) {
+	refs := make([]domain.BriefReference, 0, len(evidence))
+	for _, brief := range evidence {
+		refs = append(refs, brief.BriefReference)
+	}
 	tx, err := r.beginControl(ctx, cid)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer tx.Rollback()
-	t, err := scanTurn(tx.QueryRowContext(ctx, `SELECT `+turnColumns+` FROM conversation_turns t WHERE conversation_id=$1 AND client_message_id=$2`, cid, key))
+	t, m, err := submittedTurn(ctx, tx, cid, key)
 	if err == nil {
-		m, e := scanMessage(tx.QueryRowContext(ctx, `SELECT `+messageColumns+` FROM messages WHERE id=$1`, t.UserMessageID))
-		if e != nil {
-			return nil, nil, e
-		}
-		if m.Content != content {
+		if m.Content != content || !slices.EqualFunc(m.Briefs, refs, func(a, b domain.BriefReference) bool { return a.ID == b.ID }) {
 			return nil, nil, platformdb.ErrConflict
 		}
 		return t, m, nil
@@ -170,14 +190,25 @@ func (r *Repo) SubmitTurn(ctx context.Context, cid, actor, key, content, locale 
 	if active {
 		return nil, nil, platformdb.ErrConflict
 	}
+	briefJSON, err := json.Marshal(refs)
+	if err != nil {
+		return nil, nil, err
+	}
+	if evidence == nil {
+		evidence = []domain.BriefEvidence{}
+	}
+	evidenceJSON, err := json.Marshal(evidence)
+	if err != nil {
+		return nil, nil, err
+	}
 	tid, mid := platformdb.NewID(), platformdb.NewID()
 	_, err = tx.ExecContext(ctx, `INSERT INTO conversation_turns(id,conversation_id,user_message_id,client_message_id,actor_id,locale,status) VALUES($1,$2,$3,$4,$5,$6,'queued')`, tid, cid, mid, key, actor, locale)
 	if err != nil {
 		return nil, nil, err
 	}
 	_, err = tx.ExecContext(ctx, `WITH c AS (UPDATE conversations SET next_message_seq=next_message_seq+1,updated_at=now() WHERE id=$2 RETURNING *)
- INSERT INTO messages(id,conversation_id,turn_id,step_index,role,seq,content,status,provider,model_id,reasoning_effort,context_window,version,created_at)
- SELECT $1,c.id,$3,0,'user',c.next_message_seq,$4,'complete',COALESCE((SELECT name FROM providers WHERE id=c.provider_id),''),c.model_id,c.reasoning_effort,c.context_window,1,now() FROM c`, mid, cid, tid, content)
+ INSERT INTO messages(id,conversation_id,turn_id,step_index,role,seq,content,status,provider,model_id,reasoning_effort,context_window,version,created_at,briefs,brief_evidence)
+ SELECT $1,c.id,$3,0,'user',c.next_message_seq,$4,'complete',COALESCE((SELECT name FROM providers WHERE id=c.provider_id),''),c.model_id,c.reasoning_effort,c.context_window,1,now(),$5,$6 FROM c`, mid, cid, tid, content, briefJSON, evidenceJSON)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -185,7 +216,7 @@ func (r *Repo) SubmitTurn(ctx context.Context, cid, actor, key, content, locale 
 	if err != nil {
 		return nil, nil, err
 	}
-	m, err := scanMessage(tx.QueryRowContext(ctx, `SELECT `+messageColumns+` FROM messages WHERE id=$1`, mid))
+	m, err = scanMessage(tx.QueryRowContext(ctx, `SELECT `+messageColumns+` FROM messages WHERE id=$1`, mid))
 	if err != nil {
 		return nil, nil, err
 	}

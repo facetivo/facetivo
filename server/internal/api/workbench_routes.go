@@ -27,6 +27,21 @@ func (a *API) mountWorkbench(routes surfaceRoutes) {
 	routes.handle("POST /memories", a.requireAuth(a.memories.CreateMemory))
 	routes.handle("PATCH /memories/{memoryID}", a.requireAuth(a.memories.UpdateMemory))
 	routes.handle("DELETE /memories/{memoryID}", a.requireAuth(a.memories.DeleteMemory))
+	if a.briefs != nil {
+		routes.scoped("GET /briefs", a.requireAuth(a.briefs.List))
+		routes.scoped("POST /briefs", a.requireAuth(a.briefs.Create))
+		routes.scoped("GET /briefs/{briefID}", a.requireAuth(a.briefs.Get))
+		routes.scoped("PATCH /briefs/{briefID}", a.requireAuth(a.briefs.Update))
+		routes.scoped("DELETE /briefs/{briefID}", a.requireAuth(a.briefs.Delete))
+		routes.scoped("POST /briefs/import", a.requireAuth(a.briefs.Import))
+	}
+	if a.handbook != nil {
+		routes.scoped("GET /groups/{groupID}/handbook-defaults", a.requireAuth(a.handbook.Group))
+		routes.scoped("PUT /groups/{groupID}/handbook-defaults", a.requireAuth(a.handbook.Group))
+		routes.scoped("GET /agents/{agentID}/handbook-defaults", a.requireAuth(a.handbook.Agent))
+		routes.scoped("PUT /agents/{agentID}/handbook-defaults", a.requireAuth(a.handbook.Agent))
+		routes.scoped("GET /handbook/defaults", a.requireAuth(a.handbook.Effective))
+	}
 
 	// Presets are a workbench idea: written in somebody's own space or their group's, installed into
 	// one conversation's context. No platform permission — who may write is answered by membership.

@@ -25,7 +25,7 @@ const context = await browser.newContext({ viewport: { width: 1440, height: 1000
 await context.addInitScript(() => {
   localStorage.setItem('facetivo.locale', 'en')
   if (!localStorage.getItem('facetivo.theme')) localStorage.setItem('facetivo.theme', 'light')
-  for (const key of ['docs', 'agents', 'presets']) localStorage.setItem(`wb.pane.${key}`, '1')
+  for (const key of ['docs', 'agents', 'handbook']) localStorage.setItem(`wb.pane.${key}`, '1')
 })
 await context.route('**/*', async route => {
   const req = route.request(), url = new URL(req.url())
@@ -260,13 +260,13 @@ try {
     check('Sidebar does not add an account entry', await page.locator('#wb-navigation [aria-label="Account menu"]').count() === 0)
     check('Top navigation does not add a Platform entry', await page.locator('.wb-global-head a, .wb-global-head button').filter({ hasText: /\\bPlatform\\b/ }).count() === 0)
     const routes = await page.locator('#wb-navigation a').evaluateAll(nodes => nodes.map(node => node.getAttribute('href')))
-    check('Primary resources keep their original routes within the same space', ['/doc', '/dashboard', '/datasets', '/agents', '/presets'].every(route => routes.includes(`/s/${home}${route}`)), routes)
+    check('Primary resources keep their routes within the same space', ['/doc', '/dashboard', '/datasets', '/agents', '/handbook'].every(route => routes.includes(`/s/${home}${route}`)), routes)
   })
   await test('Top-level pages share the same compact header and content surface', async () => {
     for (const width of [390, 1440]) {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 })
       let reference
-      for (const route of ['/presets', '', '/history', '/datasets', '/doc', '/dashboard', '/agents', '/connectors', '/settings', '/members']) {
+      for (const route of ['/handbook', '', '/history', '/datasets', '/doc', '/dashboard', '/agents', '/connectors', '/settings', '/members']) {
         await go(route)
         const heading = page.locator('.wb-main-head').getByRole('heading', { level: 1 })
         await heading.waitFor()
@@ -410,7 +410,7 @@ try {
   })
 
   await test('Preset Markdown, unsaved changes, and saving', async () => {
-    await go(`/presets/${encodeURIComponent(fixture.preset.key)}`)
+    await go(`/handbook/${encodeURIComponent(fixture.preset.id)}?tab=${fixture.preset.kind}s&edit=1`)
     await ready('#preset-body')
     await shot('preset-edit-before-desktop')
     const title = page.locator('#preset-title'), original = await title.inputValue()
@@ -432,7 +432,7 @@ try {
     const persisted = await get(`/presets/${fixture.preset.id}`)
     check('Saving the preset persists changes in the verification database', persisted.preset.body === body && persisted.preset.title === `${original} content verification`)
     await patch(`/presets/${fixture.preset.id}`, { key: fixture.preset.key, kind: fixture.preset.kind, title: original, body: fixture.preset.body, expectedVersion: persisted.preset.version })
-    await go(`/presets/${encodeURIComponent(fixture.preset.key)}`)
+    await go(`/handbook/${encodeURIComponent(fixture.preset.id)}?tab=${fixture.preset.kind}s&edit=1`)
     await ready('#preset-body')
     await shot('preset')
   })
@@ -607,7 +607,7 @@ try {
         ['datasets', '/datasets', '.wb-dataset-entry', '.wb-dataset-entry'],
         ['docs', `/doc/${fixture.document.id}`, '.wb-doc-reading-text h2', '.doc-tree .wb-row'],
         ['agents', `/agents/${fixture.agent.id}`, '#ag-name', '.access-row, .wb-row'],
-        ['preset', `/presets/${encodeURIComponent(fixture.preset.key)}`, '#preset-body', '.wb-row'],
+        ['handbook', `/handbook/${encodeURIComponent(fixture.preset.id)}?tab=${fixture.preset.kind}s`, '.handbook-reader', '.wb-row'],
         ['chat', '', '.wb-composer', '.wb-row'],
         ['dashboards', `/dashboard/${fixture.dashboard.id}`, '.wb-dashboard-card', '.wb-tree .wb-directory-entry'],
         ['explore', `/dashboard/${fixture.dashboard.id}/explore/contentbar`,
@@ -643,14 +643,14 @@ try {
   await test('Resource routes open one searchable directory with real detail links', async () => {
     await page.setViewportSize({ width: 1440, height: 1000 })
     for (const [route, entry] of [
-      ['/presets', '.resource-directory-row'], ['/agents', '.resource-directory-row'],
+      [`/handbook?tab=${fixture.preset.kind}s`, '.resource-directory-row'], ['/agents', '.resource-directory-row'],
       ['/doc', '.doc-tree .wb-row-main'], ['/dashboard', '.wb-leaf .wb-row-main'],
     ]) {
       await go(route)
       await ready(`[data-directory-index] ${entry}`)
       const directory = page.locator('[data-directory-index]')
       check(`${route} opens one searchable directory`, await directory.getByRole('textbox').count() > 0 && await directory.locator('.wb-view').count() === 0)
-      await shot(`directory-${route.slice(1)}`)
+      await shot(`directory-${route.slice(1).split('?')[0]}`)
       await directory.locator(entry).first().click()
       await ready('.wb-view')
     }
@@ -664,7 +664,7 @@ try {
         ['/dashboard', '.wb-tree .wb-leaf'],
         ['/datasets', '.wb-dataset-entry'],
         ['/agents', '.resource-directory-row'],
-        ['/presets', '.resource-directory-row'],
+        [`/handbook?tab=${fixture.preset.kind}s`, '.resource-directory-row'],
       ]) {
         await go(route)
         await ready(entry)
@@ -676,7 +676,7 @@ try {
             viewportOverflow: document.documentElement.scrollWidth - innerWidth,
             verticalOffset: labelBox.top + labelBox.height / 2 - rowBox.top - rowBox.height / 2 }
         })
-        const rowHeight = width === 320 && ['/doc', '/dashboard'].includes(route) ? 44 : 36
+        const rowHeight = width === 320 && ['/doc', '/dashboard', '/handbook'].includes(route.split('?')[0]) ? 44 : 36
         check(`${route} at ${width}px uses a centered ${rowHeight}px directory row`,
           actual.height === rowHeight && actual.font === '14px' && actual.line === '20px' &&
           actual.viewportOverflow <= 1 && Math.abs(actual.verticalOffset) <= 1, actual)

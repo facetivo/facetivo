@@ -244,7 +244,7 @@ try {
 
   await test('Preset search preserves dirty editor', async () => {
     await page.setViewportSize({ width: 1440, height: 1000 })
-    await go(`/s/${spaceA}/presets/${encodeURIComponent(preset.key)}`)
+    await go(`/s/${spaceA}/handbook/${encodeURIComponent(preset.id)}?tab=${preset.kind}s&edit=1`)
     await ready('#preset-title')
     const title = page.locator('#preset-title')
     const original = await title.inputValue()

@@ -3,6 +3,7 @@ package conversations
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -27,7 +28,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/platform/provider"
 )
 
-func serviceTurnFixture(t *testing.T, baseURL string) (*Service, *accounts.Repo, *domain.User, *domain.Conversation) {
+func serviceTurnFixture(t *testing.T, baseURL string, configure ...func(*Service, *sql.DB)) (*Service, *accounts.Repo, *domain.User, *domain.Conversation) {
 	t.Helper()
 	dsn := os.Getenv("TURN_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -82,7 +83,11 @@ func serviceTurnFixture(t *testing.T, baseURL string) (*Service, *accounts.Repo,
 	}
 	users := accounts.NewUserService(accountsRepo, "", true)
 	providerService := providers.NewService(providerRepo, accountsRepo, nil)
-	return New(repo, providerService, tooling.NewToolRegistry(harness.HarnessTools()), users), accountsRepo, user, conversation
+	service := New(repo, providerService, tooling.NewToolRegistry(harness.HarnessTools()), users)
+	for _, apply := range configure {
+		apply(service, conn)
+	}
+	return service, accountsRepo, user, conversation
 }
 
 type stepClient struct {

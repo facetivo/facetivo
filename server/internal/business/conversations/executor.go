@@ -99,7 +99,7 @@ func (s *Service) runSteps(ctx context.Context, conversation *domain.Conversatio
 		// Installed presets read as part of what the person configured: the flow says how to work,
 		// the constraints say what the answer must look like, and the agent's own instructions come
 		// first because they are the reason the conversation exists.
-		system := harness.Prompt(s.withInstalled(ctx, conversation),
+		system := harness.Prompt(s.withInstalled(ctx, actor, conversation),
 			rt.Tools.Catalogue(), rt.Tools.Instructions(), conversation.Asks)
 
 		compacted, result, streamErr := s.streamStep(ctx, client, rt.Actor, conversation, system, history, options)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/facetivo/facetivo/server/internal/business/presets"
 	"github.com/facetivo/facetivo/server/internal/domain"
 )
 
@@ -19,7 +20,7 @@ import (
 //
 // A section that fails to read contributes nothing rather than failing the turn: a prompt is not
 // the place to discover that somebody tidied up their space.
-func (s *Service) withInstalled(ctx context.Context,
+func (s *Service) withInstalled(ctx context.Context, actor *domain.User,
 	conversation *domain.Conversation) string {
 	space := ""
 	if conversation.GroupID != "" && s.spaces != nil {
@@ -28,12 +29,8 @@ func (s *Service) withInstalled(ctx context.Context,
 		}
 	}
 	installed := ""
-	if s.presets != nil {
-		if assembly, err := s.repo.ConversationAssembly(ctx, conversation.ID); err == nil {
-			if text, err := s.presets.Installed(ctx, assembly); err == nil {
-				installed = text
-			}
-		}
+	if _, items, err := s.resolvedPresets(ctx, actor, conversation); err == nil {
+		installed = presets.Instructions(items)
 	}
 	return assembleInstructions(space, conversation.SystemPrompt, installed)
 }

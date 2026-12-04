@@ -13,7 +13,7 @@ import (
 // and a tool result answering a call that is not there is refused by every provider. Keep the
 // assistant's Markdown verbatim so past replies demonstrate the actual format of an answer.
 func requestMessages(system string, history []domain.Message,
-	calls map[string][]domain.ToolCall, parts map[string][]provider.Part) []provider.ChatMessage {
+	calls map[string][]domain.ToolCall, parts map[string][]provider.Part, currentEvidence string) []provider.ChatMessage {
 	messages := []provider.ChatMessage{{Role: "system", Content: system}}
 	at := turnInHand(history)
 	working, signature, asking := "", "", -1
@@ -73,6 +73,16 @@ func requestMessages(system string, history []domain.Message,
 		}
 		if m.Role == domain.RoleUser {
 			asking = -1
+			references := currentEvidence
+			if index != at || references == "" {
+				references = historicalBriefText(m.Briefs)
+			}
+			if references != "" {
+				entry.Content = joinSections([]string{entry.Content, references})
+				if len(entry.Parts) > 0 {
+					entry.Parts = append(entry.Parts, provider.Part{Text: references})
+				}
+			}
 		}
 		if m.Role == domain.RoleAssistant {
 			entry.ToolCalls = calls[m.ID]

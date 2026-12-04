@@ -22,8 +22,8 @@ type presetListResponse struct {
 // that space's, while a conversation asking what it may install wants every space at once.
 func (a *API) handleListPresets(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
-	result, err := a.presets.List(r.Context(), actorFrom(r.Context()), httpx.OptionalQuery(query, "home"),
-		query.Get("q"), httpx.IntQuery(query.Get("page"), 1),
+	result, err := a.presets.ListByKind(r.Context(), actorFrom(r.Context()), httpx.OptionalQuery(query, "home"),
+		domain.PresetKind(query.Get("kind")), query.Get("q"), httpx.IntQuery(query.Get("page"), 1),
 		httpx.IntQuery(query.Get("pageSize"), 20))
 	if err != nil {
 		httpx.Fail(w, r, err)

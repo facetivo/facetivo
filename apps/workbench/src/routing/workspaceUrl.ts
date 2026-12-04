@@ -4,7 +4,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 // with a distinct ending. The two forms cannot resolve to the same code.
 const SHORT_UUID = /^[A-Za-z0-9][A-Za-z0-9_-]{20}[AQgw]$/
 const REMAPPED_UUID = /^([AQgw])([A-Za-z0-9_-]{20})([BC])$/
-const resourceRoutes = new Set(['a', 'agents', 'c', 'connectors', 'dashboard', 'datasets', 'doc'])
+const resourceRoutes = new Set(['a', 'agents', 'c', 'connectors', 'dashboard', 'datasets', 'doc', 'handbook'])
 
 function isUUID(value: string) {
   return value.length === 36 && UUID.test(value)

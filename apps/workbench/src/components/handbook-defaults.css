@@ -1,0 +1,17 @@
+.wb-handbook-defaults-head {
+  justify-content: space-between;
+}
+
+.wb-handbook-defaults-actions {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.wb-handbook-default-choices input {
+  flex: none;
+  margin: 0;
+}
+
+.wb-handbook-default-choices small {
+  flex: none;
+}

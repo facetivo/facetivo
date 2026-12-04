@@ -32,7 +32,7 @@ describe('Workbench UUID links', () => {
     expect(workspaceRouteID('ZSNFZ4mrze8BI0VniavN7B')).toBe('ZSNFZ4mrze8BI0VniavN7B')
   })
 
-  it.each(['c', 'doc', 'datasets', 'dashboard', 'agents', 'a', 'connectors'])('shortens the UUID in %s links', (section) => {
+  it.each(['c', 'doc', 'datasets', 'dashboard', 'handbook', 'agents', 'a', 'connectors'])('shortens the UUID in %s links', (section) => {
     expect(shortenWorkspaceURL(`/s/me/${section}/${groupID}`)).toBe(`/s/me/${section}/${groupRef}`)
   })
 

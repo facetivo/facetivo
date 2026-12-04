@@ -53,6 +53,7 @@ type PresetListParams struct {
 	// Query is what somebody typed into the library's search box: the name it is called by, or the
 	// title it is read under.
 	Query    string
+	Kind     domain.PresetKind
 	Page     int
 	PageSize int
 }
@@ -69,10 +70,11 @@ type PresetListResult struct {
 // appears on both pages or on neither.
 func (r *Repo) ListPresets(ctx context.Context, p PresetListParams) (PresetListResult, error) {
 	where := presetVisible + ` AND ($3::text IS NULL OR coalesce(p.group_id::text, '') = $3)
-		AND ($4 = '' OR p.key ILIKE '%' || $4 || '%' OR p.title ILIKE '%' || $4 || '%')`
+		AND ($4 = '' OR p.key ILIKE '%' || $4 || '%' OR p.title ILIKE '%' || $4 || '%')
+		AND ($5 = '' OR p.kind = $5)`
 	var total int
 	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM presets p WHERE `+where,
-		p.UserID, platformdb.UUIDArray(p.VisibleGroups), p.Home, p.Query).Scan(&total); err != nil {
+		p.UserID, platformdb.UUIDArray(p.VisibleGroups), p.Home, p.Query, p.Kind).Scan(&total); err != nil {
 		return PresetListResult{}, fmt.Errorf("count presets: %w", err)
 	}
 
@@ -82,7 +84,7 @@ func (r *Repo) ListPresets(ctx context.Context, p PresetListParams) (PresetListR
 		FROM presets p
 		WHERE `+where+`
 		ORDER BY p.group_id NULLS FIRST, p.kind, lower(p.title), p.id
-		LIMIT $5 OFFSET $6`, p.UserID, platformdb.UUIDArray(p.VisibleGroups), p.Home, p.Query,
+		LIMIT $6 OFFSET $7`, p.UserID, platformdb.UUIDArray(p.VisibleGroups), p.Home, p.Query, p.Kind,
 		pageSize, (page-1)*pageSize)
 	if err != nil {
 		return PresetListResult{}, fmt.Errorf("list presets: %w", err)
@@ -134,9 +136,7 @@ func (r *Repo) PresetByKey(ctx context.Context, userID, key string, visibleGroup
 	return scanPreset(row)
 }
 
-// PresetsByIDs reads what an assembly names. Visibility is not re-checked here on purpose: these ids
-// were put in the assembly by somebody who could see them, and a shared preset that is later moved to
-// another group must keep answering the conversations that installed it.
+// PresetsByIDs hydrates an assembly. The conversation checks current workspace access before use.
 func (r *Repo) PresetsByIDs(ctx context.Context, ids []string) ([]domain.Preset, error) {
 	if len(ids) == 0 {
 		return nil, nil

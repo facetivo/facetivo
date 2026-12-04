@@ -211,7 +211,7 @@ func (s *Service) compact(ctx context.Context, conversation *domain.Conversation
 	// how a summary came back as one line of first person planning. Put after the transcript, the
 	// same words are a question being answered, and there is nothing left to continue.
 	// The summary describes the text of the transcript. Images stay in the original messages.
-	asked := requestMessages(compactRole, history[:at], calls, nil)
+	asked := requestMessages(compactRole, history[:at], calls, nil, "")
 	asked = append(asked, provider.ChatMessage{Role: "user", Content: compactInstruction})
 
 	summary, usage, err := s.summarise(ctx, client, conversation, asked)

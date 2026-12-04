@@ -23,7 +23,7 @@ func TestAssistantChartHistoryKeepsItsOriginalFormat(t *testing.T) {
 		{Role: domain.RoleUser, Content: "Now compare the results."},
 	}
 
-	messages := requestMessages("system", history, nil, nil)
+	messages := requestMessages("system", history, nil, nil, "")
 	if len(messages) != len(history)+1 {
 		t.Fatalf("got %d messages, want the system prompt and %d history messages", len(messages), len(history))
 	}

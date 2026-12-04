@@ -387,6 +387,13 @@ export const GlobeIcon = (props: IconProps) => (
   </Svg>
 )
 
+export const BookOpenIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M12 7a4 4 0 0 0-4-4H3v16h5a4 4 0 0 1 4 2 4 4 0 0 1 4-2h5V3h-5a4 4 0 0 0-4 4z" />
+    <path d="M12 7v14" />
+  </Svg>
+)
+
 export const NotePenIcon = (props: IconProps) => (
   <Svg {...props}>
     <path d="M16 12V6a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5" />

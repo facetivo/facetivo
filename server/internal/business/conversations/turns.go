@@ -24,6 +24,7 @@ type SubmitTurnInput struct {
 	Content         string `json:"content"`
 	// The pictures a turn carries are in the text, as `[img:<id>]` where each one sits. There is no
 	// second list: the message says what it contains, and a copy beside it could only disagree.
+	BriefIDs []string `json:"briefIds,omitempty"`
 }
 
 // maxPictures is what one turn may carry. Four is a paragraph with illustrations; more is a gallery
@@ -78,13 +79,35 @@ func (s *Service) SubmitTurn(ctx context.Context, actor *domain.User, cid string
 	if len(fields) > 0 {
 		return nil, httpx.ValidationError(fields)
 	}
+	briefIDs, err := normalizeBriefIDs(in.BriefIDs)
+	if err != nil {
+		return nil, err
+	}
+	if len(briefIDs) > 0 {
+		// Replaying an accepted request returns the same turn even after the Brief was edited or
+		// unpublished. Execution independently validates whether its evidence can still be used.
+		turn, message, err := s.repo.SubmittedTurn(ctx, cid, in.ClientMessageID)
+		if err == nil {
+			if message.Content != in.Content || !sameBriefIDs(message.Briefs, briefIDs) {
+				return nil, turnError(platformdb.ErrConflict)
+			}
+			return &TurnSubmission{turn, message}, nil
+		}
+		if !errors.Is(err, platformdb.ErrNotFound) {
+			return nil, turnError(err)
+		}
+	}
 	// The references are checked here and not kept: what a turn says is the row, and the pictures are
 	// objects that were put away before it was written. A refusal now is an error somebody can act on;
 	// a reference that turns out to be unreadable later is a missing picture in a reply.
 	if err := s.readable(ctx, actor, conversation, in.Content); err != nil {
 		return nil, err
 	}
-	t, m, err := s.repo.SubmitTurn(ctx, cid, actor.ID, in.ClientMessageID, in.Content, locale)
+	evidence, err := s.resolveBriefs(ctx, actor, conversation, briefIDs)
+	if err != nil {
+		return nil, err
+	}
+	t, m, err := s.repo.SubmitTurn(ctx, cid, actor.ID, in.ClientMessageID, in.Content, locale, evidence)
 	if err != nil {
 		return nil, turnError(err)
 	}

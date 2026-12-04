@@ -11,7 +11,8 @@ import { LegacyRedirect, PERSONAL_SPACE, SpaceHome, SpaceProvider, rememberedSpa
 const ConversationHistoryPage = lazy(() => import('./pages/chat/ConversationHistory').then((module) => ({ default: module.ConversationHistoryPage })))
 const ChatPage = lazy(() => import('./pages/chat/ChatPage').then((module) => ({ default: module.ChatPage })))
 const DocsPage = lazy(() => import('./pages/docs/DocsPage').then((module) => ({ default: module.DocsPage })))
-const PresetsPage = lazy(() => import('./pages/presets/PresetsPage').then((module) => ({ default: module.PresetsPage })))
+const HandbookPage = lazy(() => import('./pages/handbook/HandbookPage').then((module) => ({ default: module.HandbookPage })))
+const LegacyPresetRoute = lazy(() => import('./pages/handbook/HandbookPage').then((module) => ({ default: module.LegacyPresetRoute })))
 const DatasetSQLPage = lazy(() => import('./pages/datasets/DatasetSQLPage').then((module) => ({ default: module.DatasetSQLPage })))
 const DatasetsPage = lazy(() => import('./pages/datasets/DatasetsPage').then((module) => ({ default: module.DatasetsPage })))
 const DashboardPage = lazy(() => import('./pages/dashboards/board/DashboardPage').then((module) => ({ default: module.DashboardPage })))
@@ -108,9 +109,10 @@ export function App() {
           <Route path="dashboard/:id" element={page(<DashboardPage />)} />
           <Route path="dashboard/:id/explore" element={<DashboardExploreRoute />} />
           <Route path="dashboard/:id/explore/:panelId" element={<DashboardExploreRoute />} />
-          {/* A preset is edited where the list points at: `presets/:key`. */}
-          <Route path="presets" element={page(<PresetsPage />)} />
-          <Route path="presets/:key" element={page(<PresetsPage />)} />
+          <Route path="handbook" element={page(<HandbookPage />)} />
+          <Route path="handbook/:id" element={page(<HandbookPage />)} />
+          <Route path="presets" element={page(<LegacyPresetRoute />)} />
+          <Route path="presets/:key" element={page(<LegacyPresetRoute />)} />
           {/* The roster moved onto the space's own page; this keeps an old link working. */}
           <Route path="members" element={page(<SpacePeoplePage />)} />
           {/* What this space is, and what it prefers. Personal spaces have no roster and are still

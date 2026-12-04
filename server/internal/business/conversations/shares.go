@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -151,6 +152,10 @@ func (s *Service) publishItems(ctx context.Context, conversationID string,
 			calls, err := s.repo.ToolCallsByIDs(ctx, conversationID, []string{message.ToolCallID})
 			if err != nil {
 				return nil, err
+			}
+			// Published briefs remain workspace material, including the raw results of their tools.
+			if slices.ContainsFunc(calls, func(call domain.ToolCall) bool { return call.Name == briefReadTool || call.Name == briefSearchTool }) {
+				continue
 			}
 			for _, call := range calls {
 				item.Tools = append(item.Tools, domain.SharedTool{

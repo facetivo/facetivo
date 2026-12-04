@@ -296,6 +296,46 @@ export interface PresetAssembly {
   guidelines?: string[]
 }
 
+export interface HandbookDefaults {
+  playbookId?: string
+  guidelineIds: string[]
+  briefIds: string[]
+}
+
+export interface HandbookOverrides {
+  playbookMode: 'inherit' | 'replace' | 'remove'
+  playbookId?: string
+  addedGuidelineIds: string[]
+  removedGuidelineIds: string[]
+  addedBriefIds: string[]
+  removedBriefIds: string[]
+}
+
+export interface HandbookDefaultEntry {
+  id: string
+  title: string
+  kind: 'brief' | PresetKind
+}
+
+export interface GroupHandbookSettings {
+  defaults: HandbookDefaults
+  version: number
+  entries?: HandbookDefaultEntry[]
+}
+
+export interface EffectiveHandbookDefaults {
+  effective: HandbookDefaults
+  briefs: Pick<BriefSummary, 'id' | 'title' | 'version'>[]
+}
+
+export interface AgentHandbookSettings {
+  groupDefaults: HandbookDefaults
+  overrides: HandbookOverrides
+  effective: HandbookDefaults
+  version: number
+  entries?: HandbookDefaultEntry[]
+}
+
 export interface PresetPayload {
   key: string
   kind: PresetKind
@@ -304,6 +344,60 @@ export interface PresetPayload {
   enabled?: boolean
   groupId?: string
   expectedVersion?: number
+}
+
+export interface BriefSummary {
+  id: string
+  ownerId: string
+  groupId?: string
+  title: string
+  source: string
+  applicability: string
+  effectiveFrom?: string
+  effectiveUntil?: string
+  published: boolean
+  version: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface Brief extends BriefSummary {
+  body: string
+}
+
+export interface BriefInput {
+  title: string
+  body: string
+  source?: string
+  applicability?: string
+  effectiveFrom?: string
+  effectiveUntil?: string
+  published?: boolean
+  groupId?: string
+  expectedVersion?: number
+}
+
+export interface BriefImportInput {
+  groupId?: string
+  rows: Omit<BriefInput, 'groupId' | 'expectedVersion'>[]
+  preview?: boolean
+}
+
+export interface BriefImportResult {
+  rows: {
+    index: number
+    status: 'ready' | 'duplicate' | 'invalid' | 'imported'
+    errors?: Record<string, string>
+  }[]
+  imported: number
+}
+
+export interface BriefReference {
+  id: string
+  title: string
+  version: number
+  href: string
+  source?: string
 }
 
 // What an endpoint speaks. `openai` is any endpoint on the OpenAI wire; `bedrock` is AWS Bedrock,
@@ -794,6 +888,7 @@ export interface ChatMessage {
   seq: number
   toolCallId?: string
   content: string
+  briefs?: BriefReference[]
   /**
    * What produced this result, on a `tool` row: the tool's name, the glyph its author named for
    * it, and the arguments that author said were worth a reader's eye — already read out of the

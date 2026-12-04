@@ -5,6 +5,7 @@ import { useI18n } from '@console/i18n'
 import { press } from '@console/lib/analytics'
 import { Button, Field, Input, Spinner } from '@console/components/ui'
 import { DiscardChangesDialog } from '../../components/DiscardChangesDialog'
+import { HandbookDefaultsDrawer } from '../../components/HandbookDefaultsDrawer'
 import { useSpace } from '../../state/space'
 import { PageHead, useUnsavedNavigation } from '../shell/Pane'
 import { GroupDataAdmission } from './GroupDataAdmission'
@@ -45,6 +46,7 @@ export function SpaceSettingsPage() {
           {space.group ? (
             <>
               <GroupPanel key={space.group.id} />
+              {space.canEdit ? <GroupHandbook key={space.group.id + ':handbook'} groupId={space.group.id} /> : null}
               {space.canEdit ? <GroupDataAdmission key={space.group.id + ':data'} groupId={space.group.id} /> : null}
             </>
           ) : <Spinner />}
@@ -52,6 +54,18 @@ export function SpaceSettingsPage() {
       </div>
     </main>
   )
+}
+
+function GroupHandbook({ groupId }: { groupId: string }) {
+  const { t } = useI18n()
+  const [open, setOpen] = useState(false)
+  return <section className="wb-settings-section">
+    <header className="wb-settings-actions wb-handbook-defaults-head">
+      <h2 className="wb-settings-title">{t('handbook.defaults')}</h2>
+      <Button size="sm" onClick={() => setOpen(true)} aria-label={t('handbook.defaults')}>{t('handbook.configureDefaults')}</Button>
+    </header>
+    {open ? <HandbookDefaultsDrawer target={{ type: 'group', id: groupId, home: groupId }} onClose={() => setOpen(false)} /> : null}
+  </section>
 }
 
 // The group's own row: everything the space says about itself, saved together. What it holds is

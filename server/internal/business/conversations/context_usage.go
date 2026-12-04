@@ -54,7 +54,7 @@ func (s *Service) ContextUsage(ctx context.Context, actor *domain.User,
 	if err != nil {
 		return usage, err
 	}
-	systemChars := len([]rune(harness.Prompt(s.withInstalled(ctx, conversation), tools.Catalogue(),
+	systemChars := len([]rune(harness.Prompt(s.withInstalled(ctx, actor, conversation), tools.Catalogue(),
 		tools.Instructions(), conversation.Asks)))
 	toolsChars := 0
 	for _, spec := range tools.Specs(resident) {
@@ -65,8 +65,12 @@ func (s *Service) ContextUsage(ctx context.Context, actor *domain.User,
 	if err != nil {
 		return nil, err
 	}
+	evidence, err := s.stepBriefContext(ctx, actor, conversation, items)
+	if err != nil {
+		return nil, err
+	}
 	conversationChars := 0
-	for _, item := range requestMessages("", items, calls, nil)[1:] {
+	for _, item := range requestMessages("", items, calls, nil, evidence)[1:] {
 		conversationChars += len([]rune(item.Content)) + len([]rune(item.Reasoning))
 		for _, call := range item.ToolCalls {
 			conversationChars += len([]rune(call.Name)) + len([]rune(call.Arguments))

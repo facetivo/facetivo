@@ -37,6 +37,8 @@ const errorKeys: Record<string, MessageKey> = {
 // Field-level validation carries no code yet, only prose. These are the exact
 // strings the services emit today; unknown ones render verbatim.
 const fieldKeys: Record<string, MessageKey> = {
+  'One or more selected briefs are no longer available in this workspace.': 'handbook.selectionUnavailable',
+  'The selected briefs are too long for this model. Choose fewer briefs or a larger context window.': 'handbook.selectionTooLong',
   'Add a translation in the platform default language.': 'contentLanguage.translationRequired',
   'Give the agent a name in its default language.': 'agents.defaultNameRequired',
   'The directory subject is required; it is what opens this account.': 'drawer.subjectRequired',

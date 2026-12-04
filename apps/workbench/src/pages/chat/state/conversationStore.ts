@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { workbenchApi as api, ApiError } from '@console/lib/api'
 import type {
-  ChatMessage, ConversationSnapshot, ConversationEvent, ConversationTurn, ConversationTool, PendingQuestion,
+  BriefReference, ChatMessage, ConversationSnapshot, ConversationEvent, ConversationTurn, ConversationTool, PendingQuestion,
 } from '@console/types'
 import { subscribeConversation, type ConnectionStatus } from '../../../stream'
 import { spaceKeyOf } from '../../../state/space'
@@ -10,6 +10,7 @@ export interface PendingSubmission {
   clientMessageId: string
   content: string
   conversationId: string | null
+  briefs?: BriefReference[]
 }
 
 export interface PendingInteraction {
@@ -209,9 +210,9 @@ export function conversationReducer(state: ConversationState, action: Action): C
   }
 }
 
-export function makeOptimistic(conversationId: string, clientMessageId: string, content: string): ChatMessage {
+export function makeOptimistic(conversationId: string, clientMessageId: string, content: string, briefs?: BriefReference[]): ChatMessage {
   return {
-    id: clientMessageId, conversationId, role: 'user', content, seq: Number.MAX_SAFE_INTEGER,
+    id: clientMessageId, conversationId, role: 'user', content, briefs, seq: Number.MAX_SAFE_INTEGER,
     status: 'complete', provider: '', modelId: '', reasoningEffort: '', contextWindow: 0,
     usage: { promptTokens: 0, completionTokens: 0, cachedTokens: 0, cacheWriteTokens: 0 },
     feedback: 0, version: 0, createdAt: new Date().toISOString(),

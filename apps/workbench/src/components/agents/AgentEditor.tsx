@@ -42,6 +42,7 @@ import type {
 } from '@console/types'
 import AgentGlyph, { AGENT_ICONS } from './AgentGlyph'
 import { AgentDataScopeDialog } from './AgentDataScopeDialog'
+import { HandbookDefaultsDrawer } from '../HandbookDefaultsDrawer'
 import ShareAgentDialog from './ShareAgentDialog'
 import ToolGlyph from '../../pages/chat/thread/ToolGlyph'
 import '../../pages/configuration.css'
@@ -239,6 +240,7 @@ export default function AgentEditor({
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
   const [scopeOpen, setScopeOpen] = useState(false)
+  const [handbookOpen, setHandbookOpen] = useState(false)
   const [currentSection, setCurrentSection] = useState('identity')
   const scrollArea = useRef<HTMLDivElement>(null)
   const jumpDestination = useRef<number | null>(null)
@@ -569,6 +571,7 @@ export default function AgentEditor({
     { id: 'identity', label: t('agents.identity') },
     { id: 'model', label: t('agents.model') },
     { id: 'instructions', label: t('agents.instructions') },
+    ...(!readOnly ? [{ id: 'handbook', label: t('handbook.defaults') }] : []),
     { id: 'tools', label: t('agents.tools') },
     ...(scopeGroup ? [{ id: 'data-scope', label: t('agents.dataScope') }] : []),
     { id: 'starters', label: t('agents.starters') },
@@ -829,6 +832,17 @@ export default function AgentEditor({
             </p> : null}
           </section>
 
+          {!readOnly ? <section id="ag-handbook" className="ag-section">
+            <div className="ag-switch-row">
+              <div className="ag-switch-text">
+                <h2 className="ag-section-title">{t('handbook.defaults')}</h2>
+                {creating ? <p className="ag-switch-hint">{t('handbook.defaultsAfterCreate')}</p> : null}
+              </div>
+              {agent ? <Button type="button" size="sm" aria-label={t('handbook.defaults')}
+                disabled={save.isPending || remove.isPending} onClick={() => setHandbookOpen(true)}>{t('handbook.configureDefaults')}</Button> : null}
+            </div>
+          </section> : null}
+
           <details id="ag-tools" className="ag-section configuration-disclosure">
             <summary className="configuration-summary">
               <span>{t('agents.tools')}</span>
@@ -1064,6 +1078,8 @@ export default function AgentEditor({
 
       {scopeOpen && canConfigureScope && agent ? <AgentDataScopeDialog agentId={agent.id} groupId={scopeGroup}
         onClose={() => setScopeOpen(false)} /> : null}
+      {handbookOpen && !readOnly && agent ? <HandbookDefaultsDrawer target={{ type: 'agent', id: agent.id, home: agent.groupId ?? '' }}
+        onClose={() => setHandbookOpen(false)} /> : null}
 
       <Modal
         open={deleteOpen}

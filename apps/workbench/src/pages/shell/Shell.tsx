@@ -4,7 +4,7 @@ import { Link, Navigate, Outlet, useLocation } from 'react-router-dom'
 import { useI18n } from '@console/i18n'
 import { useAuth } from '@console/state/auth'
 import {
-  DashboardIcon, KeyIcon, NotePenIcon, PanelLeftIcon,
+  BookOpenIcon, DashboardIcon, NotePenIcon, PanelLeftIcon,
   SchemaIcon, RobotIcon, SettingsIcon, WorkbenchIcon, UsersIcon, MenuIcon, CloseIcon,
 } from '@console/components/icons'
 import { installPageTracking, pageChanged } from '@console/lib/analytics'
@@ -33,7 +33,7 @@ interface ShellValue {
 }
 
 const ShellContext = createContext<ShellValue | null>(null)
-type Section = 'chat' | 'history' | 'docs' | 'dashboards' | 'presets' | 'datasets' | 'agents' | 'settings' | 'members' | 'connectors'
+type Section = 'chat' | 'history' | 'docs' | 'dashboards' | 'handbook' | 'datasets' | 'agents' | 'settings' | 'members' | 'connectors'
 
 interface NavItem {
   path: string
@@ -48,12 +48,12 @@ const navGroups: { label?: MessageKey; items: NavItem[] }[] = [
   ] },
   { label: 'nav.resources', items: [
     { path: '/doc', section: 'docs', label: 'docs.title', icon: <NotePenIcon size={17} /> },
+    { path: '/handbook', section: 'handbook', label: 'handbook.title', icon: <BookOpenIcon size={17} /> },
     { path: '/datasets', section: 'datasets', label: 'nav.datasets', icon: <SchemaIcon size={17} /> },
     { path: '/dashboard', section: 'dashboards', label: 'dashboards.title', icon: <DashboardIcon size={17} /> },
   ] },
   { label: 'workbench.tools', items: [
     { path: '/agents', section: 'agents', label: 'agents.title', icon: <RobotIcon size={17} /> },
-    { path: '/presets', section: 'presets', label: 'presets.title', icon: <KeyIcon size={17} /> },
     { path: '/settings', section: 'settings', label: 'spaces.settings', icon: <SettingsIcon size={17} /> },
   ] },
 ]
@@ -62,6 +62,7 @@ const sections = navGroups.flatMap((group) => group.items)
 export function sectionFor(path: string): Section {
   const normalized = path.replace(/\/+$/, '')
   if (normalized === '/history') return 'history'
+  if (normalized === '/presets' || normalized.startsWith('/presets/')) return 'handbook'
   if (normalized === '/members') return 'members'
   if (normalized.startsWith('/connectors')) return 'connectors'
   return sections.find((one) => one.path && (normalized === one.path || normalized.startsWith(one.path + '/')))?.section ?? 'chat'

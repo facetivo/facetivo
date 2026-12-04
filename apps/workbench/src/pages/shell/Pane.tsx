@@ -40,11 +40,11 @@ export function navigationChangesEditor(current: { pathname: string; search: str
   return current.pathname !== next.pathname || current.search !== next.search
 }
 
-export function useUnsavedNavigation(dirty: boolean) {
+export function useUnsavedNavigation(dirty: boolean, changesEditor = navigationChangesEditor) {
   const navigate = useNavigate()
   const accepted = useRef(false)
   const blocker = useBlocker(({ currentLocation, nextLocation }) =>
-    dirty && !accepted.current && navigationChangesEditor(currentLocation, nextLocation))
+    dirty && !accepted.current && changesEditor(currentLocation, nextLocation))
   useEffect(() => { accepted.current = false }, [dirty])
   useBeforeUnload((event) => {
     if (!dirty) return

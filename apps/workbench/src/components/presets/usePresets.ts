@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, workbenchApi as api } from '@console/lib/api'
-import type { Preset } from '@console/types'
+import type { Preset, PresetKind } from '@console/types'
 
 // `/key` installs, `/-key` takes back. Anything else — including a `/` that starts a sentence — is a
 // message, so the pattern is anchored rather than a prefix test: a slash command is the whole line.
@@ -12,14 +12,13 @@ export const isPresetCommand = (text: string) => INSTALL.test(text) || DROP.test
 // Page size for command suggestions; exact command resolution uses the current home's by-key endpoint.
 const PRESET_LOOKUP = 100
 
-export interface CommandResult {
-  ok: boolean
+export type CommandResult = {
   key: string
   title: string
   message: string
   /** What the line asks for: a preset to install, or one to take back. */
   action: 'install' | 'drop'
-}
+} & ({ ok: true; kind: PresetKind } | { ok: false })
 
 // usePresets is the composer's side of the assembly: what may be installed, what this thread has
 // installed, and the one line that changes it.
@@ -27,7 +26,7 @@ export interface CommandResult {
 // The command is answered here rather than in the page because the page has no opinion about
 // presets — it asks this hook whether the line it was handed was a command, and a null answer means
 // "send it".
-export function usePresets(conversationID: string | null, home: string, scope: string) {
+export function usePresets(conversationID: string | null, home: string, scope: string, agentId?: string) {
   const queryClient = useQueryClient()
 
   const available = useQuery({
@@ -51,6 +50,16 @@ export function usePresets(conversationID: string | null, home: string, scope: s
     queryFn: () => api.conversationPresets(conversationID as string),
     enabled: Boolean(conversationID),
   })
+  const preview = useQuery({
+    queryKey: ['handbook-defaults', 'effective', home, agentId, scope],
+    queryFn: () => api.effectiveHandbookDefaults(home, agentId),
+    enabled: !conversationID && Boolean(home || agentId),
+  })
+  const choices = available.data?.items ?? []
+  const defaults = conversationID ? installed.data?.defaults : preview.data?.effective
+  const defaultBriefs = conversationID ? installed.data?.defaultBriefs ?? [] : preview.data?.briefs ?? []
+  const active = installed.data?.installed ?? (defaults
+    ? [defaults.playbookId, ...defaults.guidelineIds].flatMap((id) => choices.find((one) => one.id === id) ?? []) : [])
 
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: assemblyKey })
@@ -72,7 +81,7 @@ export function usePresets(conversationID: string | null, home: string, scope: s
     if (!taking && !giving) return null
 
     const key = (taking ?? giving)![1]
-    let preset: Preset | undefined = taking ? installed.data?.installed.find((one) => one.key === key) : undefined
+    let preset: Preset | undefined = taking ? active.find((one) => one.key === key) : undefined
     if (!preset) {
       try { preset = (await api.namedPreset(key, home)).preset }
       catch (error) { if (!(error instanceof ApiError && error.status === 404)) throw error }
@@ -83,7 +92,7 @@ export function usePresets(conversationID: string | null, home: string, scope: s
     // A line is a line: nothing happens until the message it is part of is sent. Typing a command is
     // not consent to run it — the composer is where a line is staged, and sending is what commits it.
     return {
-      ok: true, key, title: preset.title, message: 'deferred',
+      ok: true, key, title: preset.title, kind: preset.kind, message: 'deferred',
       action: taking ? 'drop' : 'install',
     }
   }
@@ -96,8 +105,10 @@ export function usePresets(conversationID: string | null, home: string, scope: s
   }
 
   return {
-    available: available.data?.items ?? [],
-    installed: installed.data?.installed ?? [],
+    available: choices,
+    installed: active,
+    defaults,
+    defaultBriefs,
     assembly: installed.data?.assembly ?? {},
     busy: install.isPending || drop.isPending,
     run,

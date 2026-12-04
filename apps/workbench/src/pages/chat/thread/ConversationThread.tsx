@@ -4,8 +4,9 @@ import {
   type TextMessagePartProps, type ReasoningMessagePartProps, type ToolCallMessagePartProps,
 } from '@assistant-ui/react'
 import type { ChatMessage, ConversationTool } from '@console/types'
-import { CopyIcon } from '@console/components/icons'
+import { BookOpenIcon, CopyIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
+import { Link } from 'react-router-dom'
 import InlineMessage from './InlineMessage'
 import { inlineTags, PICTURE_TAG } from '@console/lib/inlineTags'
 import Markdown from '../../../components/content/Markdown'
@@ -123,6 +124,13 @@ function GroupMessage() {
                 </div>
               : <MessagePrimitive.Parts components={context.components} unstable_showEmptyOnNonTextEnd={false} />}
           </div>
+          {entry.role === 'user' && entry.source?.briefs?.length ? <ul className="wb-handbook-references wb-message-briefs" aria-label={t('handbook.messageBriefs')}>
+            {entry.source.briefs.map((brief) => <li key={brief.id}>
+              <Link className="wb-handbook-reference" to={brief.href} title={brief.title}>
+                <BookOpenIcon size={13} /><span>{brief.title}</span>
+              </Link>
+            </li>)}
+          </ul> : null}
           {entry.source?.status === 'partial' && !entry.actionable && kind === 'answer'
             ? <span className="wb-chat-message-state" role="status">{t('workbench.stopped')}</span> : null}
           {entry.actionable && entry.source ? <MessageActions

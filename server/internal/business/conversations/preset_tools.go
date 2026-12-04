@@ -7,6 +7,7 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/business/presets"
 
+	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/tooling"
 )
 
@@ -78,7 +79,7 @@ func NewPresetInstallTool(c *Service) tooling.Tool {
 		if _, _, err := c.Install(ctx, rt.Actor, rt.ConversationID, cleanPresetKey(in.Key)); err != nil {
 			return nil, err
 		}
-		return presetContext(ctx, c, rt.ConversationID)
+		return presetContext(ctx, c, rt.Actor, rt.ConversationID)
 	},
 		tooling.Appearance{Icon: "preset", Summary: []string{"key"}})
 }
@@ -92,7 +93,7 @@ func NewPresetDropTool(c *Service) tooling.Tool {
 		if _, err := c.Drop(ctx, rt.Actor, rt.ConversationID, cleanPresetKey(in.Key)); err != nil {
 			return nil, err
 		}
-		return presetContext(ctx, c, rt.ConversationID)
+		return presetContext(ctx, c, rt.Actor, rt.ConversationID)
 	},
 		tooling.Appearance{Icon: "preset", Summary: []string{"key"}})
 }
@@ -100,16 +101,17 @@ func NewPresetDropTool(c *Service) tooling.Tool {
 // presetContext is what the prompt now contains, by title and in the order it reads. A model that
 // installed something should be able to see the result without asking, because what it changed is a
 // text it cannot otherwise read.
-func presetContext(ctx context.Context, c *Service, conversationID string) (any, error) {
-	assembly, installed, err := c.Presets(ctx, conversationID)
+func presetContext(ctx context.Context, c *Service, actor *domain.User, conversationID string) (any, error) {
+	conversation, err := c.Get(ctx, actor, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	assembly, installed, err := c.resolvedPresets(ctx, actor, conversation)
 	if err != nil {
 		return nil, err
 	}
 	playbook, guidelines := "", make([]string, 0, len(assembly.Guidelines))
 	for _, item := range installed {
-		if !item.Enabled {
-			continue
-		}
 		if item.ID == assembly.Playbook {
 			playbook = item.Title
 			continue

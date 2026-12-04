@@ -3,13 +3,15 @@ import type { InfiniteData } from '@tanstack/react-query'
 import type { Paginated } from '@console/types'
 
 /** Keep the field responsive while paginated directories search the server. */
-export function useDirectoryQuery(search: string): string {
-  const [query, setQuery] = useState(() => search.trim())
+export function useDirectoryQuery(search: string, category?: string): string {
+  const trimmed = search.trim()
+  const [settled, setSettled] = useState(() => ({ category, query: trimmed }))
   useEffect(() => {
-    const timer = window.setTimeout(() => setQuery(search.trim()), 240)
+    const timer = window.setTimeout(() => setSettled((previous) =>
+      previous.category === category && previous.query === trimmed ? previous : { category, query: trimmed }), 240)
     return () => window.clearTimeout(timer)
-  }, [search])
-  return query
+  }, [category, trimmed])
+  return settled.category === category ? settled.query : trimmed
 }
 
 /** Everything that has arrived, in the order the server gave it. */

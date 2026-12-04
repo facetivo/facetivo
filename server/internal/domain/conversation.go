@@ -46,6 +46,8 @@ type Conversation struct {
 	AgentName        string `json:"agentName,omitempty"`
 	AgentVersion     int64  `json:"agentVersion,omitempty"`
 	DataScopeAgentID string `json:"-"`
+	// HandbookDefaults holds the selection captured when this conversation was started.
+	HandbookDefaults HandbookDefaults `json:"-"`
 	// Tools is the allowlist copied from the agent. Nil means every tool and an empty list means
 	// none; Asks is whether this conversation may stop and ask a person, and Starters are what a
 	// blank thread suggests.
@@ -89,9 +91,10 @@ type Message struct {
 	Seq            int64       `json:"seq"`
 	// ReplacesThrough marks a summary: this message stands in for every message up to that
 	// seq, and a request begins at the newest one that carries it. Zero on an ordinary turn.
-	ReplacesThrough int    `json:"replacesThrough,omitempty"`
-	ToolCallID      string `json:"toolCallId,omitempty"`
-	Content         string `json:"content"`
+	ReplacesThrough int              `json:"replacesThrough,omitempty"`
+	ToolCallID      string           `json:"toolCallId,omitempty"`
+	Content         string           `json:"content"`
+	Briefs          []BriefReference `json:"briefs,omitempty"`
 	// Call is what was invoked, on `role = 'tool'` rows: read from the call table when the
 	// transcript is served, never stored on the row. A result that does not say what produced it
 	// is a paragraph of JSON with no subject.
@@ -117,6 +120,25 @@ type Message struct {
 	Feedback  int       `json:"feedback"`
 	Version   int64     `json:"version"`
 	CreatedAt time.Time `json:"createdAt"`
+}
+
+// BriefReference is the published source the message's author chose to cite.
+type BriefReference struct {
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	Version int64  `json:"version"`
+	Href    string `json:"href"`
+	Source  string `json:"source,omitempty"`
+}
+
+// BriefEvidence captures the contents selected for the turn. The transcript exposes only its
+// reference. Model requests recheck access before using the contents.
+type BriefEvidence struct {
+	BriefReference
+	Body           string `json:"body,omitempty"`
+	Applicability  string `json:"applicability,omitempty"`
+	EffectiveFrom  string `json:"effectiveFrom,omitempty"`
+	EffectiveUntil string `json:"effectiveUntil,omitempty"`
 }
 
 // Usage is what one step cost, as the endpoint reported it. It is recorded per message

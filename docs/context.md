@@ -13,6 +13,24 @@ What the model sees on a given step, and the arithmetic that decides whether it 
 | Tool results | inside history, as `role = 'tool'` | yes |
 | Working-out | `messages.reasoning`, from the turn in hand only | the boundary moves with each new question |
 
+### Handbook entries in a conversation
+
+A conversation can adopt a playbook and apply multiple guidelines. These are instructions for how
+to work. Selecting a different playbook replaces the current one. Slash keys still select playbooks
+and guidelines from the current workspace.
+
+Group settings can select default briefs, a playbook and guidelines. An agent inherits this selection
+and can add or exclude individual briefs and guidelines, replace the playbook, or explicitly start
+without a playbook. A new conversation records its effective defaults at creation, alongside its
+other agent settings. The conversation can still adopt or remove instructions. Default briefs are
+available for the Agent to consult when relevant using their published text.
+
+Briefs are reference material. The Handbook picker attaches up to five published briefs to a
+single message. The row keeps their titles, links and versions, and the current turn receives the
+complete referenced body with its source, scope and effective dates. The worker checks access
+before passing the evidence to a model. Later turns keep the reference metadata in their history.
+Agent can find current workspace briefs with `brief_search` and read them in full with `brief_read`.
+
 ### The working-out of earlier turns is not sent
 
 Reasoning is stored on the reply row and read back by the page, live and again when a thread is

@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { workbenchApi as api } from '@console/lib/api'
 import * as images from '@console/lib/images'
-import type { Agent, Conversation, ConversationSnapshot, ConversationTurn, Provider } from '@console/types'
+import type { Agent, BriefSummary, Conversation, ConversationSnapshot, ConversationTurn, Provider } from '@console/types'
 import { makeOptimistic, type ConversationState } from './state/conversationStore'
 
 const fixture = vi.hoisted(() => ({
@@ -14,7 +14,7 @@ const fixture = vi.hoisted(() => ({
 }))
 vi.mock('@console/i18n', () => ({ useI18n: () => ({
   t: (key: string, params?: Record<string, unknown>) => `${key}${params ? ` ${Object.values(params).join(' ')}` : ''}`,
-  errorText: (error: Error) => error.message, relative: () => 'just now', locale: 'en',
+  errorText: (error: Error) => error.message, fieldText: () => ({}), relative: () => 'just now', locale: 'en',
 }) }))
 vi.mock('@console/state/auth', () => ({ useAuth: () => ({ user: { id: 'u' } }) }))
 vi.mock('@console/state/toast', () => ({ useToast: () => ({ push: fixture.push }) }))
@@ -73,6 +73,8 @@ beforeEach(() => {
   vi.spyOn(api, 'listProviders').mockResolvedValue({ items: [provider], total: 1, page: 1, pageSize: 100 })
   vi.spyOn(api, 'listAgents').mockResolvedValue({ items: [agent], total: 1, page: 1, pageSize: 50 })
   vi.spyOn(api, 'listPresets').mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 100 })
+  vi.spyOn(api, 'listBriefs').mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 25 })
+  vi.spyOn(api, 'effectiveHandbookDefaults').mockResolvedValue({ effective: { guidelineIds: [], briefIds: [] }, briefs: [] })
   vi.spyOn(api, 'conversationPresets').mockResolvedValue({ installed: [], assembly: {} })
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
@@ -266,7 +268,7 @@ it('keeps model and agent names in the bottom toolbar and out of More actions', 
   await user.click(screen.getByRole('button', { name: 'workbench.moreActions' }))
   const menu = screen.getByRole('dialog', { name: 'workbench.moreActions' })
   expect(within(menu).queryByRole('button', { name: /workbench.agent|workbench.model/ })).toBeNull()
-  expect(within(menu).getByRole('button', { name: /presets.title/ })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'handbook.openPicker' })).toBeVisible()
 })
 
 it('left aligns a popover to its trigger when there is enough room to its right', async () => {
@@ -366,7 +368,7 @@ it('running turns expose a stop action and explicit status while preserving the 
   expect(sessionStorage.getItem('facetivo.chat.draft:u:me:c1')).toBe('Next message draft')
 })
 
-it('keeps images in the message and installed preset management behind the plus menu', async () => {
+it('keeps images in the message while managing active guidelines from the Handbook', async () => {
   const user = userEvent.setup()
   const preset = { id: 'preset', ownerId: 'u', key: 'review', title: 'Review preset', kind: 'guideline' as const,
     body: '', enabled: true, version: 1, createdAt: '', updatedAt: '' }
@@ -379,13 +381,14 @@ it('keeps images in the message and installed preset management behind the plus 
   expect(document.querySelector('.wb-composer-attachments, .wb-composer-attach, .wb-preset-chip')).toBeNull()
   expect(document.querySelector('input[type="file"]')).toBeNull()
   const toolbar = document.querySelector('.wb-composer-bar')!
-  expect(within(toolbar as HTMLElement).getAllByRole('button')).toHaveLength(3)
+  expect(within(toolbar as HTMLElement).getAllByRole('button')).toHaveLength(4)
   expect(screen.queryByText('Review preset')).toBeNull()
-  await user.click(screen.getByRole('button', { name: 'workbench.moreActions' }))
-  await user.click(await screen.findByRole('button', { name: /presets.title/ }))
-  const menu = screen.getByRole('dialog', { name: 'presets.title' })
-  expect(within(menu).getByText('Review preset')).toBeVisible()
-  await user.click(within(menu).getByRole('button', { name: 'workbench.presetDropHint Review preset' }))
+  await user.click(screen.getByRole('button', { name: 'handbook.openPicker' }))
+  const menu = screen.getByRole('dialog', { name: 'handbook.title' })
+  expect(within(menu).getByRole('textbox', { name: 'handbook.search handbook.briefs' })).toHaveFocus()
+  await user.click(within(menu).getByRole('tab', { name: 'handbook.guidelines' }))
+  expect(await within(menu).findByText('Review preset')).toBeVisible()
+  await user.click(within(menu).getByRole('button', { name: 'handbook.removeEntry Review preset' }))
   await waitFor(() => expect(drop).toHaveBeenCalledExactlyOnceWith('c1', 'review'))
   expect(editor.querySelector('[data-img="picture-id"]')).not.toBeNull()
   expect(screen.getByRole('textbox', { name: 'workbench.placeholder' })).toBe(editor)
@@ -416,7 +419,7 @@ it('pastes a picture at the caret as message content without creating an attachm
   expect(document.querySelector('.wb-composer-attachments, input[type="file"]')).toBeNull()
 })
 
-it('searches and stages presets from More actions without overwriting or sending the current message', async () => {
+it('searches and stages guidelines without overwriting or sending the draft', async () => {
   const user = userEvent.setup()
   const preset = { id: 'preset', ownerId: 'u', key: 'review', title: 'Review preset', kind: 'guideline' as const,
     body: '', enabled: true, version: 1, createdAt: '', updatedAt: '' }
@@ -429,30 +432,111 @@ it('searches and stages presets from More actions without overwriting or sending
   sessionStorage.setItem('facetivo.chat.draft:u:me:new', 'Keep this message')
   setup()
   const editor = screen.getByRole('textbox', { name: 'workbench.placeholder' })
-  await user.click(screen.getByRole('button', { name: 'workbench.moreActions' }))
-  await user.click(await screen.findByRole('button', { name: /presets.title/ }))
-  const menu = screen.getByRole('dialog', { name: 'presets.title' })
-  const search = within(menu).getByRole('textbox', { name: 'presets.search' })
-  expect(search).toHaveFocus()
+  await user.click(screen.getByRole('button', { name: 'handbook.openPicker' }))
+  const menu = screen.getByRole('dialog', { name: 'handbook.title' })
+  expect(within(menu).getByRole('textbox', { name: 'handbook.search handbook.briefs' })).toHaveFocus()
+  await user.click(within(menu).getByRole('tab', { name: 'handbook.guidelines' }))
+  const search = within(menu).getByRole('textbox', { name: 'handbook.search handbook.guidelines' })
   await user.type(search, 'no matches')
-  expect(within(menu).getByText('presets.emptyFiltered')).toBeVisible()
+  expect(within(menu).getByText('common.nothingMatches')).toBeVisible()
   await user.clear(search)
   await user.type(search, 'review')
-  await user.click(await within(menu).findByRole('button', { name: /Review preset.*workbench.presetInstall/ }))
-  await within(menu).findByText('workbench.presetPendingInstall')
+  await user.click(await within(menu).findByRole('button', { name: 'handbook.addGuideline Review preset' }))
+  await within(menu).findByText('handbook.queued')
   expect(install).not.toHaveBeenCalled()
   expect(submit).not.toHaveBeenCalled()
   expect(editor).toHaveTextContent('Keep this message')
-  expect(document.querySelector('.wb-composer-pending-dot')).not.toBeNull()
-  await user.click(within(menu).getByRole('button', { name: 'common.cancel Review preset' }))
-  await waitFor(() => expect(within(menu).queryByText('workbench.presetPendingInstall')).toBeNull())
-  expect(document.querySelector('.wb-composer-pending-dot')).toBeNull()
+  expect(within(screen.getByRole('list', { name: 'handbook.queued' })).getByText('Review preset')).toBeVisible()
+  await user.click(within(menu).getByRole('button', { name: 'handbook.removeEntry Review preset' }))
+  await waitFor(() => expect(within(menu).queryByText('handbook.queued')).toBeNull())
+  expect(screen.queryByRole('list', { name: 'handbook.queued' })).toBeNull()
   expect(editor).toHaveTextContent('Keep this message')
-  await user.click(within(menu).getByRole('button', { name: /Review preset.*workbench.presetInstall/ }))
-  await within(menu).findByText('workbench.presetPendingInstall')
+  await user.click(within(menu).getByRole('button', { name: 'handbook.addGuideline Review preset' }))
+  await within(menu).findByText('handbook.queued')
   await user.keyboard('{Escape}')
   await user.click(screen.getByRole('button', { name: 'workbench.send' }))
   await waitFor(() => expect(install).toHaveBeenCalledExactlyOnceWith('c1', 'review'))
   await waitFor(() => expect(submit).toHaveBeenCalledWith('c1', expect.objectContaining({ content: 'Keep this message' })))
   expect(install.mock.invocationCallOrder[0]).toBeLessThan(submit.mock.invocationCallOrder[0])
+})
+
+it('searches published briefs and sends multiple references separately from the message text', async () => {
+  const user = userEvent.setup()
+  const briefs: BriefSummary[] = ['Revenue cutover', 'Revenue exceptions'].map((title, index) => ({
+    id: `brief-${index}`, title, ownerId: 'u', version: 1, source: '', applicability: '', published: true, createdAt: '', updatedAt: '',
+  }))
+  const list = vi.spyOn(api, 'listBriefs').mockImplementation(async ({ q } = {}) => ({
+    items: q === 'revenue' ? briefs : [], total: q === 'revenue' ? briefs.length : 0, page: 1, pageSize: 25,
+  }))
+  const submit = vi.spyOn(api, 'submitConversationTurn').mockResolvedValue({ turn: runningTurn,
+    message: makeOptimistic('c1', 'submitted', 'Compare the current approach') })
+  sessionStorage.setItem('facetivo.chat.draft:u:me:c1', 'Compare the current approach')
+  setup('/s/me/c/c1')
+
+  const trigger = screen.getByRole('button', { name: 'handbook.openPicker' })
+  await user.click(trigger)
+  const menu = screen.getByRole('dialog', { name: 'handbook.title' })
+  const search = within(menu).getByRole('textbox', { name: 'handbook.search handbook.briefs' })
+  await user.type(search, 'revenue')
+  await within(menu).findByRole('button', { name: 'handbook.citeBrief Revenue cutover' })
+  expect(list).toHaveBeenCalledWith({ home: '', q: 'revenue', published: true, page: 1, pageSize: 25 })
+  await user.keyboard('{Enter}')
+  await user.click(within(menu).getByRole('button', { name: 'handbook.citeBrief Revenue exceptions' }))
+  const staged = screen.getByRole('list', { name: 'handbook.queued' })
+  expect(within(staged).getAllByRole('listitem')).toHaveLength(2)
+  await user.keyboard('{Escape}')
+  expect(trigger).toHaveFocus()
+  expect(submit).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('button', { name: 'workbench.send' }))
+  await waitFor(() => expect(submit).toHaveBeenCalledWith('c1', expect.objectContaining({
+    content: 'Compare the current approach', briefIds: ['brief-0', 'brief-1'],
+  })))
+  await waitFor(() => expect(screen.queryByRole('list', { name: 'handbook.queued' })).toBeNull())
+})
+
+it('keeps only the last pending playbook and describes the replacement before sending', async () => {
+  const user = userEvent.setup()
+  const playbooks = ['Current flow', 'First choice', 'Final choice'].map((title, index) => ({
+    id: String(index), key: `flow-${index}`, title, kind: 'playbook' as const, body: '', ownerId: 'u',
+    enabled: true, version: 1, createdAt: '', updatedAt: '',
+  }))
+  vi.spyOn(api, 'listPresets').mockResolvedValue({ items: playbooks, total: 3, page: 1, pageSize: 100 })
+  vi.spyOn(api, 'conversationPresets').mockResolvedValue({ installed: playbooks.slice(0, 1), assembly: { playbook: '0' } })
+  setup('/s/me/c/c1')
+  await user.click(screen.getByRole('button', { name: 'handbook.openPicker' }))
+  const menu = screen.getByRole('dialog', { name: 'handbook.title' })
+  await user.click(within(menu).getByRole('tab', { name: 'handbook.playbooks' }))
+  await user.click(await within(menu).findByRole('button', { name: 'handbook.usePlaybook First choice' }))
+  await user.click(within(menu).getByRole('button', { name: 'handbook.usePlaybook Final choice' }))
+  const current = within(menu).getByRole('button', { name: 'handbook.removeEntry Current flow' })
+  expect(current).toHaveTextContent('handbook.replacedOnSend')
+  expect(within(screen.getByRole('list', { name: 'handbook.queued' })).getByRole('listitem')).toHaveTextContent('Final choice')
+  expect(within(menu).getByRole('button', { name: 'handbook.usePlaybook First choice' })).toHaveAttribute('aria-pressed', 'false')
+})
+
+it('shows the selected agent’s defaults in the draft and allows a conversation-only opt-out', async () => {
+  const user = userEvent.setup()
+  const guideline = { id: 'g', key: 'review', title: 'Review expectations', kind: 'guideline' as const,
+    body: '', ownerId: 'u', enabled: true, version: 1, createdAt: '', updatedAt: '' }
+  const effective = vi.spyOn(api, 'effectiveHandbookDefaults').mockResolvedValue({
+    effective: { guidelineIds: ['g'], briefIds: ['b'] }, briefs: [{ id: 'b', version: 1, title: 'Group reporting policy' }],
+  })
+  vi.spyOn(api, 'listPresets').mockResolvedValue({ items: [guideline], total: 1, page: 1, pageSize: 100 })
+  const remove = vi.spyOn(api, 'dropPreset')
+  setup()
+  const agentTrigger = await screen.findByRole('button', { name: 'workbench.agent: workbench.defaultAgent' })
+  await user.click(agentTrigger)
+  await user.click(screen.getByRole('button', { name: /Configured analyst/ }))
+  await user.click(screen.getByRole('button', { name: 'handbook.openPicker' }))
+  const menu = screen.getByRole('dialog', { name: 'handbook.title' })
+  const reference = await within(menu).findByRole('button', { name: 'handbook.citeBrief Group reporting policy' })
+  expect(effective).toHaveBeenCalledWith('', agent.id)
+  expect(reference).toHaveTextContent('handbook.defaultReference')
+  expect(reference).toHaveAttribute('aria-pressed', 'false')
+  await user.click(within(menu).getByRole('tab', { name: 'handbook.guidelines' }))
+  const preset = within(menu).getByRole('button', { name: 'handbook.removeEntry Review expectations' })
+  expect(preset).toHaveTextContent('handbook.appliedByDefault')
+  await user.click(preset)
+  expect(preset).toHaveTextContent('workbench.presetPendingDrop')
+  expect(remove).not.toHaveBeenCalled()
 })

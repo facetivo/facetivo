@@ -13,7 +13,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/platform/provider"
 )
 
-// streamStep persists and compacts model output using the execution context.// streamStep persists and compacts model output using the execution context.
+// streamStep persists and compacts model output using the execution context.
 func (s *Service) streamStep(ctx context.Context, client provider.Client, actor *domain.User,
 	conversation *domain.Conversation, system string, history []domain.Message,
 	options provider.ChatOptions) (*domain.Message, provider.StreamResult, error) {
@@ -21,7 +21,11 @@ func (s *Service) streamStep(ctx context.Context, client provider.Client, actor 
 	if err != nil {
 		return nil, provider.StreamResult{}, err
 	}
-	messages := requestMessages(system, history, calls, s.partsFor(ctx, actor, history))
+	evidence, err := s.stepBriefContext(ctx, actor, conversation, history)
+	if err != nil {
+		return nil, provider.StreamResult{}, err
+	}
+	messages := requestMessages(system, history, calls, s.partsFor(ctx, actor, history), evidence)
 
 	var chunkErr error
 	// Each write has its own timeout to preserve received content after cancellation.

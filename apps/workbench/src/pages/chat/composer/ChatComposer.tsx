@@ -2,23 +2,26 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
 import { ComposerPrimitive } from '@assistant-ui/react'
 import RichComposer, { type RichComposerHandle } from './RichComposer'
 import ImageLightbox from '../../../components/content/ImageLightbox'
-import { CloseIcon, SendIcon, StopIcon } from '@console/components/icons'
+import { BookOpenIcon, CloseIcon, PlayIcon, RolesIcon, SendIcon, StopIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
-import type { Agent, ChatContext, PendingQuestion, Preset, ReasoningEffort } from '@console/types'
+import type { Agent, BriefSummary, ChatContext, HandbookDefaults, PendingQuestion, Preset, PresetKind, ReasoningEffort } from '@console/types'
 import ContextRing from './ContextRing'
 import MemoryMenu from './MemoryMenu'
 import { PresetCommands } from '../../../components/presets/PresetCommands'
 import { AgentPicker, ModelPicker, type ModelChoice } from './ChatControls'
+import { HandbookPicker } from './HandbookPicker'
 
 export interface StagedPreset {
   action: 'install' | 'drop'
   key: string
   title: string
+  kind: PresetKind
 }
 
 export default function ChatComposer({
   onDraft, inputRef, pending, busy, inFlight, running, stopping, cancelRequested,
-  commands, availablePresets, onCommand, installed, onDropPreset, staged, onUnstage, onOpenMemory,
+  commands, availablePresets, onCommand, installed, onDropPreset, staged, onStagePreset, onUnstage, onOpenMemory,
+  home, briefs, defaults, defaultBriefs, onToggleBrief, onRemoveBrief,
   context, choices, current, fallbackLabel, contextWindow, effort, pickerDisabled, onPickModel, onSubmit,
   agents, agent, onPickAgent,
   hasConversation, onAddImages, richRef, draft, landing = false, uploading = false, modelsLoading = false,
@@ -40,10 +43,17 @@ export default function ChatComposer({
   availablePresets: Preset[]
   onCommand: (line: string) => void
   installed: Preset[]
-  onDropPreset: (key: string) => void
+  onDropPreset: (preset: Preset) => void
   staged: StagedPreset[]
+  onStagePreset: (preset: Preset) => void
   onUnstage: (preset: StagedPreset) => void
   onOpenMemory: (scope: 'memory' | 'note') => void
+  home: string
+  briefs: Pick<BriefSummary, 'id' | 'title' | 'version'>[]
+  defaults?: HandbookDefaults
+  defaultBriefs: Pick<BriefSummary, 'id' | 'title' | 'version'>[]
+  onToggleBrief: (brief: Pick<BriefSummary, 'id' | 'title' | 'version'>) => void
+  onRemoveBrief: (id: string) => void
   context?: ChatContext
   choices: ModelChoice[]
   current: ModelChoice | null
@@ -65,6 +75,7 @@ export default function ChatComposer({
   const [height, setHeight] = useState<number | null>(null)
   const [matchIndex, setMatchIndex] = useState(0)
   const active = commands.length > 0 && !pending
+  const handbookDisabled = busy || inFlight || Boolean(pending)
   const signature = commands.map((one) => one.key).join()
   const dragEnd = useRef<(() => void) | null>(null)
   useEffect(() => () => dragEnd.current?.(), [])
@@ -102,6 +113,19 @@ export default function ChatComposer({
           <ComposerPrimitive.QuoteText className="wb-composer-quote-text" />
           <ComposerPrimitive.QuoteDismiss className="wb-msg-action" aria-label={t('workbench.removeQuote')} title={t('workbench.removeQuote')}><CloseIcon size={14} /></ComposerPrimitive.QuoteDismiss>
         </ComposerPrimitive.Quote>
+        {briefs.length || staged.length ? <ul className="wb-handbook-references" aria-label={t('handbook.queued')}>
+          {briefs.map((one) => <li className="wb-handbook-reference" key={one.id}>
+            <BookOpenIcon size={13} /><span title={one.title}>{one.title}</span>
+            <button className="wb-msg-action" type="button" aria-label={t('handbook.removeEntry', { title: one.title })}
+              title={t('handbook.removeEntry', { title: one.title })} disabled={handbookDisabled} onClick={() => onRemoveBrief(one.id)}><CloseIcon size={12} /></button>
+          </li>)}
+          {staged.map((one) => <li className="wb-handbook-reference" key={one.key}>
+            {one.kind === 'playbook' ? <PlayIcon size={13} /> : <RolesIcon size={13} />}
+            <span title={one.title}>{one.title}</span>
+            <button className="wb-msg-action" type="button" aria-label={t('common.cancel') + ' ' + one.title}
+              title={t('common.cancel')} disabled={handbookDisabled} onClick={() => onUnstage(one)}><CloseIcon size={12} /></button>
+          </li>)}
+        </ul> : null}
       </div>
       <RichComposer handle={richRef} element={inputRef} value={draft} onChange={onDraft}
         onPictureClick={setShown}
@@ -127,9 +151,12 @@ export default function ChatComposer({
       <PresetCommands open={active} items={commands} index={Math.min(matchIndex, Math.max(0, commands.length - 1))}
         anchor={inputRef} onPick={(preset: Preset) => onCommand(`/${preset.key}`)} />
       <div className="wb-composer-bar">
-        <MemoryMenu hasConversation={hasConversation} onOpen={onOpenMemory}
-          installed={installed} staged={staged} availablePresets={availablePresets}
-          onCommand={onCommand} onDropPreset={onDropPreset} onUnstage={onUnstage} busy={busy || inFlight || Boolean(pending)} />
+        <div className="wb-composer-tools">
+          <HandbookPicker home={home} briefs={briefs} onToggleBrief={onToggleBrief} available={availablePresets} installed={installed}
+            defaults={defaults} defaultBriefs={defaultBriefs} staged={staged} onStage={onStagePreset} onUnstage={onUnstage}
+            onDrop={onDropPreset} disabled={handbookDisabled} composer={boxRef} />
+          <MemoryMenu hasConversation={hasConversation} onOpen={onOpenMemory} />
+        </div>
         <div className="wb-composer-pickers">
           {agents?.length ? <AgentPicker agents={agents} current={agent ?? null} disabled={pickerDisabled} onPick={(next) => onPickAgent?.(next)} /> : null}
           {agent ? null : <ModelPicker choices={choices} current={current} fallbackLabel={fallbackLabel}

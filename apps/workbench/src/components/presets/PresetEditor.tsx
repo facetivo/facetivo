@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Button, Field, Input, Select, Modal } from '@console/components/ui'
+import { Button, Field, Input, Modal } from '@console/components/ui'
 import { TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { workbenchApi as api } from '@console/lib/api'
@@ -20,26 +20,31 @@ const Markdown = lazy(() => import('../content/Markdown'))
  */
 export default function PresetEditor({
   preset,
+  kind,
   home,
   onSaved,
   onDeleted,
+  onCancel,
   onDirtyChange,
   headSlot,
+  canDelete,
 }: {
   preset: Preset | null
+  kind: PresetKind
   /** The space a new preset is written into: '' is the person's own, otherwise a group. */
   home: string
   onSaved: (preset: Preset) => void
   onDeleted: () => void
+  onCancel: () => void
   onDirtyChange?: (dirty: boolean) => void
   /** The page's title row, where this editor is one surface of a page rather than the page. */
   headSlot?: HTMLElement | null
+  canDelete: boolean
 }) {
   const { t, errorText } = useI18n()
   const queryClient = useQueryClient()
 
   const [key, setKey] = useState(preset?.key ?? '')
-  const [kind, setKind] = useState<PresetKind>(preset?.kind ?? 'guideline')
   const [title, setTitle] = useState(preset?.title ?? '')
   const [body, setBody] = useState(preset?.body ?? '')
   const [preview, setPreview] = useState(false)
@@ -81,7 +86,7 @@ export default function PresetEditor({
       version.current = answer.preset.version
       savedPreset.current = answer.preset
       setBaseline({ key: answer.preset.key, kind: answer.preset.kind, title: answer.preset.title, body: answer.preset.body })
-      queryClient.setQueryData(['preset', home, answer.preset.key], answer)
+      queryClient.setQueryData(['handbook-preset', home, answer.preset.id], answer)
       refresh()
       setError('')
       if (JSON.stringify(current.current) === JSON.stringify(draft)) onSaved(answer.preset)
@@ -103,10 +108,10 @@ export default function PresetEditor({
 
   const head = (
       <header className="configuration-resource-head">
-        <h1 className="wb-resource-title" title={title}>{title.trim() || t('presets.new')}</h1>
+        <h1 className="wb-resource-title" title={title}>{title.trim() || t(kind === 'playbook' ? 'handbook.newPlaybook' : 'handbook.newGuideline')}</h1>
         {dirty ? <span className="configuration-dirty">{t('agents.unsaved')}</span> : null}
         <div className="preset-actions">
-          {preset ? (
+          {preset && canDelete ? (
             <Button
               variant="ghost"
               size="sm"
@@ -118,6 +123,7 @@ export default function PresetEditor({
               onClick={() => setConfirming(true)}
             />
           ) : null}
+          <Button variant="ghost" size="sm" disabled={save.isPending || remove.isPending} onClick={onCancel}>{t('common.cancel')}</Button>
           <Button
             variant="primary"
             size="sm"
@@ -141,20 +147,10 @@ export default function PresetEditor({
         <Field label={t('presets.name')} htmlFor="preset-title">
           <Input id="preset-title" value={title} onChange={(event) => setTitle(event.target.value)} />
         </Field>
-        <div className="form-row preset-meta-row">
-          <Field label={t('presets.key')} htmlFor="preset-key"
-            error={undefined}>
-            <Input id="preset-key" value={key} spellCheck={false} autoCapitalize="none"
-              onChange={(event) => setKey(event.target.value)} />
-          </Field>
-          <Field label={t('presets.kind')} htmlFor="preset-kind">
-            <Select id="preset-kind" value={kind}
-              onChange={(event) => setKind(event.target.value as PresetKind)}>
-              <option value="playbook">{t('presets.kind.playbook')}</option>
-              <option value="guideline">{t('presets.kind.guideline')}</option>
-            </Select>
-          </Field>
-        </div>
+        <Field label={t('presets.key')} htmlFor="preset-key" help={t('presets.keyHint')}>
+          <Input id="preset-key" value={key} spellCheck={false} autoCapitalize="none"
+            onChange={(event) => setKey(event.target.value)} />
+        </Field>
 
         <section className="preset-body-section" aria-label={t('presets.body')}>
           <div className="preset-body-toolbar">

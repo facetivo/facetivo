@@ -21,6 +21,7 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/business/analytics"
 	"github.com/facetivo/facetivo/server/internal/business/audit"
+	"github.com/facetivo/facetivo/server/internal/business/briefs"
 
 	"github.com/facetivo/facetivo/server/internal/business/agents"
 	"github.com/facetivo/facetivo/server/internal/business/connectors"
@@ -41,6 +42,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/business/documents"
 
 	"github.com/facetivo/facetivo/server/internal/business/groups"
+	"github.com/facetivo/facetivo/server/internal/business/handbook"
 
 	"github.com/facetivo/facetivo/server/internal/business/accounts"
 	"github.com/facetivo/facetivo/server/internal/business/objects"
@@ -170,6 +172,7 @@ func main() {
 	// Presets likewise: installing one from a run writes the same assembly the composer writes.
 	presetRepo := presets.NewRepo(conn)
 	presetsService := presets.New(presetRepo, groupsService)
+	briefsService := briefs.New(briefs.NewRepo(conn), groupsService)
 	// Dashboards are pages of answers rather than a capability: a panel asks its datasets when it is
 	// drawn, so a dashboard nobody may read a column of is a dashboard of refusals, not a leak.
 	dashboardsRepo := dashboards.NewRepo(conn)
@@ -178,6 +181,7 @@ func main() {
 	// what it works under — so the conversation exists before the catalogue that can change it.
 	threads := conversations.New(store.NewRepo(conn), providersService, nil, users).
 		WithPresets(presetsService).
+		WithBriefs(briefsService).
 		WithSpaces(groupsService)
 	// A note belongs to a thread, and the thread decides who may read it.
 	notesService := notes.New(notes.NewRepo(conn), threads)
@@ -219,6 +223,7 @@ func main() {
 		data.DatasetTools(datasets),
 		objects.Tools(objectsService),
 		documents.DocumentTools(documentsService), conversations.PresetTools(presetsService, threads),
+		conversations.BriefTools(briefsService),
 		dashboards.DashboardProvider(dashboardsService),
 		harness.ContextTools())
 	threads.WithTools(toolset)
@@ -228,9 +233,10 @@ func main() {
 	threads.WithTitles(titlesService)
 	agentRepo := agents.NewRepo(conn)
 	agentsService := agents.New(agentRepo, providersService, toolset, users, groupsService, accountsRepo)
+	handbookService := handbook.New(handbook.NewRepo(conn), groupsService, agentsService)
 	// A thread started from an agent inherits that agent's configuration, so the conversation asks
 	// the agent module — after both exist.
-	threads.WithAgents(agentsService)
+	threads.WithAgents(agentsService).WithHandbookDefaults(handbookService)
 	go threads.RunExecutor(ctx)
 	connectorsService := connectors.New(ctx, connectors.NewRepo(conn), agentsService, cipher)
 	connectorsService.Start()
@@ -309,7 +315,8 @@ func main() {
 			documents.NewHandler(documentsService), threads, presetsService, titles.NewHandler(titlesService),
 			memories.NewHandler(memory), notes.NewHandler(notesService),
 			objects.NewHandler(objectsService),
-			signIn, session).WithConnectors(connectorsService).WithContentLanguage(contentlanguage.New(conn, accountsRepo)).Router(),
+			signIn, session).WithConnectors(connectorsService).WithContentLanguage(contentlanguage.New(conn, accountsRepo)).
+			WithBriefs(briefs.NewHandler(briefsService)).WithHandbook(handbook.NewHandler(handbookService)).Router(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		// A turn is a stream, and a stream is as long as the work: a write deadline here would

@@ -1,6 +1,7 @@
 import { ADMIN_API, WORKBENCH_API } from './apiPaths'
 import type {
   Agent,
+  AgentHandbookSettings,
   AgentDataScope,
   AgentGrant,
   DatasetDomain,
@@ -16,8 +17,14 @@ import type {
   AgentPayload,
   AgentShareTargets,
   AuthConfig,
+  Brief,
+  BriefSummary,
+  BriefInput,
+  BriefImportInput,
+  BriefImportResult,
   ContentLanguageReview,
   ContentLanguageSetting,
+  EffectiveHandbookDefaults,
   Dashboard,
   DashboardBody,
   DashboardFolder,
@@ -57,11 +64,14 @@ import type {
   DatasourceGrant,
   Dialect,
   Group,
+  GroupHandbookSettings,
   GroupDataAdmission,
   GroupDataChoice,
   GroupDatasetChoice,
   GroupListQuery,
   HealthInfo,
+  HandbookDefaults,
+  HandbookOverrides,
   Memory,
   Note,
   Overview,
@@ -77,6 +87,7 @@ import type {
   ConnectorInput,
   ConnectorDestination,
   Preset,
+  PresetKind,
   PresetAssembly,
   PresetPayload,
   Provider,
@@ -766,6 +777,25 @@ export const workbenchApi = {
 
   groupDataAdmission: (id: string) => workbenchRequest<GroupDataAdmission>(`/groups/${encodeURIComponent(id)}/data-admission`),
 
+  groupHandbookDefaults: (id: string) =>
+    workbenchRequest<GroupHandbookSettings>(`/groups/${encodeURIComponent(id)}/handbook-defaults`),
+
+  setGroupHandbookDefaults: (id: string, defaults: HandbookDefaults, expectedVersion: number) =>
+    workbenchRequest<GroupHandbookSettings>(`/groups/${encodeURIComponent(id)}/handbook-defaults`, {
+      method: 'PUT', body: JSON.stringify({ defaults, expectedVersion }),
+    }),
+
+  agentHandbookDefaults: (id: string) =>
+    workbenchRequest<AgentHandbookSettings>(`/agents/${encodeURIComponent(id)}/handbook-defaults`),
+
+  setAgentHandbookDefaults: (id: string, overrides: HandbookOverrides, expectedVersion: number) =>
+    workbenchRequest<AgentHandbookSettings>(`/agents/${encodeURIComponent(id)}/handbook-defaults`, {
+      method: 'PUT', body: JSON.stringify({ overrides, expectedVersion }),
+    }),
+
+  effectiveHandbookDefaults: (home: string, agentId?: string) =>
+    workbenchRequest<EffectiveHandbookDefaults>(`/handbook/defaults${toQuery({ home, agentId })}`),
+
   agentDataScope: (groupId: string, agentId: string) => workbenchRequest<{
     custom: boolean; version: number; datasets: GroupDataChoice[]; domains: GroupDataChoice[]
   }>(`/groups/${encodeURIComponent(groupId)}/agents/${encodeURIComponent(agentId)}/data-scope`),
@@ -792,7 +822,7 @@ export const workbenchApi = {
   // Presets live in a person's own space or their group's, and are installed into one conversation's
   // context. No platform permission: who may write is answered by membership. `home` is one space —
   // empty for the reader's own — and leaving it out asks for every space at once.
-  listPresets: (query?: { home?: string; q?: string; page?: number; pageSize?: number }) =>
+  listPresets: (query?: { home?: string; q?: string; page?: number; pageSize?: number; kind?: PresetKind }) =>
     workbenchRequest<Paginated<Preset>>(`/presets${toQuery(query)}`),
 
   // Where this person may write one: their groups. Their own space is not a row anywhere, so it is
@@ -812,8 +842,27 @@ export const workbenchApi = {
   deletePreset: (id: string, version: number) =>
     workbenchRequest<void>(`/presets/${id}${toQuery({ version })}`, { method: 'DELETE' }),
 
+  listBriefs: (query?: { home?: string; q?: string; page?: number; pageSize?: number; published?: boolean }) =>
+    workbenchRequest<Paginated<BriefSummary>>(`/briefs${toQuery(query)}`),
+
+  brief: (id: string) => workbenchRequest<{ brief: Brief }>(`/briefs/${encodeURIComponent(id)}`),
+
+  createBrief: (payload: BriefInput) =>
+    workbenchRequest<{ brief: Brief }>('/briefs', { method: 'POST', body: JSON.stringify(payload) }),
+
+  updateBrief: (id: string, payload: BriefInput) =>
+    workbenchRequest<{ brief: Brief }>(`/briefs/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+
+  deleteBrief: (id: string, version: number) =>
+    workbenchRequest<void>(`/briefs/${encodeURIComponent(id)}${toQuery({ version })}`, { method: 'DELETE' }),
+
+  importBriefs: (payload: BriefImportInput) =>
+    workbenchRequest<BriefImportResult>('/briefs/import', { method: 'POST', body: JSON.stringify(payload) }),
+
   conversationPresets: (conversationID: string) =>
-    workbenchRequest<{ assembly: PresetAssembly; installed: Preset[] }>(
+    workbenchRequest<{
+      assembly: PresetAssembly; installed: Preset[]; defaults?: HandbookDefaults; defaultBriefs?: EffectiveHandbookDefaults['briefs']
+    }>(
       `/conversations/${conversationID}/presets`,
     ),
 
@@ -1167,7 +1216,7 @@ export const workbenchApi = {
   conversationSnapshot: (id: string) =>
     workbenchRequest<ConversationSnapshot>(`/conversations/${encodeURIComponent(id)}/snapshot`),
 
-  submitConversationTurn: (id: string, payload: { clientMessageId: string; content: string }) =>
+  submitConversationTurn: (id: string, payload: { clientMessageId: string; content: string; briefIds?: string[] }) =>
     workbenchRequest<{ turn: ConversationTurn; message: ChatMessage }>(`/conversations/${encodeURIComponent(id)}/turns`, {
       method: 'POST', body: JSON.stringify(payload),
     }),

@@ -8,19 +8,51 @@ import (
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 )
 
-// Presets is what this thread has installed, both as the record and as the texts, so a page can
-// draw what the prompt will contain without a second call per id.
-func (s *Service) Presets(ctx context.Context,
-	conversationID string) (domain.Assembly, []domain.Preset, error) {
-	assembly, err := s.repo.ConversationAssembly(ctx, conversationID)
+// resolvedPresets returns the active material in assembly order for both the prompt and picker.
+func (s *Service) resolvedPresets(ctx context.Context, actor *domain.User, conversation *domain.Conversation) (domain.Assembly, []domain.Preset, error) {
+	installed := []domain.Preset{}
+	if s.presets == nil {
+		return domain.Assembly{}, installed, nil
+	}
+	assembly, err := s.repo.ConversationAssembly(ctx, conversation.ID)
 	if err != nil {
 		return domain.Assembly{}, nil, err
 	}
-	installed, err := s.presets.Resolve(ctx, assembly)
+	if assembly.Empty() {
+		return assembly, installed, nil
+	}
+	if conversation.GroupID != "" {
+		if s.spaces == nil {
+			return domain.Assembly{}, installed, nil
+		}
+		allowed, err := s.spaces.CanSee(ctx, conversation.GroupID, actor.ID)
+		if err != nil || !allowed {
+			return domain.Assembly{}, installed, err
+		}
+	}
+	items, err := s.presets.Resolve(ctx, assembly)
 	if err != nil {
 		return domain.Assembly{}, nil, err
 	}
-	return assembly, installed, nil
+	var active domain.Assembly
+	for _, item := range items {
+		if !item.Enabled || item.GroupID != conversation.GroupID || (item.GroupID == "" && item.OwnerID != actor.ID) {
+			continue
+		}
+		if item.ID == assembly.Playbook {
+			if item.Kind != domain.PresetPlaybook {
+				continue
+			}
+			active.Playbook = item.ID
+		} else {
+			if item.Kind != domain.PresetGuideline {
+				continue
+			}
+			active.Guidelines = append(active.Guidelines, item.ID)
+		}
+		installed = append(installed, item)
+	}
+	return active, installed, nil
 }
 
 // Assembly reports what this conversation has installed.

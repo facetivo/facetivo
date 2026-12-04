@@ -59,13 +59,22 @@ func New(repo *Repo, groups GroupSpaces) *Service {
 // and nil is every home the reader may install from. `query` is the library's search box.
 func (s *Service) List(ctx context.Context, actor *domain.User, home *string, query string, page,
 	pageSize int) (PresetListResult, error) {
+	return s.ListByKind(ctx, actor, home, "", query, page, pageSize)
+}
+
+// ListByKind applies the Handbook category before counting and paginating its entries.
+func (s *Service) ListByKind(ctx context.Context, actor *domain.User, home *string, kind domain.PresetKind,
+	query string, page, pageSize int) (PresetListResult, error) {
+	if kind != "" && !kind.Valid() {
+		return PresetListResult{}, httpx.ValidationError(map[string]string{"kind": "Choose a playbook or guideline."})
+	}
 	visible, err := s.groups.VisibleTo(ctx, actor)
 	if err != nil {
 		return PresetListResult{}, err
 	}
 	return s.repo.ListPresets(ctx, PresetListParams{
 		UserID: actor.ID, VisibleGroups: visible, Home: home,
-		Query: strings.TrimSpace(query), Page: page, PageSize: pageSize,
+		Query: strings.TrimSpace(query), Kind: kind, Page: page, PageSize: pageSize,
 	})
 }
 
