@@ -39,7 +39,7 @@ func TestTurnPostgresMixedDeltaAndContextProjection(t *testing.T) {
 		}
 		return provider.StreamResult{Reasoning: "reason", Text: "answer", Usage: domain.Usage{PromptTokens: 80, CompletionTokens: 10}}, nil
 	}}
-	if _, _, err := s.streamStep(writer, client, nil, c, "system", nil, provider.ChatOptions{}); err != nil {
+	if _, _, err := s.streamStep(writer, client, nil, c, "system", nil, provider.ChatOptions{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.runTool(writer, ToolRuntime{Runtime: tooling.Runtime{Actor: user, Disclosed: map[string]domain.ToolDisclosure{}, Schemas: s.tools.Schemas()}, Tools: s.tools}, c.ID, 0, domain.ToolCall{Name: "unknown", Arguments: `{"huge":"argument"}`}); err != nil {

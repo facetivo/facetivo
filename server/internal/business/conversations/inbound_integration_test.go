@@ -45,6 +45,13 @@ func TestInboundTurnExposesItsReplyAndDeclaredDestinationsAndDoesNotResendOnRepl
 			return m.Role == "user" && m.Content == "Look up a tool without answering."
 		})
 		switch {
+		case lastMessage.Role == "user" && lastMessage.Content == "Stream a final reply.":
+			fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"Provisional text."}}]}`+"\n\n")
+			fmt.Fprint(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_final","type":"function","function":{"name":"begin_final_answer","arguments":"{}"}}]}}]}`+"\n\n")
+		case lastMessage.Role == "tool" && len(input.Tools) == 1 && input.Tools[0].Function.Name == beginFinalAnswer:
+			fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"First "}}]}`+"\n\n")
+			fmt.Fprint(w, `data: {"choices":[{"delta":{"reasoning_content":"Private reasoning."}}]}`+"\n\n")
+			fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"and last."}}]}`+"\n\n")
 		case lastMessage.Role == "user" && lastMessage.Content == "Send a short status.":
 			fmt.Fprint(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_reply","type":"function","function":{"name":"channel_reply","arguments":"{\"content\":\"Delivery complete.\"}"}}]}}]}`+"\n\n")
 		case firstAutomaticStep:
@@ -239,9 +246,29 @@ func TestInboundTurnExposesItsReplyAndDeclaredDestinationsAndDoesNotResendOnRepl
 		t.Fatalf("failed turn produced a reply: %+v %v", result, err)
 	}
 	<-requests
+	in.EventID, in.Content = "automatic-stream", "Stream a final reply."
+	var started int
+	var deltas []string
+	in.OnAccepted = func() { started++ }
+	in.OnAnswerDelta = func(text string) { deltas = append(deltas, text) }
+	result, err = s.RunChannelInbound(ctx, user, in)
+	if err != nil || result.Turn.Status != domain.TurnCompleted || result.AssistantReply != "First and last." ||
+		started != 1 || !slices.Equal(deltas, []string{"First ", "and last."}) || len(requests) != 2 {
+		t.Fatalf("streamed only the final answer: %+v %v, started %d, streamed %q, model requests %d",
+			result, err, started, deltas, len(requests))
+	}
+	<-requests
+	finalRequest := <-requests
+	if len(finalRequest.Tools) != 1 || finalRequest.Tools[0].Function.Name != beginFinalAnswer {
+		t.Fatalf("final answer step had other tools: %+v", finalRequest.Tools)
+	}
+	result, err = s.RunChannelInbound(ctx, user, in)
+	if err != nil || result.AssistantReply != "" || started != 1 || len(requests) != 0 {
+		t.Fatalf("duplicate started a stream: %+v %v", result, err)
+	}
 	in.EventID, in.Content, in.Test = "automatic-test", "Test the trigger.", true
 	result, err = s.RunChannelInbound(ctx, user, in)
-	if err != nil || result.Turn.Status != domain.TurnCompleted || result.AssistantReply != "" {
+	if err != nil || result.Turn.Status != domain.TurnCompleted || result.AssistantReply != "" || started != 1 {
 		t.Fatalf("manual test produced a live reply: %+v %v", result, err)
 	}
 }

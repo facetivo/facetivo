@@ -91,7 +91,7 @@ func newReplyTool(name string, authorize func(context.Context) error, reply Repl
 			}
 			// A lost acknowledgement does not tell us whether WeCom delivered the reply.
 			attempted = true
-			if err := reply(ctx, args.Content); err != nil {
+			if err := reply(ctx, args.Content, true); err != nil {
 				slog.Warn("WeCom channel reply failed", "error", err)
 				var rejected wecomCommandRejected
 				if errors.As(err, &rejected) {

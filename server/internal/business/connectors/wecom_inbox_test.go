@@ -106,7 +106,7 @@ func TestWeComSocketOrdersCallbacksPerChatAndDiscoversGroups(t *testing.T) {
 			case <-release:
 			}
 		case "b1":
-			replied <- reply(ctx, "reply from the Agent")
+			replied <- reply(ctx, "reply from the Agent", true)
 		}
 		return nil
 	})

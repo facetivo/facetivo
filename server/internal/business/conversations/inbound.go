@@ -27,6 +27,8 @@ type InboundTurnInput struct {
 	Context, Instructions                   string
 	Test                                    bool
 	ReplyWithAssistant                      bool
+	OnAccepted                              func()
+	OnAnswerDelta                           func(string)
 }
 
 type ChannelTurnResult struct {
@@ -150,10 +152,18 @@ func (s *Service) RunChannelInbound(ctx context.Context, actor *domain.User, in 
 	}
 	var assistantReply string
 	if turn.LeaseToken != "" {
+		runCtx := ctx
 		if in.Test {
 			tools = nil
+		} else if in.ReplyWithAssistant {
+			if in.OnAccepted != nil {
+				in.OnAccepted()
+			}
+			if in.OnAnswerDelta != nil {
+				runCtx = context.WithValue(ctx, answerDeltaKey{}, in.OnAnswerDelta)
+			}
 		}
-		s.executeTurn(ctx, turn, tools...)
+		s.executeTurn(runCtx, turn, tools...)
 		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer cancel()
 		if current, err := s.repo.GetTurn(readCtx, turn.ID); err == nil {

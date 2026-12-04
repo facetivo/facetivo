@@ -62,11 +62,12 @@ bound to a name, a description and the credential it uses. What the spec does no
 A WeCom WebSocket can receive messages, reply to the original callback, and deliver proactive
 messages. An approved incoming message starts a turn for the Agent configured on the trigger.
 In reply-tool mode, the Agent sees `channel_reply` and the configured reply conditions. The
-tool resolves the chat from the callback. In final-answer mode, the trigger sends the completed
-assistant answer to that chat automatically.
+tool resolves the chat from the callback. In final-answer mode, `begin_final_answer` moves the
+Agent into the step that streams assistant text to that chat. The trigger also delivers completed
+answers from models that respond directly.
 
 Agent and conversation declarations expose `channel_send` with their approved destinations
-and conditions. The Agent chooses whether to use either tool and writes the message body.
+and conditions. The Agent decides when to call `channel_send` and writes the message body.
 Credentials, connection URLs, and recipient IDs stay on the server.
 
 See [Workbench integrations](integrations.md) for configuration and delivery history.

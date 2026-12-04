@@ -220,7 +220,10 @@ func TestChannelReplyUsesOnlyTheCurrentCallback(t *testing.T) {
 			return errors.New("revoked")
 		}
 		return nil
-	}, func(_ context.Context, text string) error {
+	}, func(_ context.Context, text string, finish bool) error {
+		if !finish {
+			t.Fatal("the explicit reply tool opened a stream")
+		}
 		texts = append(texts, text)
 		return errors.New("ambiguous acknowledgement")
 	})

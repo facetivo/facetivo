@@ -710,9 +710,8 @@ func (r *Repo) TurnMessages(ctx context.Context, turnID string) ([]domain.Messag
 
 func (r *Repo) FinalAssistantReply(ctx context.Context, turnID string, step int) (string, error) {
 	var content string
-	err := r.db.QueryRowContext(ctx, `SELECT COALESCE((SELECT content FROM messages
- WHERE turn_id=$1 AND step_index=$2 AND role='assistant' AND status='complete'
- ORDER BY seq DESC LIMIT 1),'')`, turnID, step).Scan(&content)
+	err := r.db.QueryRowContext(ctx, `SELECT COALESCE(string_agg(content,'' ORDER BY seq),'') FROM messages
+ WHERE turn_id=$1 AND step_index=$2 AND role='assistant' AND status='complete'`, turnID, step).Scan(&content)
 	return content, err
 }
 

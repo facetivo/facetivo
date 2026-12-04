@@ -58,8 +58,8 @@ type Inbound struct {
 	revision      time.Time
 }
 
-// Reply answers on the callback that delivered an inbound message.
-type Reply func(ctx context.Context, content string) error
+// Reply updates one message on the original callback with its full text so far.
+type Reply func(ctx context.Context, content string, finish bool) error
 
 // MessageHandler decides what an inbound message means. It lives outside this
 // package: the connector owns the channel, not the answer.
@@ -731,13 +731,13 @@ func (s *ConnectorService) dispatch(ctx context.Context, c domain.Connector, w *
 		return
 	}
 	streamID := uuid.NewString()
-	reply := func(callCtx context.Context, content string) error {
+	reply := func(callCtx context.Context, content string, finish bool) error {
 		if ctx.Err() != nil || callCtx.Err() != nil {
 			return errSocketDeliveryRejected
 		}
 		return w.send(callCtx, "aibot_respond_msg", reqID,
 			map[string]any{"msgtype": "stream", "stream": map[string]any{
-				"id": streamID, "content": limitWecomReply(content), "finish": true}}, true)
+				"id": streamID, "content": limitWecomReply(content), "finish": finish}}, true)
 	}
 	if err := handler(workspace.WithGroup(ctx, c.GroupID), Inbound{
 		ConnectorID: c.ID, ConnectorName: c.Name, OwnerID: c.OwnerID, GroupID: c.GroupID,

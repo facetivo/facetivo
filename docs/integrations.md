@@ -89,9 +89,11 @@ declaration to choose a different destination.
 
 Choose a reply mode on the WeCom trigger. **Reply tool** adds `channel_reply` and any
 configured reply conditions to the Agent's instructions. Only text passed to the tool is sent.
-**Final assistant answer** sends the last assistant message from a successfully completed turn
-to the original chat. It skips empty answers, reasoning, and tool output. **No reply** leaves
-the chat unanswered. Existing triggers with replies enabled use the reply tool.
+**Final assistant answer** updates one message in the original chat. For a longer turn the message
+first shows that the Agent is working. When the Agent calls `begin_final_answer`, the text from the
+next model step appears as it is written. A model that answers directly still sends its completed
+answer. Reasoning and tool output stay internal. **No reply** leaves the chat unanswered.
+Existing triggers with replies enabled use the reply tool.
 
 WeCom controls who can send a direct message to the bot. A direct message can start the
 connection's enabled trigger when the message matches its conditions. For group chats, ask a

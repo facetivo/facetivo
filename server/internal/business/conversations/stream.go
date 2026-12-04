@@ -16,7 +16,7 @@ import (
 // streamStep persists and compacts model output using the execution context.
 func (s *Service) streamStep(ctx context.Context, client provider.Client, actor *domain.User,
 	conversation *domain.Conversation, system string, history []domain.Message,
-	options provider.ChatOptions) (*domain.Message, provider.StreamResult, error) {
+	options provider.ChatOptions, publish func(string)) (*domain.Message, provider.StreamResult, error) {
 	calls, err := s.repo.ToolCallsByMessage(ctx, conversation.ID)
 	if err != nil {
 		return nil, provider.StreamResult{}, err
@@ -83,6 +83,9 @@ func (s *Service) streamStep(ctx context.Context, client provider.Client, actor 
 				return err
 			}
 			rows.pending.WriteString(delta.Text)
+			if publish != nil {
+				publish(delta.Text)
+			}
 			if rows.pending.Len() < chunkFlushBytes && time.Since(rows.lastFlush) < chunkFlushInterval {
 				return nil
 			}

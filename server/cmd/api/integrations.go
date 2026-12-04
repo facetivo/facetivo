@@ -128,29 +128,41 @@ func wireIntegrations(threads *conversations.Service, conns *connectors.Connecto
 			}
 			return threads.CheckIntegrationTarget(ctx, actor.ID, "agent", current.OwnerID, "")
 		}
-		var tools []tooling.Tool
 		switch mode {
 		case integrations.WeComReplyTool:
-			tools = append(tools, conns.BoundReplyTool(message, binding.OutboundInstructions, checkReply, reply))
+			tool := conns.BoundReplyTool(message, binding.OutboundInstructions, checkReply, reply)
+			_, err = threads.RunChannelInbound(ctx, actor, in, tool)
 		case integrations.WeComReplyAssistant:
 			in.ReplyWithAssistant = true
-			in.Instructions += "\n\nYour final assistant message will be sent as the reply to the originating WeCom chat. Address its participants directly."
+			in.Instructions += "\n\nYour final assistant message will be sent as the reply to the originating WeCom chat. Address its participants directly. Use begin_final_answer when ready so the response can appear as you write it."
+			send := func(ctx context.Context, content string, finish bool) error {
+				if err := checkReply(ctx); err != nil {
+					return err
+				}
+				if err := conns.AuthorizeInbound(ctx, message); err != nil {
+					return err
+				}
+				return reply(ctx, content, finish)
+			}
+			var deliveryErr error
+			err, deliveryErr = connectors.StreamWeComReply(ctx, send, func(start func(), appendText func(string)) (string, string, error) {
+				in.OnAccepted, in.OnAnswerDelta = start, appendText
+				result, err := threads.RunChannelInbound(ctx, actor, in)
+				if err != nil {
+					return "", "", err
+				}
+				if result.Turn.Status != domain.TurnCompleted {
+					return "", "回复未完成，请重试。", nil
+				}
+				return result.AssistantReply, "本次没有生成回复。", nil
+			})
+			if deliveryErr != nil {
+				// A failed or unconfirmed reply must not replay the accepted turn.
+				slog.WarnContext(ctx, "WeCom assistant reply stream failed", "connector_id", message.ConnectorID, "error", deliveryErr)
+			}
+		default:
+			_, err = threads.RunChannelInbound(ctx, actor, in)
 		}
-		result, err := threads.RunChannelInbound(ctx, actor, in, tools...)
-		if err != nil || result.AssistantReply == "" {
-			return err
-		}
-		err = checkReply(ctx)
-		if err == nil {
-			err = conns.AuthorizeInbound(ctx, message)
-		}
-		if err == nil {
-			err = reply(ctx, result.AssistantReply)
-		}
-		if err != nil {
-			// The turn was already accepted. A failed or unconfirmed reply must not replay it.
-			slog.WarnContext(ctx, "WeCom final assistant reply failed", "connector_id", message.ConnectorID, "turn_id", result.Turn.ID, "error", err)
-		}
-		return nil
+		return err
 	})
 }

@@ -18,4 +18,5 @@ type ToolRuntime struct {
 	tooling.Runtime
 	Tools                   *tooling.ToolRegistry
 	integrationInstructions string
+	finalAnswer             *finalAnswerStream
 }

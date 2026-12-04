@@ -13,6 +13,24 @@ import (
 	"github.com/facetivo/facetivo/server/internal/platform/tooling"
 )
 
+type answerDeltaKey struct{}
+
+const beginFinalAnswer = "begin_final_answer"
+
+type finalAnswerStream struct {
+	appendText func(string)
+	active     bool
+}
+
+func (s *finalAnswerStream) tool() tooling.Tool {
+	return tooling.Define(beginFinalAnswer,
+		"Call once when ready to answer the WeCom user. Finish all lookups and actions first. In the next step, write the full user-facing answer as normal assistant text. This tool does not send any text.",
+		func(context.Context, struct{}) (any, error) {
+			s.active = true
+			return "Write the final answer now. It will stream directly to the WeCom chat.", nil
+		})
+}
+
 // newRuntime is one run's own state: what it has read the arguments of, and where to read
 // them. Disclosure lives for the run rather than the conversation — a turn starts with the
 // prompt's catalogue and reads what it needs.
@@ -28,6 +46,11 @@ func (s *Service) newRuntime(ctx context.Context, conversation *domain.Conversat
 	resident, sequence, err := s.repo.ResidentTools(ctx, conversation.ID, toolResidencyTurns)
 	if err != nil {
 		return ToolRuntime{}, err
+	}
+	var finalAnswer *finalAnswerStream
+	if appendText, ok := ctx.Value(answerDeltaKey{}).(func(string)); ok {
+		finalAnswer = &finalAnswerStream{appendText: appendText}
+		turnTools = append(turnTools, finalAnswer.tool())
 	}
 	tools := s.tools.ForTurn(conversation.Tools, conversation.Asks && turn.Source == nil, turnTools)
 	return ToolRuntime{
@@ -46,6 +69,7 @@ func (s *Service) newRuntime(ctx context.Context, conversation *domain.Conversat
 		},
 		Tools:                   tools,
 		integrationInstructions: turn.Instructions,
+		finalAnswer:             finalAnswer,
 	}, nil
 }
 
@@ -56,8 +80,8 @@ func (s *Service) runSteps(ctx context.Context, conversation *domain.Conversatio
 	id := conversation.ID
 	_, asks := rt.Tools.Get("ask_user")
 	var last *domain.Message
-
-	for step := store.TurnStep(ctx); step < callBudget; step++ {
+	finalAnswer := false
+	for step := store.TurnStep(ctx); step < callBudget || finalAnswer; step++ {
 		if err := ctx.Err(); err != nil {
 			return last, err
 		}
@@ -104,12 +128,27 @@ func (s *Service) runSteps(ctx context.Context, conversation *domain.Conversatio
 		system := harness.Prompt(joinSections([]string{s.withInstalled(ctx, actor, conversation), rt.integrationInstructions}),
 			rt.Tools.Catalogue(), rt.Tools.Instructions(), asks)
 
-		compacted, result, streamErr := s.streamStep(ctx, client, rt.Actor, conversation, system, history, options)
+		var publish func(string)
+		if finalAnswer {
+			// A separate answer step guarantees that ordinary tool steps cannot publish
+			// any provisional text. Keep a tool schema for providers that require one
+			// when the prior messages contain tool results.
+			options.Tools = []domain.ToolSpec{rt.Schemas[beginFinalAnswer]}
+			system += "\n\nWrite only the final answer for the WeCom chat. Do not call any tools."
+			publish = rt.finalAnswer.appendText
+		}
+		compacted, result, streamErr := s.streamStep(ctx, client, rt.Actor, conversation, system, history, options, publish)
 		if compacted != nil {
 			last = compacted
 		}
 		if streamErr != nil {
 			return last, streamErr
+		}
+		if finalAnswer {
+			if len(result.ToolCalls) > 0 {
+				return last, fmt.Errorf("an additional tool call interrupted the final answer")
+			}
+			return last, nil
 		}
 
 		// No calls means the model is done talking; its text is already stored.
@@ -127,6 +166,7 @@ func (s *Service) runSteps(ctx context.Context, conversation *domain.Conversatio
 				return last, contextErr
 			}
 		}
+		finalAnswer = rt.finalAnswer != nil && rt.finalAnswer.active
 	}
 
 	// Out of steps with work still on the table. Saying so is the difference between a run that
