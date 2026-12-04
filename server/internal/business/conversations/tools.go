@@ -16,5 +16,6 @@ const toolResidencyTurns = 8
 // the catalogue narrowed to this conversation, which only the harness uses.
 type ToolRuntime struct {
 	tooling.Runtime
-	Tools *tooling.ToolRegistry
+	Tools                   *tooling.ToolRegistry
+	integrationInstructions string
 }

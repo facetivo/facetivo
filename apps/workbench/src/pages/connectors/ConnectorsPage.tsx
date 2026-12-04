@@ -1,51 +1,53 @@
 import { useEffect, useRef, useState } from 'react'
-import type { FormEvent } from 'react'
+import type { FormEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { useNavigate, useParams } from 'react-router-dom'
+import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { workbenchApi as api, ApiError } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import { press } from '@console/lib/analytics'
 import type { MessageKey } from '@console/i18n/locales'
-import { localizedText } from '@console/lib/text'
-import { Button, Field, InfoTip, Input, Modal, Select, Textarea } from '@console/components/ui'
+import { Button, Field, IconButton, InfoTip, Input, Menu, Modal, Select } from '@console/components/ui'
 import { CodeField } from '@console/components/editor/CodeField'
-import { CheckIcon, ChevronDownIcon, ConnectorIcon, PlusIcon, SendIcon, WeComIcon, WebhookIcon, WorkbenchIcon } from '@console/components/icons'
-import type { Connector, ConnectorInput, IMConnectorSettings } from '@console/types'
+import { AlertIcon, BookOpenIcon, CheckIcon, ChevronDownIcon, ConnectorIcon, PlusIcon, RefreshIcon, SendIcon, TrashIcon, WeComIcon, WebhookIcon } from '@console/components/icons'
+import type { Connector, ConnectorInput, IMConnectorSettings, IntegrationEndpoint } from '@console/types'
 import { DiscardChangesDialog } from '../../components/DiscardChangesDialog'
 import { useSpace } from '../../state/space'
 import { workspaceRouteID } from '../../routing/workspaceUrl'
 import { useHeadSlot, usePaneOpen, useUnsavedNavigation, WorkPane } from '../shell/Pane'
-import { ResourceDirectory, ResourceDirectoryLink } from '../../components/ResourceDirectory'
+import { type DirectorySection, ResourceDirectory, ResourceDirectoryLink } from '../../components/ResourceDirectory'
+import { integrationKeys } from '../integrations/integrationsModel'
 import '../configuration.css'
 
 type ConnectorKind = ConnectorInput['kind']
-type ChannelId = 'wecom' | 'custom_webhook'
-type ChannelChoice = { id: ChannelId; icon: typeof ConnectorIcon; title: MessageKey; kinds: readonly ConnectorKind[] }
-type KindChoice = { kind: ConnectorKind; icon: typeof ConnectorIcon; title: MessageKey; choiceTitle: MessageKey }
+type KindChoice = { kind: ConnectorKind; icon: typeof ConnectorIcon; title: MessageKey; usage: MessageKey }
+type ConnectionTest = { status: 'testing' | 'verified' | 'connected' } | { status: 'failed'; message: string }
 
-const channels: readonly ChannelChoice[] = [
-  { id: 'wecom', icon: WeComIcon, title: 'connector.channel.wecom', kinds: ['wecom', 'wecom_webhook'] },
-  { id: 'custom_webhook', icon: WebhookIcon, title: 'connector.channel.customWebhook', kinds: ['custom_webhook'] },
-]
+const connectionTestErrors: Partial<Record<string, MessageKey>> = {
+  wecom_bot_in_use: 'connector.testInUse',
+  wecom_disable_before_test: 'connector.testDisableFirst',
+  wecom_session_replaced: 'connector.testSessionReplaced',
+  wecom_auth_rejected: 'connector.testAuthRejected',
+  wecom_subscription_rejected: 'connector.testSubscriptionRejected',
+  wecom_test_unavailable: 'connector.testUnavailable',
+}
+
 const connectionTypes: readonly KindChoice[] = [
-  { kind: 'wecom', icon: WorkbenchIcon, title: 'connector.kind.bot', choiceTitle: 'connector.kind.botChoice' },
-  { kind: 'wecom_webhook', icon: SendIcon, title: 'connector.kind.webhook', choiceTitle: 'connector.kind.webhookChoice' },
-  { kind: 'custom_webhook', icon: WebhookIcon, title: 'connector.kind.customWebhook', choiceTitle: 'connector.kind.customWebhookChoice' },
+  { kind: 'wecom', icon: WeComIcon, title: 'connector.kind.bot', usage: 'integrations.connectionBidirectional' },
+  { kind: 'wecom_webhook', icon: SendIcon, title: 'connector.kind.webhook', usage: 'integrations.connectionOutboundOnly' },
+  { kind: 'custom_webhook', icon: WebhookIcon, title: 'connector.kind.customWebhook', usage: 'integrations.connectionOutboundOnly' },
 ]
 
-const blankIM = (): IMConnectorSettings => ({ botId: '', agentId: '', allowedUsers: [], allowedChats: [], mentionName: '' })
+const blankIM = (): IMConnectorSettings => ({ botId: '', allowedChats: [], mentionName: '' })
 const blank = (): ConnectorInput => ({ category: 'im', kind: 'wecom', name: '', enabled: true, im: blankIM(), secret: '', webhookUrl: '' })
 
 type ConnectorDraft = {
   draft: ConnectorInput
-  channelId: ChannelId | null
   selectedKind: ConnectorKind | null
-  usersText: string
   headersText: string
 }
 
-function draftOf(current?: Connector): ConnectorDraft {
+function draftOf(current?: Connector, kind?: ConnectorKind): ConnectorDraft {
   return {
     draft: current ? {
       category: current.category,
@@ -54,17 +56,13 @@ function draftOf(current?: Connector): ConnectorDraft {
       enabled: current.enabled,
       im: current.im ? {
         botId: current.im.botId,
-        agentId: current.im.agentId,
-        allowedUsers: [...current.im.allowedUsers],
         allowedChats: [...current.im.allowedChats],
         mentionName: current.im.mentionName,
       } : blankIM(),
       secret: '',
       webhookUrl: '',
-    } : blank(),
-    channelId: current ? channels.find((channel) => channel.kinds.includes(current.kind))?.id ?? null : null,
-    selectedKind: current?.kind ?? null,
-    usersText: (current?.im?.allowedUsers ?? []).join('\n'),
+    } : { ...blank(), kind: kind ?? 'wecom' },
+    selectedKind: current?.kind ?? kind ?? null,
     headersText: '',
   }
 }
@@ -82,68 +80,145 @@ function QueryFeedback({ pending, error, onRetry }: {
   return pending ? <p className="automation-hint" role="status">{t('workbench.resourcesWait')}</p> : null
 }
 
-export function ConnectorsPage() {
+function connectionStatus(connector: Connector) {
+  return connector.enabled ? connector.status : 'disabled'
+}
+
+function connectionFailed(status: ReturnType<typeof connectionStatus>) {
+  return status === 'invalid_credentials' || status === 'replaced' || status === 'error'
+}
+
+function ConnectionStatus({ connector, editable = false }: { connector: Connector; editable?: boolean }) {
+  const { t } = useI18n()
+  const status = connectionStatus(connector)
+  const failed = connectionFailed(status)
+  const help = connector.kind === 'wecom' && editable && failed ? t(`connector.recovery.${status}`) : undefined
+  return <div className="connector-health" data-status={status} role="status">
+    {failed ? <AlertIcon size={16} /> : <span className="connector-status-dot" aria-hidden="true" />}
+    <div>
+      <strong>{t(`connector.status.${status}`)}</strong>
+      {help && <p>{help}</p>}
+      {connector.kind !== 'wecom' && failed && connector.lastError && <p>{connector.lastError}</p>}
+    </div>
+  </div>
+}
+
+export function ConnectorsPage({ id, route, sections, endpointRows = [], endpointPending = false, endpointError, onRetryEndpoints, selectedEndpoint, endpointAction, onCreateEndpoint, endpointDetail, connectorDetails }: {
+  id?: string; route?: (id?: string) => string; endpointRows?: IntegrationEndpoint[]; selectedEndpoint?: IntegrationEndpoint
+  sections?: DirectorySection; endpointAction?: ReactNode; onCreateEndpoint?: () => void
+  endpointDetail?: ReactNode; connectorDetails?: (connector: Connector) => ReactNode
+  endpointPending?: boolean; endpointError?: unknown; onRetryEndpoints?: () => void
+} = {}) {
   const { t, locale, errorText } = useI18n()
-  const connectorId = workspaceRouteID(useParams().connectorId)
+  const { connectorId: routeId } = useParams()
+  const connectorId = id ?? workspaceRouteID(routeId)
   const navigate = useNavigate()
+  const [params] = useSearchParams()
+  const initialKind = connectionTypes.find((item) => item.kind === params.get('kind'))?.kind
   const space = useSpace()
+  const canManage = space.personal || space.canManage
+  const href = route ?? ((ref?: string) => space.href('/connectors' + (ref ? '/' + encodeURIComponent(ref) : '')))
   const [open, setOpen] = usePaneOpen('connectors')
   const [search, setSearch] = useState('')
   const head = useHeadSlot()
-  const connectors = useQuery({ queryKey: ['connectors', 'list'], queryFn: api.listConnectors, refetchInterval: 10000 })
+  const connectors = useQuery({ queryKey: ['connectors', space.homeKey, 'list'], queryFn: () => api.listConnectors(space.homeKey), refetchInterval: 10000 })
   const items = connectors.data?.items ?? []
   const term = search.trim().toLocaleLowerCase(locale)
   const matches = items.filter((connector) => connector.name.toLocaleLowerCase(locale).includes(term))
+  const endpointMatches = endpointRows.filter((endpoint) => endpoint.name.toLocaleLowerCase(locale).includes(term))
 
-  return <WorkPane directoryIndex className="configuration-page configuration-connectors" label={t('connector.title')}
-    listHref={space.href('/connectors')} open={open} onOpenChange={setOpen}
-    headSlot={head} head={connectorId ? null : <h1 className="wb-page-title">{t('connector.title')}</h1>}
-    listAction={connectorId !== 'new' ? <Button variant={connectorId ? 'secondary' : 'primary'} size="sm" iconLabel={t('connector.new')} icon={<PlusIcon size={16} />}
-      onClick={() => navigate(space.href('/connectors/new'))} /> : null}
+  const label = t(route ? 'integrations.connections' : 'connector.title')
+  const showNew = (kind?: ConnectorKind) => navigate(href('new') + (kind ? '?' + new URLSearchParams({ kind }) : ''))
+  const picker = onCreateEndpoint ? <Menu label={t('integrations.newConnection')} panelWidth={256}
+    trigger={<Button variant={connectorId ? 'secondary' : 'primary'} size="sm" iconLabel={t('integrations.newConnection')} icon={<PlusIcon size={16} />} />}
+    items={[
+      ...connectionTypes.map(({ kind, title, icon: Icon, usage }) => ({
+        label: kind === 'custom_webhook' ? t('connector.kind.customWebhookOutbound') : t(title),
+        title: t(usage), icon: <Icon size={15} />, onSelect: () => showNew(kind),
+      })),
+      { label: t('integrations.newEndpoint'), icon: <WebhookIcon size={15} />, onSelect: onCreateEndpoint },
+    ]} /> : <Button variant={connectorId ? 'secondary' : 'primary'} size="sm" iconLabel={t('connector.new')}
+    icon={<PlusIcon size={16} />} onClick={() => showNew()} />
+  const selectedConnector = items.find((item) => item.id === connectorId)
+  const directoryError = connectors.error || endpointError
+  const retryDirectory = () => {
+    if (connectors.isError) void connectors.refetch()
+    if (endpointError) onRetryEndpoints?.()
+  }
+  const checkingEndpoint = !!connectorId && connectorId !== 'new' && !selectedEndpoint && !selectedConnector && (endpointPending || Boolean(endpointError))
+  const newConnection = canManage && connectorId !== 'new' ? picker : null
+  if (!canManage && connectorId === 'new') return <Navigate to={href()} replace />
+  return <WorkPane directoryIndex detailSelected={Boolean(connectorId)} className={`configuration-page configuration-connectors${sections ? ' integration-page' : ''}`} label={label}
+    listHref={href()} open={open} onOpenChange={setOpen}
+    headSlot={head} head={selectedEndpoint ? <h1 className="wb-resource-title" title={selectedEndpoint.name}>{selectedEndpoint.name}</h1>
+      : !canManage && selectedConnector ? <h1 className="wb-resource-title" title={selectedConnector.name}>{selectedConnector.name}</h1>
+      : canManage && connectorId && !checkingEndpoint ? null : <h1 className="wb-page-title">{sections ? t('integrations.title') : label}</h1>}
+    action={selectedEndpoint ? endpointAction : undefined}
+    listAction={sections ? null : newConnection}
     panel={<ResourceDirectory columns={{ name: t('connector.name'), detail: t('connector.kind'), meta: t('drawer.status') }}
       placeholder={t('connector.search')}
-      search={search} onSearch={setSearch} pending={connectors.isPending}
-      error={connectors.isError ? errorText(connectors.error) : undefined} onRetry={() => void connectors.refetch()}
-      empty={!matches.length ? t(items.length ? 'common.nothingMatches' : 'connector.empty') : undefined}>
+      section={sections} controls={sections ? newConnection : null}
+      search={search} onSearch={setSearch} pending={connectors.isPending || endpointPending}
+      error={directoryError ? errorText(directoryError) : undefined} onRetry={retryDirectory}
+      empty={!matches.length && !endpointMatches.length ? t(items.length || endpointRows.length ? 'common.nothingMatches' : 'connector.empty') : undefined}>
       {matches.map((connector) => {
         const kind = connectionTypes.find((item) => item.kind === connector.kind)
         const Icon = kind?.icon ?? ConnectorIcon
-        const status = t(`connector.status.${connector.status}`)
-        return <ResourceDirectoryLink key={connector.id} href={space.href(`/connectors/${encodeURIComponent(connector.id)}`)}
+        const tone = connectionStatus(connector)
+        const status = t(`connector.status.${tone}`)
+        return <ResourceDirectoryLink key={connector.id} href={href(connector.id)}
           current={connector.id === connectorId} name={connector.name} icon={<Icon size={16} />}
-          detail={t(kind?.title ?? 'connector.kind')} meta={<span className="connector-directory-status" data-status={connector.status}>{status}</span>}
+          detail={t(kind?.title ?? 'connector.kind')} meta={<span className="connector-directory-status" data-status={tone}>
+            {connectionFailed(tone) ? <AlertIcon size={13} /> : <span className="connector-status-dot" aria-hidden="true" />}
+            <span>{status}</span>
+          </span>}
           title={`${connector.name} · ${status}`} />
       })}
+      {endpointMatches.map((endpoint) => <ResourceDirectoryLink key={endpoint.id} href={href(endpoint.id)} current={endpoint.id === connectorId}
+        name={endpoint.name} icon={<WebhookIcon size={16} />} detail={t('integrations.webhook')} />)}
     </ResourceDirectory>}>
-    {connectorId ? <div className="automation-main">
-      <ConnectorEditor key={`${space.key}:${connectorId}`} connectorId={connectorId} headSlot={head.node} />
+    {selectedEndpoint ? endpointDetail : checkingEndpoint ? <div className="automation-main">
+      <QueryFeedback pending={endpointPending} error={endpointError} onRetry={retryDirectory} />
+    </div> : connectorId && !canManage ? <div className="automation-main">
+      <QueryFeedback pending={connectors.isPending} error={directoryError} onRetry={retryDirectory} />
+      {selectedConnector ? <div className="automation-content connector-content">
+        <ConnectionStatus connector={selectedConnector} />
+        {connectorDetails?.(selectedConnector)}
+      </div> : connectors.isSuccess ? <p className="wb-pane-empty">{t('error.notFound')}</p> : null}
+    </div> : connectorId ? <div className="automation-main">
+      <ConnectorEditor key={`${space.key}:${connectorId}`} connectorId={connectorId} headSlot={head.node}
+        initialKind={connectorId === 'new' ? initialKind : undefined} route={href} connectorDetails={connectorDetails} />
     </div> : null}
   </WorkPane>
 }
 
-function ConnectorEditor({ connectorId, headSlot }: { connectorId: string; headSlot?: HTMLElement | null }) {
-  const { t, locale, errorText, fieldText } = useI18n()
-  const navigate = useNavigate()
-  const space = useSpace()
+function ConnectorEditor({ connectorId, headSlot, route, connectorDetails, initialKind }: {
+  connectorId: string; headSlot?: HTMLElement | null; route: (id?: string) => string; connectorDetails?: (connector: Connector) => ReactNode
+  initialKind?: ConnectorKind
+}) {
+  const { t, errorText, fieldText } = useI18n()
+  const { homeKey: group } = useSpace()
   const queryClient = useQueryClient()
   const [createdId, setCreatedId] = useState<string>()
   const editingId = connectorId === 'new' ? createdId : connectorId
-  const detailKey = ['connectors', 'detail', editingId]
+  const detailKey = ['connectors', group, 'detail', editingId]
   const detail = useQuery({
     queryKey: detailKey,
     // The server currently supports only list reads; separate queries and caches prevent list polling from resetting details.
     queryFn: async () => {
-      const result = await api.listConnectors()
+      const result = await api.listConnectors(group)
       const connector = result.items.find((item) => item.id === editingId)
       if (!connector) throw new ApiError(404, { code: 'not_found', message: t('error.notFound') })
       return connector
     },
     enabled: !!editingId,
-    refetchInterval: 10000,
+    refetchInterval: ({ state: { data } }) => data?.kind === 'wecom' && data.enabled &&
+      (data.status === 'disconnected' || data.status === 'connecting') ? 1500 : 10000,
   })
   const current = detail.data
-  const [editor, setEditor] = useState<ConnectorDraft>(draftOf)
-  const [baseline, setBaseline] = useState(() => JSON.stringify(draftOf()))
+  const [editor, setEditor] = useState(() => draftOf(undefined, initialKind))
+  const [baseline, setBaseline] = useState(() => JSON.stringify(draftOf(undefined, initialKind)))
+  const kindDrafts = useRef(new Map<ConnectorKind, ConnectorDraft>())
   const snapshot = JSON.stringify(editor)
   const dirty = snapshot !== baseline
   const navigation = useUnsavedNavigation(dirty)
@@ -153,12 +228,17 @@ function ConnectorEditor({ connectorId, headSlot }: { connectorId: string; headS
   dirtyRef.current = dirty
   const initialized = useRef(false)
   const mounted = useRef(true)
+  const [connectionTest, setConnectionTest] = useState<ConnectionTest>()
+  const connectionTestRequest = useRef<AbortController | null>(null)
   useEffect(() => {
     mounted.current = true
-    return () => { mounted.current = false }
+    return () => {
+      mounted.current = false
+      connectionTestRequest.current?.abort()
+      connectionTestRequest.current = null
+    }
   }, [])
   const [groupExpanded, setGroupExpanded] = useState(false)
-  const [accessExpanded, setAccessExpanded] = useState(connectorId === 'new')
   const [headersExpanded, setHeadersExpanded] = useState(false)
   const [error, setError] = useState('')
   const [fields, setFields] = useState<Record<string, string>>({})
@@ -171,70 +251,69 @@ function ConnectorEditor({ connectorId, headSlot }: { connectorId: string; headS
   useEffect(() => {
     if (!current || savingRef.current || (initialized.current && dirtyRef.current)) return
     const next = draftOf(current)
+    if (!initialized.current) setGroupExpanded(Boolean(current.im && (current.im.mentionName || current.im.allowedChats.length)))
     initialized.current = true
     setEditor(next)
     setBaseline(JSON.stringify(next))
-    setGroupExpanded(!!current.im && (!!current.im.mentionName || current.im.allowedChats.length > 0))
-    setAccessExpanded(!!current.im && !current.im.allowedUsers.length)
   }, [current])
-  const { draft, channelId, selectedKind, usersText, headersText } = editor
-  const selectedChannel = channels.find((channel) => channel.id === channelId)
+  const { draft, selectedKind, headersText } = editor
+  const botId = draft.im.botId.trim()
+  const needsBotSecret = !current || botId !== current.im?.botId
+  const canTestConnection = Boolean(botId && (!needsBotSecret || draft.secret.trim()))
+  const testing = connectionTest?.status === 'testing'
+  const showTestHint = current?.status !== 'connected' || needsBotSecret || Boolean(draft.secret)
+  const clearConnectionTest = () => {
+    connectionTestRequest.current?.abort()
+    connectionTestRequest.current = null
+    setConnectionTest(undefined)
+  }
+  const testConnection = async () => {
+    if (savingRef.current || deletingRef.current || connectionTestRequest.current || !canTestConnection) return
+    const request = new AbortController()
+    connectionTestRequest.current = request
+    setConnectionTest({ status: 'testing' })
+    try {
+      const result = await api.testWeComConnection(group, editingId, { botId, secret: draft.secret || undefined }, request.signal)
+      if (connectionTestRequest.current === request) setConnectionTest(result)
+    } catch (err) {
+      if (connectionTestRequest.current !== request) return
+      const key = err instanceof ApiError ? connectionTestErrors[err.code] : undefined
+      const errors = fieldText(err)
+      const message = key ? t(key) : errors.botId || errors.secret ||
+        (err instanceof ApiError ? errorText(err) : t('connector.testFailed'))
+      setConnectionTest({ status: 'failed', message })
+    } finally {
+      if (connectionTestRequest.current === request) connectionTestRequest.current = null
+    }
+  }
   const patch = <K extends keyof ConnectorInput>(key: K, value: ConnectorInput[K]) =>
     setEditor((previous) => ({ ...previous, draft: { ...previous.draft, [key]: value } }))
   const patchIM = <K extends keyof IMConnectorSettings>(key: K, value: IMConnectorSettings[K]) =>
     setEditor((previous) => ({ ...previous, draft: { ...previous.draft, im: { ...previous.draft.im, [key]: value } } }))
-  const chooseConnection = (channel: ChannelChoice, kind: ConnectorKind | null) => {
-    if (editingId || savingRef.current || (channelId === channel.id && selectedKind === kind)) return
-    const next = draftOf()
-    next.channelId = channel.id
-    next.selectedKind = kind
-    if (kind) next.draft.kind = kind
-    setEditor(next)
+  const chooseConnection = (kind: ConnectorKind) => {
+    if (editingId || savingRef.current || selectedKind === kind) return
+    clearConnectionTest()
+    if (selectedKind) kindDrafts.current.set(selectedKind, editor)
+    const next = kindDrafts.current.get(kind) ?? draftOf(undefined, kind)
+    setEditor({ ...next, draft: { ...next.draft, name: draft.name, enabled: draft.enabled } })
     setGroupExpanded(false)
     setError('')
     setFields({})
   }
   const visibleKind = current?.kind ?? selectedKind
+  const kindOption = connectionTypes.find((item) => item.kind === visibleKind)
   const destinations = useQuery({
-    queryKey: ['connectors', editingId, 'destinations'],
-    queryFn: () => api.listConnectorDestinations(editingId!),
-    enabled: !!editingId && visibleKind === 'wecom',
+    queryKey: ['connectors', group, 'destinations', editingId],
+    queryFn: () => api.listConnectorDestinations(group, editingId!),
+    enabled: !!editingId && visibleKind === 'wecom' && groupExpanded,
     refetchInterval: 10000,
-  })
-  const [agentSearch, setAgentSearch] = useState('')
-  const [agentQuery, setAgentQuery] = useState('')
-  const [agentPage, setAgentPage] = useState(1)
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setAgentQuery(agentSearch.trim())
-      setAgentPage(1)
-    }, 240)
-    return () => window.clearTimeout(timer)
-  }, [agentSearch])
-  const agents = useQuery({
-    queryKey: ['agents', 'connector-options', locale, agentQuery, agentPage],
-    queryFn: () => api.listAgents({ q: agentQuery, page: agentPage, pageSize: 20 }),
-    enabled: visibleKind === 'wecom',
-  })
-  const agentItems = agents.data?.items ?? []
-  const needsSelectedAgent = visibleKind === 'wecom' && !!draft.im.agentId && !agentItems.some((agent) => agent.id === draft.im.agentId)
-  const selectedAgent = useQuery({
-    queryKey: ['agents', 'connector-selected', draft.im.agentId, locale],
-    queryFn: () => api.getAgent(draft.im.agentId),
-    enabled: needsSelectedAgent,
   })
   const save = async (event: FormEvent) => {
     event.preventDefault()
-    if (savingRef.current || deletingRef.current || !visibleKind) return
+    if (savingRef.current || deletingRef.current || connectionTestRequest.current || !visibleKind) return
     const submitted = editor
     const submittedSnapshot = JSON.stringify(submitted)
-    const payload: ConnectorInput = {
-      ...submitted.draft,
-      im: {
-        ...submitted.draft.im,
-        allowedUsers: submitted.usersText.split(/[\s,，]+/).map((value) => value.trim()).filter(Boolean),
-      },
-    }
+    const payload = { ...submitted.draft }
     setError('')
     setFields({})
     if (payload.kind === 'custom_webhook' && submitted.headersText.trim()) {
@@ -253,11 +332,12 @@ function ConnectorEditor({ connectorId, headSlot }: { connectorId: string; headS
     setSaving(true)
     try {
       press('connector.create')
-      const saved = editingId ? await api.updateConnector(editingId, payload) : await api.createConnector(payload)
-      await queryClient.cancelQueries({ queryKey: ['connectors', 'detail', saved.connector.id] })
-      queryClient.setQueryData(['connectors', 'detail', saved.connector.id], saved.connector)
-      void queryClient.invalidateQueries({ queryKey: ['connectors', 'list'] })
+      const saved = editingId ? await api.updateConnector(group, editingId, payload) : await api.createConnector(group, payload)
+      await queryClient.cancelQueries({ queryKey: ['connectors', group, 'detail', saved.connector.id] })
+      queryClient.setQueryData(['connectors', group, 'detail', saved.connector.id], saved.connector)
+      void queryClient.invalidateQueries({ queryKey: ['connectors', group, 'list'] })
       if (!mounted.current) return
+      clearConnectionTest()
       initialized.current = true
       if (!editingId) setCreatedId(saved.connector.id)
       const stillDirty = latestSnapshot.current !== submittedSnapshot
@@ -268,7 +348,7 @@ function ConnectorEditor({ connectorId, headSlot }: { connectorId: string; headS
         setEditor(next)
         setBaseline(JSON.stringify(next))
         if (connectorId === 'new') {
-          navigation.afterSave(space.href(`/connectors/${encodeURIComponent(saved.connector.id)}`), { replace: true })
+          navigation.afterSave(route(saved.connector.id), { replace: true })
         }
       }
     } catch (err) {
@@ -276,7 +356,6 @@ function ConnectorEditor({ connectorId, headSlot }: { connectorId: string; headS
         const nextFields = fieldText(err)
         setFields(nextFields)
         setError(errorText(err))
-        if (nextFields.allowedUsers || nextFields.mentionName || nextFields.allowedChats) setAccessExpanded(true)
         if (nextFields.mentionName || nextFields.allowedChats) setGroupExpanded(true)
         if (nextFields.headers) setHeadersExpanded(true)
       }
@@ -291,16 +370,18 @@ function ConnectorEditor({ connectorId, headSlot }: { connectorId: string; headS
     setDeleteError('')
   }
   const remove = async () => {
-    if (!deleteTarget || deletingRef.current || savingRef.current) return
+    if (!deleteTarget || deletingRef.current || savingRef.current || connectionTestRequest.current) return
     const target = deleteTarget
     deletingRef.current = true
     setDeleting(true)
     setDeleteError('')
     press('connector.delete')
     try {
-      await api.deleteConnector(target.id)
-      void queryClient.invalidateQueries({ queryKey: ['connectors', 'list'] })
-      if (mounted.current) navigation.afterSave(space.href('/connectors'))
+      await api.deleteConnector(group, target.id)
+      void queryClient.invalidateQueries({ queryKey: ['connectors', group, 'list'] })
+      void queryClient.invalidateQueries({ queryKey: integrationKeys.index(group) })
+      void queryClient.invalidateQueries({ queryKey: ['outbound-channels', group] })
+      if (mounted.current) navigation.afterSave(route())
     } catch (err) {
       if (mounted.current) setDeleteError(errorText(err))
     } finally {
@@ -311,141 +392,114 @@ function ConnectorEditor({ connectorId, headSlot }: { connectorId: string; headS
 
   const head = <header className="configuration-resource-head configuration-connector-head">
     <h1 className="wb-resource-title" title={draft.name.trim() || current?.name}>{draft.name.trim() || current?.name || t(editingId ? 'connector.title' : 'connector.new')}</h1>
-    {current ? <span className="configuration-inline-meta">{t(connectionTypes.find((option) => option.kind === current.kind)?.title ?? 'connector.title')}</span> : null}
+    {current && kindOption ? <span className="configuration-inline-meta">{t(kindOption.title)}</span> : null}
     {dirty ? <span className="configuration-dirty connector-dirty" title={t('agents.unsaved')} role="status">
       <span className="wb-visually-hidden">{t('agents.unsaved')}</span>
     </span> : null}
-    <Button type="submit" form="connector-settings" variant="primary" size="sm" loading={saving} disabled={deleting || !visibleKind}>{t('common.save')}</Button>
+    {current && <IconButton label={t('common.delete')} disabled={saving || deleting || testing} onClick={() => {
+      setDeleteTarget(current)
+      setDeleteError('')
+    }}><TrashIcon size={16} /></IconButton>}
+    <Button type="submit" form="connector-settings" variant="primary" size="sm" loading={saving} disabled={deleting || testing || !visibleKind}>{t('common.save')}</Button>
   </header>
 
   return <>
     {headSlot ? createPortal(head, headSlot) : head}
     <QueryFeedback pending={!!editingId && detail.isPending} error={detail.error} onRetry={() => void detail.refetch()} />
     {(!editingId || current) && <div className="automation-content connector-content">
-        {current && <div className={`automation-connection automation-connection-${current.status}`} role="status">
-          <strong>{t(`connector.status.${current.status}`)}</strong>
-          {current.lastError && <span>{current.lastError}</span>}
-        </div>}
+        {current && <ConnectionStatus connector={current} editable />}
         <form id="connector-settings" className="automation-form" onSubmit={save}>
-          {!current && <section className="connector-section" aria-labelledby="connector-channel-heading">
-            <h2 id="connector-channel-heading" className="connector-section-title">{t('connector.channel')}</h2>
-            <div className="connector-channel-grid" role="group" aria-label={t('connector.channel')}>
-              {channels.map((channel) => {
-                const Icon = channel.icon
-                const selected = channelId === channel.id
-                return <button key={channel.id} className={`connector-choice${selected ? ' connector-choice-selected' : ''}`}
-                  type="button" disabled={saving} aria-pressed={selected}
-                  onClick={() => { if (!selected) chooseConnection(channel, channel.kinds.length === 1 ? channel.kinds[0] : null) }}>
-                  <span className="connector-choice-icon"><Icon size={18} /></span>
-                  {selected && <span className="connector-choice-check"><CheckIcon size={12} /></span>}
-                  <span className="connector-choice-title">{t(channel.title)}</span>
-                </button>
-              })}
-            </div>
-          </section>}
-          {!current && selectedChannel && selectedChannel.kinds.length > 1 && <section className="connector-section" aria-labelledby="connector-type-heading">
+          {!current && !initialKind && <section className="connector-section" aria-labelledby="connector-type-heading">
             <h2 id="connector-type-heading" className="connector-section-title">{t('connector.kind')}</h2>
             <div className="connector-type-grid" role="group" aria-label={t('connector.kind')}>
-              {connectionTypes.filter((option) => selectedChannel.kinds.includes(option.kind)).map((option) => {
+              {connectionTypes.map((option) => {
                 const Icon = option.icon
                 const selected = visibleKind === option.kind
                 return <button key={option.kind} className={`connector-choice${selected ? ' connector-choice-selected' : ''}`}
-                  type="button" disabled={saving} aria-pressed={selected} onClick={() => chooseConnection(selectedChannel, option.kind)}>
+                  type="button" disabled={saving} aria-label={t(option.title)} aria-pressed={selected} onClick={() => chooseConnection(option.kind)}>
                   <span className="connector-choice-icon"><Icon size={18} /></span>
                   {selected && <span className="connector-choice-check"><CheckIcon size={12} /></span>}
-                  <span className="connector-choice-title">{t(option.choiceTitle)}</span>
+                  <span className="connector-choice-title">{t(option.title)}<small>{t(option.usage)}</small></span>
                 </button>
               })}
             </div>
           </section>}
           {visibleKind && <section id="connector-configuration" className="connector-section connector-config" aria-labelledby="connector-config-heading">
-            <h2 id="connector-config-heading" className="connector-section-title">{t('connector.configuration')}</h2>
+            <div className="heading-with-info">
+              <h2 id="connector-config-heading" className="connector-section-title">{t('connector.configuration')}</h2>
+              {draft.kind === 'wecom' && <InfoTip label={t('connector.kind.bot')}>{t('integrations.wecomSettingsHelp') + ' ' + t('integrations.triggerIdentity')}</InfoTip>}
+              {draft.kind === 'wecom' && <a className="connector-guide" aria-label={t('connector.wecomDocs')} title={t('connector.wecomDocs')}
+                href="https://developer.work.weixin.qq.com/document/path/101463" target="_blank" rel="noopener noreferrer"><BookOpenIcon size={16} /></a>}
+            </div>
+            {!current && initialKind && <Field label={t('connector.kind')} help={kindOption && t(kindOption.usage)}>
+              <Select value={visibleKind} disabled={saving} onChange={(event) => chooseConnection(event.target.value as ConnectorKind)}>
+                {connectionTypes.map((option) => <option key={option.kind} value={option.kind}>{t(option.title)}</option>)}
+              </Select>
+            </Field>}
             <Field label={t('connector.name')} htmlFor="connector-name" error={fields.name}>
               <Input id="connector-name" required maxLength={120} value={draft.name}
                 onChange={(e) => patch('name', e.target.value)} placeholder={t('connector.namePlaceholder')} />
             </Field>
           {draft.kind === 'wecom' ? <>
             <div className="connector-core-row">
-            <Field label={t('connector.botId')} htmlFor="connector-bot-id" error={fields.botId}>
-              <Input id="connector-bot-id" required value={draft.im.botId} onChange={(e) => patchIM('botId', e.target.value)} autoComplete="off" /></Field>
-            <Field label={t('connector.secret')} htmlFor="connector-secret" error={fields.secret} help={current ? t('connector.secretKeep') : undefined}>
-              <Input id="connector-secret" type="password" required={!current} value={draft.secret} onChange={(e) => patch('secret', e.target.value)} autoComplete="new-password" /></Field>
+              <Field label={t('connector.botId')} htmlFor="connector-bot-id" error={fields.botId}>
+                <Input id="connector-bot-id" required value={draft.im.botId} autoComplete="off"
+                  onChange={(event) => { clearConnectionTest(); patchIM('botId', event.target.value) }} />
+              </Field>
+              <Field label={t('connector.secret')} htmlFor="connector-secret" error={fields.secret}
+                hint={current ? t(needsBotSecret ? 'connector.secretForNewBot' : 'connector.secretSaved') : undefined}>
+                <Input id="connector-secret" type="password" required={needsBotSecret} value={draft.secret}
+                  placeholder={current ? t('connector.secretReplace') : undefined}
+                  onChange={(event) => { clearConnectionTest(); patch('secret', event.target.value) }} autoComplete="new-password" />
+              </Field>
             </div>
-            <a className="automation-link" href="https://developer.work.weixin.qq.com/document/path/101463" target="_blank" rel="noopener noreferrer">{t('connector.wecomDocs')}</a>
-            <div className="connector-core-row">
-            <Field label={t('agents.searchLabel')} htmlFor="connector-agent-search">
-              <Input id="connector-agent-search" value={agentSearch} onChange={(event) => setAgentSearch(event.target.value)} placeholder={t('agents.search')} />
-            </Field>
-            <Field label={t('connector.agent')} htmlFor="connector-agent" error={fields.agentId}>
-              <Select id="connector-agent" required value={draft.im.agentId} onChange={(e) => patchIM('agentId', e.target.value)}>
-                <option value="">{t('connector.pickAgent')}</option>
-                {draft.im.agentId && !agentItems.some((agent) => agent.id === draft.im.agentId) &&
-                  <option value={draft.im.agentId}>
-                    {selectedAgent.data ? localizedText(selectedAgent.data.agent.name, selectedAgent.data.agent.defaultLocale, locale) :
-                      selectedAgent.isFetching ? t('docs.loading') : t('connector.agentUnavailable')}
-                  </option>}
-                {agentItems.map((agent) => <option key={agent.id} value={agent.id}>{localizedText(agent.name, agent.defaultLocale, locale)}</option>)}
-              </Select>
-            </Field>
+            <div className="connector-test">
+              <Button type="button" size="sm" loading={testing}
+                disabled={saving || deleting || !canTestConnection}
+                aria-describedby={showTestHint ? 'connector-test-hint' : undefined} onClick={() => void testConnection()}>
+                {t(testing ? 'connector.testing' : 'connector.test')}
+              </Button>
+              <div role="status">
+                {(connectionTest?.status === 'verified' || connectionTest?.status === 'connected') &&
+                  <p className="connector-test-result"><CheckIcon size={14} />{t(connectionTest.status === 'verified' ? 'connector.testVerified' : 'connector.testConnected')}</p>}
+              </div>
+              {connectionTest?.status === 'failed' &&
+                <p className="connector-test-result connector-test-error" role="alert"><AlertIcon size={14} />{connectionTest.message}</p>}
+              {showTestHint && <p id="connector-test-hint" className="automation-hint connector-test-hint">{t('connector.testSingleSession')}</p>}
             </div>
-            <QueryFeedback pending={agents.isPending} error={agents.error} onRetry={() => void agents.refetch()} />
-            {agents.isSuccess && !agents.isFetching && agents.data.total === 0 && agentQuery ?
-              <p className="field-hint" role="status">{t('agents.emptyFiltered')}</p> : null}
-            {needsSelectedAgent && <QueryFeedback pending={selectedAgent.isFetching} error={selectedAgent.error} onRetry={() => void selectedAgent.refetch()} />}
-            {(agentPage > 1 || agents.data && agents.data.total > agents.data.pageSize) && <div className="automation-actions">
-              <Button type="button" disabled={agentPage === 1 || agents.isFetching}
-                onClick={() => setAgentPage((page) => page - 1)}>{t('pagination.previous')}</Button>
-              <Button type="button" disabled={!agents.data || agentPage * agents.data.pageSize >= agents.data.total || agents.isFetching}
-                onClick={() => setAgentPage((page) => page + 1)}>{t('pagination.next')}</Button>
-            </div>}
-            {agents.isSuccess && agents.data.total === 0 && !agentQuery && <a className="automation-link" href={space.href('/agents/new')} onClick={(event) => {
-              event.preventDefault()
-              press('connector.createAgent')
-              navigate(space.href('/agents/new'))
-            }}>{t('connector.createAgent')}</a>}
-            <details className="configuration-disclosure connector-access" open={accessExpanded}
-              onToggle={(event) => setAccessExpanded(event.currentTarget.open)}>
-              <summary className="configuration-summary"><span>{t('connector.allow')}</span>
-                <ChevronDownIcon size={14} />
-              </summary>
-            <Field label={t('connector.allow')} hideLabel htmlFor="connector-allowed" error={fields.allowedUsers} hint={t('connector.allowHint')}>
-              <Textarea id="connector-allowed" className="automation-textarea" required rows={2} onInvalid={(event) => {
-                const section = event.currentTarget.closest('details')
-                if (section) section.open = true
-                setAccessExpanded(true)
-              }}
-                aria-invalid={!!fields.allowedUsers} value={usersText}
-                onChange={(e) => setEditor((previous) => ({ ...previous, usersText: e.target.value }))}
-                placeholder="zhangsan\nlisi" />
-            </Field>
             <div className="connector-group-settings">
               <div className="heading-with-info">
                 <button type="button" className="connector-group-toggle" aria-expanded={groupExpanded} aria-controls="connector-group-fields" onClick={() => setGroupExpanded((expanded) => !expanded)}>
                   {t('connector.groupAccess')} <ChevronDownIcon size={14} />
                 </button>
-                {!current ? <InfoTip label={t('connector.groupAccess')}>{t('connector.groupHint')}</InfoTip> : null}
+                <InfoTip label={t('connector.groupAccess')}>{t('connector.groupHint')}</InfoTip>
               </div>
               <div id="connector-group-fields" className="connector-group-fields" hidden={!groupExpanded}>
                 <Field label={t('connector.mentionName')} htmlFor="connector-mention" error={fields.mentionName} help={t('connector.mentionHint')}>
                   <Input id="connector-mention" value={draft.im.mentionName} onChange={(e) => patchIM('mentionName', e.target.value)} placeholder={t('connector.mentionPlaceholder')} /></Field>
-                {current && <Field label={t('connector.approvedGroups')} error={fields.allowedChats}>
+                {current && <div className="connector-chat-access">
+                  <div className="heading-with-info">
+                    <h3>{t('connector.approvedGroups')}</h3>
+                    <IconButton type="button" label={t('connector.refreshGroups')} disabled={destinations.isFetching}
+                      onClick={() => void destinations.refetch()}><RefreshIcon size={14} /></IconButton>
+                  </div>
                   <QueryFeedback pending={destinations.isPending} error={destinations.error} onRetry={() => void destinations.refetch()} />
-                  <div className="automation-choices">
+                  <div className="connector-chat-list">
                     {[...new Set([
                       ...(destinations.data?.items ?? []).filter((destination) => destination.chatType === 'group').map((destination) => destination.chatId),
                       ...draft.im.allowedChats,
-                    ])].map((chatId) => <label key={chatId} className="automation-check">
+                    ])].map((chatId) => <label key={chatId} className="automation-check" title={chatId}>
                       <input type="checkbox" checked={draft.im.allowedChats.includes(chatId)} onChange={(event) => patchIM('allowedChats', event.target.checked
                         ? [...draft.im.allowedChats, chatId]
-                        : draft.im.allowedChats.filter((id) => id !== chatId))} />{chatId}
+                        : draft.im.allowedChats.filter((id) => id !== chatId))} /><span>{chatId}</span>
                     </label>)}
                     {destinations.isSuccess && !destinations.data.items.some((destination) => destination.chatType === 'group') && !draft.im.allowedChats.length &&
                       <span className="automation-hint">{t('connector.noGroups')}</span>}
                   </div>
-                </Field>}
+                  {fields.allowedChats && <p className="field-error" role="alert">{fields.allowedChats}</p>}
+                </div>}
               </div>
             </div>
-            </details>
           </> : draft.kind === 'wecom_webhook' ? <>
             <Field label={t('connector.webhookUrl')} htmlFor="connector-webhook-url" error={fields.webhookUrl} help={current ? t('connector.webhookKeep') : undefined}>
               <Input id="connector-webhook-url" type="password" required={!current} value={draft.webhookUrl} onChange={(e) => patch('webhookUrl', e.target.value)}
@@ -479,13 +533,9 @@ function ConnectorEditor({ connectorId, headSlot }: { connectorId: string; headS
             {t(draft.kind === 'wecom' ? 'connector.enabled' : 'connector.webhookEnabled')}
           </label>
           {error && <p className="automation-error" role="alert">{error}</p>}
-            <div className="automation-actions connector-danger-actions">
-              {current && <Button type="button" variant="danger" disabled={saving || deleting} onClick={() => {
-                setDeleteTarget(current)
-                setDeleteError('')
-              }}>{t('common.delete')}</Button>}</div>
           </section>}
         </form>
+        {current && connectorDetails?.(current)}
       </div>}
     <DiscardChangesDialog {...navigation.discardPrompt} />
     <Modal open={!!deleteTarget} onClose={closeDelete} title={t('common.delete')} size="sm" busy={deleting}
@@ -493,7 +543,7 @@ function ConnectorEditor({ connectorId, headSlot }: { connectorId: string; headS
         <Button type="button" disabled={deleting} onClick={closeDelete}>{t('common.cancel')}</Button>
         <Button type="button" variant="danger" loading={deleting} onClick={() => void remove()}>{t('common.delete')}</Button>
       </>}>
-      <p>{t('connector.deleteConfirm')}</p>
+      <p>{t(deleteTarget?.kind === 'wecom' ? 'connector.deleteBotConfirm' : 'connector.deleteConfirm')}</p>
       <p className="ag-modal-name">{deleteTarget?.name}</p>
       {deleteError && <p className="automation-error" role="alert">{deleteError}</p>}
     </Modal>

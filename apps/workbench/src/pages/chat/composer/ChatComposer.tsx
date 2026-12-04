@@ -6,10 +6,9 @@ import { BookOpenIcon, CloseIcon, PlayIcon, RolesIcon, SendIcon, StopIcon } from
 import { useI18n } from '@console/i18n'
 import type { Agent, BriefSummary, ChatContext, HandbookDefaults, PendingQuestion, Preset, PresetKind, ReasoningEffort } from '@console/types'
 import ContextRing from './ContextRing'
-import MemoryMenu from './MemoryMenu'
+import ComposerMenu from './ComposerMenu'
 import { PresetCommands } from '../../../components/presets/PresetCommands'
 import { AgentPicker, ModelPicker, type ModelChoice } from './ChatControls'
-import { HandbookPicker } from './HandbookPicker'
 
 export interface StagedPreset {
   action: 'install' | 'drop'
@@ -20,14 +19,15 @@ export interface StagedPreset {
 
 export default function ChatComposer({
   onDraft, inputRef, pending, busy, inFlight, running, stopping, cancelRequested,
-  commands, availablePresets, onCommand, installed, onDropPreset, staged, onStagePreset, onUnstage, onOpenMemory,
+  commands, availablePresets, onCommand, installed, onDropPreset, staged, onStagePreset, onUnstage, onOpenMemory, onOpenOutbound,
   home, briefs, defaults, defaultBriefs, onToggleBrief, onRemoveBrief,
   context, choices, current, fallbackLabel, contextWindow, effort, pickerDisabled, onPickModel, onSubmit,
   agents, agent, onPickAgent,
-  hasConversation, onAddImages, richRef, draft, landing = false, uploading = false, modelsLoading = false,
+  hasConversation, onAddImages, richRef, draft, descriptionId, landing = false, uploading = false, modelsLoading = false,
 }: {
   onDraft: (value: string) => void
   landing?: boolean
+  descriptionId?: string
   inputRef: RefObject<HTMLDivElement | null>
   richRef: RefObject<RichComposerHandle | null>
   draft: string
@@ -48,6 +48,7 @@ export default function ChatComposer({
   onStagePreset: (preset: Preset) => void
   onUnstage: (preset: StagedPreset) => void
   onOpenMemory: (scope: 'memory' | 'note') => void
+  onOpenOutbound?: () => void
   home: string
   briefs: Pick<BriefSummary, 'id' | 'title' | 'version'>[]
   defaults?: HandbookDefaults
@@ -128,6 +129,7 @@ export default function ChatComposer({
         </ul> : null}
       </div>
       <RichComposer handle={richRef} element={inputRef} value={draft} onChange={onDraft}
+        descriptionId={descriptionId}
         onPictureClick={setShown}
         placeholder={pending ? t('workbench.answerInComposer') : t('workbench.placeholder')}
         onPasteFiles={onAddImages} onSend={onSubmit}
@@ -152,10 +154,9 @@ export default function ChatComposer({
         anchor={inputRef} onPick={(preset: Preset) => onCommand(`/${preset.key}`)} />
       <div className="wb-composer-bar">
         <div className="wb-composer-tools">
-          <HandbookPicker home={home} briefs={briefs} onToggleBrief={onToggleBrief} available={availablePresets} installed={installed}
-            defaults={defaults} defaultBriefs={defaultBriefs} staged={staged} onStage={onStagePreset} onUnstage={onUnstage}
-            onDrop={onDropPreset} disabled={handbookDisabled} composer={boxRef} />
-          <MemoryMenu hasConversation={hasConversation} onOpen={onOpenMemory} />
+          <ComposerMenu hasConversation={hasConversation} onOpenScratchpad={onOpenMemory} onOpenOutbound={onOpenOutbound}
+            composer={boxRef} handbook={{ home, briefs, onToggleBrief, available: availablePresets, installed, defaults,
+              defaultBriefs, staged, onStage: onStagePreset, onUnstage, onDrop: onDropPreset, disabled: handbookDisabled }} />
         </div>
         <div className="wb-composer-pickers">
           {agents?.length ? <AgentPicker agents={agents} current={agent ?? null} disabled={pickerDisabled} onPick={(next) => onPickAgent?.(next)} /> : null}

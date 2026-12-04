@@ -646,6 +646,7 @@ export interface Conversation {
   starters?: StarterSets
   /** The agent's fallback content language, copied with the starter map. */
   agentDefaultLocale?: string
+  externalThread?: boolean
   createdBy: string
   version: number
   createdAt: string
@@ -1461,8 +1462,6 @@ export interface ConnectorInput {
 
 export interface IMConnectorSettings {
   botId: string
-  agentId: string
-  allowedUsers: string[]
   allowedChats: string[]
   mentionName: string
 }
@@ -1475,16 +1474,103 @@ export interface ConnectorDestination {
 
 export interface Connector {
   id: string
+  groupId?: string
   ownerId: string
   category: 'im'
   kind: ConnectorInput['kind']
   name: string
   enabled: boolean
-  status: 'disconnected' | 'connecting' | 'connected' | 'ready' | 'error'
+  status: 'disconnected' | 'connecting' | 'connected' | 'ready' | 'error' | 'invalid_credentials' | 'replaced'
   lastError: string
   createdAt: string
   updatedAt: string
   im?: IMConnectorSettings & { secretHint: string }
+}
+
+export type ChannelOwnerType = 'agent' | 'conversation'
+export type ChannelKind = 'schedule' | 'webhook' | 'wecom' | 'send'
+export type ChannelContext = 'fresh' | 'external'
+export interface ChannelSchedule {
+  mode: 'cron' | 'once'
+  cron?: string
+  runAt?: string
+  timezone: string
+}
+export interface ChannelBindingInput {
+  name: string
+  enabled: boolean
+  ownerType: ChannelOwnerType
+  ownerId: string
+  kind: ChannelKind
+  connectionId?: string
+  schedule?: ChannelSchedule
+  condition?: { field: string; equals: unknown }
+  input?: string
+  instructions?: string
+  context?: ChannelContext
+  outboundEnabled?: boolean
+  replyMode?: 'off' | 'tool' | 'assistant'
+  outboundInstructions?: string
+  recipient?: Pick<ConnectorDestination, 'chatType' | 'chatId'>
+}
+export interface ChannelBinding extends ChannelBindingInput {
+  id: string
+  groupId?: string
+  schema?: Record<string, unknown>
+  ownerName?: string
+  ownerNames?: Record<string, string>
+  ownerGroupId?: string
+  nextRuns?: string[]
+}
+export interface OutboundChannelConfiguration {
+  bindings: ChannelBinding[]
+  inherited?: ChannelBinding[]
+  overridden?: ChannelBinding[]
+  connections: Connector[]
+}
+export interface IntegrationEndpoint {
+  id: string
+  groupId?: string
+  name: string
+}
+export interface ChannelRun {
+  deliveryStatus?: string
+  sourceRemoved?: boolean
+  retryableDeliveryIds?: string[]
+  id: string
+  bindingId?: string
+  name: string
+  kind: ChannelKind | 'workbench'
+  ownerType?: ChannelOwnerType
+  ownerId?: string
+  eventId: string
+  createdAt: string
+  status: string
+  turnId?: string
+  conversationId?: string
+  groupId?: string
+  error?: string
+  payload?: unknown
+  input?: string
+  output?: string
+  toolCalls?: ConversationTool[]
+  channelTools?: { name: string; description: string; parameters: unknown; destinationNames?: Record<string, string> }[]
+  test?: boolean
+  canRetry?: boolean
+  deliveryRetries?: ChannelDeliveryRetry[]
+}
+export interface ChannelDeliveryRetry {
+  toolCallId: string
+  status: string
+  error?: string
+  createdAt: string
+  finishedAt?: string
+}
+export interface IntegrationIndex {
+  bindings: ChannelBinding[]
+  endpoints: IntegrationEndpoint[]
+  runs: ChannelRun[]
+  occupiedInboundConnectionIds?: string[]
 }
 
 /** One field of a change in the audit trail, before and after, as they were. */

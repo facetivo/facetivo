@@ -45,6 +45,7 @@ import { AgentDataScopeDialog } from './AgentDataScopeDialog'
 import { HandbookDefaultsDrawer } from '../HandbookDefaultsDrawer'
 import ShareAgentDialog from './ShareAgentDialog'
 import ToolGlyph from '../../pages/chat/thread/ToolGlyph'
+import { OutboundChannels } from '../../pages/integrations/OutboundChannels'
 import '../../pages/configuration.css'
 
 const MAX_STARTERS = 4
@@ -98,6 +99,8 @@ interface Props {
   onBack: () => void
   /** The page's title row, where this editor is one surface of a page rather than the page. */
   headSlot?: HTMLElement | null
+  outboundLinked?: boolean
+  onCloseOutboundLink?: () => void
 }
 
 const emptyForm = (defaultLocale: Locale): FormState => ({
@@ -210,6 +213,8 @@ export default function AgentEditor({
   onStartChat,
   onBack,
   headSlot,
+  outboundLinked,
+  onCloseOutboundLink,
 }: Props) {
   const { t, errorText, fieldText, locale } = useI18n()
   const { push } = useToast()
@@ -241,6 +246,7 @@ export default function AgentEditor({
   const [shareOpen, setShareOpen] = useState(false)
   const [scopeOpen, setScopeOpen] = useState(false)
   const [handbookOpen, setHandbookOpen] = useState(false)
+  const [outboundOpen, setOutboundOpen] = useState(false)
   const [currentSection, setCurrentSection] = useState('identity')
   const scrollArea = useRef<HTMLDivElement>(null)
   const jumpDestination = useRef<number | null>(null)
@@ -359,6 +365,8 @@ export default function AgentEditor({
     ? space?.groups.find((group) => group.id === agent.groupId)?.name
     : agent.ownerId === user?.id ? t('spaces.personal') : agent.ownerName
   const scopeGroup = agent?.groupId ?? (creating ? home : '')
+  const showOutbound = Boolean(agent && (agent.groupId ? agent.groupId === space?.homeKey : !readOnly && !space?.homeKey))
+  const canEditOutbound = showOutbound && (!agent?.groupId || Boolean(space?.canManage))
   const canConfigureScope = Boolean(scopeGroup && scopeGroup === space?.homeKey && space.canEdit)
 
   const dirty =
@@ -572,6 +580,7 @@ export default function AgentEditor({
     { id: 'model', label: t('agents.model') },
     { id: 'instructions', label: t('agents.instructions') },
     ...(!readOnly ? [{ id: 'handbook', label: t('handbook.defaults') }] : []),
+    ...(showOutbound ? [{ id: 'outbound', label: t('integrations.outboundChannels') }] : []),
     { id: 'tools', label: t('agents.tools') },
     ...(scopeGroup ? [{ id: 'data-scope', label: t('agents.dataScope') }] : []),
     { id: 'starters', label: t('agents.starters') },
@@ -843,6 +852,14 @@ export default function AgentEditor({
             </div>
           </section> : null}
 
+          {showOutbound && <section id="ag-outbound" className="ag-section">
+            <div className="ag-switch-row">
+              <h2 id="ag-outbound-title" className="ag-section-title">{t('integrations.outboundChannels')}</h2>
+              <Button id="ag-outbound-edit" size="sm" aria-labelledby="ag-outbound-edit ag-outbound-title"
+                onClick={() => setOutboundOpen(true)}>{t(canEditOutbound ? 'common.edit' : 'integrations.viewChannels')}</Button>
+            </div>
+          </section>}
+
           <details id="ag-tools" className="ag-section configuration-disclosure">
             <summary className="configuration-summary">
               <span>{t('agents.tools')}</span>
@@ -1080,6 +1097,12 @@ export default function AgentEditor({
         onClose={() => setScopeOpen(false)} /> : null}
       {handbookOpen && !readOnly && agent ? <HandbookDefaultsDrawer target={{ type: 'agent', id: agent.id, home: agent.groupId ?? '' }}
         onClose={() => setHandbookOpen(false)} /> : null}
+      {agent && showOutbound && (outboundOpen || outboundLinked) && <OutboundChannels
+        owner={{ ownerId: agent.id, ownerType: 'agent', name: headerName }}
+        onClose={() => {
+          setOutboundOpen(false)
+          if (outboundLinked) onCloseOutboundLink?.()
+        }} />}
 
       <Modal
         open={deleteOpen}

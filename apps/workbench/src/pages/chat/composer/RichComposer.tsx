@@ -40,6 +40,7 @@ export default function RichComposer({
   onKeyDown,
   onPictureClick,
   placeholder,
+  descriptionId,
 }: {
   handle: RefObject<RichComposerHandle | null>
   /** The editing surface itself, for whoever needs to focus it or anchor a menu to it. */
@@ -54,6 +55,7 @@ export default function RichComposer({
   onSend: () => void
   onPasteFiles: (files: File[]) => void
   placeholder: string
+  descriptionId?: string
 }) {
   const box = useRef<HTMLDivElement>(null)
   const written = useRef<string | null>(null)
@@ -158,6 +160,7 @@ export default function RichComposer({
       role="textbox"
       aria-multiline="true"
       aria-label={placeholder}
+      aria-describedby={descriptionId}
       data-placeholder={placeholder}
       suppressContentEditableWarning
       onCompositionStart={() => { composing.current = true }}

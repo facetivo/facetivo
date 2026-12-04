@@ -23,6 +23,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 	"github.com/facetivo/facetivo/server/internal/platform/tooling"
+	"github.com/google/uuid"
 )
 
 // Service owns workbench threads. Access is by ownership, not by capability: a thread belongs to
@@ -51,8 +52,10 @@ type Service struct {
 	agents Agents
 	// putter stores a tool's answer when the call asked for it. Optional: a build without one answers
 	// every question and stores none of the answers.
-	putter   Putter
-	pictures Pictures
+	putter        Putter
+	pictures      Pictures
+	channelTools  func(context.Context, *domain.User, *domain.Conversation, *domain.TurnSource) ([]tooling.Tool, error)
+	executorSlots chan struct{}
 }
 
 // Putter is where an answer goes when a call says to put it away.
@@ -88,7 +91,7 @@ func New(repo *store.Repo, providers *providers.Service,
 	// The catalogue arrives rather than being assembled here: a run knows what a tool is for and
 	// how to offer it, and nothing about which domains exist. Adding a domain is a provider
 	// registered at the composition root, not an edit to this constructor.
-	return &Service{repo: repo, providers: providers, tools: tools, users: users}
+	return &Service{repo: repo, providers: providers, tools: tools, users: users, executorSlots: make(chan struct{}, 4)}
 }
 
 // Spaces is the group question a thread asks before it is created in one, and the section of the
@@ -201,15 +204,22 @@ const (
 
 // `groupID` is the space the page is looking at: empty for the person's own, a group for a
 // conversation started inside one.
-func (s *Service) List(ctx context.Context, actor *domain.User, cursor, groupID, search string,
+func (s *Service) List(ctx context.Context, actor *domain.User, cursor, groupID, search, agentID string,
 	limit int) ([]domain.Conversation, string, error) {
+	if agentID != "" {
+		id, err := uuid.Parse(agentID)
+		if err != nil {
+			return nil, "", httpx.ErrNotFound
+		}
+		agentID = id.String()
+	}
 	if limit <= 0 {
 		limit = defaultPageSize
 	}
 	if limit > maxPageSize {
 		limit = maxPageSize
 	}
-	items, err := s.repo.ListConversations(ctx, actor.ID, cursor, groupID, strings.TrimSpace(search), limit)
+	items, err := s.repo.ListConversations(ctx, actor.ID, cursor, groupID, strings.TrimSpace(search), agentID, limit)
 	if err != nil {
 		return nil, "", err
 	}
@@ -221,6 +231,14 @@ func (s *Service) List(ctx context.Context, actor *domain.User, cursor, groupID,
 }
 
 func (s *Service) Get(ctx context.Context, actor *domain.User, id string) (*domain.Conversation, error) {
+	item, err := s.ownedConversation(ctx, actor, id)
+	if err == nil && item.WeComPrivate {
+		return nil, httpx.ErrNotFound
+	}
+	return item, err
+}
+
+func (s *Service) ownedConversation(ctx context.Context, actor *domain.User, id string) (*domain.Conversation, error) {
 	item, err := s.repo.GetConversation(ctx, id)
 	if errors.Is(err, platformdb.ErrNotFound) {
 		return nil, httpx.ErrNotFound
@@ -236,6 +254,11 @@ func (s *Service) Get(ctx context.Context, actor *domain.User, id string) (*doma
 
 func (s *Service) Create(ctx context.Context, actor *domain.User, in CreateConversationInput,
 	locale string) (*domain.Conversation, error) {
+	return s.create(ctx, actor, in, locale, "", "", false)
+}
+
+func (s *Service) create(ctx context.Context, actor *domain.User, in CreateConversationInput,
+	locale, externalKey, runKey string, weComPrivate bool) (*domain.Conversation, error) {
 	title := strings.TrimSpace(in.Title)
 	write := store.ConversationWrite{Asks: true}
 	// A scope has to be a group the author is in: it decides what the run may read.
@@ -320,7 +343,16 @@ func (s *Service) Create(ctx context.Context, actor *domain.User, in CreateConve
 		}
 		write.HandbookDefaults = defaults
 	}
-	item, err := s.repo.CreateConversation(ctx, actor.ID, write)
+	write.ExternalThreadKey = externalKey
+	write.IntegrationRunKey = runKey
+	write.WeComPrivate = weComPrivate
+	var item *domain.Conversation
+	var err error
+	if runKey != "" {
+		item, err = s.repo.CreateTriggeredConversation(ctx, actor.ID, write, nil)
+	} else {
+		item, err = s.repo.CreateConversation(ctx, actor.ID, write)
+	}
 	if errors.Is(err, platformdb.ErrNotFound) {
 		return nil, httpx.ValidationError(map[string]string{"providerId": "That provider no longer exists."})
 	}

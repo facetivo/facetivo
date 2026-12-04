@@ -8,9 +8,11 @@ import (
 // ToolSpec is how a tool is described to a model: a name to call, a sentence to choose
 // it by, and a JSON Schema over the arguments.
 type ToolSpec struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	Parameters  json.RawMessage `json:"parameters"`
+	// DestinationNames is recorded in channel history only, outside the model schema.
+	DestinationNames map[string]string `json:"destinationNames,omitempty"`
+	Name             string            `json:"name"`
+	Description      string            `json:"description"`
+	Parameters       json.RawMessage   `json:"parameters"`
 }
 
 // ToolInfo is how a tool is described to a person choosing between them: its name, the sentence
@@ -80,6 +82,11 @@ type ToolResult struct {
 
 // ToolStatus is what happened to one call. `awaiting_input` is the odd one: the call is
 // not finished, it is waiting on a person, and the run is suspended with it.
+const (
+	ToolErrorDeliveryUnconfirmed = "delivery_unconfirmed"
+	ToolErrorDeliveryRejected    = "delivery_rejected"
+)
+
 type ToolStatus string
 
 const (

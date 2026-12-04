@@ -46,6 +46,8 @@ type Conversation struct {
 	AgentName        string `json:"agentName,omitempty"`
 	AgentVersion     int64  `json:"agentVersion,omitempty"`
 	DataScopeAgentID string `json:"-"`
+	ExternalThread   bool   `json:"externalThread,omitempty"`
+	WeComPrivate     bool   `json:"-"`
 	// HandbookDefaults holds the selection captured when this conversation was started.
 	HandbookDefaults HandbookDefaults `json:"-"`
 	// Tools is the allowlist copied from the agent. Nil means every tool and an empty list means
@@ -63,6 +65,15 @@ type Conversation struct {
 	Version   int64     `json:"version"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// ConversationCheckpoint identifies the immutable completed transcript a trigger may branch from.
+type ConversationCheckpoint struct {
+	ID             string    `json:"id"`
+	ConversationID string    `json:"conversationId"`
+	AgentID        string    `json:"agentId,omitempty"`
+	Name           string    `json:"name"`
+	CreatedAt      time.Time `json:"createdAt"`
 }
 
 // MessageStatus is the lifecycle of one turn's reply. `streaming` means the row was

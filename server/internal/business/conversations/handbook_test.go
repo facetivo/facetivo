@@ -26,7 +26,7 @@ import (
 type handbookTestAgent struct{ item domain.Agent }
 
 func (s *handbookTestAgent) Get(_ context.Context, actor *domain.User, id string) (*domain.Agent, error) {
-	if actor.ID != s.item.OwnerID || id != s.item.ID {
+	if id != s.item.ID || (actor.ID != s.item.OwnerID && s.item.Visibility != domain.AgentPlatform) {
 		return nil, httpx.ErrNotFound
 	}
 	return &s.item, nil

@@ -211,6 +211,8 @@ func TestRouterSurfaces(t *testing.T) {
 		{"POST", "/events"},
 		{"GET", "/connectors"},
 		{"POST", "/connectors"},
+		{"POST", "/connectors/test"},
+		{"POST", "/connectors/123/test"},
 		{"GET", "/connectors/123/destinations"},
 		{"PUT", "/connectors/123"},
 		{"DELETE", "/connectors/123"},

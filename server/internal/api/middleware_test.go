@@ -22,6 +22,8 @@ func TestConnectorRoutesUseSharedResourceName(t *testing.T) {
 	for _, route := range []struct{ method, path string }{
 		{http.MethodGet, "/api/connectors"},
 		{http.MethodPost, "/api/connectors"},
+		{http.MethodPost, "/api/connectors/test"},
+		{http.MethodPost, "/api/connectors/123/test"},
 		{http.MethodGet, "/api/connectors/123/destinations"},
 		{http.MethodPut, "/api/connectors/123"},
 		{http.MethodDelete, "/api/connectors/123"},

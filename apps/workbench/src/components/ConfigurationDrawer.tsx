@@ -1,11 +1,9 @@
 import { useId, useState, type ReactNode, type RefObject } from 'react'
-import { Button, Drawer } from '@console/components/ui'
+import { Button, Drawer, Modal } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { DiscardChangesDialog } from './DiscardChangesDialog'
 
-export function ConfigurationDrawer({
-  title, description, help, children, footer, secondaryAction, initialFocusRef, onClose, onSave, canSave = true, busy = false, dirty = false, saveLabel,
-}: {
+type ConfigurationProps = {
   title: string
   description?: string
   help?: string
@@ -19,7 +17,19 @@ export function ConfigurationDrawer({
   busy?: boolean
   dirty?: boolean
   saveLabel?: string
-}) {
+}
+
+export function ConfigurationDrawer(props: ConfigurationProps) {
+  return <ConfigurationForm {...props} />
+}
+
+export function ConfigurationModal(props: ConfigurationProps) {
+  return <ConfigurationForm {...props} compact />
+}
+
+function ConfigurationForm({
+  title, description, help, children, footer, secondaryAction, initialFocusRef, onClose, onSave, canSave = true, busy = false, dirty = false, saveLabel, compact,
+}: ConfigurationProps & { compact?: boolean }) {
   const { t } = useI18n()
   const formId = useId()
   const [confirming, setConfirming] = useState(false)
@@ -29,19 +39,23 @@ export function ConfigurationDrawer({
     else onClose()
   }
 
-  return <>
-    <Drawer open title={title} description={description} help={help} busy={busy} initialFocusRef={initialFocusRef} onClose={close} footer={onSave ? <>
+  const surface = {
+    open: true, title, description, help, busy, initialFocusRef, onClose: close,
+    footer: onSave ? <>
       {secondaryAction}
       <Button type="button" variant="ghost" disabled={busy} onClick={close}>{t('common.cancel')}</Button>
       <Button type="submit" form={formId} variant="primary" disabled={!canSave} loading={busy}>
         {saveLabel ?? t('common.saveChanges')}
       </Button>
-    </> : footer}>
-      {onSave ? <form id={formId} className="dialog-stack" onSubmit={(event) => {
-        event.preventDefault()
-        if (!busy && canSave) onSave()
-      }}>{children}</form> : children}
-    </Drawer>
+    </> : footer,
+    children: onSave ? <form id={formId} className="dialog-stack" onSubmit={(event) => {
+      event.preventDefault()
+      if (!busy && canSave) onSave()
+    }}>{children}</form> : children,
+  }
+
+  return <>
+    {compact ? <Modal size="sm" {...surface} /> : <Drawer {...surface} />}
     <DiscardChangesDialog open={confirming} onKeepEditing={() => setConfirming(false)} onDiscard={() => {
       setConfirming(false)
       onClose()

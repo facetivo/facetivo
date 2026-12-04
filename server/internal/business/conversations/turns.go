@@ -285,7 +285,6 @@ func (s *Service) RespondInteraction(ctx context.Context, actor *domain.User, id
 func (s *Service) RunExecutor(ctx context.Context) {
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
-	slots := make(chan struct{}, 4)
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	for {
@@ -295,16 +294,16 @@ func (s *Service) RunExecutor(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case slots <- struct{}{}:
+		case s.executorSlots <- struct{}{}:
 			turn, err := s.repo.ClaimTurn(ctx)
 			if err != nil || turn == nil {
-				<-slots
+				<-s.executorSlots
 				if err != nil && ctx.Err() == nil {
 					slog.Error("could not claim turn", "error", err)
 				}
 			} else {
 				workers.Add(1)
-				go func() { defer workers.Done(); defer func() { <-slots }(); s.executeTurn(ctx, turn) }()
+				go func() { defer workers.Done(); defer func() { <-s.executorSlots }(); s.executeTurn(ctx, turn) }()
 			}
 		default:
 		}
@@ -315,7 +314,7 @@ func (s *Service) RunExecutor(ctx context.Context) {
 		}
 	}
 }
-func (s *Service) executeTurn(parent context.Context, turn *domain.Turn) {
+func (s *Service) executeTurn(parent context.Context, turn *domain.Turn, turnTools ...tooling.Tool) {
 	ctx, cancel := context.WithCancel(store.WithTurnLease(parent, turn))
 	defer cancel()
 	done := make(chan struct{})
@@ -341,7 +340,7 @@ func (s *Service) executeTurn(parent context.Context, turn *domain.Turn) {
 			}
 		}
 	}()
-	err := s.executeSteps(ctx, turn)
+	err := s.executeSteps(ctx, turn, turnTools...)
 	close(done)
 	<-heartbeatDone
 	status := domain.TurnCompleted
@@ -375,6 +374,9 @@ func (s *Service) emitContext(ctx context.Context, cid string) error {
 	if err != nil {
 		return err
 	}
+	if conversation.WeComPrivate {
+		return nil
+	}
 	actor, err := s.users.Get(ctx, conversation.CreatedBy)
 	if err != nil {
 		return err
@@ -386,7 +388,7 @@ func (s *Service) emitContext(ctx context.Context, cid string) error {
 	return s.repo.EmitContext(ctx, cid, usage)
 }
 
-func (s *Service) executeSteps(ctx context.Context, turn *domain.Turn) error {
+func (s *Service) executeSteps(ctx context.Context, turn *domain.Turn, turnTools ...tooling.Tool) error {
 	actor, err := s.users.Get(ctx, turn.ActorID)
 	if err != nil {
 		return err
@@ -394,15 +396,20 @@ func (s *Service) executeSteps(ctx context.Context, turn *domain.Turn) error {
 	if actor.Status != domain.StatusActive {
 		return httpx.ErrForbidden
 	}
-	conversation, err := s.Get(ctx, actor, turn.ConversationID)
+	conversation, err := s.ownedConversation(ctx, actor, turn.ConversationID)
 	if err != nil {
 		return err
+	}
+	if turn.Source != nil {
+		if err := s.integrationScope(ctx, actor, conversation.GroupID); err != nil {
+			return err
+		}
 	}
 	message, err := s.repo.GetMessage(ctx, turn.UserMessageID)
 	if err != nil {
 		return err
 	}
-	if turn.StepIndex == 0 {
+	if turn.StepIndex == 0 && !conversation.WeComPrivate {
 		s.nameInBackground(ctx, conversation, message.Content)
 	}
 	item, err := s.providers.Get(ctx, conversation.Provider)
@@ -413,9 +420,30 @@ func (s *Service) executeSteps(ctx context.Context, turn *domain.Turn) error {
 	if err != nil {
 		return err
 	}
-	rt, err := s.newRuntime(ctx, conversation, actor, turn.Locale)
+	// The source may add a callback reply alongside ordinary declared destinations.
+	if s.channelTools != nil && (turn.Source == nil || !turn.Source.Test) {
+		configured, err := s.channelTools(ctx, actor, conversation, turn.Source)
+		if err != nil {
+			return err
+		}
+		turnTools = append(turnTools, configured...)
+	}
+	rt, err := s.newRuntime(ctx, conversation, actor, turn, turnTools)
 	if err != nil {
 		return err
+	}
+	if turn.Source != nil || len(turnTools) > 0 {
+		provided := make([]domain.ToolSpec, 0, len(turnTools))
+		for _, tool := range turnTools {
+			spec := rt.Schemas[tool.Name()]
+			if channel, ok := tool.(interface{ DestinationNames() map[string]string }); ok {
+				spec.DestinationNames = channel.DestinationNames()
+			}
+			provided = append(provided, spec)
+		}
+		if err := s.repo.SaveChannelTools(ctx, turn.ID, provided); err != nil {
+			return err
+		}
 	}
 	_, err = s.runSteps(ctx, conversation, client, provider.ChatOptions{
 		MaxTokens: maxOutputFor(item, conversation.ModelID), ReasoningEffort: string(conversation.ReasoningEffort),

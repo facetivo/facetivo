@@ -7,7 +7,7 @@ import { useI18n } from '@console/i18n'
 import { Button, Spinner, Tabs } from '@console/components/ui'
 import { AccessIcon, NotePenIcon, PencilIcon, PlayIcon, PlusIcon, UploadIcon } from '@console/components/icons'
 import { DiscardChangesDialog } from '../../components/DiscardChangesDialog'
-import { DirectoryResults, DirectoryToolbar, ResourceDirectoryLink } from '../../components/ResourceDirectory'
+import { DirectoryResults, DirectorySectionContent, DirectoryToolbar, ResourceDirectoryLink } from '../../components/ResourceDirectory'
 import LoadMore from '../../components/LoadMore'
 import PresetEditor from '../../components/presets/PresetEditor'
 import { nextPage, useDirectoryQuery, useLoaded } from '../../paging'
@@ -141,12 +141,17 @@ function HandbookWorkspace({ space }: { space: ReturnType<typeof useSpace> }) {
           {canEdit ? <Button variant="ghost" size="sm" iconLabel={t('common.edit')} icon={<PencilIcon size={16} />}
             onClick={() => navigate(space.href(handbookPath(tab, search, id, 'edit')))} /> : null}
         </header> : null}
-      panel={<div className="resource-directory handbook-directory">
-        <Tabs id={tabId} value={tab} label={t('handbook.sections')} onChange={changeTab} className="handbook-tabs"
-          items={(Object.keys(tabs) as Tab[]).map((value) => ({ value, label: t(tabs[value].label) }))} />
-        {(Object.keys(tabs) as Tab[]).filter((value) => value !== tab).map((value) => <div key={value} hidden
-          id={`${tabId}-panel-${value}`} role="tabpanel" aria-labelledby={`${tabId}-tab-${value}`} />)}
-        <div className="handbook-tab-content" id={`${tabId}-panel-${tab}`} role="tabpanel" aria-labelledby={`${tabId}-tab-${tab}`}>
+      panel={<div className="resource-directory resource-directory-tabbed">
+        <DirectorySectionContent section={{
+          panelID: `${tabId}-panel-${tab}`,
+          tabID: `${tabId}-tab-${tab}`,
+          navigation: <>
+            <Tabs id={tabId} value={tab} label={t('handbook.sections')} onChange={changeTab} className="resource-directory-tabs"
+              items={(Object.keys(tabs) as Tab[]).map((value) => ({ value, label: t(tabs[value].label) }))} />
+            {(Object.keys(tabs) as Tab[]).filter((value) => value !== tab).map((value) => <div key={value} hidden
+              id={`${tabId}-panel-${value}`} role="tabpanel" aria-labelledby={`${tabId}-tab-${value}`} />)}
+          </>,
+        }}>
           <DirectoryToolbar value={search} onChange={changeSearch} placeholder={t('handbook.search', { category: t(category.label) })}
             controls={canEdit ? <div className="handbook-directory-actions">
               {tab === 'briefs' ? <Button variant="secondary" size="sm" className="handbook-import-launch" aria-label={t('handbook.importCSV')}
@@ -166,7 +171,7 @@ function HandbookWorkspace({ space }: { space: ReturnType<typeof useSpace> }) {
                 icon={<RowIcon size={16} />} name={entry.title} />)}
             {listing.hasNextPage ? <LoadMore fetching={listing.isFetchingNextPage} onReach={() => void listing.fetchNextPage()} /> : null}
           </DirectoryResults>
-        </div>
+        </DirectorySectionContent>
       </div>}>
       {hasEditor ? tab === 'briefs' ?
         <BriefEditor key={creating ? `new-${newBrief.sequence}` : id} brief={creating ? undefined : brief} home={home} headSlot={head.node}

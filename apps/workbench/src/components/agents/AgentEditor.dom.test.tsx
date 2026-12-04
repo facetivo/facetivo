@@ -11,7 +11,12 @@ vi.mock('@console/i18n', () => ({ useI18n: () => ({
 }) }))
 vi.mock('@console/state/auth', () => ({ useAuth: () => ({ user: { id: 'owner' } }) }))
 vi.mock('@console/state/toast', () => ({ useToast: () => ({ push: vi.fn() }) }))
-vi.mock('../../state/space', () => ({ useSpaceOrNull: () => ({ groups: [{ id: 'known-group', name: 'Actual group' }] }) }))
+const testSpace = vi.hoisted(() => ({ homeKey: 'known-group', personal: false, canManage: true,
+  groups: [{ id: 'known-group', name: 'Actual group' }] }))
+vi.mock('../../state/space', async (original) => ({
+  ...(await original<typeof import('../../state/space')>()),
+  useSpaceOrNull: () => testSpace, useSpace: () => testSpace,
+}))
 
 const agent: Agent = {
   id: 'agent', ownerId: 'owner', groupId: 'known-group', name: { en: 'Original' }, description: {},
@@ -31,20 +36,23 @@ function deferred<T>() {
   const promise = new Promise<T>((yes) => { resolve = yes })
   return { promise, resolve }
 }
-async function openEditor(creating = false) {
+async function openEditor(creating = false, outboundLinked = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } } })
   const onSaved = vi.fn()
   const onDirtyChange = vi.fn()
+  const onCloseOutboundLink = vi.fn()
   render(<QueryClientProvider client={client}><AgentEditor
     agentId={creating ? undefined : 'agent'} providers={providers} home="" homeName="Wrong URL home"
     onSaved={onSaved} onDirtyChange={onDirtyChange} onDeleted={() => {}} onStartChat={() => {}} onBack={() => {}}
+    outboundLinked={outboundLinked} onCloseOutboundLink={onCloseOutboundLink}
   /></QueryClientProvider>)
-  const name = await screen.findByRole('textbox', { name: 'agents.name' })
+  const name = await screen.findByRole('textbox', { name: 'agents.name', hidden: outboundLinked })
   if (!creating) await waitFor(() => expect(name).toHaveValue('Original'))
-  return { client, name, onSaved, onDirtyChange }
+  return { client, name, onSaved, onDirtyChange, onCloseOutboundLink }
 }
 
 beforeEach(() => {
+  testSpace.canManage = true
   vi.spyOn(api, 'getAgent').mockResolvedValue({ agent })
   vi.spyOn(api, 'listTools').mockResolvedValue({ items: [] })
 })
@@ -106,8 +114,44 @@ it('keeps a shared Agent read-only and omits the ownership label when the group 
   expect(screen.getByRole('switch', { name: 'agents.toolsAll' })).toBeDisabled()
   expect(screen.getByRole('switch', { name: 'agents.asks' })).toBeDisabled()
   expect(screen.queryByRole('button', { name: 'agents.save' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: 'integrations.outboundChannels' })).not.toBeInTheDocument()
   expect(screen.queryByText('unavailable-group')).not.toBeInTheDocument()
   expect(screen.queryByText('Wrong URL home')).not.toBeInTheDocument()
+})
+
+it('opens the Agent’s own outbound declarations from a labeled settings section', async () => {
+  const declarations = vi.spyOn(api, 'outboundChannels').mockResolvedValue({ bindings: [], connections: [] })
+  const { onDirtyChange } = await openEditor()
+  expect(screen.getByRole('heading', { name: 'integrations.outboundChannels' })).toBeVisible()
+  expect(screen.getByRole('link', { name: 'integrations.outboundChannels' })).toHaveAttribute('href', '#ag-outbound')
+  fireEvent.click(screen.getByRole('button', { name: 'common.edit integrations.outboundChannels' }))
+  expect(await screen.findByRole('dialog', { name: 'integrations.outboundChannels' })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: 'integrations.agentOutbound' })).toBeVisible()
+  await waitFor(() => expect(declarations).toHaveBeenCalledWith('known-group', 'agent', 'agent'))
+  expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+})
+
+it('shows inherited team Agent channels without mutation controls to a team member', async () => {
+  testSpace.canManage = false
+  vi.mocked(api.getAgent).mockResolvedValue({ agent: { ...agent, access: 'shared' } })
+  const declarations = vi.spyOn(api, 'outboundChannels').mockResolvedValue({ bindings: [{
+    id: 'channel', kind: 'send', ownerType: 'agent', ownerId: agent.id, name: 'Operations', enabled: true,
+  }], connections: [] })
+  await openEditor()
+  fireEvent.click(screen.getByRole('button', { name: 'integrations.viewChannels integrations.outboundChannels' }))
+  expect(await screen.findByText('Operations')).toBeVisible()
+  expect(declarations).toHaveBeenCalledWith(testSpace.homeKey, 'agent', agent.id)
+  expect(screen.queryByRole('button', { name: 'integrations.addOutbound' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'integrations.unbindNamed' })).not.toBeInTheDocument()
+})
+
+it('opens the Agent’s own outbound settings when following a connection link', async () => {
+  const declarations = vi.spyOn(api, 'outboundChannels').mockResolvedValue({ bindings: [], connections: [] })
+  const { onCloseOutboundLink } = await openEditor(false, true)
+  expect(await screen.findByRole('dialog', { name: 'integrations.outboundChannels' })).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'common.close' }))
+  expect(onCloseOutboundLink).toHaveBeenCalledOnce()
+  await waitFor(() => expect(declarations).toHaveBeenCalledWith('known-group', 'agent', 'agent'))
 })
 
 it('keeps core configuration visible and preserves starter drafts and unsaved state when collapsed', async () => {

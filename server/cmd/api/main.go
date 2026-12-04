@@ -43,6 +43,7 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/business/groups"
 	"github.com/facetivo/facetivo/server/internal/business/handbook"
+	"github.com/facetivo/facetivo/server/internal/business/integrations"
 
 	"github.com/facetivo/facetivo/server/internal/business/accounts"
 	"github.com/facetivo/facetivo/server/internal/business/objects"
@@ -237,9 +238,15 @@ func main() {
 	// A thread started from an agent inherits that agent's configuration, so the conversation asks
 	// the agent module — after both exist.
 	threads.WithAgents(agentsService).WithHandbookDefaults(handbookService)
+	connectorRepo := connectors.NewRepo(conn)
+	connectorsService := connectors.New(ctx, connectorRepo, cipher)
+	integrationService := integrations.New(conn, threads, func(ctx context.Context, actorID, id string) (*domain.Connector, error) {
+		return connectorRepo.Connector(ctx, id, actorID)
+	}, cipher)
+	wireIntegrations(threads, connectorsService, integrationService, users)
 	go threads.RunExecutor(ctx)
-	connectorsService := connectors.New(ctx, connectors.NewRepo(conn), agentsService, cipher)
 	connectorsService.Start()
+	integrationService.Start(ctx)
 
 	// Closing a socket is bookkeeping over a map held in this process: no SQL, no
 	// round trip, so it can run often and should, because the TTL it enforces is
@@ -315,7 +322,7 @@ func main() {
 			documents.NewHandler(documentsService), threads, presetsService, titles.NewHandler(titlesService),
 			memories.NewHandler(memory), notes.NewHandler(notesService),
 			objects.NewHandler(objectsService),
-			signIn, session).WithConnectors(connectorsService).WithContentLanguage(contentlanguage.New(conn, accountsRepo)).
+			signIn, session).WithConnectors(connectorsService).WithIntegrations(integrationService).WithContentLanguage(contentlanguage.New(conn, accountsRepo)).
 			WithBriefs(briefs.NewHandler(briefsService)).WithHandbook(handbook.NewHandler(handbookService)).Router(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,

@@ -8,6 +8,7 @@ import { useTheme } from '@console/state/theme'
 import { useToast } from '@console/state/toast'
 import { catalogs } from '@console/i18n/locales'
 import { workbenchApi as api } from '@console/lib/api'
+import { useSpace } from '../../state/space'
 import { DiscardChangesDialog } from '../../components/DiscardChangesDialog'
 
 export function AccountMenu() {
@@ -15,6 +16,7 @@ export function AccountMenu() {
   const { user, logout } = useAuth()
   const { push } = useToast()
   const navigate = useNavigate()
+  const space = useSpace()
   const [preferences, setPreferences] = useState(false)
   const [leaving, setLeaving] = useState(false)
   if (!user) return null
@@ -29,7 +31,7 @@ export function AccountMenu() {
       header={<><p className="menu-panel-header-name">{user.name}</p><p className="menu-panel-header-meta">{user.email || `@${user.username}`}</p></>}
       items={[
         { label: t('account.preferences'), icon: <SettingsIcon size={15} />, onSelect: () => setPreferences(true) },
-        { label: t('connector.title'), icon: <ConnectorIcon size={15} />, onSelect: () => navigate('/s/me/connectors') },
+        { label: t('connector.title'), icon: <ConnectorIcon size={15} />, onSelect: () => navigate(space.href('/integrations/connections')) },
         { label: t('layout.signOut'), icon: <LogOutIcon size={15} />, disabled: leaving, onSelect: () => { void signOut() } },
       ]} />
     {preferences ? <Preferences onClose={() => setPreferences(false)} /> : null}

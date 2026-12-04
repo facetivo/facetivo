@@ -42,7 +42,7 @@ function mount(path = '/s/me') {
     <I18nProvider><ToastProvider><MemoryRouter initialEntries={[path]}><Routes>
       <Route path="/s/:space" element={<SpaceProvider><Shell /></SpaceProvider>}>
         <Route index element={<Page />} /><Route path="doc" element={<Page />} />
-        <Route path="members" element={<Page />} />
+        <Route path="members" element={<Page />} /><Route path="integrations/*" element={<Page />} />
       </Route>
     </Routes></MemoryRouter></ToastProvider></I18nProvider>
   </QueryClientProvider>)
@@ -61,6 +61,7 @@ it('keeps the single account entry at the top right and desktop resources in the
   expect(document.querySelector('.wb-global-head')).toContainElement(screen.getByRole('button', { name: 'Personal' }))
   expect(within(resources).getByRole('link', { name: 'Documents' })).toHaveAttribute('href', '/s/me/doc')
   expect(within(resources).getByRole('link', { name: 'Conversations' })).toHaveAttribute('href', '/s/me')
+  expect(within(resources).getByRole('link', { name: 'Integrations' })).toHaveAttribute('href', '/s/me/integrations')
 })
 
 it('gives phones the full content width and opens navigation only from the global header', async () => {
@@ -86,6 +87,18 @@ it('gives phones the full content width and opens navigation only from the globa
   expect(trigger).toHaveFocus()
   expect(document.querySelector('.wb-page-host')).not.toHaveAttribute('inert')
   expect(screen.getAllByRole('button', { name: 'Account menu' })).toHaveLength(1)
+})
+
+it('keeps integrations in the active team from both the rail and account menu', async () => {
+  mount('/s/team/doc')
+  await screen.findByRole('button', { name: 'Design team' })
+  const resources = screen.getByRole('complementary', { name: 'Resources' })
+  expect(within(resources).getByRole('link', { name: 'Documents' })).toHaveAttribute('href', '/s/team/doc')
+  expect(within(resources).getByRole('link', { name: 'Integrations' })).toHaveAttribute('href', '/s/team/integrations')
+  fireEvent.click(screen.getByRole('button', { name: 'Account menu' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Connectors' }))
+  await screen.findByRole('button', { name: 'Design team' })
+  await waitFor(() => expect(screen.getByRole('link', { name: 'Integrations' })).toHaveAttribute('aria-current', 'page'))
 })
 
 it('switches spaces from the phone header without opening navigation or changing the resource type', async () => {
@@ -157,8 +170,10 @@ it('keeps personal resources available when the space directory fails', async ()
 
 it('resolves space-compatible resource routes and rejects unsafe login return paths', () => {
   expect(sectionFor('/doc/')).toBe('docs')
+  expect(sectionFor('/integrations/runs/test')).toBe('integrations')
+  expect(sectionFor('/connectors/new')).toBe('integrations')
   expect(spaceSectionPath(sectionFor('/history'), true)).toBe('/history')
-  expect(spaceSectionPath('connectors', false)).toBe('')
+  expect(spaceSectionPath('integrations', false)).toBe('/integrations')
   expect(spaceSectionPath('members', true)).toBe('')
   expect(safeReturnTo('?returnTo=%2F%2Fevil.example', '/s/me')).toBe('/s/me')
   expect(safeReturnTo('?returnTo=%2Fs%2Fteam%2Fdoc%2Fid', '/s/me')).toBe('/s/team/doc/id')

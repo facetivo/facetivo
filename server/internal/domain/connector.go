@@ -5,6 +5,7 @@ import "time"
 type Connector struct {
 	ID        string    `json:"id"`
 	OwnerID   string    `json:"ownerId"`
+	GroupID   string    `json:"groupId,omitempty"`
 	Category  string    `json:"category"`
 	Kind      string    `json:"kind"`
 	Name      string    `json:"name"`
@@ -18,17 +19,16 @@ type Connector struct {
 }
 
 // IMConnector is the IM category's own settings. A webhook keeps only its
-// credential hint; a bot adds a bot, an agent and the members allowed to reach it.
+// credential hint. A bot includes its ID, mention name and approved group chats.
 type IMConnector struct {
 	BotID        string   `json:"botId"`
 	SecretHint   string   `json:"secretHint"`
-	AgentID      string   `json:"agentId"`
-	AllowedUsers []string `json:"allowedUsers"`
 	AllowedChats []string `json:"allowedChats"`
 	MentionName  string   `json:"mentionName"`
 }
 
 type IMDestination struct {
+	Approved   bool      `json:"approved"`
 	ChatType   string    `json:"chatType"`
 	ChatID     string    `json:"chatId"`
 	LastSeenAt time.Time `json:"lastSeenAt"`

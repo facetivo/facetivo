@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
+	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 )
 
@@ -60,6 +61,13 @@ func (s *Service) Assembly(ctx context.Context, conversationID string) (domain.A
 	return s.repo.ConversationAssembly(ctx, conversationID)
 }
 
+func (s *Service) conversationForPreset(ctx context.Context, actor *domain.User, conversationID string) (*domain.Conversation, error) {
+	if _, running := platformdb.LeaseOf(ctx); running {
+		return s.ownedConversation(ctx, actor, conversationID)
+	}
+	return s.Get(ctx, actor, conversationID)
+}
+
 // Install puts one preset into the conversation's context and answers with the assembly as it now
 // stands.
 //
@@ -68,7 +76,7 @@ func (s *Service) Assembly(ctx context.Context, conversationID string) (domain.A
 // why this is safe for a model to call on a hunch: the worst it can do is name something twice.
 func (s *Service) Install(ctx context.Context, actor *domain.User, conversationID,
 	key string) (domain.Assembly, *domain.Preset, error) {
-	conversation, err := s.Get(ctx, actor, conversationID)
+	conversation, err := s.conversationForPreset(ctx, actor, conversationID)
 	if err != nil {
 		return domain.Assembly{}, nil, err
 	}
@@ -107,7 +115,7 @@ func (s *Service) Install(ctx context.Context, actor *domain.User, conversationI
 // and it is gone.
 func (s *Service) Drop(ctx context.Context, actor *domain.User, conversationID,
 	key string) (domain.Assembly, error) {
-	conversation, err := s.Get(ctx, actor, conversationID)
+	conversation, err := s.conversationForPreset(ctx, actor, conversationID)
 	if err != nil {
 		return domain.Assembly{}, err
 	}

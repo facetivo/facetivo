@@ -92,6 +92,12 @@ func (r *ToolRegistry) AlwaysVisible() *ToolRegistry {
 // rather than refused; a domain removed from a deployment must not make every agent that mentioned
 // it unusable.
 func (r *ToolRegistry) For(names []string, asks bool) *ToolRegistry {
+	return r.ForTurn(names, asks, nil)
+}
+
+// ForTurn adds server-authorized, run-local tools to the narrowed catalogue. A run-local tool is
+// available immediately and never enters the shared registry or an agent's authoring catalogue.
+func (r *ToolRegistry) ForTurn(names []string, asks bool, turnTools []Tool) *ToolRegistry {
 	all := names == nil
 	wanted := make(map[string]bool, len(names))
 	for _, name := range names {
@@ -137,6 +143,11 @@ func (r *ToolRegistry) For(names []string, asks bool) *ToolRegistry {
 			narrow.order = append(narrow.order, provider)
 		}
 	}
+	for _, tool := range turnTools {
+		narrow.add("turn", tool)
+		narrow.always[tool.Name()] = true
+	}
+	sort.Strings(narrow.names)
 	return narrow
 }
 

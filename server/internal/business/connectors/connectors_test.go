@@ -3,7 +3,11 @@ package connectors
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -16,6 +20,9 @@ import (
 	"github.com/facetivo/facetivo/server/internal/business/connectors/im"
 	"github.com/facetivo/facetivo/server/internal/domain"
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
+	"github.com/facetivo/facetivo/server/internal/platform/httpx"
+	"github.com/facetivo/facetivo/server/internal/platform/tooling"
+	"github.com/facetivo/facetivo/server/internal/platform/workspace"
 	"github.com/gorilla/websocket"
 )
 
@@ -29,7 +36,8 @@ func TestConnectorCategoryRequired(t *testing.T) {
 	}
 }
 
-func TestConnectorStorageUsesParentIdentity(t *testing.T) {
+func connectorTestPool(t *testing.T, maxConns int) *sql.DB {
+	t.Helper()
 	dsn := os.Getenv("CONNECTOR_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("Set CONNECTOR_TEST_DATABASE_URL to run connector integration tests")
@@ -58,11 +66,17 @@ func TestConnectorStorageUsesParentIdentity(t *testing.T) {
 	if err := platformdb.Migrate(ctx, parsed.String()); err != nil {
 		t.Fatal(err)
 	}
-	conn, err := platformdb.Open(ctx, parsed.String(), 4)
+	conn, err := platformdb.Open(ctx, parsed.String(), maxConns)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
+	return conn
+}
+
+func TestConnectorStorageUsesParentIdentity(t *testing.T) {
+	ctx := context.Background()
+	conn := connectorTestPool(t, 4)
 	owner, err := accounts.NewRepo(conn).Create(ctx, accounts.CreateParams{
 		Username: "connector-owner", Name: "Connector owner", Role: domain.RoleOwner, Status: domain.StatusActive,
 	})
@@ -73,7 +87,7 @@ func TestConnectorStorageUsesParentIdentity(t *testing.T) {
 	connector := domain.Connector{
 		ID: platformdb.NewID(), OwnerID: owner.ID, Category: "im", Kind: "wecom_webhook",
 		Name: "Webhook", Enabled: true,
-		IM: &domain.IMConnector{SecretHint: "configured", AllowedUsers: []string{}, AllowedChats: []string{}},
+		IM: &domain.IMConnector{SecretHint: "configured", AllowedChats: []string{}},
 	}
 	secret := []byte("sealed test credential")
 	if err := repo.SaveConnector(ctx, connector, secret, true); err != nil {
@@ -82,6 +96,10 @@ func TestConnectorStorageUsesParentIdentity(t *testing.T) {
 	got, err := repo.Connector(ctx, connector.ID, owner.ID)
 	if err != nil || got.Category != "im" || got.Kind != "wecom_webhook" || got.Name != "Webhook" {
 		t.Fatalf("stored connector = %+v, err = %v", got, err)
+	}
+	service := &ConnectorService{store: repo}
+	if tools := service.BoundOutboundTools(owner.ID, nil, nil); len(tools) != 0 {
+		t.Fatalf("actor without declarations received tools: %v", tools)
 	}
 	items, err := repo.Connectors(ctx, owner.ID)
 	if err != nil || len(items) != 1 || items[0].Category != "im" {
@@ -95,6 +113,44 @@ func TestConnectorStorageUsesParentIdentity(t *testing.T) {
 	if err != nil || !bytes.Equal(keptSecret, secret) {
 		t.Fatalf("updated credential lost: %v", err)
 	}
+	toolCtx := tooling.WithRuntime(ctx, tooling.Runtime{Actor: owner})
+	binding := OutboundBinding{ID: platformdb.NewID(), ConnectorID: connector.ID, Name: "Conversation alerts", Instructions: "Send final alerts."}
+	revoked := false
+	boundTools := service.BoundOutboundTools(owner.ID, []OutboundBinding{binding}, func(_ context.Context, current OutboundBinding) error {
+		if revoked || current != binding {
+			return errors.New("revoked")
+		}
+		t.Fatal("test must revoke before invoking the tool")
+		return nil
+	})
+	if len(boundTools) != 1 {
+		t.Fatalf("conversation without an agent did not get the bound tool: %v", boundTools)
+	}
+	modelDescription := boundTools[0].Description()
+	if !strings.Contains(modelDescription, binding.ID) || strings.Contains(modelDescription, connector.ID) || !strings.Contains(modelDescription, binding.Instructions) {
+		t.Fatalf("model received the wrong destination information: %s", modelDescription)
+	}
+	args, _ := json.Marshal(channelSendInput{ChannelID: binding.ID, Content: "Do not send after channel revocation."})
+	revoked = true
+	if _, err := boundTools[0].Invoke(toolCtx, args); err == nil || !strings.Contains(err.Error(), "binding is no longer available") {
+		t.Fatalf("model sent through a revoked conversation binding: %v", err)
+	}
+	if _, _, err := repo.outboundCredential(ctx, connector.ID, platformdb.NewID(), fmt.Sprintf("%x", sha256.Sum256(secret))); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("outbound binding could read a different owner's credential: %v", err)
+	}
+
+	previous := fmt.Sprintf("%x", sha256.Sum256(secret))
+	binding.CredentialFingerprint = previous
+	concurrentEdit := service.BoundOutboundTools(owner.ID, []OutboundBinding{binding}, func(ctx context.Context, _ OutboundBinding) error {
+		// The connector changes after resolving this turn's grants and before fetching the secret.
+		return repo.SaveConnector(ctx, *got, []byte("a new receiver"), false)
+	})
+	if _, err := concurrentEdit[0].Invoke(toolCtx, args); err == nil || !strings.Contains(err.Error(), "destination changed") {
+		t.Fatalf("a concurrent target edit was not rejected: %v", err)
+	}
+	if _, _, err := repo.outboundCredential(ctx, connector.ID, owner.ID, previous); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("old request could load modified HTTP destination: %v", err)
+	}
 	if err := repo.DeleteConnector(ctx, connector.ID, owner.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -103,6 +159,84 @@ func TestConnectorStorageUsesParentIdentity(t *testing.T) {
 		if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM `+table).Scan(&count); err != nil || count != 0 {
 			t.Errorf("%s remaining rows: %d, err = %v", table, count, err)
 		}
+	}
+	t.Run("team connector belongs to the group", func(t *testing.T) {
+		group := platformdb.NewID()
+		if _, err := conn.ExecContext(ctx, `INSERT INTO groups(id,name) VALUES($1,'Operations')`, group); err != nil {
+			t.Fatal(err)
+		}
+		mgr := workspace.WithAccess(ctx, group, true)
+		reader := workspace.WithAccess(ctx, group, false)
+		team := connector
+		team.ID, team.OwnerID, team.GroupID = platformdb.NewID(), "", group
+		if err := repo.SaveConnector(mgr, team, secret, true); err != nil {
+			t.Fatal(err)
+		}
+		list, err := service.List(reader, owner)
+		if err != nil || len(list) != 1 || list[0].GroupID != group || list[0].OwnerID != "" {
+			t.Fatalf("team catalog = %+v, %v", list, err)
+		}
+		for _, other := range []context.Context{ctx, workspace.WithAccess(ctx, platformdb.NewID(), true)} {
+			list, err := service.List(other, owner)
+			if err != nil || len(list) != 0 {
+				t.Fatalf("other catalog = %+v, %v", list, err)
+			}
+			if _, err := service.Get(other, owner, team.ID); err == nil {
+				t.Fatal("team connector read from another workspace")
+			}
+		}
+		edit := ConnectorInput{Category: "im", Kind: team.Kind, Name: "Updated team connection"}
+		if _, err := service.Save(reader, owner, team.ID, edit); err == nil {
+			t.Fatal("reader updated team connector")
+		}
+		if _, err := service.Save(mgr, owner, team.ID, edit); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := repo.outboundCredential(reader, team.ID, owner.ID, fmt.Sprintf("%x", sha256.Sum256(secret))); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("non-member read a private team's credential: %v", err)
+		}
+		if _, err := conn.ExecContext(ctx, `INSERT INTO group_members(group_id,user_id) VALUES($1,$2)`, group, owner.ID); err != nil {
+			t.Fatal(err)
+		}
+		_, kept, err := repo.outboundCredential(reader, team.ID, owner.ID, fmt.Sprintf("%x", sha256.Sum256(secret)))
+		if err != nil || !bytes.Equal(kept, secret) {
+			t.Fatalf("team edit failed to keep credential: %v", err)
+		}
+		if err := service.Delete(reader, owner, team.ID); err == nil {
+			t.Fatal("reader removed team connector")
+		}
+		if err := service.Delete(mgr, owner, team.ID); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestChannelReplyUsesOnlyTheCurrentCallback(t *testing.T) {
+	ctx := context.Background()
+	authorized := false
+	var texts []string
+	reply := newReplyTool("Support bot", func(context.Context) error {
+		if !authorized {
+			return errors.New("revoked")
+		}
+		return nil
+	}, func(_ context.Context, text string) error {
+		texts = append(texts, text)
+		return errors.New("ambiguous acknowledgement")
+	})
+	for _, args := range []string{`{"content":"text","chatId":"any"}`, `{"content":"text"}`, `{"content":" "}`} {
+		if _, err := reply.Invoke(ctx, json.RawMessage(args)); err == nil {
+			t.Fatalf("unexpected success with %s", args)
+		}
+	}
+	authorized = true
+	for range 2 {
+		if _, err := reply.Invoke(ctx, json.RawMessage(`{"content":" 给原会话的答复。 "}`)); err == nil {
+			t.Fatal("callback should report failure and cannot be attempted again")
+		}
+	}
+	if len(texts) != 1 || texts[0] != " 给原会话的答复。 " {
+		t.Fatalf("actual delivery content = %#v", texts)
 	}
 }
 
@@ -118,7 +252,7 @@ func TestParseWecomTextMessage(t *testing.T) {
 }
 
 func TestWecomSocketStreamReplyKeepsReqID(t *testing.T) {
-	frames := make(chan wecomFrame, 2)
+	frames := make(chan wecomFrame, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
 		if err != nil {
@@ -126,17 +260,14 @@ func TestWecomSocketStreamReplyKeepsReqID(t *testing.T) {
 			return
 		}
 		defer conn.Close()
-		for i := 0; i < 2; i++ {
-			var frame wecomFrame
-			if err := conn.ReadJSON(&frame); err != nil {
-				t.Errorf("read frame: %v", err)
-				return
-			}
-			frames <- frame
-			if err := conn.WriteJSON(map[string]any{"headers": map[string]string{"req_id": frame.Headers.ReqID}, "errcode": 0, "errmsg": "ok"}); err != nil {
-				t.Errorf("ack: %v", err)
-				return
-			}
+		var frame wecomFrame
+		if err := conn.ReadJSON(&frame); err != nil {
+			t.Errorf("read frame: %v", err)
+			return
+		}
+		frames <- frame
+		if err := conn.WriteJSON(map[string]any{"headers": map[string]string{"req_id": frame.Headers.ReqID}, "errcode": 0, "errmsg": "ok"}); err != nil {
+			t.Errorf("ack: %v", err)
 		}
 	}))
 	defer server.Close()
@@ -147,30 +278,45 @@ func TestWecomSocketStreamReplyKeepsReqID(t *testing.T) {
 	defer conn.Close()
 	client := &wecomSocket{conn: conn, pending: map[string]chan error{}}
 	go func() {
-		for i := 0; i < 2; i++ {
-			var ack wecomFrame
-			if err := conn.ReadJSON(&ack); err != nil {
-				return
-			}
+		var ack wecomFrame
+		if err := conn.ReadJSON(&ack); err == nil {
 			client.ack(ack)
 		}
 	}()
-	for _, finish := range []bool{false, true} {
-		body := map[string]any{"msgtype": "stream", "stream": map[string]any{"id": "same-stream", "content": "完整内容", "finish": finish}}
-		if err := client.send(context.Background(), "aibot_respond_msg", "same-callback-req-id", body, true); err != nil {
+	service := &ConnectorService{}
+	connector := domain.Connector{
+		ID: "channel-a", Name: "Agent bot", OwnerID: "owner", IM: &domain.IMConnector{},
+	}
+	var callback wecomFrame
+	callback.Headers.ReqID = "same-callback-req-id"
+	msg := wecomMessage{ChatType: "group", MsgID: "event", ChatID: "approved-group"}
+	msg.Text.Content = "问题内容"
+	msg.From.UserID = "allowed-user"
+	ctx := context.Background()
+	service.OnMessage(func(ctx context.Context, incoming Inbound, reply Reply) error {
+		if incoming.ChatID != "approved-group" || incoming.Content != "问题内容" {
+			t.Fatalf("incorrect inbound event: %+v", incoming)
+		}
+		tool := newReplyTool(incoming.ConnectorName, func(context.Context) error { return nil }, reply)
+		if _, err := tool.Invoke(ctx, json.RawMessage(`{"content":"完整内容"}`)); err != nil {
 			t.Fatalf("reply: %v", err)
 		}
+		return nil
+	})
+	service.dispatch(ctx, connector, client, callback.Headers.ReqID, msg)
+	var frame wecomFrame
+	select {
+	case frame = <-frames:
+	default:
+		t.Fatal("the reply tool sent no frame")
 	}
-	for i := 0; i < 2; i++ {
-		frame := <-frames
-		if frame.Cmd != "aibot_respond_msg" || frame.Headers.ReqID != "same-callback-req-id" {
-			t.Fatalf("wire command: %+v", frame)
-		}
-		body := frame.Body.(map[string]any)
-		stream := body["stream"].(map[string]any)
-		if body["msgtype"] != "stream" || stream["id"] != "same-stream" || stream["finish"] != (i == 1) {
-			t.Fatalf("stream payload: %v", body)
-		}
+	if frame.Cmd != "aibot_respond_msg" || frame.Headers.ReqID != "same-callback-req-id" {
+		t.Fatalf("wire command: %+v", frame)
+	}
+	body := frame.Body.(map[string]any)
+	stream := body["stream"].(map[string]any)
+	if body["msgtype"] != "stream" || stream["id"] == "" || stream["content"] != "完整内容" || stream["finish"] != true {
+		t.Fatalf("stream payload: %v", body)
 	}
 }
 
@@ -337,7 +483,54 @@ func TestWecomPushSplitsWithoutLosingContent(t *testing.T) {
 func TestWecomResponseUTF8Limit(t *testing.T) {
 	large := strings.Repeat("分析", 11000)
 	got := limitWecomReply(large)
-	if len(got) > 20000 || !utf8.ValidString(got) || !strings.HasSuffix(got, "[内容过长，已截断；完整结果请在工作台查看]") {
+	if len(got) > maxWecomSocketMessageBytes || !utf8.ValidString(got) || !strings.HasSuffix(got, "[内容过长，已截断]") {
 		t.Fatalf("invalid reply: %d bytes, validUTF8=%v", len(got), utf8.ValidString(got))
+	}
+}
+
+func TestChannelSendUsesTheSelectedDestinationLimit(t *testing.T) {
+	var sent []string
+	tool := newChannelSendTool([]OutboundBinding{{ID: "socket", ChatID: "room"}, {ID: "webhook"}},
+		func(_ context.Context, id, text string) error {
+			sent = append(sent, id)
+			return nil
+		})
+	invoke := func(id string, size int) error {
+		args, err := json.Marshal(channelSendInput{ChannelID: id, Content: strings.Repeat("x", size)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = tool.Invoke(context.Background(), args)
+		return err
+	}
+	if err := invoke("socket", 20480); err != nil {
+		t.Fatal(err)
+	}
+	if err := invoke("webhook", 4001); err == nil {
+		t.Fatal("webhook used the socket's limit")
+	}
+	if err := invoke("socket", 20481); err == nil {
+		t.Fatal("oversized WebSocket message was sent")
+	}
+	if len(sent) != 1 || sent[0] != "socket" {
+		t.Fatalf("destinations called: %v", sent)
+	}
+}
+
+func TestUnconfirmedChannelMessageCannotBeSentAgainInTurn(t *testing.T) {
+	calls := 0
+	tool := newChannelSendTool([]OutboundBinding{{ID: "out"}}, func(ctx context.Context, id, content string) error {
+		calls++
+		return httpx.NewError(http.StatusConflict, domain.ToolErrorDeliveryUnconfirmed, "unknown receipt")
+	})
+	for range 2 {
+		_, err := tool.Invoke(context.Background(), json.RawMessage(`{"channelId":"out","content":"report"}`))
+		var receipt *httpx.Error
+		if !errors.As(err, &receipt) || receipt.Code != domain.ToolErrorDeliveryUnconfirmed {
+			t.Fatalf("lost uncertain receipt: %v", err)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("unconfirmed message sent %d times", calls)
 	}
 }

@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { workbenchApi as api } from '@console/lib/api'
 import * as images from '@console/lib/images'
-import type { Agent, BriefSummary, Conversation, ConversationSnapshot, ConversationTurn, Provider } from '@console/types'
+import type { Agent, BriefSummary, Connector, Conversation, ConversationSnapshot, ConversationTurn, Provider } from '@console/types'
 import { makeOptimistic, type ConversationState } from './state/conversationStore'
 
 const fixture = vi.hoisted(() => ({
@@ -19,7 +19,7 @@ vi.mock('@console/i18n', () => ({ useI18n: () => ({
 vi.mock('@console/state/auth', () => ({ useAuth: () => ({ user: { id: 'u' } }) }))
 vi.mock('@console/state/toast', () => ({ useToast: () => ({ push: fixture.push }) }))
 vi.mock('../../state/space', async (original) => ({ ...await original<object>(),
-  useSpace: () => ({ key: 'me', personal: true, href: (path = '') => `/s/me${path}` }),
+  useSpace: () => ({ key: 'me', personal: true, homeKey: '', href: (path = '') => `/s/me${path}` }),
 }))
 vi.mock('../shell/Shell', () => ({ useShell: () => ({
   phone: false, shellWidth: 1400, railWidth: 240, artifactsExpanded: false, setArtifactsExpanded: fixture.collapse,
@@ -254,6 +254,14 @@ it('repositions an open agent picker inside the visual viewport when the keyboar
   expect(trigger).toHaveFocus()
 })
 
+async function openHandbook(user: ReturnType<typeof userEvent.setup>) {
+  const trigger = screen.getByRole('button', { name: 'workbench.moreActions' })
+  await user.click(trigger)
+  const menu = screen.getByRole('dialog', { name: 'workbench.moreActions' })
+  await user.click(within(menu).getByRole('button', { name: 'handbook.title' }))
+  return trigger
+}
+
 it('keeps model and agent names in the bottom toolbar and out of More actions', async () => {
   const user = userEvent.setup()
   setup()
@@ -268,7 +276,8 @@ it('keeps model and agent names in the bottom toolbar and out of More actions', 
   await user.click(screen.getByRole('button', { name: 'workbench.moreActions' }))
   const menu = screen.getByRole('dialog', { name: 'workbench.moreActions' })
   expect(within(menu).queryByRole('button', { name: /workbench.agent|workbench.model/ })).toBeNull()
-  expect(screen.getByRole('button', { name: 'handbook.openPicker' })).toBeVisible()
+  expect(within(menu).getByRole('button', { name: 'handbook.title' })).toBeVisible()
+  expect(within(menu).getByRole('button', { name: 'integrations.outboundChannels' })).toBeVisible()
 })
 
 it('left aligns a popover to its trigger when there is enough room to its right', async () => {
@@ -353,6 +362,110 @@ it('tool evidence is grouped without duplicating message actions and stays inter
   expect(checkboxes.map((box) => (box as HTMLInputElement).checked)).toEqual(selected)
 })
 
+it('previews Agent defaults before the first turn and preserves the draft when overriding one', async () => {
+  const user = userEvent.setup()
+  const source = { id: 'source', ownerType: 'agent', ownerId: agent.id, kind: 'send', name: 'Partner updates',
+    connectionId: 'bot', recipient: { chatType: 'single', chatId: 'partner' }, enabled: true, outboundInstructions: 'Send partner updates' } as const
+  const local = { ...source, id: 'local', ownerType: 'conversation', ownerId: conversation.id, enabled: false } as const
+  const create = vi.spyOn(api, 'createConversation').mockResolvedValue({ conversation: { ...conversation, agentId: agent.id } })
+  const submit = vi.spyOn(api, 'submitConversationTurn')
+  const save = vi.spyOn(api, 'saveChannel').mockResolvedValue({ binding: local })
+  const preview = vi.spyOn(api, 'draftOutboundChannels').mockResolvedValue({ bindings: [], inherited: [source], connections: [] })
+  vi.spyOn(api, 'outboundChannels').mockResolvedValue({ bindings: [local], overridden: [source], connections: [] })
+  const state = fixture.states.get('c1')!
+  state.snapshot = { ...state.snapshot!, conversation: { ...conversation, agentId: agent.id } }
+  sessionStorage.setItem('facetivo.chat.draft:u:me:new', 'Retain draft [[img:uploaded-photo]]')
+  sessionStorage.setItem('facetivo.chat.draft:u:me:new:briefs', JSON.stringify([{ id: 'brief1', title: 'Keep brief', version: 1 }]))
+  sessionStorage.setItem('facetivo.chat.draft:u:me:new:presets', JSON.stringify([{ key: 'staged', title: 'Keep guideline', kind: 'guideline', action: 'install' }]))
+  setup()
+  await user.click(await screen.findByRole('button', { name: 'workbench.agent: workbench.defaultAgent' }))
+  await user.click(within(screen.getByRole('dialog', { name: 'workbench.agent' })).getByRole('button', { name: /Configured analyst/ }))
+  const showOutbound = async () => {
+    await user.click(screen.getByRole('button', { name: 'workbench.moreActions' }))
+    await user.click(within(screen.getByRole('dialog', { name: 'workbench.moreActions' })).getByRole('button', { name: 'integrations.outboundChannels' }))
+    return screen.getByRole('dialog', { name: 'integrations.outboundChannels' })
+  }
+  let list = await showOutbound()
+  expect(await within(list).findByText(source.name)).toBeVisible()
+  expect(preview).toHaveBeenCalledWith('', agent.id)
+  await user.click(within(list).getByRole('button', { name: 'common.close' }))
+  expect(create).not.toHaveBeenCalled()
+  list = await showOutbound()
+  await user.click(within(list).getByRole('button', { name: 'integrations.disableInheritedNamed Partner updates' }))
+  await waitFor(() => expect(save).toHaveBeenCalledWith('', expect.objectContaining({ ownerType: 'conversation',
+    ownerId: conversation.id, enabled: false, connectionId: source.connectionId, recipient: source.recipient }), undefined))
+  expect(create).toHaveBeenCalledTimes(1)
+  expect(create.mock.calls[0][0]).toMatchObject({ agentId: agent.id, modelId: agent.modelId, providerId: agent.providerId })
+  await screen.findByRole('button', { name: 'integrations.unbindNamed Partner updates' })
+  expect(screen.getByText('integrations.allInheritedOverridden')).toBeVisible()
+  expect(sessionStorage.getItem('facetivo.chat.draft:u:me:c1')).toBe('Retain draft [[img:uploaded-photo]]')
+  expect(sessionStorage.getItem('facetivo.chat.draft:u:me:new')).toBeNull()
+  expect(sessionStorage.getItem('facetivo.chat.draft:u:me:c1:briefs')).toContain('Keep brief')
+  expect(sessionStorage.getItem('facetivo.chat.draft:u:me:c1:presets')).toContain('Keep guideline')
+  await user.click(screen.getByRole('button', { name: 'integrations.unbindNamed Partner updates' }))
+  expect(screen.getByText('integrations.restoreInheritedConfirm Partner updates Partner updates')).toBeVisible()
+  expect(submit).not.toHaveBeenCalled()
+})
+
+it('declares an approved outbound recipient in conversation settings without submitting a turn', async () => {
+  const user = userEvent.setup()
+  const bot: Connector = { id: 'bot', ownerId: 'u', category: 'im', kind: 'wecom', name: 'Operations bot',
+    status: 'invalid_credentials', enabled: true, lastError: '', createdAt: '', updatedAt: '',
+    im: { botId: 'bot', allowedChats: ['approved'], mentionName: '', secretHint: '' } }
+  const inherited = { id: 'inherited', name: 'Agent alerts', ownerType: 'agent', ownerId: 'agent', enabled: true, kind: 'send',
+    connectionId: bot.id, recipient: { chatType: 'single', chatId: 'owner' } } as const
+  const outbound = vi.spyOn(api, 'outboundChannels').mockResolvedValue({ bindings: [], inherited: [inherited], connections: [bot] })
+  const destinations = vi.spyOn(api, 'listConnectorDestinations').mockResolvedValue({ items: [
+    { chatType: 'group', chatId: 'approved', lastSeenAt: '' },
+    { chatType: 'single', chatId: 'recent-sender', lastSeenAt: '' },
+  ] })
+  const save = vi.spyOn(api, 'saveChannel').mockResolvedValue({ binding: {
+    ...inherited, id: 'local', name: 'Running summary', ownerType: 'conversation', ownerId: 'c1',
+    recipient: { chatType: 'group', chatId: 'approved' },
+  } })
+  const submit = vi.spyOn(api, 'submitConversationTurn')
+  sessionStorage.setItem('facetivo.chat.draft:u:me:c1', 'Keep this draft')
+  const state = fixture.states.get('c1')!
+  state.snapshot = { ...state.snapshot!, conversation: { ...conversation, agentId: agent.id, agentName: 'Configured analyst' } }
+  setup('/s/me/c/c1')
+  expect(screen.queryByRole('button', { name: 'integrations.outboundChannels' })).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'workbench.moreActions' }))
+  const menu = screen.getByRole('dialog', { name: 'workbench.moreActions' })
+  await user.click(within(menu).getByRole('button', { name: 'integrations.outboundChannels' }))
+  const list = screen.getByRole('dialog', { name: 'integrations.outboundChannels' })
+  expect(list).toHaveAttribute('data-size', 'sm')
+  expect(await within(list).findByText('Agent alerts')).toBeVisible()
+  expect(within(list).getByRole('link', { name: 'integrations.openAgent' })).toHaveAttribute('href', '/s/me/agents/agent?settings=outbound')
+  expect(within(list).queryByRole('button', { name: 'integrations.editOutboundNamed Agent alerts' })).toBeNull()
+  expect(within(list).getByText('connector.status.invalid_credentials')).toBeVisible()
+  expect(outbound).toHaveBeenCalledWith('', 'conversation', 'c1')
+  await user.click(within(list).getByRole('button', { name: 'integrations.addOutbound' }))
+  const editor = screen.getByRole('dialog', { name: 'integrations.addOutbound' })
+  expect(editor).toHaveAttribute('data-size', 'sm')
+  expect(screen.queryByRole('dialog', { name: 'integrations.outboundChannels' })).toBeNull()
+  await user.type(within(editor).getByRole('textbox', { name: 'integrations.name' }), 'Running summary')
+  await user.selectOptions(within(editor).getByRole('combobox', { name: 'integrations.connection' }), 'bot')
+  const picker = within(editor).getByRole('combobox', { name: 'integrations.recipient' })
+  await user.click(picker)
+  expect(await screen.findByRole('option', { name: 'integrations.groupRecipient approved' })).toBeVisible()
+  expect(screen.getByRole('option', { name: 'integrations.singleRecipient recent-sender' })).toBeVisible()
+  expect(destinations).toHaveBeenCalledWith('', 'bot', 'available')
+  await user.type(screen.getByRole('combobox', { name: 'common.filterOptions' }), 'appro')
+  await user.click(screen.getByRole('option', { name: 'integrations.groupRecipient approved' }))
+  await user.click(within(editor).getByRole('button', { name: 'integrations.refreshRecipients' }))
+  expect(destinations).toHaveBeenCalledTimes(2)
+  expect(within(editor).getByRole('link', { name: 'integrations.openSelectedConnection' })).toHaveAttribute('href', '/s/me/integrations/connections/bot')
+  await user.type(within(editor).getByRole('textbox', { name: 'integrations.sendInstructions' }), 'Send on request.')
+  await user.click(within(editor).getByRole('button', { name: 'common.save' }))
+  await waitFor(() => expect(save).toHaveBeenCalledWith('', {
+    ownerType: 'conversation', ownerId: 'c1', name: 'Running summary', kind: 'send', enabled: true,
+    connectionId: 'bot', recipient: { chatType: 'group', chatId: 'approved' }, outboundInstructions: 'Send on request.',
+  }, undefined))
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'integrations.addOutbound' })).toBeNull())
+  expect(submit).not.toHaveBeenCalled()
+  expect(screen.getByRole('textbox', { name: 'workbench.placeholder' })).toHaveTextContent('Keep this draft')
+})
+
 it('running turns expose a stop action and explicit status while preserving the next message draft', async () => {
   const user = userEvent.setup()
   const state = fixture.states.get('c1')!
@@ -381,9 +494,9 @@ it('keeps images in the message while managing active guidelines from the Handbo
   expect(document.querySelector('.wb-composer-attachments, .wb-composer-attach, .wb-preset-chip')).toBeNull()
   expect(document.querySelector('input[type="file"]')).toBeNull()
   const toolbar = document.querySelector('.wb-composer-bar')!
-  expect(within(toolbar as HTMLElement).getAllByRole('button')).toHaveLength(4)
+  expect(within(toolbar as HTMLElement).getAllByRole('button')).toHaveLength(3)
   expect(screen.queryByText('Review preset')).toBeNull()
-  await user.click(screen.getByRole('button', { name: 'handbook.openPicker' }))
+  await openHandbook(user)
   const menu = screen.getByRole('dialog', { name: 'handbook.title' })
   expect(within(menu).getByRole('textbox', { name: 'handbook.search handbook.briefs' })).toHaveFocus()
   await user.click(within(menu).getByRole('tab', { name: 'handbook.guidelines' }))
@@ -432,7 +545,7 @@ it('searches and stages guidelines without overwriting or sending the draft', as
   sessionStorage.setItem('facetivo.chat.draft:u:me:new', 'Keep this message')
   setup()
   const editor = screen.getByRole('textbox', { name: 'workbench.placeholder' })
-  await user.click(screen.getByRole('button', { name: 'handbook.openPicker' }))
+  await openHandbook(user)
   const menu = screen.getByRole('dialog', { name: 'handbook.title' })
   expect(within(menu).getByRole('textbox', { name: 'handbook.search handbook.briefs' })).toHaveFocus()
   await user.click(within(menu).getByRole('tab', { name: 'handbook.guidelines' }))
@@ -473,8 +586,7 @@ it('searches published briefs and sends multiple references separately from the 
   sessionStorage.setItem('facetivo.chat.draft:u:me:c1', 'Compare the current approach')
   setup('/s/me/c/c1')
 
-  const trigger = screen.getByRole('button', { name: 'handbook.openPicker' })
-  await user.click(trigger)
+  const trigger = await openHandbook(user)
   const menu = screen.getByRole('dialog', { name: 'handbook.title' })
   const search = within(menu).getByRole('textbox', { name: 'handbook.search handbook.briefs' })
   await user.type(search, 'revenue')
@@ -503,7 +615,7 @@ it('keeps only the last pending playbook and describes the replacement before se
   vi.spyOn(api, 'listPresets').mockResolvedValue({ items: playbooks, total: 3, page: 1, pageSize: 100 })
   vi.spyOn(api, 'conversationPresets').mockResolvedValue({ installed: playbooks.slice(0, 1), assembly: { playbook: '0' } })
   setup('/s/me/c/c1')
-  await user.click(screen.getByRole('button', { name: 'handbook.openPicker' }))
+  await openHandbook(user)
   const menu = screen.getByRole('dialog', { name: 'handbook.title' })
   await user.click(within(menu).getByRole('tab', { name: 'handbook.playbooks' }))
   await user.click(await within(menu).findByRole('button', { name: 'handbook.usePlaybook First choice' }))
@@ -527,7 +639,7 @@ it('shows the selected agent’s defaults in the draft and allows a conversation
   const agentTrigger = await screen.findByRole('button', { name: 'workbench.agent: workbench.defaultAgent' })
   await user.click(agentTrigger)
   await user.click(screen.getByRole('button', { name: /Configured analyst/ }))
-  await user.click(screen.getByRole('button', { name: 'handbook.openPicker' }))
+  await openHandbook(user)
   const menu = screen.getByRole('dialog', { name: 'handbook.title' })
   const reference = await within(menu).findByRole('button', { name: 'handbook.citeBrief Group reporting policy' })
   expect(effective).toHaveBeenCalledWith('', agent.id)

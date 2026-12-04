@@ -4,7 +4,7 @@ import { Link, Navigate, Outlet, useLocation } from 'react-router-dom'
 import { useI18n } from '@console/i18n'
 import { useAuth } from '@console/state/auth'
 import {
-  BookOpenIcon, DashboardIcon, NotePenIcon, PanelLeftIcon,
+  BookOpenIcon, ConnectorIcon, DashboardIcon, NotePenIcon, PanelLeftIcon,
   SchemaIcon, RobotIcon, SettingsIcon, WorkbenchIcon, UsersIcon, MenuIcon, CloseIcon,
 } from '@console/components/icons'
 import { installPageTracking, pageChanged } from '@console/lib/analytics'
@@ -33,13 +33,14 @@ interface ShellValue {
 }
 
 const ShellContext = createContext<ShellValue | null>(null)
-type Section = 'chat' | 'history' | 'docs' | 'dashboards' | 'handbook' | 'datasets' | 'agents' | 'settings' | 'members' | 'connectors'
+type Section = 'chat' | 'history' | 'docs' | 'dashboards' | 'handbook' | 'datasets' | 'agents' | 'settings' | 'members' | 'integrations'
 
 interface NavItem {
   path: string
   section: Section
   label: MessageKey
   icon: ReactNode
+  scope?: 'personal' | 'group'
 }
 
 const navGroups: { label?: MessageKey; items: NavItem[] }[] = [
@@ -54,7 +55,8 @@ const navGroups: { label?: MessageKey; items: NavItem[] }[] = [
   ] },
   { label: 'workbench.tools', items: [
     { path: '/agents', section: 'agents', label: 'agents.title', icon: <RobotIcon size={17} /> },
-    { path: '/settings', section: 'settings', label: 'spaces.settings', icon: <SettingsIcon size={17} /> },
+    { path: '/integrations', section: 'integrations', label: 'integrations.title', icon: <ConnectorIcon size={17} /> },
+    { path: '/settings', section: 'settings', label: 'spaces.settings', icon: <SettingsIcon size={17} />, scope: 'group' },
   ] },
 ]
 const sections = navGroups.flatMap((group) => group.items)
@@ -64,16 +66,19 @@ export function sectionFor(path: string): Section {
   if (normalized === '/history') return 'history'
   if (normalized === '/presets' || normalized.startsWith('/presets/')) return 'handbook'
   if (normalized === '/members') return 'members'
-  if (normalized.startsWith('/connectors')) return 'connectors'
+  if (normalized === '/connectors' || normalized.startsWith('/connectors/')) return 'integrations'
   return sections.find((one) => one.path && (normalized === one.path || normalized.startsWith(one.path + '/')))?.section ?? 'chat'
 }
 
 export function spaceSectionPath(section: Section, personal: boolean): string {
   if (section === 'history') return '/history'
   if (section === 'members') return personal ? '' : '/members'
-  if (section === 'connectors') return personal ? '/connectors' : ''
-  if (section === 'settings' && personal) return ''
-  return sections.find((one) => one.section === section)?.path ?? ''
+  const item = sections.find((one) => one.section === section)
+  return item && inSpace(item, personal) ? item.path : ''
+}
+
+function inSpace(item: NavItem, personal: boolean) {
+  return !item.scope || item.scope === (personal ? 'personal' : 'group')
 }
 
 export function useShell(): ShellValue {
@@ -208,7 +213,7 @@ export function Shell() {
           <nav className="wb-rail-links" aria-label={t('nav.primary')}>
             {navGroups.map(({ label, items }) => <div className="wb-nav-group" key={label ?? 'conversation'}>
               {label && !folded ? <div className="wb-nav-label">{t(label)}</div> : null}
-              {items.filter((item) => item.section !== 'settings' || !space.personal).map((item) =>
+              {items.filter((item) => inSpace(item, space.personal)).map((item) =>
                 <Link key={item.path} to={space.href(item.path)} className="wb-rail-item"
                   aria-current={activeNav === item.section ? 'page' : undefined}
                   aria-label={t(item.label)} title={folded ? t(item.label) : undefined} onClick={() => setNavigationOpen(false)}>

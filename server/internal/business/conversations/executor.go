@@ -21,15 +21,15 @@ import (
 // ask. Everything downstream — the prompt, the request's tools, the two checks a call goes
 // through — reads that one registry, so there is no second place for the answer to differ.
 func (s *Service) newRuntime(ctx context.Context, conversation *domain.Conversation,
-	actor *domain.User, locale string) (ToolRuntime, error) {
+	actor *domain.User, turn *domain.Turn, turnTools []tooling.Tool) (ToolRuntime, error) {
 	// What this conversation may still call, and which turn the clock is on. Residency is the
 	// trade between two costs: a schema sent every step for a tool nobody calls, and a schema
 	// bought again every turn for one that is in use.
-	resident, turn, err := s.repo.ResidentTools(ctx, conversation.ID, toolResidencyTurns)
+	resident, sequence, err := s.repo.ResidentTools(ctx, conversation.ID, toolResidencyTurns)
 	if err != nil {
 		return ToolRuntime{}, err
 	}
-	tools := s.tools.For(conversation.Tools, conversation.Asks)
+	tools := s.tools.ForTurn(conversation.Tools, conversation.Asks && turn.Source == nil, turnTools)
 	return ToolRuntime{
 		Runtime: tooling.Runtime{
 			ConversationID:   conversation.ID,
@@ -37,14 +37,15 @@ func (s *Service) newRuntime(ctx context.Context, conversation *domain.Conversat
 			DataScopeAgentID: conversation.DataScopeAgentID,
 			Actor:            actor,
 			Disclosed:        resident,
-			Turn:             turn,
+			Turn:             sequence,
 			Schemas:          tools.Schemas(),
-			Locale:           locale,
+			Locale:           turn.Locale,
 			Touch: func(ctx context.Context, name string) error {
-				return s.repo.TouchTool(ctx, conversation.ID, name, turn, toolResidencyTurns)
+				return s.repo.TouchTool(ctx, conversation.ID, name, sequence, toolResidencyTurns)
 			},
 		},
-		Tools: tools,
+		Tools:                   tools,
+		integrationInstructions: turn.Instructions,
 	}, nil
 }
 
@@ -53,6 +54,7 @@ func (s *Service) newRuntime(ctx context.Context, conversation *domain.Conversat
 func (s *Service) runSteps(ctx context.Context, conversation *domain.Conversation,
 	client provider.Client, options provider.ChatOptions, rt ToolRuntime) (*domain.Message, error) {
 	id := conversation.ID
+	_, asks := rt.Tools.Get("ask_user")
 	var last *domain.Message
 
 	for step := store.TurnStep(ctx); step < callBudget; step++ {
@@ -99,8 +101,8 @@ func (s *Service) runSteps(ctx context.Context, conversation *domain.Conversatio
 		// Installed presets read as part of what the person configured: the flow says how to work,
 		// the constraints say what the answer must look like, and the agent's own instructions come
 		// first because they are the reason the conversation exists.
-		system := harness.Prompt(s.withInstalled(ctx, actor, conversation),
-			rt.Tools.Catalogue(), rt.Tools.Instructions(), conversation.Asks)
+		system := harness.Prompt(joinSections([]string{s.withInstalled(ctx, actor, conversation), rt.integrationInstructions}),
+			rt.Tools.Catalogue(), rt.Tools.Instructions(), asks)
 
 		compacted, result, streamErr := s.streamStep(ctx, client, rt.Actor, conversation, system, history, options)
 		if compacted != nil {

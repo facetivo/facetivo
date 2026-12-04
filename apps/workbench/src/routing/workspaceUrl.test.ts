@@ -36,6 +36,13 @@ describe('Workbench UUID links', () => {
     expect(shortenWorkspaceURL(`/s/me/${section}/${groupID}`)).toBe(`/s/me/${section}/${groupRef}`)
   })
 
+  it.each(['agents', 'conversations', 'connections', 'runs'])('keeps the integration tab when resolving a %s deep link', (tab) => {
+    const address = `/s/me/integrations/${tab}/${groupID}?q=a%2Fb#details`
+    const short = `/s/me/integrations/${tab}/${groupRef}?q=a%2Fb#details`
+    expect(shortenWorkspaceURL(address)).toBe(short)
+    expect(workspaceURLWithUUIDs(short)).toBe(address)
+  })
+
   it('leaves share tokens, preset keys and panel IDs opaque, even when shaped like UUIDs or short refs', () => {
     expect(shortenWorkspaceURL(`/shared/${groupID}`)).toBe(`/shared/${groupID}`)
     expect(shortenWorkspaceURL(`/s/me/presets/${groupID}`)).toBe(`/s/me/presets/${groupID}`)

@@ -16,13 +16,14 @@ func (a *API) listConnectors(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
 }
 func (a *API) listConnectorDestinations(w http.ResponseWriter, r *http.Request) {
-	items, err := a.connectors.Destinations(r.Context(), actorFrom(r.Context()), r.PathValue("connectorID"))
+	items, err := a.connectors.Destinations(r.Context(), actorFrom(r.Context()), r.PathValue("connectorID"), r.URL.Query().Get("view"))
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
 }
+
 func (a *API) createConnector(w http.ResponseWriter, r *http.Request) {
 	var in connectors.ConnectorInput
 	if err := httpx.DecodeJSON(r, &in); err != nil {
@@ -55,4 +56,19 @@ func (a *API) deleteConnector(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.NoContent(w)
+}
+
+func (a *API) testWeComConnection(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	var in connectors.WeComTestInput
+	if err := httpx.DecodeJSON(r, &in); err != nil {
+		httpx.Fail(w, r, httpx.ValidationError(map[string]string{"body": "Enter the Bot ID and secret."}))
+		return
+	}
+	status, err := a.connectors.TestWeCom(r.Context(), actorFrom(r.Context()), r.PathValue("connectorID"), in)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]string{"status": status})
 }

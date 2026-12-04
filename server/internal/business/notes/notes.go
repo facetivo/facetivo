@@ -46,7 +46,9 @@ func (s *Service) owned(ctx context.Context, actor *domain.User, conversationID 
 	if err != nil {
 		return err
 	}
-	if conversation.CreatedBy != actor.ID {
+	// Agent tools access notes inside a fenced turn. Workbench requests have no turn lease.
+	_, running := platformdb.LeaseOf(ctx)
+	if conversation.CreatedBy != actor.ID || (conversation.WeComPrivate && !running) {
 		return httpx.ErrNotFound
 	}
 	return nil

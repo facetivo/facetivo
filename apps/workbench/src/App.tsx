@@ -6,7 +6,7 @@ import { useAuth } from '@console/state/auth'
 import { FirstPasswordPage } from './pages/FirstPassword'
 import { LoginPage } from './pages/Login'
 import { RequireUser, Shell, safeReturnTo, useShell } from './pages/shell/Shell'
-import { LegacyRedirect, PERSONAL_SPACE, SpaceHome, SpaceProvider, rememberedSpace, spaceHref, useSpace } from './state/space'
+import { LegacyRedirect, SpaceHome, SpaceProvider, rememberedSpace, spaceHref, useSpace } from './state/space'
 
 const ConversationHistoryPage = lazy(() => import('./pages/chat/ConversationHistory').then((module) => ({ default: module.ConversationHistoryPage })))
 const ChatPage = lazy(() => import('./pages/chat/ChatPage').then((module) => ({ default: module.ChatPage })))
@@ -22,7 +22,7 @@ const AgentEntry = lazy(() => import('./pages/agents/AgentEntry').then((module) 
 const SpaceSettingsPage = lazy(() => import('./pages/space/SpaceSettingsPage').then((module) => ({ default: module.SpaceSettingsPage })))
 const SpacePeoplePage = lazy(() => import('./pages/space/SpacePeoplePage'))
 const SharedConversationPage = lazy(() => import('./pages/shared/SharedConversationPage').then((module) => ({ default: module.SharedConversationPage })))
-const ConnectorsPage = lazy(() => import('./pages/connectors/ConnectorsPage').then((module) => ({ default: module.ConnectorsPage })))
+const IntegrationsPage = lazy(() => import('./pages/integrations/IntegrationsPage').then((module) => ({ default: module.IntegrationsPage })))
 
 function page(element: ReactNode) {
   return <Suspense fallback={<main className="wb-main"><div className="wb-blank" role="status"><Spinner /></div></main>}>{element}</Suspense>
@@ -35,17 +35,15 @@ function page(element: ReactNode) {
 // The sections are routes, not flags: the shell draws the rail once and each address says which
 // page fills the column beside it. A seventh section is a new route and a new icon, and nothing in
 // the shell learns about it.
-function PersonalConnectorsPage() {
+function ScopedIntegrationsPage({ legacy = false }: { legacy?: boolean }) {
   const space = useSpace()
   const location = useLocation()
-  const { connectorId } = useParams()
-  return space.personal
-    ? page(<ConnectorsPage />)
-    : <Navigate to={{
-      pathname: spaceHref(PERSONAL_SPACE, `/connectors${connectorId ? `/${encodeURIComponent(connectorId)}` : ''}`),
-      search: location.search,
-      hash: location.hash,
-    }} state={location.state} replace />
+  const { id } = useParams()
+  if (!legacy) return page(<IntegrationsPage key={space.key} />)
+  return <Navigate to={{
+    pathname: space.href('/integrations/connections' + (id ? '/' + encodeURIComponent(id) : '')),
+    search: location.search, hash: location.hash,
+  }} state={location.state} replace />
 }
 
 function DashboardExploreRoute() {
@@ -125,9 +123,8 @@ export function App() {
           <Route path="agents/:agentId" element={page(<AgentsPage />)} />
           {/* An agent's own address: open it and you are back in the last thread with it. */}
           <Route path="a/:agentId" element={page(<AgentEntry />)} />
-          {/* Connectors belong to the signed-in owner, not the current group space. */}
-          <Route path="connectors" element={<PersonalConnectorsPage />} />
-          <Route path="connectors/:connectorId" element={<PersonalConnectorsPage />} />
+          <Route path="integrations/:tab?/:id?" element={<ScopedIntegrationsPage />} />
+          <Route path="connectors/:id?" element={<ScopedIntegrationsPage legacy />} />
           {/* Inside a space that exists, an unknown section is the space's front page. */}
           <Route path="*" element={<SpaceHome />} />
         </Route>

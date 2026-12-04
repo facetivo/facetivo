@@ -57,6 +57,20 @@ An `openapi` source is an import, not a proxy: operations are chosen at import t
 bound to a name, a description and the credential it uses. What the spec does not say
 (descriptions, examples, which parameters are required) is not invented at call time.
 
+### Channel tools
+
+A WeCom WebSocket can receive messages, reply to the original callback, and deliver proactive
+messages. An approved incoming message starts a turn for the Agent configured on the trigger.
+In reply-tool mode, the Agent sees `channel_reply` and the configured reply conditions. The
+tool resolves the chat from the callback. In final-answer mode, the trigger sends the completed
+assistant answer to that chat automatically.
+
+Agent and conversation declarations expose `channel_send` with their approved destinations
+and conditions. The Agent chooses whether to use either tool and writes the message body.
+Credentials, connection URLs, and recipient IDs stay on the server.
+
+See [Workbench integrations](integrations.md) for configuration and delivery history.
+
 ## When to call, as opposed to what it takes
 
 A schema says what a tool takes. It cannot say when the tool is the right move, and a model

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -157,14 +156,14 @@ func Send(ctx context.Context, client *http.Client, credential Credential, paylo
 	for key, value := range credential.Headers {
 		req.Header.Set(key, value)
 	}
-	resp, err := client.Do(req)
+	resp, err := Post(client, req)
 	if err != nil {
-		return errors.New("custom webhook request failed")
+		return err
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("custom webhook HTTP %d", resp.StatusCode)
+		return StatusError(resp.StatusCode)
 	}
 	return nil
 }

@@ -56,6 +56,15 @@ func (r *Repo) GetToolCall(ctx context.Context, id string) (*domain.ToolCall, er
 }
 func (r *Repo) ConversationTools(ctx context.Context, cid string) ([]domain.ToolCall, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT conversation_tool_json(t) FROM tool_calls t LEFT JOIN messages m ON m.id=t.id WHERE t.conversation_id=$1 ORDER BY m.seq NULLS LAST,t.created_at,t.id`, cid)
+	return scanToolList(rows, err)
+}
+
+func (r *Repo) TurnTools(ctx context.Context, turnID string) ([]domain.ToolCall, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT conversation_tool_json(t) FROM tool_calls t LEFT JOIN messages m ON m.id=t.id WHERE t.turn_id=$1 ORDER BY m.seq NULLS LAST,t.created_at,t.id`, turnID)
+	return scanToolList(rows, err)
+}
+
+func scanToolList(rows *sql.Rows, err error) ([]domain.ToolCall, error) {
 	if err != nil {
 		return nil, err
 	}

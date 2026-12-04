@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { workbenchApi as api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
@@ -23,6 +23,7 @@ export function AgentsPage() {
   const { t, locale, errorText } = useI18n()
   const agentId = workspaceRouteID(useParams().agentId)
   const navigate = useNavigate()
+  const [params, setParams] = useSearchParams()
   const space = useSpace()
   const [dirty, setDirty] = useState(false)
   const navigation = useUnsavedNavigation(dirty)
@@ -98,6 +99,12 @@ export function AgentsPage() {
             home={homeKey}
             homeName={homeName}
             headSlot={head.node}
+            outboundLinked={params.get('settings') === 'outbound'}
+            onCloseOutboundLink={() => setParams((previous) => {
+              const next = new URLSearchParams(previous)
+              next.delete('settings')
+              return next
+            }, { replace: true })}
             onDirtyChange={setDirty}
             onSaved={(agent, stillDirty) => {
               setDirty(stillDirty)

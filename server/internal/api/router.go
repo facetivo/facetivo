@@ -19,6 +19,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/business/connectors"
 	"github.com/facetivo/facetivo/server/internal/business/contentlanguage"
 	"github.com/facetivo/facetivo/server/internal/business/conversations"
+	"github.com/facetivo/facetivo/server/internal/business/integrations"
 	"github.com/facetivo/facetivo/server/internal/business/presets"
 
 	"github.com/facetivo/facetivo/server/internal/business/titles"
@@ -61,6 +62,7 @@ type API struct {
 	conversations    *conversations.Service
 	conversationHTTP *transport.Handler
 	connectors       *connectors.ConnectorService
+	integrations     *integrations.Handler
 	contentLanguage  *contentlanguage.Service
 	briefs           *briefs.Handler
 	handbook         *handbook.Handler
@@ -96,6 +98,11 @@ func New(cfg config.Config, users *accounts.UserService, groups *groups.Service,
 
 func (a *API) WithConnectors(connectors *connectors.ConnectorService) *API {
 	a.connectors = connectors
+	return a
+}
+
+func (a *API) WithIntegrations(service *integrations.Service) *API {
+	a.integrations = integrations.NewHandler(service, actorFrom)
 	return a
 }
 
@@ -139,6 +146,9 @@ func (a *API) mux() *http.ServeMux {
 	a.mountShared(admin)
 	workbench.legacy = false
 	a.mountShared(workbench)
+	if a.integrations != nil {
+		mux.HandleFunc("POST "+apiPath+"/inbound/webhooks/{endpointID}", a.integrations.ReceiveWebhook)
+	}
 
 	mux.HandleFunc("/", a.handleNoRoute)
 	return mux

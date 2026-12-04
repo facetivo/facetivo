@@ -87,7 +87,7 @@ docker run -p 8080:8080 -e API_UPSTREAM=http://facetivo-api:8080 ghcr.io/facetiv
 ## Where to read next
 
 `docs/` holds one file per part of the runtime — `run.md`, `context.md`, `tools.md`, `ask.md`,
-`memory.md`, `record.md`, `query.md`, `identity.md`, `datasets.md`, and the wire contract in
+`memory.md`, `record.md`, `query.md`, `identity.md`, `datasets.md`, [Workbench integrations](docs/integrations.md), and the wire contract in
 `chat-stream.md`. Each says what its part owns, what it refuses to do, and what was traded away to
 get there.
 

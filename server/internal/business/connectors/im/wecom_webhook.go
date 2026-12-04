@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/url"
 	"unicode/utf8"
+
+	"github.com/facetivo/facetivo/server/internal/business/connectors/webhook"
 )
 
 const wecomWebhookHost = "qyapi.weixin.qq.com"
@@ -55,22 +57,22 @@ func SendWebhookRequest(ctx context.Context, client *http.Client, endpoint, cont
 		return errors.New("invalid WeCom message push request")
 	}
 	req.Header.Set("Content-Type", "application/json; charset=utf-8")
-	resp, err := client.Do(req)
+	resp, err := webhook.Post(client, req)
 	if err != nil {
-		return errors.New("WeCom message push request failed")
+		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("WeCom message push HTTP %d", resp.StatusCode)
+		return webhook.StatusError(resp.StatusCode)
 	}
 	var result struct {
 		ErrCode *int `json:"errcode"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&result); err != nil || result.ErrCode == nil {
-		return errors.New("invalid WeCom message push response")
+		return webhook.ErrUnconfirmed
 	}
 	if *result.ErrCode != 0 {
-		return fmt.Errorf("WeCom message push error %d", *result.ErrCode)
+		return webhook.Rejection(fmt.Sprintf("WeCom rejected the message (error %d).", *result.ErrCode))
 	}
 	return nil
 }

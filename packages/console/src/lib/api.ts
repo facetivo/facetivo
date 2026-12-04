@@ -86,6 +86,14 @@ import type {
   Connector,
   ConnectorInput,
   ConnectorDestination,
+  ChannelBinding,
+  ChannelBindingInput,
+  ChannelDeliveryRetry,
+  ChannelRun,
+  ChannelSchedule,
+  IntegrationEndpoint,
+  IntegrationIndex,
+  OutboundChannelConfiguration,
   Preset,
   PresetKind,
   PresetAssembly,
@@ -1063,13 +1071,43 @@ export const workbenchApi = {
   deleteNote: (conversationId: string, id: string) =>
     workbenchRequest<void>(`/conversations/${conversationId}/notes/${id}`, { method: 'DELETE' }),
 
-  listConnectors: () => workbenchRequest<{ items: Connector[] }>('/connectors'),
-  listConnectorDestinations: (id: string) => workbenchRequest<{ items: ConnectorDestination[] }>(`/connectors/${id}/destinations`),
-  createConnector: (payload: ConnectorInput) =>
-    workbenchRequest<{ connector: Connector }>('/connectors', { method: 'POST', body: JSON.stringify(payload) }),
-  updateConnector: (id: string, payload: ConnectorInput) =>
-    workbenchRequest<{ connector: Connector }>(`/connectors/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
-  deleteConnector: (id: string) => workbenchRequest<void>(`/connectors/${id}`, { method: 'DELETE' }),
+  listConnectors: (group: string) => workbenchRequest<{ items: Connector[] }>(`/connectors${toQuery({ group })}`),
+  listConnectorDestinations: (group: string, id: string, view?: 'available') => workbenchRequest<{ items: ConnectorDestination[] }>(`/connectors/${id}/destinations${toQuery({ group, view })}`),
+  testWeComConnection: (group: string, id: string | undefined, payload: { botId: string; secret?: string }, signal: AbortSignal) =>
+    workbenchRequest<{ status: 'verified' | 'connected' }>(`/connectors${id ? `/${encodeURIComponent(id)}` : ''}/test${toQuery({ group })}`, {
+      method: 'POST', body: JSON.stringify(payload), signal,
+    }),
+  createConnector: (group: string, payload: ConnectorInput) =>
+    workbenchRequest<{ connector: Connector }>(`/connectors${toQuery({ group })}`, { method: 'POST', body: JSON.stringify(payload) }),
+  updateConnector: (group: string, id: string, payload: ConnectorInput) =>
+    workbenchRequest<{ connector: Connector }>(`/connectors/${id}${toQuery({ group })}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteConnector: (group: string, id: string) => workbenchRequest<void>(`/connectors/${id}${toQuery({ group })}`, { method: 'DELETE' }),
+
+  integrations: (group: string) => workbenchRequest<IntegrationIndex>(`/integrations${toQuery({ group, includeRuns: false })}`),
+  draftOutboundChannels: (group: string, agentId?: string) =>
+    workbenchRequest<OutboundChannelConfiguration>(`/integrations/outbound${toQuery({ group, ownerType: 'draft', agentId })}`),
+  outboundChannels: (group: string, ownerType: ChannelBindingInput['ownerType'], ownerId: string) =>
+    workbenchRequest<OutboundChannelConfiguration>(`/integrations/outbound${toQuery({ group, ownerType, ownerId })}`),
+  saveChannel: (group: string, input: ChannelBindingInput, id?: string) =>
+    workbenchRequest<{ binding: ChannelBinding }>(`/integrations/bindings${id ? '/' + encodeURIComponent(id) : ''}${toQuery({ group })}`,
+      { method: id ? 'PUT' : 'POST', body: JSON.stringify(input) }),
+  deleteChannel: (group: string, id: string) => workbenchRequest<void>(`/integrations/bindings/${encodeURIComponent(id)}${toQuery({ group })}`, { method: 'DELETE' }),
+  testChannel: (group: string, id: string, payload?: Record<string, unknown>) =>
+    workbenchRequest<{ run: ChannelRun }>(`/integrations/bindings/${encodeURIComponent(id)}/test${toQuery({ group })}`, { method: 'POST', body: JSON.stringify({ payload }) }),
+  previewChannelSchedule: (group: string, schedule: ChannelSchedule) =>
+    workbenchRequest<{ nextRuns: string[] }>(`/integrations/preview-schedule${toQuery({ group })}`, { method: 'POST', body: JSON.stringify(schedule) }),
+  createIntegrationEndpoint: (group: string, name: string) =>
+    workbenchRequest<{ endpoint: IntegrationEndpoint; secret: string }>(`/integrations/endpoints${toQuery({ group })}`, { method: 'POST', body: JSON.stringify({ name }) }),
+  deleteIntegrationEndpoint: (group: string, id: string) =>
+    workbenchRequest<void>(`/integrations/endpoints/${encodeURIComponent(id)}${toQuery({ group })}`, { method: 'DELETE' }),
+  channelRuns: (group: string, query: string, page: number) =>
+    workbenchRequest<Paginated<ChannelRun>>(`/integrations/runs${toQuery({ group, query, page, pageSize: 30 })}`),
+  channelRun: (group: string, id: string) =>
+    workbenchRequest<{ run: ChannelRun }>(`/integrations/runs/${encodeURIComponent(id)}${toQuery({ group })}`),
+  retryChannelRun: (group: string, id: string) =>
+    workbenchRequest<{ run: ChannelRun }>(`/integrations/runs/${encodeURIComponent(id)}/retry${toQuery({ group })}`, { method: 'POST' }),
+  retryChannelDelivery: (group: string, runId: string, toolCallId: string) =>
+    workbenchRequest<{ delivery: ChannelDeliveryRetry }>(`/integrations/runs/${encodeURIComponent(runId)}/deliveries/${encodeURIComponent(toolCallId)}/retry${toQuery({ group })}`, { method: 'POST' }),
 
   // A saved way of working. The tool catalogue comes from the registry rather than a table kept
   // in this page: a page's copy of what a tool does would be somebody else's knowledge, and the
@@ -1198,7 +1236,7 @@ export const workbenchApi = {
       method: 'DELETE',
     }),
 
-  listConversations: (params?: { cursor?: string; limit?: number; group?: string; q?: string }) =>
+  listConversations: (params?: { cursor?: string; limit?: number; group?: string; q?: string; agent?: string }) =>
     workbenchRequest<{ items: Conversation[]; nextCursor: string }>(
       `/conversations${toQuery({
         cursor: params?.cursor,

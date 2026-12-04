@@ -275,6 +275,7 @@ export class ConversationStore {
     let stopped = false
     let epoch = 0
     let failures = 0
+    let idleFollow: { resnapshot: boolean } | undefined
     let timer: ReturnType<typeof setTimeout> | undefined
     let closeEvents: (() => void) | undefined
     const delays = [500, 1500, 4000, 8000]
@@ -282,6 +283,21 @@ export class ConversationStore {
       closeEvents?.()
       closeEvents = undefined
       clearTimeout(timer)
+      idleFollow = undefined
+    }
+    const connected = () => {
+      if (this.state.connection !== 'connected') this.dispatch({ type: 'status', connection: 'connected' })
+    }
+    const checkNextTurn = (resnapshot: boolean) => {
+      idleFollow = { resnapshot }
+      if (typeof document === 'undefined' || !document.hidden) {
+        timer = setTimeout(() => { void start(resnapshot) }, 4000)
+      }
+    }
+    const followWhenVisible = () => {
+      if (!idleFollow) return
+      clearTimeout(timer)
+      if (!document.hidden) void start(idleFollow.resnapshot)
     }
     const retry = (error: Error, resnapshot: boolean) => {
       disconnect()
@@ -303,11 +319,7 @@ export class ConversationStore {
           this.dispatch({ type: 'snapshot', snapshot })
         }
         if (stopped || current !== epoch) return
-        // Ask even when nothing is running. Whether there is something to follow is the server's
-        // answer, not a guess made here: it sends the backlog, and when no turn is being written it
-        // ends the stream with a frame that says so. A client that decided by itself would have to
-        // know when a turn appears, and the one place it does appear — a send — is exactly where a
-        // decision made one render too early leaves the answer waiting forever.
+        // Triggers and other tabs can add turns. Read this conversation from its last cursor.
         closeEvents = subscribeConversation(conversationId, this.state.snapshot!.cursor,
           (event) => {
             if (stopped || current !== epoch) return
@@ -315,12 +327,6 @@ export class ConversationStore {
               const previousCursor = this.state.snapshot?.cursor
               this.dispatch({ type: 'event', event })
               if (this.state.snapshot?.cursor !== previousCursor) failures = 0
-              // The event that finished the turn is the last one this stream will carry: stop
-              // reading rather than wait for the server to fall silent and a proxy to cut it.
-              if (!turnIsActive(this.state.snapshot?.turn)) {
-                disconnect()
-                this.dispatch({ type: 'status', connection: 'connected' })
-              }
             } catch (error) {
               ++epoch
               retry(error instanceof Error ? error : new Error('conversation_sync_failed'), true)
@@ -328,25 +334,21 @@ export class ConversationStore {
           },
           () => {
             if (stopped || current !== epoch) return
-            this.dispatch({ type: 'status', connection: 'connected' })
+            connected()
           },
           (error) => {
             if (stopped || current !== epoch) return
-            // Losing a stream nobody needed is not a fault: a finished conversation reports itself
-            // connected, which is what it is.
-            if (!turnIsActive(this.state.snapshot?.turn)) {
-              this.dispatch({ type: 'status', connection: 'connected' })
-              return
-            }
             retry(error, true)
           },
           () => { if (!stopped && current === epoch) failures = 0 },
           () => {
-            // The server said the stream is finished: nothing is being written any more, so this
-            // is a clean end rather than something to retry.
             if (stopped || current !== epoch) return
             disconnect()
-            this.dispatch({ type: 'status', connection: 'connected' })
+            connected()
+            const status = this.state.snapshot?.turn?.status
+            const resnapshot = status === 'queued' || status === 'running'
+            if (!resnapshot) failures = 0
+            checkNextTurn(resnapshot)
           },
         )
       } catch (error) {
@@ -368,10 +370,12 @@ export class ConversationStore {
     // dropped stream; saying otherwise puts a "Reconnecting" banner over the first message.
     this.dispatch({ type: 'status', connection: this.state.snapshot ? 'connected' : 'loading' })
     void start(true)
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', followWhenVisible)
     const stop = () => {
       stopped = true
       ++epoch
       disconnect()
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', followWhenVisible)
       this.restart = null
     }
     this.stopConnection = stop

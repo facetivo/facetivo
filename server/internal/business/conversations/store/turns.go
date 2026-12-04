@@ -18,6 +18,7 @@ import (
 // and two values that read alike would make errors.Is answer false for the only case that matters.
 var ErrLeaseLost = platformdb.ErrLeaseLost
 var ErrResync = errors.New("event cursor requires resync")
+var ErrTurnBusy = fmt.Errorf("conversation already has an active turn: %w", platformdb.ErrConflict)
 
 // A turn's writes carry the lease the platform fences on: this repository opens through
 // platformdb.Fenced, so the lease has to be the one that fence reads. A second, private copy of the
@@ -115,24 +116,34 @@ func (r *Repo) ReadSnapshot(ctx context.Context, read func(*Repo) error) error {
 }
 
 func scanTurn(row scanner) (*domain.Turn, error) {
-	var raw []byte
-	var actor, locale string
+	var turn domain.Turn
+	var source, channelTools []byte
 	var token sql.NullString
-	if err := row.Scan(&raw, &actor, &locale, &token); err != nil {
+	if err := row.Scan(&turn.ID, &turn.ConversationID, &turn.UserMessageID, &turn.ClientMessageID, &turn.Status,
+		&turn.StepIndex, &turn.Version, &turn.CancelRequestedAt, &turn.ErrorCode, &turn.ErrorMessage, &turn.CreatedAt, &turn.UpdatedAt,
+		&turn.ActorID, &turn.Locale, &token, &turn.Instructions, &source, &channelTools); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, platformdb.ErrNotFound
 		}
 		return nil, err
 	}
-	var turn domain.Turn
-	if err := json.Unmarshal(raw, &turn); err != nil {
-		return nil, err
+	if len(source) > 0 {
+		if err := json.Unmarshal(source, &turn.Source); err != nil {
+			return nil, err
+		}
 	}
-	turn.ActorID, turn.Locale, turn.LeaseToken = actor, locale, token.String
+	turn.LeaseToken = token.String
+	if len(channelTools) > 0 {
+		if err := json.Unmarshal(channelTools, &turn.ChannelTools); err != nil {
+			return nil, err
+		}
+	}
 	return &turn, nil
 }
 
-const turnColumns = `conversation_turn_json(t),t.actor_id,t.locale,t.lease_token`
+const turnColumns = `t.id,t.conversation_id,t.user_message_id,t.client_message_id,t.status,t.step_index,t.version,
+ t.cancel_requested_at,t.error_code,t.error_message,t.created_at,t.updated_at,t.actor_id,t.locale,t.lease_token,
+ t.integration_instructions,t.source,t.channel_tools`
 
 func (r *Repo) GetTurn(ctx context.Context, id string) (*domain.Turn, error) {
 	return scanTurn(r.db.QueryRowContext(ctx, `SELECT `+turnColumns+` FROM conversation_turns t WHERE id=$1`, id))
@@ -164,6 +175,29 @@ func submittedTurn(ctx context.Context, reader turnReader, cid, key string) (*do
 }
 
 func (r *Repo) SubmitTurn(ctx context.Context, cid, actor, key, content, locale string, evidence []domain.BriefEvidence) (*domain.Turn, *domain.Message, error) {
+	return r.submitTurn(ctx, cid, actor, key, content, locale, "", evidence, nil, false, "")
+}
+
+// SubmitInboundTurn gives the initial lease to the process that received the event, where the
+// connection's reply handle lives. A replay returns the receipt without a lease.
+func (r *Repo) SubmitInboundTurn(ctx context.Context, cid, actor, key, content, locale string, source domain.TurnSource) (*domain.Turn, error) {
+	turn, _, err := r.SubmitChannelInbound(ctx, cid, actor, key, content, locale, "", source, "")
+	return turn, err
+}
+
+func (r *Repo) SubmitChannelInbound(ctx context.Context, cid, actor, key, content, locale, instructions string,
+	source domain.TurnSource, fixedPeerKey string) (*domain.Turn, *domain.Message, error) {
+	return r.submitTurn(ctx, cid, actor, key, content, locale, instructions, nil, &source, true, fixedPeerKey)
+}
+
+// SubmitTriggeredTurn joins the ordinary durable turn queue with a trusted event source.
+func (r *Repo) SubmitTriggeredTurn(ctx context.Context, cid, actor, key, content, locale, instructions string,
+	source domain.TurnSource) (*domain.Turn, *domain.Message, error) {
+	return r.submitTurn(ctx, cid, actor, key, content, locale, instructions, nil, &source, false, "")
+}
+
+func (r *Repo) submitTurn(ctx context.Context, cid, actor, key, content, locale, instructions string, evidence []domain.BriefEvidence,
+	source *domain.TurnSource, socketLease bool, fixedPeerKey string) (*domain.Turn, *domain.Message, error) {
 	refs := make([]domain.BriefReference, 0, len(evidence))
 	for _, brief := range evidence {
 		refs = append(refs, brief.BriefReference)
@@ -175,20 +209,37 @@ func (r *Repo) SubmitTurn(ctx context.Context, cid, actor, key, content, locale 
 	defer tx.Rollback()
 	t, m, err := submittedTurn(ctx, tx, cid, key)
 	if err == nil {
-		if m.Content != content || !slices.EqualFunc(m.Briefs, refs, func(a, b domain.BriefReference) bool { return a.ID == b.ID }) {
+		if (source == nil) != (t.Source == nil) || m.Content != content || t.Instructions != instructions ||
+			!slices.EqualFunc(m.Briefs, refs, func(a, b domain.BriefReference) bool { return a.ID == b.ID }) {
 			return nil, nil, platformdb.ErrConflict
 		}
+		t.LeaseToken = ""
 		return t, m, nil
 	}
 	if !errors.Is(err, platformdb.ErrNotFound) {
 		return nil, nil, err
+	}
+	if fixedPeerKey != "" {
+		// Claim the history for this peer in the same transaction as the first accepted turn.
+		// A removed and recreated binding cannot switch the peer that owns this conversation.
+		var claimed string
+		err := tx.QueryRowContext(ctx, `UPDATE conversations
+ SET external_peer_key=$2,version=version+CASE WHEN external_peer_key IS NULL THEN 1 ELSE 0 END
+ WHERE id=$1 AND external_thread_key IS NULL AND (external_peer_key IS NULL OR external_peer_key=$2)
+ RETURNING id::text`, cid, fixedPeerKey).Scan(&claimed)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil, platformdb.ErrNotFound
+		}
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	var active bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM conversation_turns WHERE conversation_id=$1 AND status IN ('queued','running','waiting'))`, cid).Scan(&active); err != nil {
 		return nil, nil, err
 	}
 	if active {
-		return nil, nil, platformdb.ErrConflict
+		return nil, nil, ErrTurnBusy
 	}
 	briefJSON, err := json.Marshal(refs)
 	if err != nil {
@@ -202,7 +253,22 @@ func (r *Repo) SubmitTurn(ctx context.Context, cid, actor, key, content, locale 
 		return nil, nil, err
 	}
 	tid, mid := platformdb.NewID(), platformdb.NewID()
-	_, err = tx.ExecContext(ctx, `INSERT INTO conversation_turns(id,conversation_id,user_message_id,client_message_id,actor_id,locale,status) VALUES($1,$2,$3,$4,$5,$6,'queued')`, tid, cid, mid, key, actor, locale)
+	status, lease := domain.TurnQueued, ""
+	var origin []byte
+	if source != nil {
+		origin, err = json.Marshal(source)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	if socketLease {
+		status, lease = domain.TurnRunning, platformdb.NewID()
+	}
+	_, err = tx.ExecContext(ctx, `
+ INSERT INTO conversation_turns(id,conversation_id,user_message_id,client_message_id,actor_id,locale,status,source,lease_token,heartbeat_at,lease_expires_at,integration_instructions)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,NULLIF($9::text,'')::uuid,
+ CASE WHEN $9 <> '' THEN now() END,CASE WHEN $9 <> '' THEN now()+interval '30 seconds' END,$10)`,
+		tid, cid, mid, key, actor, locale, string(status), origin, lease, instructions)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -224,6 +290,17 @@ func (r *Repo) SubmitTurn(ctx context.Context, cid, actor, key, content, locale 
 		return nil, nil, err
 	}
 	return t, m, nil
+}
+
+// SaveChannelTools records only the tools added for this turn. Credentials and live handles
+// never appear in the model's tool specifications.
+func (r *Repo) SaveChannelTools(ctx context.Context, turnID string, tools []domain.ToolSpec) error {
+	raw, err := json.Marshal(tools)
+	if err != nil {
+		return err
+	}
+	_, err = r.db.ExecContext(ctx, `UPDATE conversation_turns SET channel_tools=$2 WHERE id=$1`, turnID, raw)
+	return err
 }
 
 func (r *Repo) ClaimTurn(ctx context.Context) (*domain.Turn, error) {
@@ -542,14 +619,22 @@ func (r *Repo) HasActiveTurn(ctx context.Context, cid string) (bool, error) {
 func (r *Repo) ConversationEvents(ctx context.Context, cid string, after int64) ([]domain.StoredEvent, error) {
 	var events []domain.StoredEvent
 	err := r.ReadSnapshot(ctx, func(read *Repo) error {
-		latest, err := read.ConversationCursor(ctx, cid)
+		var latest int64
+		var externalThread bool
+		err := read.db.QueryRowContext(ctx, `SELECT event_cursor,external_thread_key IS NOT NULL OR external_peer_key IS NOT NULL
+ FROM conversations WHERE id=$1`, cid).Scan(&latest, &externalThread)
+		if errors.Is(err, sql.ErrNoRows) {
+			return platformdb.ErrNotFound
+		}
 		if err != nil {
 			return err
 		}
 		if after < 0 || after > latest {
 			return ErrResync
 		}
-		rows, err := read.db.QueryContext(ctx, `SELECT cursor,data FROM conversation_events WHERE conversation_id=$1 AND cursor>$2 ORDER BY cursor LIMIT 256`, cid, after)
+		rows, err := read.db.QueryContext(ctx, `SELECT e.cursor,e.data,t.source FROM conversation_events e
+ LEFT JOIN conversation_turns t ON t.conversation_id=e.conversation_id AND t.id=(e.data #>> '{turn,id}')::uuid
+ WHERE e.conversation_id=$1 AND e.cursor>$2 ORDER BY e.cursor LIMIT 256`, cid, after)
 		if err != nil {
 			return err
 		}
@@ -557,13 +642,20 @@ func (r *Repo) ConversationEvents(ctx context.Context, cid string, after int64) 
 		next := after + 1
 		for rows.Next() {
 			var e domain.StoredEvent
-			if err := rows.Scan(&e.Cursor, &e.Data); err != nil {
+			var source []byte
+			if err := rows.Scan(&e.Cursor, &e.Data, &source); err != nil {
 				return err
 			}
 			if e.Cursor != next {
 				return ErrResync
 			}
 			next++
+			if len(source) != 0 || externalThread {
+				e.Data, err = integrationEventData(e.Data, source, externalThread)
+				if err != nil {
+					return err
+				}
+			}
 			events = append(events, e)
 		}
 		if err := rows.Err(); err != nil {
@@ -576,8 +668,55 @@ func (r *Repo) ConversationEvents(ctx context.Context, cid string, after int64) 
 	})
 	return events, err
 }
+
+// Turn sources are immutable and a linked conversation stays linked. Reading those
+// fields alongside the event lets the stream retain its recorded state at each cursor.
+func integrationEventData(data, source json.RawMessage, externalThread bool) (json.RawMessage, error) {
+	var event map[string]json.RawMessage
+	if err := json.Unmarshal(data, &event); err != nil {
+		return nil, err
+	}
+	var object, key string
+	var value json.RawMessage
+	switch {
+	case len(source) != 0 && event["turn"] != nil:
+		object, key, value = "turn", "source", source
+	case externalThread && event["conversation"] != nil:
+		object, key, value = "conversation", "externalThread", json.RawMessage("true")
+	default:
+		return data, nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(event[object], &fields); err != nil {
+		return nil, err
+	}
+	fields[key] = value
+	encoded, err := json.Marshal(fields)
+	if err != nil {
+		return nil, err
+	}
+	event[object] = encoded
+	return json.Marshal(event)
+}
 func (r *Repo) SnapshotMessages(ctx context.Context, cid string) ([]domain.Message, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT conversation_message_json(m) FROM messages m WHERE conversation_id=$1 ORDER BY seq`, cid)
+	return scanSnapshotMessages(rows, err)
+}
+
+func (r *Repo) TurnMessages(ctx context.Context, turnID string) ([]domain.Message, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT conversation_message_json(m) FROM messages m WHERE turn_id=$1 ORDER BY seq`, turnID)
+	return scanSnapshotMessages(rows, err)
+}
+
+func (r *Repo) FinalAssistantReply(ctx context.Context, turnID string, step int) (string, error) {
+	var content string
+	err := r.db.QueryRowContext(ctx, `SELECT COALESCE((SELECT content FROM messages
+ WHERE turn_id=$1 AND step_index=$2 AND role='assistant' AND status='complete'
+ ORDER BY seq DESC LIMIT 1),'')`, turnID, step).Scan(&content)
+	return content, err
+}
+
+func scanSnapshotMessages(rows *sql.Rows, err error) ([]domain.Message, error) {
 	if err != nil {
 		return nil, err
 	}

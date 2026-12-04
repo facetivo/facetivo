@@ -147,6 +147,51 @@ func TestTurnPostgresAtomicIdempotencyAndEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestTurnPostgresChannelMetadataInSnapshotsAndEvents(t *testing.T) {
+	s, cid, uid := turnTestStore(t)
+	ctx := context.Background()
+	before, err := s.ConversationCursor(ctx, cid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := domain.TurnSource{Kind: "webhook", ChannelName: "Inbound webhook", EventID: "event"}
+	turn, _, err := s.SubmitChannelInbound(ctx, cid, uid, "event", "Input", "en", "", source, "private-peer-key")
+	if err != nil || turn.Source == nil || *turn.Source != source {
+		t.Fatalf("turn snapshot lost its source: %+v %v", turn, err)
+	}
+	if err := s.FinishTurn(ctx, turn, domain.TurnCompleted, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	events, err := s.ConversationEvents(ctx, cid, before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var linked bool
+	var states []domain.TurnStatus
+	for _, stored := range events {
+		var event domain.ConversationEvent
+		if err := json.Unmarshal(stored.Data, &event); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(stored.Data), "private-peer-key") || strings.Contains(string(stored.Data), "leaseToken") {
+			t.Fatal("event leaked internal identifiers")
+		}
+		if event.Conversation != nil {
+			linked = linked || event.Conversation.ExternalThread
+		}
+		if event.Turn != nil {
+			if event.Turn.Source == nil || *event.Turn.Source != source {
+				t.Fatal("turn event lost its source")
+			}
+			states = append(states, event.Turn.Status)
+		}
+	}
+	if !linked || len(states) != 2 || states[0] != domain.TurnRunning || states[1] != domain.TurnCompleted {
+		t.Fatalf("missing link or historical turn states: linked=%t states=%v", linked, states)
+	}
+}
+
 func TestTurnPostgresStreamingFencingAndWaitingCAS(t *testing.T) {
 	s, cid, uid := turnTestStore(t)
 	ctx := context.Background()

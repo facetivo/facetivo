@@ -26,7 +26,8 @@ func NewRepoOn(conn platformdb.Conn) *Repo { return &Repo{db: conn} }
 const conversationColumns = `c.id, COALESCE(c.group_id::text, ''), c.title, c.provider_id, c.model_id, c.context_window,
 	c.reasoning_effort, c.system_prompt, c.created_by, c.agent_id, c.agent_name, c.agent_version,
 	c.agent_default_locale, c.tools, c.asks, c.starters, c.version, c.created_at, c.updated_at,
-	COALESCE(c.data_scope_agent_id::text, ''), c.handbook_defaults`
+	COALESCE(c.data_scope_agent_id::text, ''), c.handbook_defaults,
+	(c.external_thread_key IS NOT NULL OR c.external_peer_key IS NOT NULL), c.wecom_private`
 
 // ConversationWrite is the row a thread is created with, or edited to. The agent fields are only
 // read by Create: an agent is what a thread was started from, so editing the thread cannot move its
@@ -48,6 +49,10 @@ type ConversationWrite struct {
 	Asks               bool
 	Starters           map[string][]string
 	HandbookDefaults   domain.HandbookDefaults
+	ExternalThreadKey  string
+	IntegrationRunKey  string
+	WeComPrivate       bool
+	Assembly           *domain.Assembly
 }
 
 // ListConversations returns only the caller's threads, in one space: a workbench history is
@@ -58,9 +63,9 @@ type ConversationWrite struct {
 // A page is taken from a place in the order, not from an offset: `cursor` is the id of the
 // last row already shown, and the page after it is whatever sorts below it by (updated_at,
 // id). Offsets shift under a reader whenever a conversation is touched.
-func (r *Repo) ListConversations(ctx context.Context, userID, cursor, groupID, search string,
+func (r *Repo) ListConversations(ctx context.Context, userID, cursor, groupID, search, agentID string,
 	limit int) ([]domain.Conversation, error) {
-	query := `SELECT ` + conversationColumns + ` FROM conversations c WHERE c.created_by = $1`
+	query := `SELECT ` + conversationColumns + ` FROM conversations c WHERE c.created_by = $1 AND NOT c.wecom_private`
 	args := []any{userID}
 	if groupID == "" {
 		query += ` AND c.group_id IS NULL`
@@ -71,6 +76,10 @@ func (r *Repo) ListConversations(ctx context.Context, userID, cursor, groupID, s
 	if search != "" {
 		args = append(args, search)
 		query += fmt.Sprintf(` AND strpos(lower(c.title), lower($%d)) > 0`, len(args))
+	}
+	if agentID != "" {
+		args = append(args, agentID)
+		query += fmt.Sprintf(` AND c.agent_id = $%d::uuid`, len(args))
 	}
 	if cursor != "" {
 		args = append(args, cursor)
@@ -103,7 +112,27 @@ func (r *Repo) GetConversation(ctx context.Context, id string) (*domain.Conversa
 	return scanConversation(row)
 }
 
+func (r *Repo) ExternalConversation(ctx context.Context, userID, key string) (*domain.Conversation, error) {
+	return scanConversation(r.db.QueryRowContext(ctx,
+		`SELECT `+conversationColumns+` FROM conversations c WHERE c.created_by=$1 AND c.external_thread_key=$2`, userID, key))
+}
+
 func (r *Repo) CreateConversation(ctx context.Context, userID string, in ConversationWrite) (*domain.Conversation, error) {
+	id, _, err := createConversationRow(ctx, r.db, userID, in)
+	if err != nil {
+		return nil, err
+	}
+	if in.ExternalThreadKey != "" {
+		return r.ExternalConversation(ctx, userID, in.ExternalThreadKey)
+	}
+	return r.GetConversation(ctx, id)
+}
+
+type conversationInserter interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func createConversationRow(ctx context.Context, db conversationInserter, userID string, in ConversationWrite) (string, bool, error) {
 	id := platformdb.NewID()
 	now := time.Now().UTC().Truncate(time.Second)
 	// A nil rather than an empty string, because the column is a uuid and '' is not one.
@@ -117,30 +146,36 @@ func (r *Repo) CreateConversation(ctx context.Context, userID string, in Convers
 	}
 	defaults, err := json.Marshal(in.HandbookDefaults)
 	if err != nil {
-		return nil, fmt.Errorf("encode handbook defaults: %w", err)
+		return "", false, fmt.Errorf("encode handbook defaults: %w", err)
 	}
-	assembly, err := json.Marshal(domain.Assembly{Playbook: in.HandbookDefaults.PlaybookID, Guidelines: in.HandbookDefaults.GuidelineIDs})
+	install := in.Assembly
+	if install == nil {
+		install = &domain.Assembly{Playbook: in.HandbookDefaults.PlaybookID, Guidelines: in.HandbookDefaults.GuidelineIDs}
+	}
+	assembly, err := json.Marshal(install)
 	if err != nil {
-		return nil, fmt.Errorf("encode initial assembly: %w", err)
+		return "", false, fmt.Errorf("encode initial assembly: %w", err)
 	}
-	_, err = r.db.ExecContext(ctx, `
+	result, err := db.ExecContext(ctx, `
 		INSERT INTO conversations (id, group_id, title, provider_id, model_id, context_window,
 			reasoning_effort, system_prompt, created_by, agent_id, agent_name, agent_version,
 			agent_default_locale, tools, asks, starters, version, created_at, updated_at, data_scope_agent_id,
-			handbook_defaults, assembly)
+			handbook_defaults, assembly, external_thread_key, integration_run_key, wecom_private)
 		VALUES ($1, NULLIF($2, '')::uuid, $3, $4, $5, $6, $7, $8, $9, $10::uuid, $11, $12, $13, $14, $15,
-			$16, 1, $17, $17, CASE WHEN $2 = '' THEN NULL ELSE $10::uuid END, $18, $19)`,
+			$16, 1, $17, $17, CASE WHEN $2 = '' THEN NULL ELSE $10::uuid END, $18, $19, NULLIF($20, ''), NULLIF($21, ''), $22)
+		ON CONFLICT DO NOTHING`,
 		id, in.GroupID, in.Title, in.ProviderID, in.ModelID, in.ContextWindow,
 		string(in.ReasoningEffort), in.SystemPrompt, userID, agentID, in.AgentName,
 		in.AgentVersion, agentDefaultLocale, platformdb.EncodeList(in.Tools), in.Asks,
-		platformdb.EncodeSets(in.Starters), now, defaults, assembly)
+		platformdb.EncodeSets(in.Starters), now, defaults, assembly, in.ExternalThreadKey, in.IntegrationRunKey, in.WeComPrivate)
 	if err != nil {
 		if platformdb.IsForeignKeyViolation(err) {
-			return nil, fmt.Errorf("unknown provider: %w", platformdb.ErrNotFound)
+			return "", false, fmt.Errorf("unknown provider: %w", platformdb.ErrNotFound)
 		}
-		return nil, fmt.Errorf("create conversation: %w", err)
+		return "", false, fmt.Errorf("create conversation: %w", err)
 	}
-	return r.GetConversation(ctx, id)
+	count, err := result.RowsAffected()
+	return id, count > 0, err
 }
 
 // SetConversationTitle renames a thread from inside a turn. It takes no version because nobody is
@@ -228,22 +263,28 @@ func (r *Repo) UpdateConversation(ctx context.Context, id string, in Conversatio
 }
 
 func (r *Repo) DeleteConversation(ctx context.Context, id string, expectedVersion int64) error {
-	result, err := r.db.ExecContext(ctx,
-		`DELETE FROM conversations WHERE id = $1 AND version = $2`, id, expectedVersion)
-	if err != nil {
-		return fmt.Errorf("delete conversation: %w", err)
-	}
-	affected, err := result.RowsAffected()
+	tx, err := r.beginWrite(ctx)
 	if err != nil {
 		return err
 	}
-	if affected == 0 {
-		if _, err := r.GetConversation(ctx, id); err != nil {
-			return err
-		}
+	defer tx.Rollback()
+	var version int64
+	if err = tx.QueryRowContext(ctx, `SELECT version FROM conversations WHERE id=$1 FOR UPDATE`, id).Scan(&version); errors.Is(err, sql.ErrNoRows) {
+		return platformdb.ErrNotFound
+	} else if err != nil {
+		return err
+	}
+	if version != expectedVersion {
 		return platformdb.ErrConflict
 	}
-	return nil
+
+	if err := archiveIntegrationRuns(ctx, tx, id); err != nil {
+		return fmt.Errorf("archive integration run outcomes: %w", err)
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM conversations WHERE id=$1`, id); err != nil {
+		return fmt.Errorf("delete conversation: %w", err)
+	}
+	return tx.Commit()
 }
 
 // TouchConversation bumps updated_at so a thread with new turns floats to the top
@@ -274,7 +315,7 @@ func scanConversation(row scanner) (*domain.Conversation, error) {
 	err := row.Scan(&item.ID, &item.GroupID, &item.Title, &provider, &item.ModelID, &item.ContextWindow,
 		&effort, &item.SystemPrompt, &created, &agentID, &item.AgentName, &item.AgentVersion,
 		&item.AgentDefaultLocale, &tools, &item.Asks, &starters, &item.Version,
-		&item.CreatedAt, &item.UpdatedAt, &item.DataScopeAgentID, &handbook)
+		&item.CreatedAt, &item.UpdatedAt, &item.DataScopeAgentID, &handbook, &item.ExternalThread, &item.WeComPrivate)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, platformdb.ErrNotFound
 	}

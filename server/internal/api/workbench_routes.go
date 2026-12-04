@@ -157,12 +157,15 @@ func (a *API) mountWorkbench(routes surfaceRoutes) {
 	routes.handle("POST /turns/{turnID}/cancel", a.requireAuth(a.conversationHTTP.CancelTurn))
 	routes.handle("POST /interactions/{interactionID}/respond", a.requireAuth(a.conversationHTTP.RespondInteraction))
 	routes.handle("PUT /messages/{messageID}/feedback", a.requireAuth(a.conversationHTTP.RateMessage))
+	a.mountIntegrations(routes)
 
 	if a.connectors != nil {
-		routes.handle("GET /connectors", a.requireAuth(a.listConnectors))
-		routes.handle("GET /connectors/{connectorID}/destinations", a.requireAuth(a.listConnectorDestinations))
-		routes.handle("POST /connectors", a.requireAuth(a.createConnector))
-		routes.handle("PUT /connectors/{connectorID}", a.requireAuth(a.updateConnector))
-		routes.handle("DELETE /connectors/{connectorID}", a.requireAuth(a.deleteConnector))
+		routes.handle("GET /connectors", a.inWorkspace(false, a.listConnectors))
+		routes.handle("GET /connectors/{connectorID}/destinations", a.inWorkspace(false, a.listConnectorDestinations))
+		routes.handle("POST /connectors/test", a.inWorkspace(true, a.testWeComConnection))
+		routes.handle("POST /connectors/{connectorID}/test", a.inWorkspace(true, a.testWeComConnection))
+		routes.handle("POST /connectors", a.inWorkspace(true, a.createConnector))
+		routes.handle("PUT /connectors/{connectorID}", a.inWorkspace(true, a.updateConnector))
+		routes.handle("DELETE /connectors/{connectorID}", a.inWorkspace(true, a.deleteConnector))
 	}
 }

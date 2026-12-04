@@ -21,7 +21,7 @@ func (h *Handler) ListConversations(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	limit, _ := strconv.Atoi(query.Get("limit"))
 	items, next, err := h.service.List(r.Context(), httpx.Actor(r.Context()),
-		query.Get("cursor"), query.Get("group"), query.Get("q"), limit)
+		query.Get("cursor"), query.Get("group"), query.Get("q"), query.Get("agent"), limit)
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return

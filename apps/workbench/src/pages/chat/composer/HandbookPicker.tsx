@@ -1,13 +1,13 @@
-import { useState, type KeyboardEvent, type RefObject } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { useInfiniteQuery } from '@tanstack/react-query'
-import { BookOpenIcon, CheckIcon, CloseIcon, PlusIcon, SearchIcon } from '@console/components/icons'
+import { CheckIcon, CloseIcon, PlusIcon, SearchIcon } from '@console/components/icons'
 import { Button, Spinner, Tabs } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { workbenchApi as api } from '@console/lib/api'
 import type { BriefSummary, HandbookDefaults, Preset } from '@console/types'
 import { nextPage, useDirectoryQuery, useLoaded } from '../../../paging'
-import { usePickerPopover } from './ChatControls'
+import type { usePickerPopover } from './ChatControls'
 import type { StagedPreset } from './ChatComposer'
 
 export const MAX_BRIEFS_PER_MESSAGE = 5
@@ -16,7 +16,7 @@ const categories = ['briefs', 'playbooks', 'guidelines'] as const
 type Category = typeof categories[number]
 type BriefOption = Pick<BriefSummary, 'id' | 'title' | 'version'>
 
-export function HandbookPicker({ home, briefs, defaults, defaultBriefs, onToggleBrief, available, installed, staged, onStage, onUnstage, onDrop, disabled, composer }: {
+export function HandbookPicker({ home, briefs, defaults, defaultBriefs, onToggleBrief, available, installed, staged, onStage, onUnstage, onDrop, disabled, open, popover }: {
   home: string
   briefs: BriefOption[]
   defaults?: HandbookDefaults
@@ -29,10 +29,16 @@ export function HandbookPicker({ home, briefs, defaults, defaultBriefs, onToggle
   onUnstage: (preset: StagedPreset) => void
   onDrop: (preset: Preset) => void
   disabled: boolean
-  composer: RefObject<HTMLElement | null>
+  open: boolean
+  popover: ReturnType<typeof usePickerPopover>
 }) {
   const { t, errorText, locale } = useI18n()
-  const { open, setOpen, trigger, panel, panelId, anchor, close, onKeyDown } = usePickerPopover(22, composer)
+  const { panel, panelId, anchor, close, onKeyDown } = popover
+  const visible = open && anchor !== null
+  const search = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (visible) search.current?.focus()
+  }, [visible])
   const [category, setCategory] = useState<Category>('briefs')
   const [searches, setSearches] = useState<Record<Category, string>>({ briefs: '', playbooks: '', guidelines: '' })
   const query = useDirectoryQuery(searches.briefs)
@@ -58,7 +64,6 @@ export function HandbookPicker({ home, briefs, defaults, defaultBriefs, onToggle
   const presets = choices.filter((one) => one.kind === kind && (one.enabled || inUse.has(one.key)) &&
     [one.title, one.key].some((value) => value.toLocaleLowerCase(locale).includes(term)))
   const searchLabel = t('handbook.search', { category: t(`handbook.${category}`) })
-  const pickerLabel = t('handbook.openPicker')
   const atLimit = briefs.length >= MAX_BRIEFS_PER_MESSAGE
   const status = t('handbook.briefsLimit', { count: MAX_BRIEFS_PER_MESSAGE })
   const empty = t(category === 'briefs' ? 'handbook.emptyBriefs' : category === 'playbooks' ? 'handbook.emptyPlaybooks' : 'handbook.emptyGuidelines')
@@ -72,15 +77,7 @@ export function HandbookPicker({ home, briefs, defaults, defaultBriefs, onToggle
     else first.focus()
   }
 
-  return <>
-    <button ref={trigger} type="button" className="wb-composer-more" aria-label={pickerLabel} title={pickerLabel}
-      aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? panelId : undefined} disabled={disabled}
-      onClick={() => setOpen(!open)} onKeyDown={(event) => {
-        if (open || event.key !== 'ArrowDown') return
-        event.preventDefault()
-        setOpen(true)
-      }}><BookOpenIcon size={17} /></button>
-    {open && anchor ? createPortal(<>
+  return visible ? createPortal(<>
       <button type="button" className="wb-popover-scrim" tabIndex={-1} aria-label={t('common.close')} onClick={close} />
       <div ref={panel} id={panelId} className="wb-popover wb-content-chat wb-composer-menu wb-handbook-picker"
         style={anchor} role="dialog" aria-modal="true" aria-label={t('handbook.title')} onKeyDown={onKeyDown}>
@@ -88,7 +85,7 @@ export function HandbookPicker({ home, briefs, defaults, defaultBriefs, onToggle
           items={categories.map((value) => ({ value, label: t(`handbook.${value}`) }))} />
         <label className="wb-composer-preset-search">
           <SearchIcon size={15} />
-          <input data-picker-focus aria-label={searchLabel} placeholder={searchLabel} value={searches[category]} onKeyDown={moveToResults}
+          <input ref={search} data-picker-focus aria-label={searchLabel} placeholder={searchLabel} value={searches[category]} onKeyDown={moveToResults}
             onChange={(event) => setSearches({ ...searches, [category]: event.target.value })} />
         </label>
         <div className="wb-composer-preset-menu" aria-busy={category === 'briefs' && (loadingBriefs || catalog.isFetching) || undefined}>
@@ -138,6 +135,5 @@ export function HandbookPicker({ home, briefs, defaults, defaultBriefs, onToggle
         </div>
         {category === 'briefs' && atLimit ? <p className="wb-handbook-picker-limit" role="status">{status}</p> : null}
       </div>
-    </>, document.body) : null}
-  </>
+  </>, document.body) : null
 }

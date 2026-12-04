@@ -53,6 +53,7 @@ function mapWorkspaceIDs(href: string, map: (value: string) => string) {
 
   parts[2] = mapID(parts[2], map)
   if (parts[4] && resourceRoutes.has(parts[3])) parts[4] = mapID(parts[4], map)
+  if (parts[3] === 'integrations' && parts[5]) parts[5] = mapID(parts[5], map)
   return parts.join('/') + (suffixStart < 0 ? '' : href.slice(suffixStart))
 }
 

@@ -1,10 +1,10 @@
 import './chat-content.css'
 import { newID } from '@console/lib/id'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { AssistantRuntimeProvider, SelectionToolbarPrimitive, SuggestionPrimitive, ThreadPrimitive, useExternalStoreRuntime } from '@assistant-ui/react'
-import { IconButton, Spinner } from '@console/components/ui'
+import { IconButton, InfoTip, Spinner } from '@console/components/ui'
 import { ArrowUpRightIcon, ChevronDownIcon, ClockIcon, PanelRightIcon, PlusIcon, RobotIcon, ShareIcon, WorkbenchIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import type { Agent, BriefSummary, ChatMessage, Preset } from '@console/types'
@@ -12,6 +12,7 @@ import { press } from '@console/lib/analytics'
 import { localizedList } from '@console/lib/text'
 import { ApiError, workbenchApi as api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
+import { OutboundChannels } from '../integrations/OutboundChannels'
 import { ShareBar } from './sharing/ShareBar'
 import { ShareDialog } from './sharing/ShareDialog'
 import { useToast } from '@console/state/toast'
@@ -76,6 +77,7 @@ function ConversationPage({ scope, activeId, store, state }: {
 }) {
   const { t, errorText, fieldText, locale, relative } = useI18n()
   const { push } = useToast()
+  const { user } = useAuth()
   const space = useSpace()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -91,6 +93,17 @@ function ConversationPage({ scope, activeId, store, state }: {
   const [historyOpen, setHistoryOpen] = usePaneOpen('chat', false)
   const [search, setSearch] = useSearchParams()
   const artifactRoute = search.get('artifact')
+  const linkedOutbound = search.get('settings') === 'outbound'
+  const [outboundOpen, setOutboundOpen] = useState(false)
+  const closeOutbound = () => {
+    setOutboundOpen(false)
+    if (materialized.current) { openMaterialized(false); return }
+    if (linkedOutbound) setSearch((previous) => {
+      const next = new URLSearchParams(previous)
+      next.delete('settings')
+      return next
+    }, { replace: true })
+  }
   const [narrow, setNarrow] = useState(() => window.innerWidth < 768)
   const draftKey = `facetivo.chat.draft:${scope}:${activeId ?? 'new'}`
   const briefKey = `${draftKey}:briefs`
@@ -193,7 +206,9 @@ function ConversationPage({ scope, activeId, store, state }: {
   }
 
   const presets = usePresets(activeId, homeKey, scope, pickedAgent?.id)
-  const [staged, setStaged] = useState<StagedPreset[]>([])
+  const stagedKey = `${draftKey}:presets`
+  const [staged, setStaged] = useState<StagedPreset[]>(() => readStagedPresets(stagedKey))
+  useEffect(() => writeStorage(sessionStorage, stagedKey, staged.length ? JSON.stringify(staged) : ''), [stagedKey, staged])
   const stagePreset = (item: StagedPreset) => setStaged((previous) => [...previous.filter((one) => one.key !== item.key &&
     !(item.action === 'install' && item.kind === 'playbook' && one.action === 'install' && one.kind === 'playbook')), item])
   const toggleBrief = ({ id, title, version }: DraftBrief) => setBriefs((previous) => {
@@ -309,6 +324,35 @@ function ConversationPage({ scope, activeId, store, state }: {
     }))
   }
 
+  const materialized = useRef<Conversation | null>(null)
+  const createFromComposer = async () => {
+    if (!pickedAgent && !current) throw new Error(t('workbench.noModels'))
+    const model = pickedAgent
+      ? { agentId: pickedAgent.id, providerId: pickedAgent.providerId, modelId: pickedAgent.modelId,
+          contextWindow: pickedAgent.contextWindow, reasoningEffort: pickedAgent.reasoningEffort }
+      : { providerId: current!.providerId, modelId: current!.model.id, contextWindow: draftContext, reasoningEffort: draftEffort }
+    return (await api.createConversation({ groupId: homeKey, ...model })).conversation
+  }
+  const persistOutboundDraft = async () => {
+    if (materialized.current) return materialized.current.id
+    if (uploads.current.size) throw new Error(t('workbench.uploadingPictures'))
+    materialized.current = await createFromComposer()
+    void queryClient.invalidateQueries({ queryKey: ['conversations', homeKey] })
+    return materialized.current.id
+  }
+  const openMaterialized = (settings: boolean) => {
+    if (!mounted.current || !materialized.current) return
+    const { id } = materialized.current
+    const savedKey = `facetivo.chat.draft:${scope}:${id}`
+    writeStorage(sessionStorage, savedKey, draftRef.current)
+    writeBriefDraft(`${savedKey}:briefs`, briefs)
+    writeStorage(sessionStorage, `${savedKey}:presets`, staged.length ? JSON.stringify(staged) : '')
+    setDraft('')
+    writeBriefDraft(briefKey, [])
+    writeStorage(sessionStorage, stagedKey, '')
+    navigate(space.href(`/c/${id}${settings ? '?settings=outbound' : ''}`))
+  }
+
   const send = async (content: string) => {
     const text = content.trim()
     if (uploads.current.size || /\[\[img:upload:/.test(text)) {
@@ -316,7 +360,7 @@ function ConversationPage({ scope, activeId, store, state }: {
       return
     }
     // An agent brings its own model, so a thread started from one needs no model picked by hand.
-    if (!text || inFlight || state.submission || (activeId && (!snapshot || state.connection !== 'connected'))) return
+    if (!text || outboundOpen || linkedOutbound || inFlight || state.submission || (activeId && (!snapshot || state.connection !== 'connected'))) return
     if (inlineTags(text).some((one) => one.tag === PICTURE_TAG) && !executionModel?.vision) {
       if (!draftRef.current) setDraft(text)
       push('error', t('workbench.picturesNeedVision'))
@@ -333,14 +377,9 @@ function ConversationPage({ scope, activeId, store, state }: {
       const references = briefs.map((one) => ({ ...one, href: space.href(`/handbook/${encodeURIComponent(one.id)}?tab=briefs`) }))
       store.dispatch({ type: 'optimistic', message: makeOptimistic(id ?? '', clientMessageId, text, references) })
       if (!id) {
-        const result = await api.createConversation(pickedAgent
-          ? { groupId: homeKey, agentId: pickedAgent.id, providerId: pickedAgent.providerId,
-              modelId: pickedAgent.modelId, contextWindow: pickedAgent.contextWindow,
-              reasoningEffort: pickedAgent.reasoningEffort }
-          : { groupId: homeKey, providerId: current!.providerId, modelId: current!.model.id,
-              contextWindow: draftContext, reasoningEffort: draftEffort })
+        const created = materialized.current ?? await createFromComposer()
         if (mounted.current) setPickedAgent(null)
-        id = result.conversation.id
+        id = created.id
         const snapshot = await api.conversationSnapshot(id)
         getConversationStore(scope, id).dispatch({ type: 'snapshot', snapshot })
       }
@@ -461,7 +500,7 @@ function ConversationPage({ scope, activeId, store, state }: {
   const runtime = useExternalStoreRuntime({
     messages: projected, convertMessage: convertProjectedMessage,
     isRunning: Boolean(running), isLoading: Boolean(activeId && !snapshot),
-    isSendDisabled: uploading || state.busy || Boolean(state.submission) || inFlight || Boolean(activeId && (!snapshot || state.connection !== 'connected')),
+    isSendDisabled: outboundOpen || linkedOutbound || uploading || state.busy || Boolean(state.submission) || inFlight || Boolean(activeId && (!snapshot || state.connection !== 'connected')),
     activeRunId: turn?.id,
     suggestions,
     onNew: async (message) => { await send(submissionText(message)) },
@@ -474,12 +513,16 @@ function ConversationPage({ scope, activeId, store, state }: {
   }), [runtime, setDraft])
   const composerRef = useRef<HTMLDivElement>(null)
   const richRef = useRef<RichComposerHandle>(null)
+  const linkedContext = useId()
+  const linkedContextId = active?.externalThread ? linkedContext : undefined
   const [scratchOpen, setScratchOpen] = useState(false)
   const [scratchScope, setScratchScope] = useState<'memory' | 'note'>('memory')
+  const outboundAgentId = activeId ? active?.agentId : pickedAgent?.id
   const prefix = draft.startsWith('/') && !draft.includes(' ') ? draft.slice(1) : null
   const commandItems = prefix === null ? [] : presets.available.filter((preset) => preset.key.startsWith(prefix))
   const composer = <ChatComposer
     landing={!showThread}
+    descriptionId={linkedContextId}
     onDraft={setDraft} inputRef={composerRef} richRef={richRef} draft={draft} pending={pending} busy={state.busy || Boolean(state.submission)} uploading={uploading}
     inFlight={inFlight} running={Boolean(running)} stopping={stopping}
     cancelRequested={Boolean(turn?.cancelRequestedAt)}
@@ -489,6 +532,7 @@ function ConversationPage({ scope, activeId, store, state }: {
     staged={staged} onUnstage={(preset) => setStaged((previous) => previous.filter((one) => one !== preset))}
     home={homeKey} briefs={briefs} onToggleBrief={toggleBrief} onRemoveBrief={(id) => setBriefs((previous) => previous.filter((one) => one.id !== id))}
     onOpenMemory={(scope) => { setScratchScope(scope); setScratchOpen(true) }}
+    onOpenOutbound={!activeId || (active && active.createdBy === user?.id) ? () => setOutboundOpen(true) : undefined}
     onAddImages={(files) => void addImages(files)}
     agents={activeId ? undefined : agentChoices.data?.items} agent={pickedAgent}
     onPickAgent={(next) => setPickedAgent(next)}
@@ -585,6 +629,9 @@ function ConversationPage({ scope, activeId, store, state }: {
             if (event.key === 'Enter') event.currentTarget.blur()
             if (event.key === 'Escape') { cancelledTitle.current = true; setTitleDraft(active.title); event.currentTarget.blur() }
           }} />
+        {linkedContextId && <InfoTip label={t('workbench.linkedChannel')} descriptionId={linkedContextId}>
+          {t('workbench.externalThreadContext')}
+        </InfoTip>}
         {active.agentName ? <span className="wb-agent-chip"><RobotIcon size={12} /><span title={active.agentName}>{active.agentName}</span></span> : null}
       </> : <h1 className={activeId ? 'wb-resource-title' : 'wb-page-title'}>{t(activeId ? 'workbench.contextConversation' : 'nav.conversations')}</h1>}
       action={artifactOnly ? null : activeId ? <>
@@ -717,6 +764,11 @@ function ConversationPage({ scope, activeId, store, state }: {
         .filter((one) => one.turnId && picked.has(`${one.role === 'user' ? 'q' : 'a'}:${one.turnId}`))}
       onClose={() => { setShareOpen(false); setSelecting(false); setPicked(new Set()) }} /> : null}
     <ScratchpadDialog open={scratchOpen} onClose={() => setScratchOpen(false)} conversationId={activeId} initialScope={scratchScope} />
+    {(outboundOpen || linkedOutbound) && (!activeId || (active && active.createdBy === user?.id)) && <OutboundChannels
+      owner={{ ownerId: active?.id ?? '', ownerType: 'conversation', name: active?.title ?? '' }} onClose={closeOutbound}
+      draft={activeId ? undefined : { agentId: space.personal && pickedAgent?.ownerId !== user?.id ? undefined : pickedAgent?.id,
+        persist: persistOutboundDraft, onSaved: () => openMaterialized(true) }}
+      agentHref={activeId && outboundAgentId ? space.href(`/agents/${encodeURIComponent(outboundAgentId)}?settings=outbound`) : undefined} />}
   </AssistantRuntimeProvider>
 }
 
@@ -738,4 +790,12 @@ function readBriefDraft(key: string): DraftBrief[] {
 
 function writeBriefDraft(key: string, briefs: DraftBrief[]) {
   writeStorage(sessionStorage, key, briefs.length ? JSON.stringify(briefs.map(({ id, title, version }) => ({ id, title, version }))) : '')
+}
+
+function readStagedPresets(key: string): StagedPreset[] {
+  try {
+    const values = JSON.parse(readStorage(sessionStorage, key)) as StagedPreset[]
+    return Array.isArray(values) ? values.filter((one) => one && typeof one.key === 'string' && typeof one.title === 'string' &&
+      (one.action === 'install' || one.action === 'drop') && (one.kind === 'playbook' || one.kind === 'guideline')) : []
+  } catch { return [] }
 }

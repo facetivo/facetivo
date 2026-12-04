@@ -482,7 +482,29 @@ export async function runConversationConnectionTests(): Promise<number> {
     await flush()
     check(forbidden.getState().connection === 'disconnected' && forbidden.getState().error instanceof ApiError && !timers.size, 'SSE 403 was retried or incorrectly reported as connected')
     stopForbidden()
-    return 11 + contractCount
+
+    globalThis.fetch = async (input, init = {}) => new Response(new FakeStream(String(input), init).body, { headers: { 'Content-Type': 'text/event-stream' } })
+    api.conversationSnapshot = async () => { snapshots++; return { ...snapshot(), turn: { ...turn, status: 'completed' } } }
+    const idle = new ConversationStore()
+    const stopIdle = idle.connect('c1')
+    await flush()
+    const initialSnapshots = snapshots
+    const endFrame = ': keep-alive\n\nevent: end\ndata: {"cursor":10}\n\n'
+    const sendEnd = () => sources.at(-1)!.controller.enqueue(new TextEncoder().encode(endFrame))
+    sendEnd()
+    await flush()
+    check(idle.getState().connection === 'connected' && delays.at(-1) === 4000, 'Clean idle stream did not schedule a quiet follow')
+    await reconnect()
+    const external = sources.at(-1)!
+    check(snapshots === initialSnapshots && external.url.endsWith('/events?after=10'), 'Idle follow did not reuse the last cursor')
+    external.frame({ cursor: 11, conversationId: 'c1', type: 'context.upsert', context: snapshot().context }, 11)
+    const future = { ...turn, id: 'external', userMessageId: 'external-message', createdAt: '2026-10-31T00:01:00Z' }
+    external.frame({ cursor: 12, conversationId: 'c1', type: 'turn.upsert', turn: future }, 12)
+    await flush()
+    check(idle.getState().snapshot?.turn?.id === 'external' && !external.closed, 'A metadata event before the new turn stopped idle catch-up')
+    stopIdle()
+    check(!timers.size, 'An unmounted conversation left an idle follow timer')
+    return 12 + contractCount
   } finally {
     for (const source of sources) source.eof()
     globalThis.fetch = previousFetch
@@ -568,6 +590,6 @@ it('runs all 38 conversation state and projection contracts', () => {
   expect(runConversationTests()).toBe(38)
 })
 
-it('runs all 18 connection and real API contracts', async () => {
-  expect(await runConversationConnectionTests()).toBe(18)
+it('runs all 19 connection and real API contracts', async () => {
+  expect(await runConversationConnectionTests()).toBe(19)
 })

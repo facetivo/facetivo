@@ -35,7 +35,7 @@ func (s *Service) runTool(ctx context.Context, rt ToolRuntime, conversationID st
 		return httpx.ErrForbidden
 	}
 	rt.Actor = actor
-	if _, err := s.Get(ctx, actor, conversationID); err != nil {
+	if _, err := s.ownedConversation(ctx, actor, conversationID); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
@@ -88,8 +88,12 @@ func (s *Service) runTool(ctx context.Context, rt ToolRuntime, conversationID st
 	if err != nil {
 		// The model asked for something the tool does not do; it gets to read that and retry.
 		content, _ := toolFailure(err)
-		return s.finishTool(ctx, conversationID, recorded.ID, string(content),
-			domain.ToolFailed, "tool_error")
+		code := "tool_error"
+		var apiErr *httpx.Error
+		if errors.As(err, &apiErr) && (apiErr.Code == domain.ToolErrorDeliveryUnconfirmed || apiErr.Code == domain.ToolErrorDeliveryRejected) {
+			code = apiErr.Code
+		}
+		return s.finishTool(ctx, conversationID, recorded.ID, string(content), domain.ToolFailed, code)
 	}
 
 	if await, ok := value.(tooling.Await); ok {

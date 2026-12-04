@@ -12,13 +12,13 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/facetivo/facetivo/server/internal/business/agents"
 	"github.com/facetivo/facetivo/server/internal/business/connectors/im"
 	"github.com/facetivo/facetivo/server/internal/business/connectors/webhook"
 	"github.com/facetivo/facetivo/server/internal/domain"
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 	"github.com/facetivo/facetivo/server/internal/platform/secret"
+	"github.com/facetivo/facetivo/server/internal/platform/workspace"
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 )
@@ -39,31 +39,23 @@ type ConnectorInput struct {
 // IMConnectorInput is the IM category's settings on a create/update request.
 type IMConnectorInput struct {
 	BotID        string   `json:"botId"`
-	AgentID      string   `json:"agentId"`
-	AllowedUsers []string `json:"allowedUsers"`
 	AllowedChats []string `json:"allowedChats"`
 	MentionName  string   `json:"mentionName"`
 }
 
-// Message is what a caller asks a connector to deliver. The connector owns the
-// address, the credential and its own wire format; callers supply only text.
-type Message struct {
-	Title    string
-	Content  string
-	ChatType string // "single" or "group" for an IM bot; webhook kinds ignore it
-	ChatID   string
-}
-
-// Inbound is a text message a channel received, already checked for the sender,
-// the approved group and duplicate callbacks.
+// Inbound is an authenticated text callback after group admission and deduplication.
 type Inbound struct {
-	ConnectorID string
-	MsgID       string
-	ReqID       string
-	ChatType    string
-	ChatID      string
-	UserID      string
-	Content     string
+	ConnectorID   string
+	ConnectorName string
+	OwnerID       string
+	GroupID       string
+	MsgID         string
+	ReqID         string
+	ChatType      string
+	ChatID        string
+	UserID        string
+	Content       string
+	revision      time.Time
 }
 
 // Reply answers on the callback that delivered an inbound message.
@@ -71,48 +63,39 @@ type Reply func(ctx context.Context, content string) error
 
 // MessageHandler decides what an inbound message means. It lives outside this
 // package: the connector owns the channel, not the answer.
-type MessageHandler func(ctx context.Context, m Inbound, reply Reply)
+type MessageHandler func(ctx context.Context, m Inbound, reply Reply) error
 
 type runningConnector struct {
 	updatedAt time.Time
 	cancel    context.CancelFunc
+	done      chan struct{}
 }
 type ConnectorService struct {
-	store     *Repo
-	agents    *agents.Service
-	cipher    *secret.Cipher
-	root      context.Context
-	mu        sync.Mutex
-	running   map[string]runningConnector
-	sockets   map[string]*wecomSocket
-	onMessage MessageHandler
+	store             *Repo
+	cipher            *secret.Cipher
+	root              context.Context
+	mu                sync.Mutex
+	syncMu            sync.Mutex
+	running           map[string]runningConnector
+	onMessage         MessageHandler
+	socketURL         string
+	heartbeatInterval time.Duration
 }
 
-func New(root context.Context, repo *Repo, agents *agents.Service, cipher *secret.Cipher) *ConnectorService {
-	return &ConnectorService{store: repo, agents: agents, cipher: cipher, root: root,
-		running: map[string]runningConnector{}, sockets: map[string]*wecomSocket{}}
+func New(root context.Context, repo *Repo, cipher *secret.Cipher) *ConnectorService {
+	return &ConnectorService{store: repo, cipher: cipher, root: root,
+		running: map[string]runningConnector{}, socketURL: wecomSocketURL, heartbeatInterval: 30 * time.Second}
 }
 
-// OnMessage registers the handler for inbound messages. Message push and bot
-// answers are callers of this package: they receive messages here and send with
-// Send, so neither needs a connection, a credential or a wire format of its own.
+// OnMessage registers the handler for inbound messages. The handler receives a
+// reply capability for that message while this package owns the socket and wire format.
 func (s *ConnectorService) OnMessage(h MessageHandler) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.onMessage = h
 }
 
-// Send delivers a message through a connector. Credentials, the live socket and
-// the channel's wire format stay inside the connector.
-func (s *ConnectorService) Send(ctx context.Context, connectorID string, m Message) error {
-	c, err := s.store.EnabledConnector(ctx, connectorID)
-	if err != nil {
-		return err
-	}
-	sealed, err := s.store.ConnectorSecret(ctx, connectorID)
-	if err != nil {
-		return err
-	}
+func (s *ConnectorService) send(ctx context.Context, kind string, sealed []byte, text string) error {
 	raw, err := s.cipher.Open(sealed)
 	if err != nil {
 		return err
@@ -122,34 +105,14 @@ func (s *ConnectorService) Send(ctx context.Context, connectorID string, m Messa
 			raw[i] = 0
 		}
 	}()
-	text := m.Content
-	if m.Title != "" {
-		text = "**" + m.Title + "**\n\n" + m.Content
-	}
-	switch c.Kind {
-	case "wecom":
-		s.mu.Lock()
-		w := s.sockets[connectorID]
-		s.mu.Unlock()
-		if w == nil {
-			return errors.New("connector is not connected")
-		}
-		chatType := 1
-		if m.ChatType == "group" {
-			chatType = 2
-		}
-		for _, content := range im.SplitWecomPush(text) {
-			body := map[string]any{"chatid": m.ChatID, "chat_type": chatType,
-				"msgtype": "markdown", "markdown": map[string]string{"content": content}}
-			if err := w.send(ctx, "aibot_send_msg", uuid.NewString(), body, true); err != nil {
-				return err
-			}
-		}
-		return nil
+	switch kind {
 	case "wecom_webhook":
 		client := webhook.NewClient()
-		for _, content := range im.SplitWecomPush(text) {
+		for i, content := range im.SplitWecomPush(text) {
 			if err := im.SendWebhookRequest(ctx, client, string(raw), content); err != nil {
+				if i > 0 {
+					return webhook.ErrUnconfirmed
+				}
 				return err
 			}
 		}
@@ -159,10 +122,11 @@ func (s *ConnectorService) Send(ctx context.Context, connectorID string, m Messa
 		if err := json.Unmarshal(raw, &credential); err != nil {
 			return err
 		}
-		return webhook.Send(ctx, webhook.NewClient(), credential, webhook.Payload{Title: m.Title, Content: m.Content})
+		return webhook.Send(ctx, webhook.NewClient(), credential, webhook.Payload{Content: text})
 	}
-	return fmt.Errorf("unsupported connector kind %q", c.Kind)
+	return fmt.Errorf("unsupported connector kind %q", kind)
 }
+
 func (s *ConnectorService) List(ctx context.Context, actor *domain.User) ([]domain.Connector, error) {
 	return s.store.Connectors(ctx, actor.ID)
 }
@@ -173,13 +137,19 @@ func (s *ConnectorService) Get(ctx context.Context, actor *domain.User, id strin
 	}
 	return c, err
 }
-func (s *ConnectorService) Destinations(ctx context.Context, actor *domain.User, id string) ([]domain.IMDestination, error) {
+func (s *ConnectorService) Destinations(ctx context.Context, actor *domain.User, id, view string) ([]domain.IMDestination, error) {
+	if view != "" && view != "available" {
+		return nil, httpx.ValidationError(map[string]string{"view": "Choose the available recipients view or omit the view."})
+	}
 	if _, err := s.Get(ctx, actor, id); err != nil {
 		return nil, err
 	}
-	return s.store.Destinations(ctx, id, actor.ID)
+	return s.store.Destinations(ctx, id, actor.ID, view == "available" || !workspace.CanManage(ctx))
 }
 func (s *ConnectorService) Save(ctx context.Context, actor *domain.User, id string, in ConnectorInput) (*domain.Connector, error) {
+	if !workspace.CanManage(ctx) {
+		return nil, httpx.ErrForbidden
+	}
 	var prev *domain.Connector
 	if id != "" {
 		var err error
@@ -225,34 +195,12 @@ func (s *ConnectorService) Save(ctx context.Context, actor *domain.User, id stri
 		return s.saveCustomWebhook(ctx, actor, prev, in)
 	}
 	in.IM.BotID = strings.TrimSpace(in.IM.BotID)
-	in.IM.AgentID = strings.TrimSpace(in.IM.AgentID)
 	fields := map[string]string{}
 	if in.IM.BotID == "" {
 		fields["botId"] = "Enter the Bot ID from WeCom."
 	}
 	if in.Secret == "" && prev == nil {
 		fields["secret"] = "Enter the Bot Secret from WeCom."
-	}
-	if in.IM.AgentID == "" {
-		fields["agentId"] = "Choose an agent."
-	} else if _, err := s.agents.Get(ctx, actor, in.IM.AgentID); err != nil {
-		return nil, err
-	}
-	allowed := []string{}
-	seen := map[string]bool{}
-	for _, value := range in.IM.AllowedUsers {
-		value = strings.TrimSpace(value)
-		if value == "" || len(value) > 128 {
-			fields["allowedUsers"] = "Enter valid WeCom user IDs."
-			continue
-		}
-		if !seen[value] {
-			allowed = append(allowed, value)
-			seen[value] = true
-		}
-	}
-	if len(allowed) == 0 || len(allowed) > 100 {
-		fields["allowedUsers"] = "Allow 1 to 100 WeCom user IDs; only these users may invoke your agent."
 	}
 	in.IM.MentionName = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(in.IM.MentionName), "@"))
 	if len(in.IM.MentionName) > 100 {
@@ -305,8 +253,8 @@ func (s *ConnectorService) Save(ctx context.Context, actor *domain.User, id stri
 		}
 		hint = secret.Hint(in.Secret)
 	}
-	c := domain.Connector{Kind: "wecom", IM: &domain.IMConnector{BotID: in.IM.BotID, SecretHint: hint, AgentID: in.IM.AgentID,
-		AllowedUsers: allowed, AllowedChats: chats, MentionName: in.IM.MentionName}}
+	c := domain.Connector{Kind: "wecom", IM: &domain.IMConnector{BotID: in.IM.BotID, SecretHint: hint,
+		AllowedChats: chats, MentionName: in.IM.MentionName}}
 	return s.saveConnector(ctx, actor, prev, in, c, sealed)
 }
 
@@ -316,11 +264,12 @@ func (s *ConnectorService) saveConnector(ctx context.Context, actor *domain.User
 	if prev != nil {
 		connector.ID = prev.ID
 	}
-	connector.OwnerID, connector.Category, connector.Name = actor.ID, in.Category, in.Name
-	connector.Enabled = in.Enabled == nil || *in.Enabled
-	if connector.IM.AllowedUsers == nil {
-		connector.IM.AllowedUsers = []string{}
+	connector.GroupID = workspace.Group(ctx)
+	if connector.GroupID == "" {
+		connector.OwnerID = actor.ID
 	}
+	connector.Category, connector.Name = in.Category, in.Name
+	connector.Enabled = in.Enabled == nil || *in.Enabled
 	if connector.IM.AllowedChats == nil {
 		connector.IM.AllowedChats = []string{}
 	}
@@ -334,6 +283,9 @@ func (s *ConnectorService) saveConnector(ctx context.Context, actor *domain.User
 	return s.Get(ctx, actor, connector.ID)
 }
 func (s *ConnectorService) Delete(ctx context.Context, actor *domain.User, id string) error {
+	if !workspace.CanManage(ctx) {
+		return httpx.ErrForbidden
+	}
 	if _, err := s.Get(ctx, actor, id); err != nil {
 		return err
 	}
@@ -350,9 +302,7 @@ func (s *ConnectorService) Start() {
 		defer ticker.Stop()
 		defer prune.Stop()
 		s.sync(s.root)
-		if err := s.store.PruneIMMessages(s.root); err != nil {
-			slog.Warn("prune old WeCom callbacks", "error", err)
-		}
+		s.pruneWeComRecords()
 		for {
 			select {
 			case <-s.root.Done():
@@ -361,12 +311,18 @@ func (s *ConnectorService) Start() {
 			case <-ticker.C:
 				s.sync(s.root)
 			case <-prune.C:
-				if err := s.store.PruneIMMessages(s.root); err != nil {
-					slog.Warn("prune old WeCom callbacks", "error", err)
-				}
+				s.pruneWeComRecords()
 			}
 		}
 	}()
+}
+func (s *ConnectorService) pruneWeComRecords() {
+	if err := s.store.PruneIMMessages(s.root); err != nil {
+		slog.Warn("prune old WeCom callbacks", "error", err)
+	}
+	if err := s.store.pruneSocketDeliveries(s.root); err != nil {
+		slog.Warn("prune old WeCom deliveries", "error", err)
+	}
 }
 func (s *ConnectorService) stopAll() {
 	s.mu.Lock()
@@ -377,23 +333,29 @@ func (s *ConnectorService) stopAll() {
 	}
 }
 func (s *ConnectorService) sync(ctx context.Context) {
-	items, err := s.store.EnabledConnectors(ctx)
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+	items, err := s.store.activeWeComConnectors(ctx)
 	if err != nil {
 		slog.Error("sync IM connectors", "error", err)
 		return
 	}
 	want := map[string]domain.Connector{}
 	for _, item := range items {
-		if item.Kind == "wecom" {
-			want[item.ID] = item
-		}
+		want[item.ID] = item
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	stopping := make(map[string]chan struct{})
 	for id, r := range s.running {
 		c, ok := want[id]
-		if !ok || !c.UpdatedAt.Equal(r.updatedAt) {
+		if !ok {
 			r.cancel()
+			continue
+		}
+		if !c.UpdatedAt.Equal(r.updatedAt) {
+			r.cancel()
+			stopping[id] = r.done
 			delete(s.running, id)
 		}
 	}
@@ -402,8 +364,15 @@ func (s *ConnectorService) sync(ctx context.Context) {
 			continue
 		}
 		runCtx, cancel := context.WithCancel(s.root)
-		s.running[item.ID] = runningConnector{updatedAt: item.UpdatedAt, cancel: cancel}
-		go s.serve(runCtx, item)
+		done := make(chan struct{})
+		s.running[item.ID] = runningConnector{updatedAt: item.UpdatedAt, cancel: cancel, done: done}
+		go func(previous chan struct{}) {
+			defer close(done)
+			if previous != nil {
+				<-previous // Release the old session's advisory lock before trying the new configuration.
+			}
+			s.serve(runCtx, item)
+		}(stopping[item.ID])
 	}
 }
 func (s *ConnectorService) serve(ctx context.Context, c domain.Connector) {
@@ -414,7 +383,7 @@ func (s *ConnectorService) serve(ctx context.Context, c domain.Connector) {
 		}
 		s.mu.Unlock()
 	}()
-	release, ok, err := s.store.ConnectorLease(ctx, c.ID)
+	release, ok, err := s.store.ConnectorLease(ctx, c.ID, wecomBotLease(c.IM.BotID))
 	if err != nil {
 		slog.Error("IM connector lease", "id", c.ID, "error", err)
 		return
@@ -423,6 +392,13 @@ func (s *ConnectorService) serve(ctx context.Context, c domain.Connector) {
 		return
 	}
 	defer release()
+	defer func() {
+		if ctx.Err() != nil {
+			cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_ = s.store.ConnectorStatus(cleanup, c.ID, c.UpdatedAt, "disconnected", "")
+		}
+	}()
 	sealed, err := s.store.ConnectorSecret(ctx, c.ID)
 	if err != nil {
 		slog.Error("IM connector secret", "id", c.ID, "error", err)
@@ -431,6 +407,7 @@ func (s *ConnectorService) serve(ctx context.Context, c domain.Connector) {
 	raw, err := s.cipher.Open(sealed)
 	if err != nil {
 		slog.Error("decrypt IM connector", "id", c.ID, "error", err)
+		_ = s.store.ConnectorStatus(ctx, c.ID, c.UpdatedAt, "invalid_credentials", "Save the bot secret again.")
 		return
 	}
 	credential := string(raw)
@@ -439,28 +416,34 @@ func (s *ConnectorService) serve(ctx context.Context, c domain.Connector) {
 	}
 	delay := time.Second
 	for ctx.Err() == nil {
-		_ = s.store.ConnectorStatus(ctx, c.ID, c.UpdatedAt, "connecting", "")
-		err = s.connect(ctx, c, credential)
+		if err := s.store.ConnectorStatus(ctx, c.ID, c.UpdatedAt, "connecting", ""); err != nil {
+			return
+		}
+		err = s.connect(ctx, c, credential, func() { delay = time.Second })
 		if ctx.Err() != nil {
 			break
 		}
-		reason := "Connection closed"
-		if err != nil {
-			reason = err.Error()
+		status := "error"
+		switch {
+		case errors.Is(err, errInvalidWeComCredentials):
+			status = "invalid_credentials"
+		case errors.Is(err, errWeComReplaced):
+			status = "replaced"
 		}
-		if len(reason) > 300 {
-			reason = reason[:300]
+		reason := err.Error()
+		if e := s.store.ConnectorStatus(ctx, c.ID, c.UpdatedAt, status, reason); e != nil {
+			return
 		}
-		_ = s.store.ConnectorStatus(ctx, c.ID, c.UpdatedAt, "error", reason)
 		slog.Warn("IM connector disconnected", "id", c.ID, "error", reason)
+		if status != "error" {
+			return
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(delay):
 		}
-		if delay < 30*time.Second {
-			delay *= 2
-		}
+		delay = min(2*delay, 30*time.Second)
 	}
 	// A newer configuration may already be connected. Do not overwrite its state.
 }
@@ -471,7 +454,7 @@ type wecomFrame struct {
 		ReqID string `json:"req_id"`
 	} `json:"headers"`
 	Body    any    `json:"body,omitempty"`
-	ErrCode int    `json:"errcode,omitempty"`
+	ErrCode *int   `json:"errcode,omitempty"`
 	ErrMsg  string `json:"errmsg,omitempty"`
 }
 type wecomMessage struct {
@@ -509,7 +492,15 @@ func (w *wecomSocket) send(ctx context.Context, cmd, reqID string, body any, ack
 		defer func() { w.mu.Lock(); delete(w.pending, reqID); w.mu.Unlock() }()
 	}
 	w.write.Lock()
-	_ = w.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	if err := ctx.Err(); err != nil {
+		w.write.Unlock()
+		return err
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	if end, ok := ctx.Deadline(); ok && end.Before(deadline) {
+		deadline = end
+	}
+	_ = w.conn.SetWriteDeadline(deadline)
 	err := w.conn.WriteJSON(frame)
 	w.write.Unlock()
 	if err != nil {
@@ -530,6 +521,9 @@ func (w *wecomSocket) send(ctx context.Context, cmd, reqID string, body any, ack
 	}
 }
 func (w *wecomSocket) ack(frame wecomFrame) {
+	if frame.ErrCode == nil {
+		return
+	}
 	w.mu.Lock()
 	ch := w.pending[frame.Headers.ReqID]
 	w.mu.Unlock()
@@ -537,167 +531,136 @@ func (w *wecomSocket) ack(frame wecomFrame) {
 		return
 	}
 	var err error
-	if frame.ErrCode != 0 {
-		err = fmt.Errorf("WeCom error %d: %s", frame.ErrCode, frame.ErrMsg)
+	if *frame.ErrCode != 0 {
+		err = wecomCommandRejected(*frame.ErrCode)
 	}
 	select {
 	case ch <- err:
 	default:
 	}
 }
-func (s *ConnectorService) connect(ctx context.Context, c domain.Connector, botSecret string) error {
-	dialCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	conn, _, err := websocket.DefaultDialer.DialContext(dialCtx, wecomSocketURL, nil)
-	if err != nil {
-		return fmt.Errorf("connect WeCom: %w", err)
-	}
-	defer conn.Close()
-	done := make(chan struct{})
-	defer close(done)
-	go func() {
+
+var (
+	errInvalidWeComCredentials = errors.New("WeCom rejected the bot ID or secret (853000).")
+	errWeComReplaced           = errors.New("Another client connected with this bot ID.")
+	errWeComHeartbeat          = errors.New("WeCom did not acknowledge two consecutive heartbeats.")
+)
+
+func (w *wecomSocket) keepAlive(ctx context.Context, interval time.Duration, cancelSocket context.CancelCauseFunc) {
+	tick := time.NewTicker(interval)
+	defer tick.Stop()
+	missed := 0
+	for {
 		select {
 		case <-ctx.Done():
-			_ = conn.Close()
-		case <-done:
+			return
+		case <-tick.C:
+			ping, cancel := context.WithTimeout(ctx, min(interval, 10*time.Second))
+			err := w.send(ping, "ping", uuid.NewString(), nil, true)
+			cancel()
+			if err == nil {
+				missed = 0
+				continue
+			}
+			missed++
+			if missed == 2 {
+				cancelSocket(errWeComHeartbeat)
+				return
+			}
 		}
-	}()
+	}
+}
+
+// subscribe stops at WeCom's authenticated acknowledgement. Only the production
+// worker starts heartbeats, consumes callbacks, and drains outgoing deliveries.
+func (s *ConnectorService) subscribe(ctx context.Context, botID, secret string) (*wecomSocket, func(), error) {
+	handshake, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	conn, _, err := websocket.DefaultDialer.DialContext(handshake, s.socketURL, nil)
+	if err != nil {
+		return nil, nil, errors.New("Could not reach the WeCom WebSocket endpoint.")
+	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	closeSocket := func() { stop(); _ = conn.Close() }
 	conn.SetReadLimit(1 << 20)
 	w := &wecomSocket{conn: conn, pending: map[string]chan error{}}
-	s.mu.Lock()
-	s.sockets[c.ID] = w
-	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		if s.sockets[c.ID] == w {
-			delete(s.sockets, c.ID)
-		}
-		s.mu.Unlock()
-	}()
-	authID := uuid.NewString()
-	if err = w.send(ctx, "aibot_subscribe", authID, map[string]string{"bot_id": c.IM.BotID, "secret": botSecret}, false); err != nil {
-		return err
+	if err := w.authenticate(handshake, botID, secret); err != nil {
+		closeSocket()
+		return nil, nil, err
 	}
-	_ = conn.SetReadDeadline(time.Now().Add(15 * time.Second))
+	_ = conn.SetReadDeadline(time.Time{})
+	return w, closeSocket, nil
+}
+
+func (w *wecomSocket) authenticate(ctx context.Context, botID, secret string) error {
+	authID := uuid.NewString()
+	if err := w.send(ctx, "aibot_subscribe", authID, map[string]string{"bot_id": botID, "secret": secret}, false); err != nil {
+		return errors.New("Could not send the WeCom subscription.")
+	}
+	deadline, _ := ctx.Deadline()
+	_ = w.conn.SetReadDeadline(deadline)
 	for {
 		var frame wecomFrame
-		if err = conn.ReadJSON(&frame); err != nil {
-			return fmt.Errorf("subscribe: %w", err)
+		if err := w.conn.ReadJSON(&frame); err != nil {
+			return errors.New("WeCom did not confirm the subscription.")
 		}
-		if frame.Headers.ReqID == authID {
-			if frame.ErrCode != 0 {
-				return fmt.Errorf("WeCom subscribe error %d: %s", frame.ErrCode, frame.ErrMsg)
-			}
-			break
+		if frame.Cmd != "" || frame.Headers.ReqID != authID {
+			continue
+		}
+		if frame.ErrCode == nil {
+			return errors.New("WeCom returned an incomplete subscription response.")
+		}
+		switch *frame.ErrCode {
+		case 0:
+			return nil
+		case 853000:
+			return errInvalidWeComCredentials
+		default:
+			return wecomCommandRejected(*frame.ErrCode)
 		}
 	}
-	_ = conn.SetReadDeadline(time.Now().Add(90 * time.Second))
-	_ = s.store.ConnectorStatus(ctx, c.ID, c.UpdatedAt, "connected", "")
-	tick := time.NewTicker(30 * time.Second)
-	defer tick.Stop()
-	go func() {
-		for {
-			select {
-			case <-done:
-				return
-			case <-tick.C:
-				if err := w.send(ctx, "ping", uuid.NewString(), nil, false); err != nil {
-					_ = conn.Close()
-					return
-				}
-			}
-		}
-	}()
-	// One handler run per chat keeps its messages in order while other chats run in parallel.
-	locks := map[string]*sync.Mutex{}
+}
+
+func (s *ConnectorService) connect(ctx context.Context, c domain.Connector, botSecret string, authenticated func()) error {
+	ctx, cancelSocket := context.WithCancelCause(ctx)
+	defer cancelSocket(nil)
+	w, closeSocket, err := s.subscribe(ctx, c.IM.BotID, botSecret)
+	if err != nil {
+		return err
+	}
+	defer closeSocket()
+	if err := s.store.ConnectorStatus(ctx, c.ID, c.UpdatedAt, "connected", ""); err != nil {
+		return errors.New("The connection configuration is no longer available.")
+	}
+	authenticated()
+	go s.drainSocketDeliveries(ctx, c, w)
+	go w.keepAlive(ctx, s.heartbeatInterval, cancelSocket)
+	inbox := wecomInbox{service: s, connector: c, socket: w, pending: make(map[wecomPeer][]wecomCallback)}
+	slog.Info("WeCom WebSocket receiver started", "connector_id", c.ID)
 	for ctx.Err() == nil {
 		var frame wecomFrame
-		if err = conn.ReadJSON(&frame); err != nil {
-			return err
+		if err = w.conn.ReadJSON(&frame); err != nil {
+			if cause := context.Cause(ctx); cause != nil {
+				return cause
+			}
+			return errors.New("The WeCom WebSocket connection closed.")
 		}
-		_ = conn.SetReadDeadline(time.Now().Add(90 * time.Second))
 		if frame.Cmd != "aibot_msg_callback" {
 			if frame.Cmd == "" {
 				w.ack(frame)
 			}
 			if frame.Cmd == "aibot_event_callback" {
-				continue
-			}
-			continue
-		}
-		body, ok := frame.Body.(map[string]any)
-		if !ok {
-			continue
-		}
-		msg, err := parseWecomMessage(body)
-		if err != nil || msg.MsgType != "text" || msg.BotID != c.IM.BotID || msg.MsgID == "" || frame.Headers.ReqID == "" || msg.From.UserID == "" {
-			continue
-		}
-		allowed := false
-		for _, u := range c.IM.AllowedUsers {
-			if u == msg.From.UserID {
-				allowed = true
-				break
-			}
-		}
-		if !allowed {
-			continue
-		}
-		peer := ""
-		switch msg.ChatType {
-		case "single":
-			peer = msg.From.UserID
-			msg.Text.Content = strings.TrimSpace(msg.Text.Content)
-		case "group":
-			peer = msg.ChatID
-			question, ok := groupQuestion(msg.Text.Content, c.IM.MentionName)
-			if !ok {
-				continue
-			}
-			msg.Text.Content = question
-		default:
-			continue
-		}
-		if peer == "" || msg.Text.Content == "" {
-			continue
-		}
-		if err := s.store.RememberDestination(ctx, c.ID, msg.ChatType, peer); err != nil {
-			slog.Warn("remember WeCom destination", "connector_id", c.ID, "error", err)
-			continue
-		}
-		if msg.ChatType == "group" && !containsIMID(c.IM.AllowedChats, peer) {
-			continue
-		}
-		first, rememberErr := s.store.RememberIMMessage(ctx, c.ID, msg.MsgID)
-		if rememberErr != nil {
-			slog.Warn("deduplicate WeCom callback", "connector_id", c.ID, "error", rememberErr)
-			continue
-		}
-		if !first {
-			continue
-		}
-		threadKey := msg.ChatType + ":" + peer
-		m := locks[threadKey]
-		if m == nil {
-			m = &sync.Mutex{}
-			locks[threadKey] = m
-		}
-		if !m.TryLock() {
-			go func(frame wecomFrame, msg wecomMessage) {
-				body := map[string]any{"msgtype": "stream", "stream": map[string]any{"id": uuid.NewString(), "content": "上一条消息仍在处理中，请稍后再发。", "finish": true}}
-				if err := w.send(ctx, "aibot_respond_msg", frame.Headers.ReqID, body, true); err != nil {
-					s.releaseUnacknowledged(c.ID, msg.MsgID)
-					slog.Warn("WeCom busy reply failed", "connector_id", c.ID, "error", err)
+				body, _ := frame.Body.(map[string]any)
+				event, _ := body["event"].(map[string]any)
+				if event["eventtype"] == "disconnected_event" {
+					return errWeComReplaced
 				}
-			}(frame, msg)
+			}
 			continue
 		}
-		go func(frame wecomFrame, msg wecomMessage, m *sync.Mutex, peer string) {
-			defer m.Unlock()
-			s.dispatch(ctx, c, w, frame, msg, peer)
-		}(frame, msg, m, peer)
+		inbox.accept(ctx, frame)
 	}
-	return ctx.Err()
+	return context.Cause(ctx)
 }
 func containsIMID(ids []string, id string) bool {
 	for _, one := range ids {
@@ -757,9 +720,9 @@ func (s *ConnectorService) releaseUnacknowledged(id, msgID string) {
 }
 
 // dispatch hands an inbound message to the registered handler. The connector
-// has already deduplicated it and checked the sender and the approved group.
+// has already deduplicated it and checked group admission.
 func (s *ConnectorService) dispatch(ctx context.Context, c domain.Connector, w *wecomSocket,
-	frame wecomFrame, msg wecomMessage, peer string) {
+	reqID string, msg wecomMessage) {
 	s.mu.Lock()
 	handler := s.onMessage
 	s.mu.Unlock()
@@ -768,26 +731,29 @@ func (s *ConnectorService) dispatch(ctx context.Context, c domain.Connector, w *
 		return
 	}
 	streamID := uuid.NewString()
-	reply := func(ctx context.Context, content string) error {
-		err := w.send(ctx, "aibot_respond_msg", frame.Headers.ReqID,
+	reply := func(callCtx context.Context, content string) error {
+		if ctx.Err() != nil || callCtx.Err() != nil {
+			return errSocketDeliveryRejected
+		}
+		return w.send(callCtx, "aibot_respond_msg", reqID,
 			map[string]any{"msgtype": "stream", "stream": map[string]any{
 				"id": streamID, "content": limitWecomReply(content), "finish": true}}, true)
-		if err != nil {
-			s.releaseUnacknowledged(c.ID, msg.MsgID)
-		}
-		return err
 	}
-	handler(ctx, Inbound{
-		ConnectorID: c.ID, MsgID: msg.MsgID, ReqID: frame.Headers.ReqID,
-		ChatType: msg.ChatType, ChatID: peer, UserID: msg.From.UserID, Content: msg.Text.Content,
-	}, reply)
+	if err := handler(workspace.WithGroup(ctx, c.GroupID), Inbound{
+		ConnectorID: c.ID, ConnectorName: c.Name, OwnerID: c.OwnerID, GroupID: c.GroupID,
+		MsgID: msg.MsgID, ReqID: reqID,
+		ChatType: msg.ChatType, ChatID: msg.ChatID, UserID: msg.From.UserID, Content: msg.Text.Content, revision: c.UpdatedAt,
+	}, reply); err != nil {
+		s.releaseUnacknowledged(c.ID, msg.MsgID)
+		slog.Warn("could not accept WeCom message", "connector_id", c.ID, "error", err)
+	}
 }
 func limitWecomReply(s string) string {
-	const limit = 20000
+	const limit = maxWecomSocketMessageBytes
 	if len(s) <= limit {
 		return s
 	}
-	suffix := "\n\n[内容过长，已截断；完整结果请在工作台查看]"
+	suffix := "\n\n[内容过长，已截断]"
 	max := limit - len(suffix)
 	for max > 0 && !utf8.RuneStart(s[max]) {
 		max--
@@ -808,6 +774,10 @@ func (s *ConnectorService) saveCustomWebhook(ctx context.Context, actor *domain.
 		return nil, httpx.ValidationError(fields)
 	}
 
+	connector := domain.Connector{Kind: "custom_webhook", IM: &domain.IMConnector{SecretHint: "configured"}}
+	if prev != nil && in.WebhookURL == "" && in.Headers == nil {
+		return s.saveConnector(ctx, actor, prev, in, connector, nil)
+	}
 	credential := webhook.Credential{Headers: map[string]string{}}
 	if prev != nil {
 		sealed, err := s.store.ConnectorSecret(ctx, prev.ID)
@@ -845,5 +815,5 @@ func (s *ConnectorService) saveCustomWebhook(ctx context.Context, actor *domain.
 	if err != nil {
 		return nil, err
 	}
-	return s.saveConnector(ctx, actor, prev, in, domain.Connector{Kind: "custom_webhook", IM: &domain.IMConnector{SecretHint: "configured"}}, sealed)
+	return s.saveConnector(ctx, actor, prev, in, connector, sealed)
 }
