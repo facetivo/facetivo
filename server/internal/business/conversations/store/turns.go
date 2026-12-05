@@ -219,6 +219,11 @@ func (r *Repo) submitTurn(ctx context.Context, cid, actor, key, content, locale,
 	if !errors.Is(err, platformdb.ErrNotFound) {
 		return nil, nil, err
 	}
+	if source != nil && source.Kind == "schedule" && !source.Test {
+		if err := lockScheduledTrigger(ctx, tx, source.BindingID); err != nil {
+			return nil, nil, err
+		}
+	}
 	if fixedPeerKey != "" {
 		// Claim the history for this peer in the same transaction as the first accepted turn.
 		// A removed and recreated binding cannot switch the peer that owns this conversation.
@@ -290,6 +295,23 @@ func (r *Repo) submitTurn(ctx context.Context, cid, actor, key, content, locale,
 		return nil, nil, err
 	}
 	return t, m, nil
+}
+
+// Serialization follows the trigger even when queued events use different conversation modes.
+func lockScheduledTrigger(ctx context.Context, tx *sql.Tx, bindingID string) error {
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('scheduled-trigger:' || $1, 0))`, bindingID); err != nil {
+		return err
+	}
+	var active bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM conversation_turns
+ WHERE source->>'bindingId'=$1 AND source->>'kind'='schedule' AND NOT (source ? 'test')
+ AND status IN ('queued','running','waiting'))`, bindingID).Scan(&active); err != nil {
+		return err
+	}
+	if active {
+		return ErrTurnBusy
+	}
+	return nil
 }
 
 // SaveChannelTools records only the tools added for this turn. Credentials and live handles

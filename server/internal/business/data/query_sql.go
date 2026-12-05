@@ -25,11 +25,15 @@ func (s *DatasetService) AskSQL(ctx context.Context, actor *domain.User, groupID
 
 // AskSQLInDomain runs a statement within the selected domain, using the caller's dataset grants.
 func (s *DatasetService) AskSQLInDomain(ctx context.Context, actor *domain.User, groupID, domainID, text string) (*domain.QueryResult, error) {
+	return s.askSQLInDomain(ctx, actor, groupID, domainID, text, false)
+}
+
+func (s *DatasetService) askSQLInDomain(ctx context.Context, actor *domain.User, groupID, domainID, text string, fresh bool) (*domain.QueryResult, error) {
 	question, declared, domainID, err := s.resolveSQL(ctx, actor, groupID, domainID, text)
 	if err != nil {
 		return nil, err
 	}
-	return s.runCachedDatasetQuery(ctx, actor, *question, declared, domainID)
+	return s.runDatasetQuery(ctx, actor, *question, declared, domainID, fresh)
 }
 
 func (s *DatasetService) resolveSQL(ctx context.Context, actor *domain.User, groupID, domainID, text string) (*domain.Question, map[string]*domain.Dataset, string, error) {

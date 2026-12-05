@@ -109,6 +109,9 @@ export function TriggerReader({ owner, ownerHref, binding, connectors, endpoints
           : <span className="trigger-resource" title={owner.name}>{targetName}</span>}
         {!agentTrigger ? <p className="trigger-timezone">{t('integrations.agentRequired')}</p> : binding.kind === 'wecom' &&
           <p className="trigger-timezone">{t(binding.context === 'external' ? 'integrations.wecomContinue' : 'integrations.wecomFresh')}</p>}
+        {agentTrigger && binding.kind === 'schedule' && <p className="trigger-timezone">
+          {t(binding.context === 'continuous' ? 'integrations.scheduleContinue' : 'integrations.scheduleFresh')}
+        </p>}
         {(binding.input || binding.instructions) && <dl className="trigger-fields">
           {binding.input && <Readout label={t('integrations.input')}>{binding.input}</Readout>}
           {binding.instructions && <Readout label={t('integrations.instructions')}>{binding.instructions}</Readout>}
@@ -174,7 +177,9 @@ export function TestChannelDialog({ binding, onClose, onRun }: { binding: Channe
       } catch (err) { setError(errorText(err)) }
       finally { setBusy(false) }
     }}>
-      <p className="integration-test-boundary">{t('integrations.testHelp')} {t(binding.kind === 'schedule' ? 'integrations.testScheduleBoundary' : binding.kind === 'wecom' ? 'integrations.testWeComBoundary' : 'integrations.testWebhookBoundary')}</p>
+      <p className="integration-test-boundary">{t('integrations.testHelp')} {t(binding.kind === 'schedule'
+        ? binding.context === 'continuous' ? 'integrations.testScheduleContinueBoundary' : 'integrations.testScheduleBoundary'
+        : binding.kind === 'wecom' ? 'integrations.testWeComBoundary' : 'integrations.testWebhookBoundary')}</p>
       {binding.kind === 'schedule' ? null : binding.kind === 'wecom' ? <>
         <Field label={t('integrations.testMessage')}>
           <Textarea rows={3} value={text} onChange={(event) => setText(event.target.value)} readOnly={busy} required />

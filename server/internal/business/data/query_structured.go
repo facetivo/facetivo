@@ -41,7 +41,7 @@ func (s *DatasetService) QueryStructuredDataset(ctx context.Context, actor *doma
 		return nil, err
 	}
 	question.From.Dataset = decl.Slug
-	return s.runCachedDatasetQuery(ctx, actor, question, map[string]*domain.Dataset{decl.Slug: decl}, domainID)
+	return s.runDatasetQuery(ctx, actor, question, map[string]*domain.Dataset{decl.Slug: decl}, domainID, false)
 }
 
 func onlyArrayExpansions(joins []domain.Join) bool {

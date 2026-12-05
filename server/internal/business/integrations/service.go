@@ -164,7 +164,8 @@ func (s *Service) SaveBinding(ctx context.Context, actor, id string, b Binding) 
 		if b.Context == "" {
 			b.Context = "fresh"
 		}
-		if b.CheckpointID != "" || (b.Context != "fresh" && (b.Kind != "wecom" || b.Context != "external")) {
+		continuing := b.Kind == "wecom" && b.Context == "external" || b.Kind == "schedule" && b.Context == "continuous"
+		if b.CheckpointID != "" || (b.Context != "fresh" && !continuing) {
 			return b, httpx.ValidationError(map[string]string{"context": "Choose an available conversation mode for this trigger."})
 		}
 	}

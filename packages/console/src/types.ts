@@ -1516,7 +1516,7 @@ export interface Connector {
 
 export type ChannelOwnerType = 'agent' | 'conversation'
 export type ChannelKind = 'schedule' | 'webhook' | 'wecom' | 'send'
-export type ChannelContext = 'fresh' | 'external'
+export type ChannelContext = 'fresh' | 'external' | 'continuous'
 export interface ChannelSchedule {
   mode: 'cron' | 'once'
   cron?: string

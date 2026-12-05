@@ -99,13 +99,24 @@ func (s *DatasetService) RequireQueryGroup(ctx context.Context, actor *domain.Us
 	return nil
 }
 
-// runCachedDatasetQuery runs an authorized query tree using its declaration snapshot.
-func (s *DatasetService) runCachedDatasetQuery(ctx context.Context, actor *domain.User, question domain.Question,
-	declared map[string]*domain.Dataset, domainID string) (*domain.QueryResult, error) {
+// runDatasetQuery uses the same authorized plan for cached and fresh reads.
+func (s *DatasetService) runDatasetQuery(ctx context.Context, actor *domain.User, question domain.Question,
+	declared map[string]*domain.Dataset, domainID string, fresh bool) (*domain.QueryResult, error) {
 	// Authorize and bind before cache reads; caching never replaces permission checks.
 	asked, err := s.prepareBound(ctx, actor, question, declared, domainID)
 	if err != nil {
 		return nil, err
+	}
+	read := func() (*domain.QueryResult, error) {
+		answer, err := s.queryChecked(ctx, actor, asked)
+		if err != nil {
+			return nil, err
+		}
+		answer.Source = asked.source.Slug
+		return answer, nil
+	}
+	if fresh {
+		return read()
 	}
 	// A local answer has no statement: rendering one only to throw it away would put a sentence in
 	// the log that nothing ever ran.
@@ -115,11 +126,10 @@ func (s *DatasetService) runCachedDatasetQuery(ctx context.Context, actor *domai
 		return cached, nil
 	}
 	return s.answerLocked(ctx, key, asked.read.Timeout(), func() (*domain.QueryResult, error) {
-		answer, err := s.queryChecked(ctx, actor, asked)
+		answer, err := read()
 		if err != nil {
 			return nil, err
 		}
-		answer.Source = asked.source.Slug
 		s.remember(ctx, key, answer, asked.read.AnswerTTL())
 		return answer, nil
 	})

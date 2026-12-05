@@ -292,6 +292,20 @@ func (s *Service) StartIntegration(ctx context.Context, actorID string, in Integ
 	key := externalKey(actor.ID, in.BindingID, in.EventID)
 	var conversation *domain.Conversation
 	switch {
+	case in.Context == "continuous" && in.Kind == "schedule" && target.agent != nil && target.checkpoint == nil:
+		routeKey := externalKey(actor.ID, target.agent.ID, target.agent.GroupID, "schedule", in.BindingID)
+		if !in.Test {
+			conversation, err = s.externalConversation(ctx, actor, target.agent.ID, in.Name, in.Locale, routeKey, false)
+			break
+		}
+		thread, lookupErr := s.repo.ExternalConversation(ctx, actor.ID, routeKey)
+		if errors.Is(lookupErr, platformdb.ErrNotFound) {
+			conversation, err = s.triggeredConversation(ctx, actor, target, "fresh", in.Name, in.Locale, key)
+		} else if lookupErr != nil {
+			err = lookupErr
+		} else {
+			conversation, err = s.copyIntegrationConversation(ctx, actor, thread, in.Name, key)
+		}
 	case in.Context == "external" && in.Kind == "webhook" && target.agent != nil && target.checkpoint == nil:
 		if in.Test {
 			conversation, err = s.triggeredConversation(ctx, actor, target, "fresh", in.Name, in.Locale, key)
@@ -304,19 +318,7 @@ func (s *Service) StartIntegration(ctx context.Context, actorID string, in Integ
 		routeKey := externalKey(actor.ID, target.agent.ID, target.agent.GroupID, in.Kind, in.ConnectionID, in.BindingID, threadKey)
 		conversation, err = s.externalConversation(ctx, actor, target.agent.ID, in.Name, in.Locale, routeKey, false)
 	case in.Test && in.Context == "fixed" && target.conversation != nil && target.checkpoint == nil:
-		snapshot, err := s.repo.DryRunCheckpoint(ctx, target.conversation)
-		if err != nil {
-			return nil, turnError(err)
-		}
-		write := snapshot.Settings
-		write.IntegrationRunKey = key
-		if in.Name != "" {
-			write.Title = in.Name
-		}
-		conversation, err = s.repo.CreateTriggeredConversation(ctx, actor.ID, write, snapshot.Transcript)
-		if err != nil {
-			return nil, turnError(err)
-		}
+		conversation, err = s.copyIntegrationConversation(ctx, actor, target.conversation, in.Name, key)
 	default:
 		conversation, err = s.triggeredConversation(ctx, actor, target, in.Context, in.Name, in.Locale, key)
 	}
@@ -336,4 +338,18 @@ func (s *Service) StartIntegration(ctx context.Context, actorID string, in Integ
 		return nil, turnError(err)
 	}
 	return &TurnSubmission{Turn: turn, Message: message}, nil
+}
+
+func (s *Service) copyIntegrationConversation(ctx context.Context, actor *domain.User, source *domain.Conversation, title, key string) (*domain.Conversation, error) {
+	snapshot, err := s.repo.DryRunCheckpoint(ctx, source)
+	if err != nil {
+		return nil, turnError(err)
+	}
+	write := snapshot.Settings
+	write.IntegrationRunKey = key
+	if title != "" {
+		write.Title = title
+	}
+	conversation, err := s.repo.CreateTriggeredConversation(ctx, actor.ID, write, snapshot.Transcript)
+	return conversation, turnError(err)
 }

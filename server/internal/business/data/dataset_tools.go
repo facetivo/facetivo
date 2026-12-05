@@ -144,14 +144,15 @@ func NewDatasetAskTool(datasets *DatasetService) tooling.Tool {
 			"map<key,value> is a lookup table: element_at(map, key) for the value under one key, "+
 			"map_size(map) for how many it holds, and map_keys(map) for the names when the column says "+
 			"keys: true. Returns the columns, the rows, "+
-			"and whether there were more. A refusal names the line and column of the statement, or "+
+			"and whether there were more. Set fresh to true when checking for newly available data. "+
+			"A refusal names the line and column of the statement, or "+
 			"the path in the question it was read into; read it and say what it says.",
 		func(ctx context.Context, in askInput) (any, error) {
 			rt, ok := tooling.RuntimeFrom(ctx)
 			if !ok {
 				return nil, fmt.Errorf("datasets are not reachable from this run")
 			}
-			return datasets.AskSQLInDomain(ctx, rt.Actor, rt.GroupID, strings.TrimSpace(in.DomainID), in.SQL)
+			return datasets.askSQLInDomain(ctx, rt.Actor, rt.GroupID, strings.TrimSpace(in.DomainID), in.SQL, in.Fresh)
 		},
 		// The slug is the call's subject in a list of calls; the statement is a paragraph nobody
 		// reads at a glance.
@@ -162,6 +163,7 @@ func NewDatasetAskTool(datasets *DatasetService) tooling.Tool {
 type askInput struct {
 	SQL      string `json:"sql" desc:"One SELECT over published datasets, in the platform's SQL."`
 	DomainID string `json:"domainId,omitempty" desc:"The domain ID selected from dataset_list for a query over multiple datasets."`
+	Fresh    bool   `json:"fresh,omitempty" desc:"Read the data directly without using a cached answer. Use for readiness checks."`
 	// Put is what says this answer is going to be referred to later. What happens then is not this
 	// tool's business — the run stores it and hands back an id — but the word has to be part of what
 	// the tool accepts, or a model has no way to say it.

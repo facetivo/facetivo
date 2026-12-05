@@ -298,9 +298,17 @@ func (s *Service) submitNext(ctx context.Context) (bool, error) {
 	var actor, group, input string
 	var attempt int
 	var test bool
+	// A pending run may already have a turn if the worker stopped before saving its receipt.
+	// Let that run retry its submission and recover the same turn.
 	err := s.db.QueryRowContext(ctx, `UPDATE integration_runs SET lease_token=$1,available_at=now()+interval '90 seconds',attempts=attempts+1
- WHERE id=(SELECT id FROM integration_runs WHERE status='pending' AND available_at<=now()
- ORDER BY available_at,id LIMIT 1 FOR UPDATE SKIP LOCKED)
+ WHERE id=(SELECT r.id FROM integration_runs r WHERE r.status='pending' AND r.available_at<=now()
+   AND (r.test OR r.binding->>'kind'<>'schedule' OR NOT EXISTS (
+     SELECT 1 FROM integration_runs other LEFT JOIN conversation_turns t ON t.id=other.turn_id
+     WHERE other.binding_id=r.binding_id AND NOT other.test AND other.binding->>'kind'='schedule'
+       AND other.status IN ('pending','submitted')
+       AND (other.status='pending' AND (other.created_at,other.id)<(r.created_at,r.id)
+         OR other.status='submitted' AND t.status IN ('queued','running','waiting'))))
+ ORDER BY r.available_at,r.id LIMIT 1 FOR UPDATE SKIP LOCKED)
  RETURNING id::text,binding,created_by::text,input,attempts,test,COALESCE(group_id::text,'')`, lease).Scan(&id, &raw, &actor, &input, &attempt, &test, &group)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
@@ -325,8 +333,12 @@ func (s *Service) submitNext(ctx context.Context) (bool, error) {
 			return true, err
 		}
 	}
+	mode := "fresh"
+	if b.Kind == "schedule" && b.Context == "continuous" {
+		mode = b.Context
+	}
 	turn, err = s.runner.StartIntegration(ctx, actor, conversations.IntegrationTurnInput{
-		TargetType: "agent", TargetID: b.OwnerID, Context: "fresh", EventID: id, Content: input,
+		TargetType: "agent", TargetID: b.OwnerID, Context: mode, EventID: id, Content: input,
 		Name: b.Name, Kind: b.Kind, BindingID: b.ID, ConnectionID: b.ConnectionID, Instructions: b.Instructions, Test: test,
 	})
 	if err == nil {
@@ -340,7 +352,7 @@ func (s *Service) submitNext(ctx context.Context) (bool, error) {
 	busy := errors.Is(err, conversations.ErrIntegrationBusy)
 	var public *httpx.Error
 	transient := !errors.As(err, &public) || public.Status >= 500
-	if busy && attempt < 80 || transient && !busy && attempt < 5 {
+	if busy && (b.Kind == "schedule" || attempt < 80) || transient && !busy && attempt < 5 {
 		_, err = s.db.ExecContext(ctx, `UPDATE integration_runs SET available_at=now()+interval '5 seconds',lease_token=NULL WHERE id=$1 AND lease_token=$2`, id, lease)
 		return true, err
 	}

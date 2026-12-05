@@ -19,6 +19,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/business/accounts"
 	"github.com/facetivo/facetivo/server/internal/business/connectors"
 	"github.com/facetivo/facetivo/server/internal/business/conversations"
+	"github.com/facetivo/facetivo/server/internal/business/conversations/store"
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/db"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
@@ -28,6 +29,16 @@ import (
 
 type integrationRunner struct {
 	submitted []conversations.IntegrationTurnInput
+}
+
+type recoveringScheduleRunner struct {
+	integrationRunner
+	turn *domain.Turn
+}
+
+func (r *recoveringScheduleRunner) StartIntegration(_ context.Context, _ string, in conversations.IntegrationTurnInput) (*conversations.TurnSubmission, error) {
+	r.submitted = append(r.submitted, in)
+	return &conversations.TurnSubmission{Turn: r.turn}, nil
 }
 
 func (r *integrationRunner) CheckIntegrationTarget(context.Context, string, string, string, string) error {
@@ -74,6 +85,60 @@ func integrationTestPool(t *testing.T) (*sql.DB, string) {
 	}
 	t.Cleanup(func() { _ = tenant.Close() })
 	return tenant, dsn.String()
+}
+
+func TestScheduleRecoversTurnReceiptBeforeAdvancingQueue(t *testing.T) {
+	pool, _ := integrationTestPool(t)
+	ctx := context.Background()
+	actor, err := accounts.NewRepo(pool).Create(ctx, accountsParams("schedule-recovery"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := &domain.Turn{ID: db.NewID(), ConversationID: db.NewID()}
+	runner := &recoveringScheduleRunner{turn: turn}
+	svc := New(pool, runner, nil, nil)
+	at := time.Now().UTC().Add(-time.Minute)
+	binding, err := svc.SaveBinding(ctx, actor.ID, "", Binding{OwnerID: db.NewID(), OwnerType: "agent", Kind: "schedule",
+		Context: "continuous", Name: "Recover receipt", Enabled: true, Schedule: &Schedule{Mode: "once", RunAt: &at, Timezone: "UTC"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := pool.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, err := newRun(ctx, pool, binding, Event{EventID: "first", Payload: scheduledPayload(at)}, "schedule:first", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := newRun(ctx, pool, binding, Event{EventID: "second", Payload: scheduledPayload(at.Add(time.Minute))}, "schedule:second", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The turn was accepted, but the worker stopped before attaching its receipt to the run.
+	provider, input := db.NewID(), db.NewID()
+	exec(`INSERT INTO providers(id,slug,name,base_url) VALUES($1,'schedule-recovery','Test provider','http://127.0.0.1:1')`, provider)
+	exec(`INSERT INTO conversations(id,created_by,provider_id,title,model_id) VALUES($1,$2,$3,'Scheduled chat','offline')`, turn.ConversationID, actor.ID, provider)
+	exec(`INSERT INTO messages(id,conversation_id,role,content,seq) VALUES($1,$2,'user','Scheduled input',1)`, input, turn.ConversationID)
+	exec(`INSERT INTO conversation_turns(id,conversation_id,user_message_id,client_message_id,actor_id,status,source)
+ VALUES($1,$2,$3,$4,$5,'queued',jsonb_build_object('kind','schedule','bindingId',$6::text,'eventId',$4::text))`,
+		turn.ID, turn.ConversationID, input, first.ID, actor.ID, binding.ID)
+	exec(`UPDATE integration_runs SET created_at=now()-interval '1 minute',available_at=now()-interval '1 second' WHERE id=$1`, first.ID)
+	if found, err := svc.submitNext(ctx); err != nil || !found || len(runner.submitted) != 1 || runner.submitted[0].EventID != first.ID {
+		t.Fatalf("worker did not recover the first run: %t %v %+v", found, err, runner.submitted)
+	}
+	if found, err := svc.submitNext(ctx); err != nil || found {
+		t.Fatalf("worker passed the still-active turn: %t %v", found, err)
+	}
+	turnRepo := store.NewRepo(pool)
+	if _, err := turnRepo.CancelTurn(ctx, turn); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := svc.submitNext(ctx); err != nil || !found || len(runner.submitted) != 2 || runner.submitted[1].EventID != second.ID {
+		t.Fatalf("worker did not advance to the second run: %t %v %+v", found, err, runner.submitted)
+	}
 }
 
 func TestPostgresScheduleAndSignedWebhooks(t *testing.T) {

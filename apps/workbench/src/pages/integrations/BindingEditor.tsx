@@ -61,7 +61,9 @@ export function BindingEditor({ owner, binding, connectors, endpoints, kinds = a
     ...initial(owner, initialSource?.kind ?? kinds[0] ?? 'schedule'),
     connectionId: initialSource?.connectionId,
   })
-  const context = draft.kind === 'wecom' && draft.context === 'external' ? 'external' : 'fresh'
+  const wecom = draft.kind === 'wecom'
+  const scheduled = draft.kind === 'schedule'
+  const context = scheduled && draft.context === 'continuous' ? 'continuous' : wecom && draft.context === 'external' ? 'external' : 'fresh'
   const replyMode = wecomReplyMode(draft)
   const [schedule, setSchedule] = useState(() => scheduleDraft(binding?.schedule))
   const [conditionValue, setConditionValue] = useState(() => {
@@ -314,11 +316,11 @@ export function BindingEditor({ owner, binding, connectors, endpoints, kinds = a
             <Field label={t('integrations.instructions')} error={fields.instructions}>
               <Textarea rows={2} value={draft.instructions ?? ''} onChange={(e) => update('instructions', e.target.value)} />
             </Field>
-            {draft.kind === 'wecom' && <Field label={t('integrations.context')} error={fields.context}
-              help={context === 'external' ? t('integrations.wecomContextHelp') : undefined}>
+            {(wecom || scheduled) && <Field label={t('integrations.context')} error={fields.context}
+              help={context === 'continuous' ? t('integrations.scheduleContextHelp') : context === 'external' ? t('integrations.wecomContextHelp') : undefined}>
               <Select value={context} onChange={(event) => update('context', event.target.value as ChannelContext)}>
-                <option value="fresh">{t('integrations.wecomFresh')}</option>
-                <option value="external">{t('integrations.wecomContinue')}</option>
+                <option value="fresh">{t(scheduled ? 'integrations.scheduleFresh' : 'integrations.wecomFresh')}</option>
+                <option value={scheduled ? 'continuous' : 'external'}>{t(scheduled ? 'integrations.scheduleContinue' : 'integrations.wecomContinue')}</option>
               </Select>
             </Field>}
           </section>
