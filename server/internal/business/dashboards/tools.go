@@ -36,13 +36,14 @@ type dashboardReadIn struct {
 // dashboardPanel is one answer on the page, as a reader needs to know it: what it asks, of which
 // dataset, and how it is drawn. The question is passed through as it is stored.
 type dashboardPanel struct {
-	ID       string                        `json:"panelId"`
-	Title    string                        `json:"title,omitempty"`
-	Dataset  string                        `json:"dataset,omitempty"`
-	Section  string                        `json:"section,omitempty"`
-	Question json.RawMessage               `json:"question,omitempty"`
-	Filters  []domain.DashboardPanelFilter `json:"filters,omitempty"`
-	Viz      json.RawMessage               `json:"viz,omitempty"`
+	ID         string                            `json:"panelId"`
+	Title      string                            `json:"title,omitempty"`
+	Dataset    string                            `json:"dataset,omitempty"`
+	Section    string                            `json:"section,omitempty"`
+	Question   json.RawMessage                   `json:"question,omitempty"`
+	Prometheus *domain.DashboardPrometheusSource `json:"prometheus,omitempty"`
+	Filters    []domain.DashboardPanelFilter     `json:"filters,omitempty"`
+	Viz        json.RawMessage                   `json:"viz,omitempty"`
 }
 
 // dashboardReadOut is the dashboard itself.
@@ -133,13 +134,14 @@ func NewDashboardReadTool(service *Service) tooling.Tool {
 					dataset = item.Body.DatasetOf(one)
 				}
 				out.Panels = append(out.Panels, dashboardPanel{
-					ID:       one.ID,
-					Title:    titleOf(one.Title),
-					Dataset:  dataset,
-					Section:  one.Section,
-					Question: one.Question,
-					Filters:  one.Filters,
-					Viz:      one.Viz,
+					ID:         one.ID,
+					Title:      titleOf(one.Title),
+					Dataset:    dataset,
+					Section:    one.Section,
+					Question:   one.Question,
+					Prometheus: one.Prometheus,
+					Filters:    one.Filters,
+					Viz:        one.Viz,
 				})
 			}
 			return out, nil

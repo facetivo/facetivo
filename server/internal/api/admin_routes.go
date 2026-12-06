@@ -1,6 +1,16 @@
 package api
 
 func (a *API) mountAdmin(routes surfaceRoutes) {
+	if h := a.prometheus; h != nil {
+		routes.scoped("GET /prometheus/connections", a.requireAuth(h.Connections))
+		routes.scoped("POST /prometheus/connections", a.requireAuth(h.SaveConnection))
+		routes.scoped("PUT /prometheus/connections/{connectionID}", a.requireAuth(h.SaveConnection))
+		routes.scoped("DELETE /prometheus/connections/{connectionID}", a.requireAuth(h.DeleteConnection))
+		routes.scoped("POST /prometheus/connections/test", a.requireAuth(h.TestConnection))
+		routes.scoped("POST /prometheus/connections/{connectionID}/test", a.requireAuth(h.TestConnection))
+		routes.scoped("POST /prometheus/connections/{connectionID}/query", a.requireAuth(h.Debug))
+	}
+
 	routes.scoped("GET /datasources/{dataSourceID}/sql/catalog", a.requireAuth(a.sqlRuns.SQLCatalog))
 	routes.scoped("GET /datasources/{dataSourceID}/sql/policy", a.requireAuth(a.sqlRuns.SQLPolicy))
 	routes.scoped("PUT /datasources/{dataSourceID}/sql/policy", a.requireAuth(a.sqlRuns.SQLPolicy))

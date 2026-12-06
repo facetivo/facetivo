@@ -74,15 +74,16 @@ type DashboardGrid struct {
 	Gap       int `json:"gap"`
 }
 
-// DashboardPanel is a chart or a text panel. A standalone chart names its dataset.
+// DashboardPanel holds a dataset chart, a Prometheus time series, or text.
 type DashboardPanel struct {
-	ID       string          `json:"id"`
-	X        int             `json:"x"`
-	Y        int             `json:"y"`
-	W        int             `json:"w"`
-	H        int             `json:"h"`
-	Dataset  string          `json:"dataset,omitempty"`
-	Question json.RawMessage `json:"question,omitempty"`
+	ID         string                     `json:"id"`
+	X          int                        `json:"x"`
+	Y          int                        `json:"y"`
+	W          int                        `json:"w"`
+	H          int                        `json:"h"`
+	Dataset    string                     `json:"dataset,omitempty"`
+	Question   json.RawMessage            `json:"question,omitempty"`
+	Prometheus *DashboardPrometheusSource `json:"prometheus,omitempty"`
 	// Section is the collapsible row this panel belongs to; empty is ungrouped.
 	Section string          `json:"section,omitempty"`
 	Viz     json.RawMessage `json:"viz"`
@@ -99,6 +100,34 @@ type DashboardPanel struct {
 	Filters []DashboardPanelFilter `json:"filters,omitempty"`
 	// TimeZone is available on standalone panels.
 	TimeZone string `json:"timezone,omitempty"`
+}
+
+// DashboardPrometheusSource queries one connection with a shared time window.
+type DashboardPrometheusSource struct {
+	ConnectionID string `json:"connectionId"`
+	// Expression reads the single-query beta format. New saves use Queries.
+	Expression   string                     `json:"expression,omitempty"`
+	Queries      []DashboardPrometheusQuery `json:"queries,omitempty"`
+	RangeSeconds int                        `json:"rangeSeconds"`
+	StepSeconds  int                        `json:"stepSeconds,omitempty"`
+	Mode         string                     `json:"mode,omitempty"`
+}
+
+type DashboardPrometheusQuery struct {
+	ID         string `json:"id"`
+	Expression string `json:"expression"`
+	Legend     string `json:"legend,omitempty"`
+}
+
+func (source DashboardPrometheusSource) Normalized() DashboardPrometheusSource {
+	if len(source.Queries) == 0 && source.Expression != "" {
+		source.Queries = []DashboardPrometheusQuery{{ID: "A", Expression: source.Expression}}
+		source.Expression = ""
+	}
+	if source.Mode == "" {
+		source.Mode = "range"
+	}
+	return source
 }
 
 // DashboardPanelFilter narrows a query on a column of its selected dataset.

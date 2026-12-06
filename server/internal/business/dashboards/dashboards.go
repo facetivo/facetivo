@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/google/uuid"
 	"net/http"
 	"reflect"
 	"regexp"
@@ -13,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	datamodule "github.com/facetivo/facetivo/server/internal/business/data"
+	"github.com/facetivo/facetivo/server/internal/business/promquery"
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 )
@@ -55,6 +57,7 @@ type Service struct {
 	// declarations is where a panel's names are turned into a statement: a panel asks by name, and
 	// only the side that owns the dataset knows what those names are.
 	declarations *datamodule.DatasetService
+	prometheus   *promquery.Service
 }
 
 // GroupSpaces is the one question a dashboard asks about a space: is this person in it. A dashboard lives in
@@ -65,8 +68,8 @@ type GroupSpaces interface {
 	VisibleTo(ctx context.Context, actor *domain.User) ([]string, error)
 }
 
-func New(repo *Repo, spaces GroupSpaces, declarations *datamodule.DatasetService) *Service {
-	return &Service{repo: repo, spaces: spaces, declarations: declarations}
+func New(repo *Repo, spaces GroupSpaces, declarations *datamodule.DatasetService, prometheus *promquery.Service) *Service {
+	return &Service{repo: repo, spaces: spaces, declarations: declarations, prometheus: prometheus}
 }
 
 func (s *Service) List(ctx context.Context, actor *domain.User, home *string, query string, page, pageSize int) (DashboardListResult, error) {
@@ -198,7 +201,7 @@ func (s *Service) checkDashboardSources(ctx context.Context, actor *domain.User,
 	for _, section := range previous.Sections {
 		oldSections[section.ID] = section
 	}
-	errors := map[string]string{}
+	fields := map[string]string{}
 	for i, section := range body.Sections {
 		old := oldSections[section.ID]
 		if old.Dataset == section.Dataset && reflect.DeepEqual(old.Filters, section.Filters) {
@@ -212,7 +215,7 @@ func (s *Service) checkDashboardSources(ctx context.Context, actor *domain.User,
 			col, expr, ok := filterableField(decl, filter.Slot.Field)
 			path := fmt.Sprintf("body.sections[%d].filters[%d]", i, j)
 			if !ok || expr.Kind != domain.ExprColumn {
-				errors[path+".slot"] = "Select a filterable field from the group's dataset."
+				fields[path+".slot"] = "Select a filterable field from the group's dataset."
 				continue
 			}
 			switch filter.Kind {
@@ -226,7 +229,7 @@ func (s *Service) checkDashboardSources(ctx context.Context, actor *domain.User,
 				ok = col.DataType == "text" && !col.Temporal
 			}
 			if !ok {
-				errors[path+".kind"] = "Choose a filter control compatible with this field."
+				fields[path+".kind"] = "Choose a filter control compatible with this field."
 			}
 		}
 	}
@@ -235,6 +238,19 @@ func (s *Service) checkDashboardSources(ctx context.Context, actor *domain.User,
 		oldPanels[panel.ID] = panel
 	}
 	for i, panel := range body.Panels {
+		if source := panel.Prometheus; source != nil {
+			old := oldPanels[panel.ID].Prometheus
+			if old == nil || !reflect.DeepEqual(source.Normalized(), old.Normalized()) {
+				if err := s.prometheus.RequireConnection(ctx, actor, groupID, source.ConnectionID); err != nil {
+					if !errors.Is(err, httpx.ErrNotFound) && !errors.Is(err, httpx.ErrForbidden) {
+						return err
+					}
+					fieldsKey := fmt.Sprintf("body.panels[%d].prometheus.connectionId", i)
+					fields[fieldsKey] = "Select a Prometheus connection available in this workspace."
+				}
+			}
+			continue
+		}
 		if isTextPanel(&panel) {
 			continue
 		}
@@ -252,17 +268,17 @@ func (s *Service) checkDashboardSources(ctx context.Context, actor *domain.User,
 		}
 		arrays, _, err := panelArraySources(decl, question.ExpandArrays)
 		if err != nil {
-			errors[fmt.Sprintf("body.panels[%d].question.expandArrays", i)] = err.Error()
+			fields[fmt.Sprintf("body.panels[%d].question.expandArrays", i)] = err.Error()
 			continue
 		}
 		for j, filter := range panel.Filters {
 			if _, _, ok := panelFilterField(decl, filter.Field, filter.Op, arrays); !ok {
-				errors[fmt.Sprintf("body.panels[%d].filters[%d].field", i, j)] = "Select a filterable field from the panel's dataset."
+				fields[fmt.Sprintf("body.panels[%d].filters[%d].field", i, j)] = "Select a filterable field from the panel's dataset."
 			}
 		}
 	}
-	if len(errors) != 0 {
-		return httpx.ValidationError(errors)
+	if len(fields) != 0 {
+		return httpx.ValidationError(fields)
 	}
 	return nil
 }
@@ -401,6 +417,46 @@ func checkDashboard(fields map[string]string, name, description string, body *do
 		placed[panel.Section] = append(placed[panel.Section], *panel)
 
 		panel.Dataset = strings.TrimSpace(panel.Dataset)
+		if source := panel.Prometheus; source != nil {
+			var viz struct {
+				Kind string `json:"kind"`
+			}
+			if panel.Section != "" || panel.Dataset != "" || len(panel.Question) != 0 || len(panel.Filters) != 0 ||
+				panel.TimeZone != "" || json.Unmarshal(panel.Viz, &viz) != nil ||
+				!slices.Contains([]string{"line", "bar", "area", "table"}, viz.Kind) {
+				fields[path] = "A Prometheus panel is a standalone line, area, bar, or table chart."
+			}
+			if parsed, err := uuid.Parse(source.ConnectionID); err != nil {
+				fields[path+".prometheus.connectionId"] = "Select a Prometheus connection."
+			} else {
+				source.ConnectionID = parsed.String()
+			}
+			// Canonicalize the beta format when the board is saved.
+			if source.Expression != "" && source.Queries != nil {
+				fields[path+".prometheus.queries"] = "Use one query representation."
+			}
+			*source = source.Normalized()
+			if source.RangeSeconds < 60 || source.RangeSeconds > 31*86400 ||
+				source.StepSeconds < 0 || source.StepSeconds > 31*86400 ||
+				(source.Mode != "range" && source.Mode != "instant") || (source.Mode == "instant" && viz.Kind != "table") {
+				fields[path+".prometheus"] = "Select a valid query type, time range and step."
+			}
+			if len(source.Queries) == 0 || len(source.Queries) > 16 {
+				fields[path+".prometheus.queries"] = "Add between one and sixteen queries."
+			}
+			seen := map[string]bool{}
+			for i := range source.Queries {
+				query := &source.Queries[i]
+				query.Expression = strings.TrimSpace(query.Expression)
+				query.Legend = strings.TrimSpace(query.Legend)
+				if len(query.ID) != 1 || query.ID[0] < 'A' || query.ID[0] > 'Z' || seen[query.ID] ||
+					!promquery.ValidExpression(query.Expression) || len(query.Legend) > 256 {
+					fields[fmt.Sprintf("%s.prometheus.queries[%d]", path, i)] = "Enter a valid query ID, PromQL expression and legend."
+				}
+				seen[query.ID] = true
+			}
+			continue
+		}
 		if isTextPanel(panel) {
 			if panel.Dataset != "" || len(panel.Question) != 0 || len(panel.Filters) != 0 || panel.TimeZone != "" {
 				fields[path] = "A text panel does not have query settings."

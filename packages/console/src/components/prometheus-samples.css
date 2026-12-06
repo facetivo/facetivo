@@ -1,0 +1,42 @@
+.prometheus-samples,
+.prometheus-samples-scroll {
+  min-width: 0;
+}
+
+.prometheus-samples-scroll {
+  overflow: auto;
+}
+
+.prometheus-samples table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: start;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.prometheus-samples th,
+.prometheus-samples td {
+  padding: 0.375rem 0.625rem;
+  border-bottom: 1px solid var(--cui-color-stroke-default);
+  text-align: start;
+  white-space: nowrap;
+}
+
+.prometheus-samples th {
+  color: var(--cui-color-text-muted);
+  font-weight: 500;
+}
+
+.prometheus-samples td span {
+  display: block;
+  max-width: 20rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.prometheus-result-notice {
+  margin-block: 0.375rem;
+  color: var(--cui-color-text-muted);
+  font-size: 0.8125rem;
+}

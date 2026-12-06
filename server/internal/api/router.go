@@ -21,6 +21,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/business/conversations"
 	"github.com/facetivo/facetivo/server/internal/business/integrations"
 	"github.com/facetivo/facetivo/server/internal/business/presets"
+	"github.com/facetivo/facetivo/server/internal/business/promquery"
 
 	"github.com/facetivo/facetivo/server/internal/business/titles"
 
@@ -53,6 +54,7 @@ type API struct {
 	providers        *providers.Handler
 	dataHandler      *data.Handler
 	sources          *sources.Handler
+	prometheus       *promquery.Handler
 	sqlRuns          *sqlruns.Handler
 	audit            *audit.Handler
 	analytics        *analytics.Handler
@@ -94,6 +96,11 @@ func New(cfg config.Config, users *accounts.UserService, groups *groups.Service,
 		memories: memories, notes: notes, objects: objects,
 		signIn: signIn, session: session, startedAt: time.Now(),
 	}
+}
+
+func (a *API) WithPrometheus(service *promquery.Service) *API {
+	a.prometheus = promquery.NewHandler(service)
+	return a
 }
 
 func (a *API) WithConnectors(connectors *connectors.ConnectorService) *API {

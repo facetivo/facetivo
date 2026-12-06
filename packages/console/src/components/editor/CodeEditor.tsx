@@ -4,11 +4,12 @@ import { observeEditorTheme, syncEditorTheme } from '../../lib/workbenchEditorTh
 import 'monaco-editor/languages/definitions/sql/register'
 import 'monaco-editor/languages/definitions/markdown/register'
 import 'monaco-editor/language/json/monaco.contribution'
+import './promql'
 
 export type CodeEditorProps = {
   id: string
   label: string
-  language: 'sql' | 'json' | 'markdown'
+  language: 'sql' | 'json' | 'markdown' | 'plaintext' | 'promql'
   value: string
   onChange: (value: string) => void
   descriptionId?: string

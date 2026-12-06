@@ -1,6 +1,12 @@
 package api
 
 func (a *API) mountWorkbench(routes surfaceRoutes) {
+	if h := a.prometheus; h != nil {
+		routes.scoped("GET /prometheus/connections", a.requireAuth(h.WorkspaceConnections))
+		routes.scoped("GET /prometheus/connections/{connectionID}/metrics", a.requireAuth(h.WorkspaceMetrics))
+		routes.scoped("POST /prometheus/connections/{connectionID}/query", a.requireAuth(h.WorkspaceQuery))
+	}
+
 	routes.scoped("POST /datasets/sql/runs", a.requireAuth(a.sqlRuns.SQLRuns("workbench", "submit")))
 	routes.scoped("GET /sql/runs", a.requireAuth(a.sqlRuns.SQLRuns("workbench", "list")))
 	routes.scoped("GET /sql/runs/{runID}", a.requireAuth(a.sqlRuns.SQLRuns("workbench", "get")))

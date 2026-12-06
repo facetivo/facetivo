@@ -34,6 +34,7 @@ import { dashboardDrafts } from '../../../state/dashboardDraft'
 import { DashboardGrid } from './DashboardGrid'
 import { GroupFilters } from './GroupFilters'
 import { PanelDimensionFilters } from './PanelDimensionFilters'
+import { PrometheusPanel } from './PrometheusPanel'
 import { useDashboardDatasets } from '../model/datasets'
 import { captureBoard, saveHtml, savePdf, savePng } from './export'
 import { clonePanelForBoard, readPanelClipboard, writePanelClipboard } from './panelClipboard'
@@ -334,6 +335,7 @@ export function DashboardPage() {
   const canMove = (panel: DashboardPanel, sectionId: string) => {
     if ((panel.section ?? '') === sectionId) return false
     if (!sectionId) return true
+    if (panel.prometheus) return false
     const target = boardSections.find((one) => one.id === sectionId)
     return Boolean(target && (panel.viz.kind === 'text' ||
       (target.dataset === datasetOf(panel, boardSections) && !panel.timezone)))
@@ -440,6 +442,7 @@ export function DashboardPage() {
       onApply={(next) => setPanelFilters((current) => ({ ...current, [panel.id]: { key, filters: next } }))} />
   }
   const renderBoardPanel = (panel: DashboardPanel, report: (chrome: ChartChrome | null) => void) => {
+    if (panel.prometheus) return <PrometheusPanel panel={{ ...panel, prometheus: panel.prometheus }} group={space.homeKey} report={report} />
     const section = boardSections.find((one) => one.id === panel.section)
     const dataset = datasetOf(panel, boardSections)
     return <ChartCard
@@ -634,8 +637,17 @@ export function DashboardPage() {
     return space.href(`/dashboard/${id}/explore${panelId ? `/${panelId}` : ''}${next.size ? `?${next}` : ''}`)
   }
   const openAdd = () => navigate(exploreHref())
+  const openPrometheus = (panelId?: string) => {
+    const next = new URLSearchParams(params)
+    next.delete('section')
+    navigate(space.href(`/dashboard/${id}/explore/prometheus${panelId ? `/${panelId}` : ''}${next.size ? `?${next}` : ''}`))
+  }
   const openPanel = (panel: DashboardPanel) => {
     press('panel.edit')
+    if (panel.prometheus) {
+      openPrometheus(panel.id)
+      return
+    }
     if (panel.viz.kind === 'text') {
       openText(panel)
       return
@@ -831,6 +843,7 @@ export function DashboardPage() {
                 iconLabel={t('dashboards.addToBoard')} icon={<PlusIcon size={16} />} />}
               items={[
                 { label: t('dashboards.addDataPanel'), disabled: panels.length >= 60, onSelect: openAdd },
+                { label: t('prometheus.addPanel'), disabled: panels.length >= 60, onSelect: () => openPrometheus() },
                 { label: t('dashboards.addTextPanel'), disabled: panels.length >= 60, onSelect: () => openText() },
                 { label: t('dashboards.newSection'), disabled: boardSections.length >= 20, onSelect: () => openSection() },
                 ...(panelClipboard ? [{ label: t('dashboards.pastePanel'), disabled: panels.length >= 60, onSelect: pastePanel }] : []),

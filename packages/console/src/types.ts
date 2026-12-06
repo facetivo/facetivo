@@ -524,6 +524,66 @@ export interface DataSourceTable {
  * is the dialect, not the driver: StarRocks and Doris are opened with the MySQL
  * driver but are not MySQL, and what differs between them lives server-side.
  */
+export type PrometheusAuthMode = 'none' | 'basic' | 'bearer' | 'sigv4'
+
+export interface PrometheusAuth {
+  mode: PrometheusAuthMode
+  username?: string
+  region?: string
+  service?: string
+  credentials?: 'default' | 'static'
+}
+
+export interface PrometheusConnectionInput {
+  name: string
+  baseUrl: string
+  auth: PrometheusAuth
+  groupIds: string[]
+  allowPersonal: boolean
+  credential?: {
+    password?: string
+    token?: string
+    accessKeyId?: string
+    secretAccessKey?: string
+    sessionToken?: string
+  }
+  version?: number
+}
+
+export interface PrometheusConnection extends Omit<PrometheusConnectionInput, 'credential' | 'version'> {
+  id: string
+  hasCredential: boolean
+  version: number
+}
+
+export interface PrometheusConnectionRef {
+  id: string
+  name: string
+}
+
+export interface PrometheusMetrics {
+  names: string[]
+  truncated?: boolean
+}
+
+export interface PrometheusRunInput {
+  expression: string
+  at?: string
+  start?: string
+  end?: string
+  stepSeconds?: number
+}
+
+export interface PrometheusResult {
+  type: 'matrix' | 'vector' | 'scalar' | 'string'
+  series: {
+    labels: Record<string, string>
+    samples: { time: number; value: string }[]
+  }[]
+  truncated?: boolean
+  warnings?: string[]
+}
+
 export interface DataSource {
   id: string
   slug: string
@@ -1843,7 +1903,23 @@ export interface PanelCompareAnswer {
   unavailable?: 'time' | 'range' | 'kind'
 }
 
-/** A dashboard chart backed by one published dataset, or a text panel. */
+export interface DashboardPrometheusQuery {
+  id: string
+  expression: string
+  legend?: string
+}
+
+export interface DashboardPrometheusSource {
+  connectionId: string
+  /** The initial beta format, accepted when reading existing boards. */
+  expression?: string
+  queries?: DashboardPrometheusQuery[]
+  rangeSeconds: number
+  stepSeconds?: number
+  mode?: 'instant' | 'range'
+}
+
+/** A dashboard chart backed by a dataset or Prometheus, or a text panel. */
 export interface DashboardPanel {
   id: string
   x: number
@@ -1853,6 +1929,7 @@ export interface DashboardPanel {
   /** The dataset of a standalone chart. Grouped charts inherit their group's dataset. */
   dataset?: string
   question?: DatasetPanelQuestion
+  prometheus?: DashboardPrometheusSource
   /** The collapsible section this panel belongs to; absent is ungrouped. */
   section?: string
   viz: DashboardViz

@@ -202,3 +202,64 @@ func TestDashboardProviderOffersThreeToolsUnderAHeading(t *testing.T) {
 		t.Fatalf("tools %s, want %s", joined, want)
 	}
 }
+
+func TestDashboardPrometheusPanelUsesItsOwnSource(t *testing.T) {
+	valid := domain.DashboardPanel{
+		ID: "prom", W: 6, H: 8, Viz: json.RawMessage(`{"kind":"line"}`),
+		Prometheus: &domain.DashboardPrometheusSource{
+			ConnectionID: "ab793b6d-1f14-4562-ae35-54385ad2b66c",
+			Expression:   " up ", RangeSeconds: 900,
+		},
+	}
+	if fields := check("Monitoring", &domain.DashboardBody{Panels: []domain.DashboardPanel{valid}}); len(fields) != 0 {
+		t.Fatalf("standalone Prometheus panel rejected: %v", fields)
+	}
+	if len(valid.Prometheus.Queries) != 1 || valid.Prometheus.Queries[0].Expression != "up" {
+		t.Fatal("stored expression should be trimmed")
+	}
+	for _, mix := range []func(*domain.DashboardPanel){
+		func(panel *domain.DashboardPanel) { panel.Dataset = "orders" },
+		func(panel *domain.DashboardPanel) { panel.Question = json.RawMessage(`{}`) },
+		func(panel *domain.DashboardPanel) { panel.Section = "orders" },
+		func(panel *domain.DashboardPanel) { panel.Viz = json.RawMessage(`{"kind":"text"}`) },
+	} {
+		mixed := valid
+		mix(&mixed)
+		if fields := check("Monitoring", &domain.DashboardBody{Panels: []domain.DashboardPanel{mixed}}); fields["body.panels[0]"] == "" {
+			t.Fatalf("invalid mixed source accepted: %+v", mixed)
+		}
+	}
+}
+
+func TestDashboardPrometheusQueriesValidateIndependently(t *testing.T) {
+	source := domain.DashboardPrometheusSource{
+		ConnectionID: "ab793b6d-1f14-4562-ae35-54385ad2b66c",
+		RangeSeconds: 3600, StepSeconds: 15, Mode: "range",
+		Queries: []domain.DashboardPrometheusQuery{
+			{ID: "A", Expression: "sum(up)", Legend: "Alive"},
+			{ID: "B", Expression: "count(up)", Legend: "Total"},
+		},
+	}
+	makeBody := func(source domain.DashboardPrometheusSource, kind string) *domain.DashboardBody {
+		return &domain.DashboardBody{Panels: []domain.DashboardPanel{{
+			ID: "prom", W: 8, H: 8, Prometheus: &source,
+			Viz: json.RawMessage(`{"kind":"` + kind + `"}`),
+		}}}
+	}
+	if fields := check("Multiple metrics", makeBody(source, "line")); len(fields) != 0 {
+		t.Fatalf("multiple PromQL expressions rejected: %v", fields)
+	}
+	duplicate := source
+	duplicate.Queries = append([]domain.DashboardPrometheusQuery(nil), source.Queries...)
+	duplicate.Queries[1].ID = "A"
+	if fields := check("Multiple metrics", makeBody(duplicate, "line")); fields["body.panels[0].prometheus.queries[1]"] == "" {
+		t.Fatalf("duplicate query IDs allowed: %v", fields)
+	}
+	source.Mode = "instant"
+	if fields := check("Multiple metrics", makeBody(source, "table")); len(fields) != 0 {
+		t.Fatalf("instant table rejected: %v", fields)
+	}
+	if fields := check("Multiple metrics", makeBody(source, "line")); fields["body.panels[0].prometheus"] == "" {
+		t.Fatalf("instant line accepted: %v", fields)
+	}
+}

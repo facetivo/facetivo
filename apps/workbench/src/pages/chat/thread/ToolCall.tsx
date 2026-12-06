@@ -99,7 +99,10 @@ export default function ToolCall({ message, tool, pendingCallId, paused = false,
   const state = resolveToolState(message, tool, pendingCallId)
   const error = textOf(data.errorMessage) ?? textOf(data.error) ?? textOf(record(data.error).message)
     ?? textOf(result.error) ?? textOf(record(result.error).message) ?? textOf(data.errorCode) ?? message?.errorCode
-  const displayLabel = textOf(data.displayLabel) ?? (
+  const observabilityLabel = name === 'prometheus_query' ? textOf(result.name) ?? t('prometheus.query') :
+    name === 'prometheus_list' ? t('prometheus.connections') :
+      name === 'prometheus_metrics' ? t('prometheus.metrics') : undefined
+  const displayLabel = textOf(data.displayLabel) ?? observabilityLabel ?? (
     name === 'document_create' ? t('docs.new')
       : name === 'document_read' ? t('docs.title')
         : name === 'document_update' ? t('docs.modeEdit')

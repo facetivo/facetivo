@@ -16,6 +16,7 @@ const LegacyPresetRoute = lazy(() => import('./pages/handbook/HandbookPage').the
 const DatasetSQLPage = lazy(() => import('./pages/datasets/DatasetSQLPage').then((module) => ({ default: module.DatasetSQLPage })))
 const DatasetsPage = lazy(() => import('./pages/datasets/DatasetsPage').then((module) => ({ default: module.DatasetsPage })))
 const DashboardPage = lazy(() => import('./pages/dashboards/board/DashboardPage').then((module) => ({ default: module.DashboardPage })))
+const PrometheusExplorePage = lazy(() => import('./pages/dashboards/explore/PrometheusExplorePage').then((module) => ({ default: module.PrometheusExplorePage })))
 const ExplorePage = lazy(() => import('./pages/dashboards/explore/ExplorePage').then((module) => ({ default: module.ExplorePage })))
 const AgentsPage = lazy(() => import('./pages/agents/AgentsPage').then((module) => ({ default: module.AgentsPage })))
 const AgentEntry = lazy(() => import('./pages/agents/AgentEntry').then((module) => ({ default: module.AgentEntry })))
@@ -46,12 +47,12 @@ function ScopedIntegrationsPage({ legacy = false }: { legacy?: boolean }) {
   }} state={location.state} replace />
 }
 
-function DashboardExploreRoute() {
+function DashboardExploreRoute({ prometheus = false }: { prometheus?: boolean }) {
   const { phone } = useShell()
   const space = useSpace()
   const { id = '' } = useParams()
   const location = useLocation()
-  if (!phone) return page(<ExplorePage />)
+  if (!phone) return page(prometheus ? <PrometheusExplorePage /> : <ExplorePage />)
   const params = new URLSearchParams(location.search)
   params.delete('section')
   return <Navigate replace to={{
@@ -106,6 +107,8 @@ export function App() {
           <Route path="dashboard" element={page(<DashboardPage />)} />
           <Route path="dashboard/:id" element={page(<DashboardPage />)} />
           <Route path="dashboard/:id/explore" element={<DashboardExploreRoute />} />
+          <Route path="dashboard/:id/explore/prometheus" element={<DashboardExploreRoute prometheus />} />
+          <Route path="dashboard/:id/explore/prometheus/:panelId" element={<DashboardExploreRoute prometheus />} />
           <Route path="dashboard/:id/explore/:panelId" element={<DashboardExploreRoute />} />
           <Route path="handbook" element={page(<HandbookPage />)} />
           <Route path="handbook/:id" element={page(<HandbookPage />)} />

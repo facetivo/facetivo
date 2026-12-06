@@ -30,6 +30,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/business/conversations"
 
 	"github.com/facetivo/facetivo/server/internal/business/presets"
+	"github.com/facetivo/facetivo/server/internal/business/promquery"
 
 	"github.com/facetivo/facetivo/server/internal/business/memories"
 	"github.com/facetivo/facetivo/server/internal/business/notes"
@@ -153,6 +154,7 @@ func main() {
 	dataRepo := data.NewRepo(conn, auditRepo)
 	sourceService := sources.NewSources(sources.NewRepo(conn, auditRepo), accountsRepo, groupsService, cipher, sourcePool)
 	datasets := data.NewDatasets(dataRepo, accountsRepo, groupsService, sourceService)
+	prometheus := promquery.New(conn, cipher, accountsRepo, groupsService.CanSee)
 	sqlRuns := sqlruns.New(sqlruns.NewRepo(conn, auditRepo), sourceService, datasets, accountsRepo, accountsRepo.GetByID)
 	sqlRunContext, stopSQLRuns := context.WithCancel(ctx)
 	waitSQLRuns := sqlRuns.Start(sqlRunContext)
@@ -177,7 +179,7 @@ func main() {
 	// Dashboards are pages of answers rather than a capability: a panel asks its datasets when it is
 	// drawn, so a dashboard nobody may read a column of is a dashboard of refusals, not a leak.
 	dashboardsRepo := dashboards.NewRepo(conn)
-	dashboardsService := dashboards.New(dashboardsRepo, groupsService, datasets)
+	dashboardsService := dashboards.New(dashboardsRepo, groupsService, datasets, prometheus)
 	// The catalogue holds the preset tools, and installing a preset writes a conversation's record of
 	// what it works under — so the conversation exists before the catalogue that can change it.
 	threads := conversations.New(store.NewRepo(conn), providersService, nil, users).
@@ -221,7 +223,7 @@ func main() {
 	threads.WithPutter(objectsService).WithPictures(objectsService).WithObjects(objectsService)
 	toolset := tooling.NewToolRegistry(harness.HarnessTools(),
 		memories.MemoryTools(memory), notes.NoteTools(notesService),
-		data.DatasetTools(datasets),
+		data.DatasetTools(datasets), promquery.Tools(prometheus),
 		objects.Tools(objectsService),
 		documents.DocumentTools(documentsService), conversations.PresetTools(presetsService, threads),
 		conversations.BriefTools(briefsService),
@@ -323,7 +325,7 @@ func main() {
 			memories.NewHandler(memory), notes.NewHandler(notesService),
 			objects.NewHandler(objectsService),
 			signIn, session).WithConnectors(connectorsService).WithIntegrations(integrationService).WithContentLanguage(contentlanguage.New(conn, accountsRepo)).
-			WithBriefs(briefs.NewHandler(briefsService)).WithHandbook(handbook.NewHandler(handbookService)).Router(),
+			WithBriefs(briefs.NewHandler(briefsService)).WithHandbook(handbook.NewHandler(handbookService)).WithPrometheus(prometheus).Router(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		// A turn is a stream, and a stream is as long as the work: a write deadline here would

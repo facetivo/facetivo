@@ -19,14 +19,16 @@ const labels = {
 const allKinds = Object.keys(labels) as DataChartKind[]
 const commonKinds = allKinds.slice(0, 6)
 
-export function ChartTypes({ selected, fits, onSelect }: {
-  selected: ChartKind; fits: (kind: DataChartKind) => boolean; onSelect: (kind: DataChartKind) => void
+export function ChartTypes({ selected, fits, onSelect, kinds = allKinds }: {
+  kinds?: DataChartKind[]; selected: ChartKind; fits: (kind: DataChartKind) => boolean; onSelect: (kind: DataChartKind) => void
 }) {
   const { t } = useI18n()
   const id = useId()
   const [choice, setChoice] = useState<DataChartKind>()
   const title = t('dashboards.chartType')
-  const quickKinds = selected === 'text' || commonKinds.includes(selected) ? commonKinds : [...commonKinds.slice(0, -1), selected]
+  const common = commonKinds.filter((kind) => kinds.includes(kind))
+  const quickKinds = kinds.length <= commonKinds.length ? kinds : selected === 'text' || common.includes(selected)
+    ? common : [...common.slice(0, -1), selected]
   const gallery = (kinds: DataChartKind[], value: ChartKind, onChange: (kind: DataChartKind) => void, inDialog = false) => (
     <div className={`wb-explore-chart-gallery${inDialog ? ' wb-explore-chart-picker' : ''}`} role="radiogroup"
       aria-label={inDialog ? title : undefined} aria-labelledby={inDialog ? undefined : id}>
@@ -50,10 +52,10 @@ export function ChartTypes({ selected, fits, onSelect }: {
       <InfoTip label={title}>{t('dashboards.chartTypeSamples')}</InfoTip>
     </div>
     {gallery(quickKinds, selected, onSelect)}
-    <Button size="sm" variant="ghost" className="wb-explore-more-charts" aria-haspopup="dialog"
+    {kinds.length > quickKinds.length ? <Button size="sm" variant="ghost" className="wb-explore-more-charts" aria-haspopup="dialog"
       onClick={() => setChoice(selected === 'text' ? 'bar' : selected)}>
       {t('dashboards.moreChartTypes')}<ChevronRightIcon size={14} />
-    </Button>
+    </Button> : null}
     {choice ? <Modal open size="lg" title={title} onClose={() => setChoice(undefined)}
       footer={<>
         <Button variant="ghost" onClick={() => setChoice(undefined)}>{t('common.cancel')}</Button>
@@ -62,7 +64,7 @@ export function ChartTypes({ selected, fits, onSelect }: {
           setChoice(undefined)
         }}>{t('dashboards.apply')}</Button>
       </>}>
-      {gallery(allKinds, choice, setChoice, true)}
+      {gallery(kinds, choice, setChoice, true)}
     </Modal> : null}
   </section>
 }

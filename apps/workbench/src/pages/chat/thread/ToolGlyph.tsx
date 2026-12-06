@@ -4,6 +4,7 @@ import {
   DatabaseIcon,
   MemoryIcon,
   NotePenIcon,
+  PulseIcon,
   QuestionIcon,
   SchemaIcon,
   ToolIcon,
@@ -21,6 +22,7 @@ const GLYPHS: Record<string, Glyph> = {
   note: NotePenIcon,
   database: DatabaseIcon,
   clock: ClockIcon,
+  chart: PulseIcon,
   tool: ToolIcon,
 }
 

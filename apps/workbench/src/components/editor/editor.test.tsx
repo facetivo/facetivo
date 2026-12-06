@@ -35,7 +35,7 @@ const mocks = vi.hoisted(() => {
 })
 vi.mock('monaco-editor/editor/editor.api', () => ({
   editor: { create: mocks.create, createModel: mocks.createModel, defineTheme: mocks.defineTheme, setTheme: mocks.setTheme, setModelLanguage: vi.fn() },
-  languages: { registerCompletionItemProvider: mocks.register, CompletionItemKind: { Struct: 1, Field: 2, Keyword: 3 } },
+  languages: { register: vi.fn(), setLanguageConfiguration: vi.fn(), setMonarchTokensProvider: vi.fn(), registerCompletionItemProvider: mocks.register, CompletionItemKind: { Struct: 1, Field: 2, Keyword: 3 } },
 }))
 vi.mock('monaco-editor/editor/editor.worker?worker', () => ({ default: class { kind = 'editor' } }))
 vi.mock('monaco-editor/language/json/json.worker?worker', () => ({ default: class { kind = 'json' } }))

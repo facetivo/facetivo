@@ -19,6 +19,8 @@ import { Spinner } from '@console/components/ui'
 import { authDestination } from './lib/auth-navigation'
 
 const DataSourceSQLPage = lazy(() => import('./pages/datasources/DataSourceSQLPage').then((module) => ({ default: module.DataSourceSQLPage })))
+const PrometheusPage = lazy(() => import('./pages/prometheus/PrometheusPage').then((module) => ({ default: module.PrometheusPage })))
+
 
 function RequireAuth() {
   const { user, ready, config } = useAuth()
@@ -67,6 +69,7 @@ export function App() {
         <Route path="/providers" element={<ProvidersPage />} />
         <Route path="/datasources" element={<DataSourcesPage />} />
         <Route path="/datasources/:dataSourceId/sql" element={<Suspense fallback={<Spinner />}><DataSourceSQLPage /></Suspense>} />
+        <Route path="/prometheus" element={<Suspense fallback={<Spinner />}><PrometheusPage /></Suspense>} />
         <Route path="/datasets" element={<DatasetsPage />} />
         <Route path="/audit" element={<AuditPage />} />
         <Route path="/query-log" element={<QueryLogPage />} />

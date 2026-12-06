@@ -40,7 +40,7 @@ interface NavEntry {
   key: MessageKey
   icon: ReactNode
   /** The capability the page behind it needs: an entry nobody may open is an entry nobody needs. */
-  needs?: string
+  needs?: string | string[]
 }
 
 const navigation: { label: MessageKey | null; items: NavEntry[] }[] = [
@@ -72,6 +72,8 @@ const navigation: { label: MessageKey | null; items: NavEntry[] }[] = [
     label: 'nav.data',
     items: [
       { to: '/datasources', key: 'nav.datasources', icon: <DatabaseIcon size={16} /> },
+      { to: '/prometheus', key: 'nav.prometheus', icon: <PulseIcon size={16} />,
+        needs: ['query', 'create', 'update', 'delete', 'test'].map((action) => `data:datasources:${action}`) },
       { to: '/datasets', key: 'nav.datasets', icon: <SchemaIcon size={16} /> },
       { to: '/query-log', key: 'nav.queryLog', icon: <CodeIcon size={16} /> },
     ],
@@ -177,7 +179,7 @@ export function AppLayout() {
 
   const groups = navigation.map((group) => ({
     ...group,
-    items: group.items.filter((item) => !item.needs || can(item.needs)),
+    items: group.items.filter((item) => !item.needs || [item.needs].flat().some((permission) => can(permission))),
   })).filter((group) => group.items.length > 0)
   const active = navItems.find((item) => matchPath({ path: item.to, end: false }, location.pathname))
   const title = t(matchPath('/datasources/:dataSourceId/sql', location.pathname) ? 'sql.adminTitle' : active?.key ?? 'nav.overview')

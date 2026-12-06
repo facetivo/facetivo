@@ -5,6 +5,7 @@ import { DashboardView, DocumentListView, DocumentView } from './Documents'
 import { BriefView, ContextView, NoteView, ObjectView, PresetView } from './Records'
 import { hasShape, ShapeView, shapeFields } from './Shape'
 import { DatasetDescription } from './Datasets'
+import { isPrometheusResult, PrometheusDiscoveryView, PrometheusResultView } from './PrometheusResult'
 
 /**
  * How a tool's result is shown depends on what the tool is, not on what JSON it happens to return: a
@@ -25,6 +26,9 @@ const isDatasetDescription = (name: string | undefined, result: Record<string, u
 export function hasToolView(name: string | undefined, result: Record<string, unknown>): boolean {
   if (Object.keys(result).length === 0) return false
   // A payload with a shape is drawn by the generic view, so its JSON is folded like any other.
+  if (name === 'prometheus_query' && isPrometheusResult(result)) return true
+  if ((name === 'prometheus_list' && Array.isArray(result.connections)) ||
+    (name === 'prometheus_metrics' && Array.isArray(result.names))) return true
   if (hasShape(result)) return true
   if (queryResultPayload(result) || isDatasetDescription(name, result)) return true
   return [
@@ -58,6 +62,10 @@ export function ToolRequestView({ name, request }: { name?: string; request: unk
   const input = object(typeof request === 'string' ? safe(request) : request)
 
   if (isDatasetQuery(name) && queryStatement(input)) return <QueryRequest input={input} />
+  if (name?.startsWith('prometheus_')) {
+    const value = text(name === 'prometheus_metrics' ? input.search : input.expression)
+    return value ? <pre className="wb-call-pre"><code>{value}</code></pre> : null
+  }
   if (shapeFields(input)) return <ShapeView result={input} fallbackLabel={t('workbench.request')} />
 
   const target = text(input.slug) ?? text(input.key)
@@ -75,6 +83,7 @@ export function ToolRequestView({ name, request }: { name?: string; request: unk
 export function hasRequestView(name: string | undefined, request: unknown): boolean {
   const input = object(typeof request === 'string' ? safe(request) : request)
   if (isDatasetQuery(name) && queryStatement(input)) return true
+  if (name?.startsWith('prometheus_')) return Boolean(text(name === 'prometheus_metrics' ? input.search : input.expression))
   if (shapeFields(input)) return true
   if (!name?.startsWith('document_') && !name?.startsWith('preset_')) return false
   return Boolean(text(input.slug) ?? text(input.key))
@@ -93,6 +102,13 @@ export function ToolResultView({ name, result, onOpenPage }: ToolViewProps) {
   if (Object.keys(result).length === 0) return null
   const open = onOpenPage
 
+  if (name === 'prometheus_query' && isPrometheusResult(result)) {
+    return <PrometheusResultView result={result} name={text(result.name)} />
+  }
+  if ((name === 'prometheus_list' && Array.isArray(result.connections)) ||
+    (name === 'prometheus_metrics' && Array.isArray(result.names))) {
+    return <PrometheusDiscoveryView name={name} result={result} />
+  }
   const answer = queryResultPayload(result)
   if (answer) {
     return <QueryResponse result={answer} />

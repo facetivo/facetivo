@@ -196,10 +196,31 @@ export function isDashboardBody(value: unknown): value is ExternalDashboardBody 
     const viz = one.viz as { kind?: string; type?: string }
     const textPanel = (viz.kind ?? viz.type) === 'text'
     if (one.section !== undefined && (typeof one.section !== 'string' || !sectionIds.has(one.section))) return false
-    if (textPanel || one.section !== undefined) {
+    if (one.prometheus !== undefined) {
+      const source = one.prometheus
+      if (!['line', 'bar', 'area', 'table'].includes(String(viz.kind ?? viz.type)) || one.section !== undefined || one.dataset !== undefined ||
+        one.question !== undefined || one.timezone !== undefined || one.filters !== undefined ||
+        !object(source) || typeof source.connectionId !== 'string' ||
+        !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(source.connectionId) ||
+        !integer(source.rangeSeconds, 60, 31 * 86400) ||
+        (source.stepSeconds !== undefined && !integer(source.stepSeconds, 0, 31 * 86400)) ||
+        (source.mode !== undefined && source.mode !== 'range' && source.mode !== 'instant') ||
+        (source.mode === 'instant' && (viz.kind ?? viz.type) !== 'table')) return false
+      const queries = source.queries ?? [{ id: 'A', expression: source.expression }]
+      if (source.queries !== undefined && source.expression !== undefined ||
+        !Array.isArray(queries) || queries.length < 1 || queries.length > 16) return false
+      const ids = new Set<string>()
+      for (const query of queries) {
+        if (!object(query) || typeof query.id !== 'string' || !/^[A-Z]$/.test(query.id) ||
+          ids.has(query.id) || typeof query.expression !== 'string' || !query.expression.trim() ||
+          new TextEncoder().encode(query.expression).length > 16384 ||
+          (query.legend !== undefined && (typeof query.legend !== 'string' || new TextEncoder().encode(query.legend).length > 256))) return false
+        ids.add(query.id)
+      }
+    } else if (textPanel || one.section !== undefined) {
       if (one.dataset !== undefined || one.timezone !== undefined || (textPanel && one.filters !== undefined)) return false
     } else if (typeof one.dataset !== 'string' || !one.dataset.trim()) return false
-    if (textPanel ? one.question !== undefined : !validQuestion(one.question)) return false
+    if (one.prometheus === undefined && (textPanel ? one.question !== undefined : !validQuestion(one.question))) return false
     if (one.filters !== undefined && (!Array.isArray(one.filters) || !one.filters.every(validPanelFilter))) return false
     const scope = typeof one.section === 'string' ? one.section : ''
     const neighbours = placed.get(scope) ?? []

@@ -293,6 +293,15 @@ interface ComboboxProps {
   className?: string
 }
 
+function comboboxPosition(box: DOMRect) {
+  const width = Math.min(Math.max(box.width, 180), window.innerWidth - 16)
+  const left = Math.max(8, Math.min(box.left, window.innerWidth - width - 8))
+  const below = window.innerHeight - box.bottom
+  return below < 220 && box.top > below
+    ? { left, width, bottom: below + 4 }
+    : { left, width, top: box.bottom + 4 }
+}
+
 // A list long enough to scroll is a list nobody finds a name in by scrolling. This is the select for
 // those: the same button, and a panel with a filter line and the keyboard. The panel is drawn in a
 // portal against the button's own rectangle, because the place these live — a dialog body that
@@ -342,16 +351,10 @@ export function Combobox({
   const openPanel = () => {
     const box = (editable ? typedRef.current : buttonRef.current)?.getBoundingClientRect()
     if (!box) return
-    // Downward, unless the button is near the bottom of the window and there is more room above it:
-    // a panel that opens off the screen has to be scrolled to before it can be read.
-    const below = window.innerHeight - box.bottom
-    setAt(
-      below < 220 && box.top > below
-        ? { left: box.left, width: box.width, bottom: window.innerHeight - box.top + 4 }
-        : { left: box.left, width: box.width, top: box.bottom + 4 },
-    )
+    setAt(comboboxPosition(box))
     // Only a real choice becomes the text: the "any" option is a label, not a value somebody typed.
-    setQuery(editable && value ? (chosen?.label ?? '') : '')
+    const initial = editable && value ? (chosen?.label ?? '') : ''
+    setQuery(initial)
     setCursor(Math.max(0, options.findIndex((option) => option.value === value)))
     setOpen(true)
   }
@@ -389,10 +392,17 @@ export function Combobox({
       if (panelRef.current?.contains(target) || control?.contains(target)) return
       close()
     }
+    const onTransitionEnd = (event: TransitionEvent) => {
+      if (control && event.target instanceof HTMLElement && event.target.contains(control)) {
+        setAt(comboboxPosition(control.getBoundingClientRect()))
+      }
+    }
+    document.addEventListener('transitionend', onTransitionEnd)
     window.addEventListener('resize', onMove)
     window.addEventListener('scroll', onMove, true)
     document.addEventListener('mousedown', onDown)
     return () => {
+      document.removeEventListener('transitionend', onTransitionEnd)
       window.removeEventListener('resize', onMove)
       window.removeEventListener('scroll', onMove, true)
       document.removeEventListener('mousedown', onDown)
@@ -461,12 +471,7 @@ export function Combobox({
             setCursor(0)
             // The panel follows a value typed into a closed control: it has to be measured again.
             const box = typedRef.current?.getBoundingClientRect()
-            if (box && !open) {
-              const below = window.innerHeight - box.bottom
-              setAt(below < 220 && box.top > below
-                ? { left: box.left, width: box.width, bottom: window.innerHeight - box.top + 4 }
-                : { left: box.left, width: box.width, top: box.bottom + 4 })
-            }
+            if (box && !open) setAt(comboboxPosition(box))
           }}
           onClick={() => { if (!open) openPanel() }}
           onKeyDown={onKeyDown}
@@ -502,7 +507,7 @@ export function Combobox({
                 left: at.left,
                 top: at.top,
                 bottom: at.bottom,
-                width: Math.max(at.width, 180),
+                width: at.width,
                 maxHeight: at.bottom === undefined ? undefined : at.bottom - 12,
               }}
             >

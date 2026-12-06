@@ -32,6 +32,12 @@ import type {
   CreateDataSourcePayload,
   CreateGroupPayload,
   CreateProviderPayload,
+  PrometheusConnection,
+  PrometheusConnectionInput,
+  PrometheusConnectionRef,
+  PrometheusMetrics,
+  PrometheusResult,
+  PrometheusRunInput,
   CreateRolePayload,
   CreateUserPayload,
   DataSource,
@@ -481,6 +487,20 @@ export const adminApi = {
       method: 'PUT', body: JSON.stringify(setting),
     }),
   ...sqlRunEndpoints(adminRequest),
+  prometheus: {
+    connections: () => adminRequest<{ items: PrometheusConnection[] }>('/prometheus/connections'),
+    saveConnection: (input: PrometheusConnectionInput, id?: string) =>
+      adminRequest<{ connection: PrometheusConnection }>(`/prometheus/connections${id ? `/${encodeURIComponent(id)}` : ''}`,
+        { method: id ? 'PUT' : 'POST', body: JSON.stringify(input) }),
+    deleteConnection: (id: string, version: number) =>
+      adminRequest<void>(`/prometheus/connections/${encodeURIComponent(id)}${toQuery({ version })}`, { method: 'DELETE' }),
+    test: (input: PrometheusConnectionInput, id?: string) =>
+      adminRequest<void>(`/prometheus/connections${id ? `/${encodeURIComponent(id)}` : ''}/test`,
+        { method: 'POST', body: JSON.stringify(input) }),
+    run: (id: string, input: PrometheusRunInput) =>
+      adminRequest<{ result: PrometheusResult }>(`/prometheus/connections/${encodeURIComponent(id)}/query`,
+        { method: 'POST', body: JSON.stringify(input) }),
+  },
   dataSource: (id: string) => adminRequest<{ dataSource: DataSource }>(`/datasources/${encodeURIComponent(id)}`),
   sqlCatalog: <T>(id: string, scope?: { schema?: string; table?: string }) =>
     adminRequest<{ items: T[] }>(`/datasources/${encodeURIComponent(id)}/sql/catalog${toQuery(scope)}`),
@@ -775,6 +795,15 @@ function conversationHeaders(id?: string): HeadersInit | undefined {
 }
 
 export const workbenchApi = {
+  prometheus: {
+    connections: (group?: string) =>
+      workbenchRequest<{ items: PrometheusConnectionRef[] }>(`/prometheus/connections${toQuery({ group })}`),
+    metrics: (id: string, q?: string, group?: string) =>
+      workbenchRequest<{ metrics: PrometheusMetrics }>(`/prometheus/connections/${encodeURIComponent(id)}/metrics${toQuery({ group, q })}`),
+    run: (id: string, input: PrometheusRunInput, group?: string) =>
+      workbenchRequest<{ result: PrometheusResult }>(`/prometheus/connections/${encodeURIComponent(id)}/query${toQuery({ group })}`,
+        { method: 'POST', body: JSON.stringify(input) }),
+  },
   contentLanguage: () => workbenchRequest<ContentLanguageSetting>('/settings/content-language'),
   ...sqlRunEndpoints(workbenchRequest),
   submitSQLRun: (input: SQLRunInput) => workbenchRequest<{ run: SQLRun }>('/datasets/sql/runs', {
