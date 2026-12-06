@@ -1,0 +1,22 @@
+# Edit and publish documents
+
+Create a document for a written report, a team reference, or an Agent-generated page. Workbench keeps its published reading view separate from the draft you edit.
+
+## Find and organize pages
+
+Open **Artifacts → Documents**. Use **Document tree** to see the hierarchy, **List view** to find published pages, and **My drafts** to return to work you have in progress. Use the document tree's page controls to create child pages and reorganize the outline. Confirm the destination workspace before moving a page.
+
+## Write, preview, and publish
+
+1. Select **New page** and choose **Markdown page** for text reports, or **HTML page** for a page that needs HTML markup or a custom interactive report.
+2. Set a title and write in **Source**. Select **Preview** to see the rendered result, or **Split** when there is enough room for both.
+3. Drafts save automatically. Check the status before leaving the editor. You can return from reading mode with **Review draft** or **Edit**.
+4. Select **Publish** after reviewing the page. Open the reading view to check that the published changes look right.
+
+For custom charts and shared filters, see [interactive HTML documents](./html-documents).
+
+## Share and check access
+
+Open the page menu and choose **Settings** to see **Who can read**. The owner of a personal document can set its audience from edit mode. A document in a team follows the team’s access. **Copy link** gives you its address. When sharing with someone else, check that their account can open the published page.
+
+On a phone, use the reading view. If you cannot find **Edit** on a larger screen, check whether your account can edit the document. If the editor reports a conflict, compare your changes before reloading the saved version.

@@ -3,6 +3,7 @@ import type { ReactNode, RefObject } from 'react'
 import { Link, Navigate, Outlet, useLocation } from 'react-router-dom'
 import { useI18n } from '@console/i18n'
 import { useAuth } from '@console/state/auth'
+import { UserGuideLink } from '@console/components/UserGuideLink'
 import {
   BookOpenIcon, ConnectorIcon, DashboardIcon, NotePenIcon, PanelLeftIcon,
   SchemaIcon, RobotIcon, SettingsIcon, WorkbenchIcon, UsersIcon, MenuIcon, CloseIcon,
@@ -34,7 +35,7 @@ interface ShellValue {
 }
 
 const ShellContext = createContext<ShellValue | null>(null)
-type Section = 'chat' | 'history' | 'docs' | 'dashboards' | 'handbook' | 'datasets' | 'external-tools' | 'agents' | 'settings' | 'members' | 'integrations'
+type Section = 'chat' | 'history' | 'help' | 'docs' | 'dashboards' | 'handbook' | 'datasets' | 'external-tools' | 'agents' | 'settings' | 'members' | 'integrations'
 
 interface NavItem {
   path: string
@@ -68,6 +69,7 @@ const sections = navGroups.flatMap((group) => group.items)
 export function sectionFor(path: string): Section {
   const normalized = path.replace(/\/+$/, '')
   if (normalized === '/history') return 'history'
+  if (normalized === '/help' || normalized.startsWith('/help/')) return 'help'
   if (normalized === '/presets' || normalized.startsWith('/presets/')) return 'handbook'
   if (normalized === '/members') return 'members'
   if (normalized === '/connectors' || normalized.startsWith('/connectors/')) return 'integrations'
@@ -76,6 +78,7 @@ export function sectionFor(path: string): Section {
 
 export function spaceSectionPath(section: Section, personal: boolean): string {
   if (section === 'history') return '/history'
+  if (section === 'help') return '/help'
   if (section === 'members') return personal ? '' : '/members'
   const item = sections.find((one) => one.section === section)
   return item && inSpace(item, personal) ? item.path : ''
@@ -206,6 +209,7 @@ export function Shell() {
         <div className="wb-global-account">
           {!space.personal ? <Link className="wb-people-link" to={space.href('/members')} aria-label={t('spaces.people')}
             title={t('spaces.people')} aria-current={section === 'members' ? 'page' : undefined}><UsersIcon size={17} /></Link> : null}
+          <UserGuideLink href={space.href('/help')} title={t('guide.workbench')} />
           <AccountMenu />
         </div>
       </header>

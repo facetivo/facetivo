@@ -20,6 +20,7 @@ import { authDestination } from './lib/auth-navigation'
 
 const DataSourceSQLPage = lazy(() => import('./pages/datasources/DataSourceSQLPage').then((module) => ({ default: module.DataSourceSQLPage })))
 const PrometheusPage = lazy(() => import('./pages/prometheus/PrometheusPage').then((module) => ({ default: module.PrometheusPage })))
+const GuidePage = lazy(() => import('./help/GuidePage'))
 
 
 function RequireAuth() {
@@ -62,6 +63,7 @@ export function App() {
       <Route element={<RequireAuth />}>
         <Route index element={<Navigate to="/overview" replace />} />
         <Route path="/overview" element={<DashboardPage />} />
+        <Route path="/help/:topic?" element={<Suspense fallback={<Spinner />}><GuidePage /></Suspense>} />
         <Route path="/users" element={<UsersPage />} />
         <Route path="/users/:userId" element={<UsersPage />} />
         <Route path="/access" element={<AccessPage />} />

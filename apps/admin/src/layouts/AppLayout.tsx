@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { matchPath, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { cn, Avatar, IconButton, Menu } from '@console/components/ui'
+import { UserGuideLink } from '@console/components/UserGuideLink'
 import { RoleBadge } from '../components/RoleBadge'
 import {
   BrandMark,
@@ -182,7 +183,8 @@ export function AppLayout() {
     items: group.items.filter((item) => !item.needs || [item.needs].flat().some((permission) => can(permission))),
   })).filter((group) => group.items.length > 0)
   const active = navItems.find((item) => matchPath({ path: item.to, end: false }, location.pathname))
-  const title = t(matchPath('/datasources/:dataSourceId/sql', location.pathname) ? 'sql.adminTitle' : active?.key ?? 'nav.overview')
+  const title = t(matchPath('/help/:topic?', location.pathname) ? 'guide.admin'
+    : matchPath('/datasources/:dataSourceId/sql', location.pathname) ? 'sql.adminTitle' : active?.key ?? 'nav.overview')
   const nextLocale = locales[(locales.indexOf(locale) + 1) % locales.length]
   const toggleLabel = t(collapsed ? 'layout.expandSidebar' : 'layout.collapseSidebar')
 
@@ -304,6 +306,7 @@ export function AppLayout() {
             >
               {theme === 'dark' ? <SunIcon size={16} /> : <MoonIcon size={16} />}
             </IconButton>
+            <UserGuideLink href="/help" title={t('guide.admin')} />
             <Menu
               label={t('layout.accountMenu')}
               trigger={<Avatar name={user.name} size={26} plain />}

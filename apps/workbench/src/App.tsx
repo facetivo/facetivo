@@ -25,6 +25,7 @@ const SpacePeoplePage = lazy(() => import('./pages/space/SpacePeoplePage'))
 const SharedConversationPage = lazy(() => import('./pages/shared/SharedConversationPage').then((module) => ({ default: module.SharedConversationPage })))
 const IntegrationsPage = lazy(() => import('./pages/integrations/IntegrationsPage').then((module) => ({ default: module.IntegrationsPage })))
 const ExternalToolsPage = lazy(() => import('./pages/external-tools/ExternalToolsPage'))
+const GuidePage = lazy(() => import('./help/GuidePage'))
 
 function page(element: ReactNode) {
   return <Suspense fallback={<main className="wb-main"><div className="wb-blank" role="status"><Spinner /></div></main>}>{element}</Suspense>
@@ -100,6 +101,7 @@ export function App() {
           {/* A conversation has an address: reloading, bookmarking and going Back all work. */}
           <Route index element={page(<ChatPage />)} />
           <Route path="history" element={page(<ConversationHistoryPage />)} />
+          <Route path="help/:topic?" element={page(<GuidePage />)} />
           <Route path="c/:conversationId" element={page(<ChatPage />)} />
           {/* A page has an address too, and the tree beside it is the same sidebar. */}
           <Route path="doc" element={page(<DocsPage />)} />

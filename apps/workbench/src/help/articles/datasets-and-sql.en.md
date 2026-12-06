@@ -1,0 +1,41 @@
+# Browse datasets and run compliant SQL
+
+Use the dataset directory to find published fields and Measures, then run a read-only statement against the datasets available in your workspace. Dataset SQL checks every source and field against its published rules before it runs the query on the underlying engine.
+
+## Find a dataset and its fields
+
+1. Switch to **Personal** or the team whose data you need. Open **Resources → Datasets**.
+2. Open a **Data domain** to see its datasets. Open **Standalone datasets** for datasets without a domain.
+3. Select a dataset. In **About**, copy its **SQL reference** for use in `FROM`. The reference may differ from the name in the directory.
+4. In **Columns**, open field details to see its SQL name, type, and allowed uses. Expand nested fields to inspect their children. **Measures** lists administrator-published calculations. Use [data definitions](./data-definitions) to reuse metrics and conditions in the workspace.
+
+A field can have different permissions for output and filtering. Use published dimensions for grouping, filterable fields in predicates, and approved Measures or aggregatable fields for statistics. **Aggregate only** requires a qualifying aggregate or published Measure in the output. `COUNT(*)` qualifies even if grouped by an allowed dimension. Grouping or selecting distinct dimensions alone does not satisfy that policy.
+
+## Choose a query scope
+
+Open **SQL query** from the dataset directory or while a dataset is selected. The selected dataset can prefill the statement and its scope. Use **Query scope** above the editor to choose one of these options.
+
+- **Standalone datasets** lets a statement use one dataset without a domain. Run separate statements to query other standalone datasets.
+- Choose a **Data domain** to query one dataset there or join several authorized datasets from that same domain. A join still needs a valid condition. Check the join keys and their types before counting or summing joined rows.
+
+The **Catalog** shows queryable datasets in the selected scope. Select a dataset there to inspect its fields, Measures, and data definitions. The plus buttons insert references into the SQL editor. Changing the scope keeps any existing SQL in the editor. Review its sources before running it again.
+
+## Run an example and read the result
+
+For a published dataset with the SQL reference `shipments` and a dimension named `channel`, enter the statement below. Replace those identifiers with references from your own catalog. If the dataset has no groupable field, run just `SELECT COUNT(*) AS shipment_count FROM shipments`.
+
+```sql
+SELECT channel, COUNT(*) AS shipment_count
+FROM shipments
+GROUP BY channel
+ORDER BY shipment_count DESC
+```
+
+Select **Run** to submit one statement. Watch its status in the results area. A long query can stay queued or running while you return to **My queries**. Use **Cancel query** to request cancellation. **Details** shows the submitted SQL and can load it back into the editor, including its original scope and row limit. Page through the results or use **Copy page** and **Download page CSV** for the visible page.
+
+## Resolve common errors
+
+- **A dataset is missing.** Confirm the workspace and query scope. If the team has limited **Data admission**, ask a team manager whether the dataset or domain is admitted. Data administrators can check the underlying access grant.
+- **A field or Measure is rejected.** Use its exact SQL reference and check its permissions for the operation. Use `COUNT(DISTINCT channel)` for a permitted distinct count.
+- **A join is rejected.** Check that every source is in the selected domain and that each source is accessible. For a recurring report across unrelated datasets, ask the data administrator for a published wide table or virtual dataset.
+- **The result expired or was cut off.** Rerun the statement for fresh results. Adjust the row limit or add more selective conditions if the preview reached its row cap.
