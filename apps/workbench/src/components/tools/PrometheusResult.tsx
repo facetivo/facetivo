@@ -30,7 +30,9 @@ export function PrometheusDiscoveryView({ name, result }: { name: 'prometheus_li
       {visible.map((entry, index) => <div className="tool-doclist-row" key={index}>
         <span className="tool-doclist-title" title={entry}>{entry}</span>
       </div>)}
-      {result.truncated ? <p className="prometheus-result-notice">{t('prometheus.narrowMetricSearch')}</p> : null}
+      {result.truncated ? <p className="prometheus-result-notice">{
+        t(result.nextCursor ? 'prometheus.moreMetricsInChat' : 'prometheus.narrowMetricSearch')
+      }</p> : null}
     </div>
     {patterns.length > 0 ? <dl className="tool-fields" aria-label={t('prometheus.patterns')}>
       {patterns.map((item, index) => <div className="tool-field" key={text(item.id) ?? index}>

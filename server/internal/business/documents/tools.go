@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
+	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 	"github.com/facetivo/facetivo/server/internal/platform/tooling"
 )
 
@@ -19,12 +20,11 @@ import (
 // Writing is immediate rather than proposed. A draft shown to the person for approval is a second
 // editor with its own state; what the pane offers instead is the undo every editor already has, and
 // an edit that arrives as an edit is one Ctrl+Z away.
-type documentListIn struct{}
+type documentListIn struct {
+	Page int `json:"page,omitempty" desc:"Use nextPage from the previous result to list more branches."`
+}
 
-// documentToolPage is how much of a tree a run is shown at once. A list in a tool result is read,
-// not scrolled, so it is one page and the number is the point where a run should be asking a
-// narrower question rather than reading a longer list.
-const documentToolPage = 500
+const documentToolPage = 100
 
 type documentReadIn struct {
 	Slug string `json:"slug" desc:"The page, by the slug document_list returned."`
@@ -77,9 +77,9 @@ func documentArtifact(id string, seq, version int64, draft bool) map[string]any 
 
 func NewDocumentListTool(d *Service) tooling.Tool {
 	return tooling.Define("document_list",
-		"List every page, with its slug, title, format and where it sits in the tree. Call it before "+
+		"List pages with their slugs, titles, formats and where they sit in the tree. Call it before "+
 			"reading or writing one whose slug you do not already have.",
-		func(ctx context.Context, _ documentListIn) (any, error) {
+		func(ctx context.Context, in documentListIn) (any, error) {
 			rt, ok := tooling.RuntimeFrom(ctx)
 			if !ok {
 				return nil, errors.New("pages work inside a run")
@@ -87,7 +87,7 @@ func NewDocumentListTool(d *Service) tooling.Tool {
 			// The thread's scope: its own pages, or the pages of the group it works in. A run that
 			// listed every group's pages would be answering with material the question never asked
 			// about — and the home is a parameter now, so the narrowing is the read itself.
-			listed, err := d.List(ctx, rt.Actor, rt.GroupID, 1, documentToolPage)
+			listed, err := d.List(ctx, rt.Actor, rt.GroupID, in.Page, documentToolPage)
 			if err != nil {
 				return nil, err
 			}
@@ -124,7 +124,11 @@ func NewDocumentListTool(d *Service) tooling.Tool {
 				}
 				pages = append(pages, page)
 			}
-			return map[string]any{"pages": pages}, nil
+			result := map[string]any{"pages": pages}
+			if next := platformdb.NextPage(listed.Page, listed.PageSize, listed.Total); next > 0 {
+				result["nextPage"] = next
+			}
+			return result, nil
 		},
 		tooling.Appearance{Icon: "note"})
 }

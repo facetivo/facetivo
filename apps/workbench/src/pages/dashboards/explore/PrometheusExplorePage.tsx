@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ApiError, workbenchApi as api } from '@console/lib/api'
@@ -8,6 +8,7 @@ import { LocalizedTextField, trimLocalizedValue } from '@console/components/Loca
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, PlayIcon, PlusIcon, SearchIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import type { Dashboard, DashboardPanel, DashboardPrometheusQuery, DashboardPrometheusSource, DashboardViz } from '@console/types'
+import { PrometheusMetricPager, usePrometheusMetricPages } from '../../../components/PrometheusMetricPages'
 import { dashboardDrafts } from '../../../state/dashboardDraft'
 import { useSpace } from '../../../state/space'
 import { workspaceRouteID } from '../../../routing/workspaceUrl'
@@ -91,6 +92,7 @@ function PrometheusExploreEditor({ dashboard, editing, target }: {
   const [active, setActive] = useState(queries[0].id)
   const [search, setSearch] = useState('')
   const [term, setTerm] = useState('')
+  const metricList = useRef<HTMLDivElement>(null)
   const [settingsTab, setSettingsTab] = useState<'chart' | 'style'>('chart')
   const [compactTab, setCompactTab] = useState<'metrics' | 'preview' | 'settings'>('preview')
   const [problem, setProblem] = useState('')
@@ -115,11 +117,11 @@ function PrometheusExploreEditor({ dashboard, editing, target }: {
     const timer = window.setTimeout(() => setTerm(search.trim()), 220)
     return () => window.clearTimeout(timer)
   }, [search])
-  const metrics = useQuery({
-    queryKey: ['dashboard-prometheus-metrics', homeKey, connectionId, term],
-    queryFn: () => api.prometheus.metrics(connectionId, term, homeKey),
-    enabled: hasSource, retry: false, staleTime: 30_000,
+  const searching = term !== search.trim()
+  const metrics = usePrometheusMetricPages({
+    connection: connectionId, group: homeKey, search: term, enabled: hasSource && !searching,
   })
+  useEffect(() => { if (metricList.current) metricList.current.scrollTop = 0 }, [connectionId, term, metrics.page])
   const preview = useMutation({ mutationFn: (source: DashboardPrometheusSource) => runPrometheusPanel(source, homeKey) })
   const source: DashboardPrometheusSource = {
     connectionId, queries: queries.map((query) => ({ id: query.id, expression: query.expression.trim(),
@@ -228,17 +230,21 @@ function PrometheusExploreEditor({ dashboard, editing, target }: {
         <div className="wb-prometheus-metric-heading">
           <strong>{t('prometheus.metrics')}</strong><InfoTip label={t('prometheus.metrics')}>{t('prometheus.metricAddHelp')}</InfoTip>
         </div>
-        {metrics.isLoading ? <Spinner /> : metrics.isError ? <p role="alert" className="field-error">{errorText(metrics.error)}</p> : null}
-        <div className="wb-prometheus-metric-list">
-          {metrics.data?.metrics.names.map((metric) => <button type="button" key={metric}
+        {metrics.isLoading ? <Spinner /> : null}
+        {!searching && metrics.isError ? <div>
+          <p role="alert" className="field-error">{errorText(metrics.error)}</p>
+          {!metrics.names ? <Button size="sm" onClick={metrics.restart}>{t('common.retry')}</Button> : null}
+        </div> : null}
+        <div className="wb-prometheus-metric-list" ref={metricList}>
+          {!searching && metrics.names?.map((metric) => <button type="button" key={metric}
             className="wb-prometheus-metric" title={metric}
             disabled={queries.length >= MAX_PROMETHEUS_QUERIES && queries.every((query) => query.expression.trim())}
             onClick={() => addQuery(metricExpression(metric))}>
             <span>{metric}</span><PlusIcon size={13} />
           </button>)}
-          {metrics.isSuccess && !metrics.data.metrics.names.length ? <p className="wb-explore-empty">{t('prometheus.noMetricMatches')}</p> : null}
+          {!searching && metrics.names?.length === 0 ? <p className="wb-explore-empty">{t('prometheus.noMetricMatches')}</p> : null}
         </div>
-        {metrics.data?.metrics.truncated ? <p className="wb-explore-empty">{t('prometheus.narrowMetricSearch')}</p> : null}
+        {!searching ? <PrometheusMetricPager metrics={metrics} /> : null}
       </aside>
       {!compact ? <PanelResize resize={left} label={t('prometheus.metrics')} /> : null}
       <section className="wb-explore-canvas wb-prometheus-canvas" hidden={!previewVisible}>

@@ -150,7 +150,7 @@ func (h *Handler) WorkspaceMetrics(w http.ResponseWriter, r *http.Request) {
 	if query.Has("pattern") {
 		patterns = []string{query.Get("pattern")}
 	}
-	result, err := h.service.metrics(r.Context(), item, query.Get("q"), patterns...)
+	result, err := h.service.metrics(r.Context(), item, query.Get("q"), query.Get("cursor"), patterns...)
 	respond(w, r, http.StatusOK, "metrics", result, err)
 }
 

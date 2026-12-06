@@ -14,6 +14,7 @@ import {
 } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { adminApi as api } from '@console/lib/api'
+import { collectPages } from '@console/lib/pages'
 import { useToast } from '@console/state/toast'
 import type { QueryRecord } from '@console/types'
 
@@ -311,17 +312,17 @@ function QueryFilterDialog({ value, onApply, onClose }: {
   }
   const datasets = useQuery({
     queryKey: ['datasets', 'query-log-picker'],
-    queryFn: () => api.listDatasets({ pageSize: 200 }),
+    queryFn: () => collectPages((page, pageSize) => api.listDatasets({ page, pageSize })),
     staleTime: 5 * 60_000,
   })
   const sources = useQuery({
     queryKey: ['datasources', 'query-log-picker'],
-    queryFn: () => api.listDataSources({ pageSize: 200 }),
+    queryFn: () => collectPages((page, pageSize) => api.listDataSources({ page, pageSize })),
     staleTime: 5 * 60_000,
   })
   const people = useQuery({
     queryKey: ['users', 'query-log-picker'],
-    queryFn: () => api.listUsers({ pageSize: 200 }),
+    queryFn: () => collectPages((page, pageSize) => api.listUsers({ page, pageSize })),
     staleTime: 5 * 60_000,
   })
 
@@ -357,7 +358,7 @@ function QueryFilterDialog({ value, onApply, onClose }: {
             onChange={(next) => update('datasetId', next)}
             options={[
               { value: '', label: t('audit.anyDataset') },
-              ...(datasets.data?.items ?? []).map((item) => ({ value: item.id, label: item.name || item.slug, keywords: item.slug })),
+              ...(datasets.data ?? []).map((item) => ({ value: item.id, label: item.name || item.slug, keywords: item.slug })),
             ]} />
         </Field>
         <Field label={t('audit.colSource')}>
@@ -365,7 +366,7 @@ function QueryFilterDialog({ value, onApply, onClose }: {
             onChange={(next) => update('dataSourceId', next)}
             options={[
               { value: '', label: t('audit.anySource') },
-              ...(sources.data?.items ?? []).map((item) => ({ value: item.id, label: item.name || item.slug, keywords: item.slug })),
+              ...(sources.data ?? []).map((item) => ({ value: item.id, label: item.name || item.slug, keywords: item.slug })),
             ]} />
         </Field>
         <Field label={t('audit.colActor')}>
@@ -373,7 +374,7 @@ function QueryFilterDialog({ value, onApply, onClose }: {
             onChange={(next) => update('actorId', next)}
             options={[
               { value: '', label: t('audit.anyActor') },
-              ...(people.data?.items ?? []).map((item) => ({ value: item.id, label: item.name || item.username, keywords: `${item.username} ${item.email}` })),
+              ...(people.data ?? []).map((item) => ({ value: item.id, label: item.name || item.username, keywords: `${item.username} ${item.email}` })),
             ]} />
         </Field>
         <Field label={t('audit.minElapsed')}>

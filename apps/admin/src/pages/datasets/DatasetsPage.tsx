@@ -12,6 +12,7 @@ import { ArrowUpRightIcon, PlusIcon, SearchIcon, TrashIcon } from '@console/comp
 import { useI18n } from '@console/i18n'
 import { datasetFileOf, download } from '@console/components/dataset/transfer/DatasetPort'
 import { adminApi as api } from '@console/lib/api'
+import { collectPages } from '@console/lib/pages'
 import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
 import type { Dataset, DatasetDomain } from '@console/types'
@@ -81,15 +82,7 @@ export function DatasetsPage() {
   // the whole list rather than the page the table next door is on.
   const sourceQuery = useQuery({
     queryKey: ['datasources', 'for-dataset'],
-    queryFn: async () => {
-      const first = await api.listDataSources({ pageSize: 100 })
-      const items = [...first.items]
-      for (let page = 2; (page - 1) * first.pageSize < first.total; page += 1) {
-        const next = await api.listDataSources({ page, pageSize: first.pageSize })
-        items.push(...next.items)
-      }
-      return items
-    },
+    queryFn: () => collectPages((page, pageSize) => api.listDataSources({ page, pageSize })),
     staleTime: 30_000,
   })
 

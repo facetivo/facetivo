@@ -42,6 +42,14 @@ func ClampPage(page, pageSize int) (int, int) {
 	return page, pageSize
 }
 
+// NextPage returns zero when a paged listing has no continuation.
+func NextPage(page, pageSize, total int) int {
+	if total > 0 && pageSize > 0 && page <= (total-1)/pageSize {
+		return page + 1
+	}
+	return 0
+}
+
 func IsUniqueViolation(err error) bool {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {

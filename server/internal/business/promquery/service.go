@@ -92,12 +92,12 @@ func (s *Service) RequireConnection(ctx context.Context, actor *domain.User, gro
 	return err
 }
 
-func (s *Service) metrics(ctx context.Context, item Connection, search string, patterns ...string) (MetricList, error) {
+func (s *Service) metrics(ctx context.Context, item Connection, search, cursor string, patterns ...string) (MetricList, error) {
 	credential, err := s.decrypt(item)
 	if err != nil {
 		return MetricList{}, err
 	}
-	return s.client.metrics(ctx, item, credential, search, patterns...)
+	return s.client.metrics(ctx, item, credential, search, cursor, patterns...)
 }
 
 func (s *Service) visibleConnections(ctx context.Context, actor *domain.User, group string) ([]ConnectionRef, error) {

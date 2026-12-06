@@ -3,19 +3,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Combobox, Field, Modal, Select } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { ApiError, adminApi as api } from '@console/lib/api'
+import { collectPages } from '@console/lib/pages'
 import { useAuth } from '@console/state/auth'
 import type { TitleModel } from '@console/types'
-
-async function listTitleProviders() {
-  const first = await api.listProviders({ pageSize: 100 })
-  const providers = new Map(first.items.map((provider) => [provider.id, provider]))
-  for (let page = 2; page <= Math.ceil(first.total / first.pageSize); page++) {
-    const next = await api.listProviders({ page, pageSize: first.pageSize })
-    if (!next.items.length) break
-    for (const provider of next.items) providers.set(provider.id, provider)
-  }
-  return [...providers.values()]
-}
 
 export function TitleModelSettings({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { t, errorText, fieldText } = useI18n()
@@ -27,7 +17,10 @@ export function TitleModelSettings({ open, onClose }: { open: boolean; onClose: 
   const [reviewedVersion, setReviewedVersion] = useState<number>()
 
   const title = useQuery({ queryKey: ['title-model'], queryFn: api.titleModel, enabled: open })
-  const providers = useQuery({ queryKey: ['providers', 'all'], queryFn: listTitleProviders, staleTime: 60_000, enabled: open })
+  const providers = useQuery({
+    queryKey: ['providers', 'all'], queryFn: () => collectPages((page, pageSize) => api.listProviders({ page, pageSize })),
+    staleTime: 60_000, enabled: open,
+  })
   const save = useMutation({
     mutationFn: api.saveTitleModel,
     onSuccess: (result) => {

@@ -585,6 +585,7 @@ export interface PrometheusAgentPatterns {
 
 export interface PrometheusMetrics {
   names: string[]
+  nextCursor?: string
   truncated?: boolean
 }
 

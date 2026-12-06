@@ -137,7 +137,7 @@ function DatasetSQL({ home, directory }: { home: string; directory: string }) {
       dialect="dataset" domainId={domainId || undefined} initialSQL={starter.sql} canRun={scopeAvailable} scopeNotice={scopeNotice}
       onLoadRun={(run) => chooseDomain(run.domainId ?? '')}
       completions={completions}
-      api={{ submit: (input) => api.submitSQLRun({ ...input, groupId: home }), list: () => api.listSQLRuns({ groupId: home }),
+      api={{ submit: (input) => api.submitSQLRun({ ...input, groupId: home }), list: (cursor) => api.listSQLRuns({ groupId: home, cursor }),
         run: api.sqlRun, result: api.sqlResult, cancel: api.cancelSQLRun }}
       catalog={(insert) => <>
         <h2>{t('sql.catalog')}</h2>

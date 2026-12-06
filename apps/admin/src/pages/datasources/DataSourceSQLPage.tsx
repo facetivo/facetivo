@@ -73,7 +73,7 @@ function DataSourceSQL({ source, runID, list, onRun }: {
       </>}
       dialect={source.engine as SQLDialect} canRun={source.enabled} script={source.engine === 'postgresql'} completions={completions}
       actions={can('data:datasets:create') ? (statement, empty) => <Button size="sm" disabled={empty} onClick={() => setPublish(statement())}>{t('datasources.sqlSaveDataset')}</Button> : undefined}
-      api={{ submit: (input) => api.submitSQLRun(source.id, input), list: () => api.listSQLRuns({ dataSourceId: source.id }),
+      api={{ submit: (input) => api.submitSQLRun(source.id, input), list: (cursor) => api.listSQLRuns({ dataSourceId: source.id, cursor }),
         run: api.sqlRun, result: api.sqlResult, cancel: api.cancelSQLRun }}
       catalog={(insert) => <>
         <Field label={t('sql.schema')}>

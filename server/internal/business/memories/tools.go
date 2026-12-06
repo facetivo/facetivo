@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 	"github.com/facetivo/facetivo/server/internal/platform/tooling"
 )
 
@@ -21,6 +22,7 @@ import (
 type memorySearchIn struct {
 	Query string `json:"query" desc:"Text to look for, matched as a substring of what is stored."`
 	Limit int    `json:"limit,omitempty" desc:"How many notes to return, 10 by default, 50 at most."`
+	Page  int    `json:"page,omitempty" desc:"Use nextPage from the previous result with the same query and limit."`
 }
 
 type memoryPutIn struct {
@@ -44,9 +46,7 @@ func NewMemorySearchTool(m *Service) tooling.Tool {
 		if limit > 50 {
 			limit = 50
 		}
-		// The limit is the page: this tool has always said "10 by default, 50 at most", and it is
-		// the read that says it now rather than a slice chosen afterwards.
-		found, err := m.List(ctx, rt.Actor, in.Query, 1, limit)
+		found, err := m.List(ctx, rt.Actor, in.Query, in.Page, limit)
 		if err != nil {
 			return nil, err
 		}
@@ -58,7 +58,11 @@ func NewMemorySearchTool(m *Service) tooling.Tool {
 		for _, item := range items {
 			shaped = append(shaped, map[string]string{"id": item.ID, "content": item.Content})
 		}
-		return map[string]any{"memories": shaped}, nil
+		result := map[string]any{"memories": shaped}
+		if next := platformdb.NextPage(found.Page, found.PageSize, found.Total); next > 0 {
+			result["nextPage"] = next
+		}
+		return result, nil
 	},
 		tooling.Appearance{Icon: "memory", Summary: []string{"query"}})
 }

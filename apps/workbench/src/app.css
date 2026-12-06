@@ -7363,13 +7363,6 @@
   color: var(--cui-color-text-muted);
 }
 
-.tool-shape-count {
-  padding: 0.05rem 0.35rem;
-  border-radius: 999px;
-  background: var(--cui-color-background-hover);
-  font-variant-numeric: tabular-nums;
-}
-
 .tool-grid {
   width: 100%;
   table-layout: auto;
@@ -7444,11 +7437,6 @@
 .tool-grid td[data-number] {
   text-align: right;
   font-variant-numeric: tabular-nums;
-}
-
-.tool-shape-more {
-  font-size: 0.75rem;
-  color: var(--cui-color-text-muted);
 }
 
 /* Two accounts of one step, each with the word for what it is. */

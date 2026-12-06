@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { workbenchApi as api } from '@console/lib/api'
+import { collectPages } from '@console/lib/pages'
 import { useI18n } from '@console/i18n'
 import { localizedText } from '@console/lib/text'
 import { Button } from '@console/components/ui'
@@ -44,9 +45,9 @@ export function AgentsPage() {
     getNextPageParam: nextPage,
   })
   const providers = useQuery({
-    queryKey: ['providers'],
+    queryKey: ['providers', 'all'],
     enabled: Boolean(agentId),
-    queryFn: () => api.listProviders({ pageSize: 100 }),
+    queryFn: () => collectPages((page, pageSize) => api.listProviders({ page, pageSize })),
   })
   const agents = useLoaded(agentsQuery.data)
   const homeName = space.personal ? t('spaces.personal') : space.group?.name || space.key
@@ -95,7 +96,7 @@ export function AgentsPage() {
           <AgentEditor
             key={agentId}
             agentId={creating ? undefined : agentId}
-            providers={providers.data?.items ?? []}
+            providers={providers.data ?? []}
             home={homeKey}
             homeName={homeName}
             headSlot={head.node}

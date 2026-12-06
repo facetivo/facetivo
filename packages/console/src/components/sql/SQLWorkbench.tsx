@@ -1,5 +1,5 @@
 import { lazy, Suspense, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, IconButton, InfoTip, Select, Spinner, Tabs } from '../ui'
 import { ChevronLeftIcon, ChevronRightIcon, ClockIcon, CopyIcon, DownloadIcon, PanelLeftIcon, PlayIcon } from '../icons'
 import { useI18n } from '../../i18n'
@@ -25,7 +25,7 @@ type CatalogInsert = (text: string, starterEdit?: { from: number; to: number; te
 
 export interface SQLWorkbenchAPI {
   submit: (input: SQLRunInput) => Promise<{ run: SQLRun }>
-  list: () => Promise<{ items: SQLRun[] }>
+  list: (cursor?: string) => Promise<{ items: SQLRun[]; nextCursor?: string }>
   run: (id: string) => Promise<{ run: SQLRun }>
   result: (id: string, position: number, offset: number, limit: number) => Promise<SQLResultPage>
   cancel: (id: string) => Promise<void>
@@ -117,10 +117,12 @@ export function SQLWorkbench({
     retry: 1,
   })
   const run = runQuery.isError ? undefined : runQuery.data?.run
-  const historyQuery = useQuery({
-    queryKey: listKey, queryFn: api.list, enabled: historyOpen,
-    refetchInterval: (query) => query.state.data?.items.some(active) ? 2000 : false,
+  const historyQuery = useInfiniteQuery({
+    queryKey: listKey, queryFn: ({ pageParam }) => api.list(pageParam || undefined), enabled: historyOpen,
+    initialPageParam: '', getNextPageParam: (last) => last.nextCursor,
+    refetchInterval: (query) => query.state.data?.pages.some((page) => page.items.some(active)) ? 2000 : false,
   })
+  const historyItems = historyQuery.data?.pages.flatMap((page) => page.items)
   const submit = useMutation({
     mutationFn: ({ input }: { input: SQLRunInput; offset: number; draft: typeof draft; sql: string }) => api.submit(input),
     onSuccess: ({ run: next }, { input, offset, draft: performedDraft, sql: performedSQL }) => {
@@ -237,13 +239,18 @@ export function SQLWorkbench({
       tabIndex={-1} hidden={!historyOpen} onKeyDown={(event) => closePanelOnEscape(event, 'history')}>
       <h2>{t('sql.history')}</h2>
       {historyQuery.isPending ? <Spinner /> : historyQuery.isError ? <p className="field-error" role="alert">
-        {errorText(historyQuery.error)} <Button type="button" size="sm" onClick={() => void historyQuery.refetch()}>{t('common.retry')}</Button>
+        {errorText(historyQuery.error)} <Button type="button" size="sm" onClick={() =>
+          void (historyQuery.isFetchNextPageError ? historyQuery.fetchNextPage() : historyQuery.refetch())}>{t('common.retry')}</Button>
       </p> : null}
-      {historyQuery.data?.items.length === 0 ? <p className="muted">{t('sql.noHistory')}</p> : null}
-      {historyQuery.data?.items.map((item) => <button type="button" key={item.id} aria-current={item.id === runID ? 'true' : undefined}
+      {historyItems?.length === 0 ? <p className="muted">{t('sql.noHistory')}</p> : null}
+      {historyItems?.map((item) => <button type="button" key={item.id} aria-current={item.id === runID ? 'true' : undefined}
         onClick={() => selectHistory(item.id)} title={`${item.sql}\n${dateTime(item.queuedAt)}`}>
         <code>{item.sql}</code><span>{t(`sql.status.${item.status}`)}</span>
       </button>)}
+      {historyQuery.hasNextPage && !historyQuery.isError ? <div>
+        <Button type="button" size="sm" loading={historyQuery.isFetchingNextPage}
+          onClick={() => void historyQuery.fetchNextPage({ cancelRefetch: false })}>{t('common.loadMore')}</Button>
+      </div> : null}
     </aside>
   )
 

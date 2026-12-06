@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/google/uuid"
+
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 
 	"github.com/facetivo/facetivo/server/internal/business/audit"
@@ -201,10 +203,14 @@ func (r *Repo) getSQLRun(ctx context.Context, id, actorID, surface string) (*SQL
 	return run, err
 }
 
-func (r *Repo) listSQLRuns(ctx context.Context, actorID, surface, groupID, sourceID string) ([]SQLRun, error) {
+func (r *Repo) listSQLRuns(ctx context.Context, actorID, surface, groupID, sourceID string, cursor *uuid.UUID, limit int) ([]SQLRun, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT `+sqlRunColumns+` FROM sql_runs
 		WHERE actor_id=$1 AND surface=$2 AND group_id=$3 AND ($4='' OR source_id=$4)
-		ORDER BY queued_at DESC, id DESC LIMIT 50`, actorID, surface, groupID, sourceID)
+		AND ($5::uuid IS NULL OR (queued_at, id) < (
+			SELECT queued_at, id FROM sql_runs WHERE id=$5 AND actor_id=$1
+			  AND surface=$2 AND group_id=$3 AND ($4='' OR source_id=$4)
+		))
+		ORDER BY queued_at DESC, id DESC LIMIT $6`, actorID, surface, groupID, sourceID, cursor, limit)
 	if err != nil {
 		return nil, err
 	}

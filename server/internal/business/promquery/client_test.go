@@ -131,7 +131,7 @@ func verifySigV4(t *testing.T, r *http.Request, body []byte) {
 func TestMetricDiscoverySignedGET(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/workspaces/ws-test/api/v1/label/__name__/values" ||
-			r.URL.Query().Get("match[]") != `{__name__=~".*otel\\.test.*"}` {
+			r.URL.Query().Get("match[]") != `{__name__!="",__name__=~".*otel\\.test.*"}` {
 			t.Errorf("unexpected metric discovery request: %s %s", r.Method, r.URL.String())
 		}
 		verifySigV4(t, r, nil)
@@ -143,7 +143,7 @@ func TestMetricDiscoverySignedGET(t *testing.T) {
 	client.now = func() time.Time { return time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC) }
 	result, err := client.metrics(t.Context(),
 		Connection{BaseURL: server.URL + "/workspaces/ws-test", Auth: Auth{Mode: authSigV4, Region: fixtureRegion, Service: "aps", Credentials: awsStatic}},
-		Credentials{AccessKeyID: fixtureKey, SecretAccessKey: fixtureSecret, SessionToken: fixtureToken}, "otel.test")
+		Credentials{AccessKeyID: fixtureKey, SecretAccessKey: fixtureSecret, SessionToken: fixtureToken}, "otel.test", "")
 	if err != nil || len(result.Names) != 1 || result.Names[0] != "otel.test_metric" {
 		t.Fatalf("unexpected metrics: %+v %v", result, err)
 	}

@@ -9,6 +9,7 @@ import { workbenchApi as api } from '@console/lib/api'
 import type { DashboardFilter, DashboardSection, DatasetShape, FilterOp } from '@console/types'
 import { outputLabel } from '../../../chart-spec/model/text'
 import { DEFAULT_RULES, type FilterValues } from '../model/dashboard'
+import { useColumnValues } from '../model/useColumnValues'
 import { DashboardFilterValues } from './DashboardFilterValues'
 import { ConfigurationDrawer } from '../../../components/ConfigurationDrawer'
 
@@ -69,12 +70,7 @@ export function GroupFilters({ section, home, editing, collapsed, values, onValu
   const baseline = editor?.original ?? starter
   const defined = editor?.draft ?? baseline
   const definitionDirty = defined !== baseline && JSON.stringify(defined) !== JSON.stringify(baseline)
-  const enumQuery = useQuery({
-    queryKey: ['dataset-values', home, section.dataset, selected?.slot.field],
-    queryFn: () => api.listColumnValues(section.dataset, selected!.slot.field, home),
-    enabled: selected?.kind === 'enum',
-    staleTime: 60_000,
-  })
+  const enumQuery = useColumnValues(home, section.dataset, selected?.slot.field ?? '', selected?.kind === 'enum')
   const label = (column: Column) => fieldDisplayName(column, shape?.defaultLocale ?? 'en', locale)
   const nameOf = (filter: DashboardFilter) => {
     const column = columns.find((one) => one.name === filter.slot.field)
@@ -127,9 +123,11 @@ export function GroupFilters({ section, home, editing, collapsed, values, onValu
     {children({ addFilter, filterBar })}
     {selected?.kind === 'enum' ? <DashboardFilterValues
       key={selected.id} name={nameOf(selected)} selected={values[selected.id] ?? []}
-      values={(enumQuery.data?.rows ?? []).flatMap(([value]) => value == null || value === '' ? [] : [String(value)])}
+      values={enumQuery.values}
       multiple={selected.op !== 'eq'} loading={enumQuery.isPending}
-      error={enumQuery.error?.message} onRetry={() => void enumQuery.refetch()}
+      error={enumQuery.error?.message} onRetry={() => void (enumQuery.isFetchNextPageError ? enumQuery.fetchNextPage() : enumQuery.refetch())}
+      onMore={enumQuery.hasNextPage ? () => void enumQuery.fetchNextPage({ cancelRefetch: false }) : undefined}
+      fetchingMore={enumQuery.isFetchingNextPage}
       onApply={apply} onClose={() => setSelected(null)} /> : null}
     {selected && selected.kind !== 'enum' ? <Modal open title={nameOf(selected)} onClose={() => setSelected(null)} size="sm"
       footer={<>

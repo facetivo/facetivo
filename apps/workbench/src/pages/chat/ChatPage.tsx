@@ -1,7 +1,8 @@
 import './chat-content.css'
 import { newID } from '@console/lib/id'
+import { collectPages } from '@console/lib/pages'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { AssistantRuntimeProvider, SelectionToolbarPrimitive, SuggestionPrimitive, ThreadPrimitive, useExternalStoreRuntime } from '@assistant-ui/react'
 import { IconButton, InfoTip, Spinner } from '@console/components/ui'
@@ -27,6 +28,7 @@ import PagePicker from '../../components/artifacts/PagePicker'
 import { useShell } from '../shell/Shell'
 import { ResourceDirectoryLink } from '../../components/ResourceDirectory'
 import { ConversationHistory, useConversations } from './ConversationHistory'
+import { nextPage } from '../../paging'
 import { WorkPane, usePaneOpen } from '../shell/Pane'
 import { spaceHref, useSpace } from '../../state/space'
 import { workspaceRouteID } from '../../routing/workspaceUrl'
@@ -125,13 +127,16 @@ function ConversationPage({ scope, activeId, store, state }: {
   const homeKey = space.personal ? '' : space.key
   const conversations = useConversations()
   const threads = useMemo(() => conversations.data?.pages.flatMap((page) => page.items) ?? [], [conversations.data])
-  const providers = useQuery({ queryKey: ['providers'], queryFn: () => api.listProviders({ pageSize: 100 }) })
-  // The agents this space offers as a way to start a thread. Read once per space, not per keystroke.
-  const agentChoices = useQuery({
-    queryKey: ['agents', 'chat', homeKey, scope],
-    queryFn: () => api.listAgents({ home: homeKey, pageSize: 50 }),
+  const providers = useQuery({
+    queryKey: ['providers', 'all'], queryFn: () => collectPages((page, pageSize) => api.listProviders({ page, pageSize })),
   })
-  const choices = useMemo<ModelChoice[]>(() => (providers.data?.items ?? []).filter((provider) => provider.enabled)
+  // The agents this space offers as a way to start a thread. Read once per space, not per keystroke.
+  const agentChoices = useInfiniteQuery({
+    queryKey: ['agents', 'chat', homeKey, scope],
+    queryFn: ({ pageParam }) => api.listAgents({ home: homeKey, page: pageParam, pageSize: 50 }),
+    initialPageParam: 1, getNextPageParam: nextPage, enabled: !activeId,
+  })
+  const choices = useMemo<ModelChoice[]>(() => (providers.data ?? []).filter((provider) => provider.enabled)
     .flatMap((provider) =>
       provider.models
         .filter((model) => model.enabled && model.purpose !== 'utility')
@@ -287,7 +292,7 @@ function ConversationPage({ scope, activeId, store, state }: {
   const [uploading, setUploading] = useState(false)
   const executionTarget = active ?? pickedAgent
   const executionModel = executionTarget
-    ? providers.data?.items.find((one) => one.id === executionTarget.providerId)?.models.find((one) => one.id === executionTarget.modelId)
+    ? providers.data?.find((one) => one.id === executionTarget.providerId)?.models.find((one) => one.id === executionTarget.modelId)
     : current?.model
   useEffect(() => () => {
     // Temporary references must not restore as uploaded attachments, and async results must not write into another conversation.
@@ -534,7 +539,11 @@ function ConversationPage({ scope, activeId, store, state }: {
     onOpenMemory={(scope) => { setScratchScope(scope); setScratchOpen(true) }}
     onOpenOutbound={!activeId || (active && active.createdBy === user?.id) ? () => setOutboundOpen(true) : undefined}
     onAddImages={(files) => void addImages(files)}
-    agents={activeId ? undefined : agentChoices.data?.items} agent={pickedAgent}
+    agents={activeId ? undefined : agentChoices.data?.pages.flatMap((page) => page.items)} agent={pickedAgent}
+    moreAgents={agentChoices.hasNextPage ? {
+      loading: agentChoices.isFetchingNextPage,
+      load: () => void agentChoices.fetchNextPage({ cancelRefetch: false }),
+    } : undefined}
     onPickAgent={(next) => setPickedAgent(next)}
     context={snapshot?.context} choices={choices} current={current} fallbackLabel={active?.modelId}
     modelsLoading={providers.isPending}

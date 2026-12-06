@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Field, IconButton, InfoTip, Input, Select, Spinner, Textarea } from '@console/components/ui'
 import { PlusIcon, TrashIcon } from '@console/components/icons'
@@ -6,6 +6,7 @@ import { useI18n } from '@console/i18n'
 import { workbenchApi as api } from '@console/lib/api'
 import type { PrometheusConnectionRef, PrometheusMetricPattern, PrometheusWorkspacePatterns } from '@console/types'
 import { ConfigurationDrawer, ConfigurationModal } from '../../components/ConfigurationDrawer'
+import { PrometheusMetricPager, usePrometheusMetricPages } from '../../components/PrometheusMetricPages'
 import './metric-patterns.css'
 
 const maxPatterns = 16
@@ -106,36 +107,42 @@ function MetricPatternForm({ group, initial, connections, existing, close, apply
 }) {
   const { t, errorText, fieldText } = useI18n()
   const [item, setItem] = useState(initial)
+  const [requested, setRequested] = useState<{ connection: string; pattern: string }>()
+  const previewList = useRef<HTMLUListElement>(null)
   const available = connections.some((connection) => connection.id === item.connectionId)
-  const preview = useMutation({
-    mutationFn: (value: PrometheusMetricPattern) => api.prometheus.metrics(value.connectionId, undefined, group, value.pattern.trim()),
-  })
-  const current = preview.variables?.connectionId === item.connectionId && preview.variables?.pattern === item.pattern
+  const pattern = item.pattern.trim()
+  const current = available && requested?.connection === item.connectionId && requested.pattern === pattern
+  const preview = usePrometheusMetricPages({ connection: item.connectionId, group, pattern, enabled: current })
+  useEffect(() => { if (previewList.current) previewList.current.scrollTop = 0 }, [preview.page, item.connectionId, pattern])
   const valid = Boolean(item.name.trim() && item.pattern.trim()) && (available || existing && initial.connectionId === item.connectionId)
   return <ConfigurationModal title={t(existing ? 'prometheus.editPattern' : 'prometheus.addPattern')}
     onClose={close} canSave={valid} onSave={() => apply(item)} saveLabel={t('dashboards.apply')}
-    secondaryAction={<Button type="button" size="sm" disabled={!available || !item.pattern.trim()}
-      loading={preview.isPending} onClick={() => preview.mutate(item)}>{t('prometheus.preview')}</Button>}>
+    secondaryAction={<Button type="button" size="sm" disabled={!available || !pattern}
+      loading={current && preview.isFetching && !preview.isFetchingNextPage} onClick={() => {
+        if (current) preview.restart()
+        else setRequested({ connection: item.connectionId, pattern })
+      }}>{t('prometheus.preview')}</Button>}>
     <Field label={t('prometheus.name')}><Input value={item.name} maxLength={120}
       onChange={(e) => setItem({ ...item, name: e.target.value })} /></Field>
-    <Field label={t('prometheus.connection')}><Select value={item.connectionId} onChange={(e) => setItem({ ...item, connectionId: e.target.value })}>
+    <Field label={t('prometheus.connection')}><Select value={item.connectionId}
+      onChange={(e) => { setRequested(undefined); setItem({ ...item, connectionId: e.target.value }) }}>
       {!available ? <option value={item.connectionId}>{t('prometheus.panelUnavailable')}</option> : null}
       {connections.map((connection) => <option key={connection.id} value={connection.id}>{connection.name}</option>)}
     </Select></Field>
     <Field label={t('prometheus.pattern')} help={t('prometheus.patternHelp')}
       error={current ? fieldText(preview.error).pattern : undefined}>
       <Input value={item.pattern} placeholder="http_request_.*|rpc_server_.*" maxLength={160} spellCheck={false}
-        onChange={(e) => setItem({ ...item, pattern: e.target.value })} />
+        onChange={(e) => { setRequested(undefined); setItem({ ...item, pattern: e.target.value }) }} />
     </Field>
     <Field label={t('prometheus.patternGuidance')} help={t('prometheus.patternGuidanceHelp')}>
       <Textarea value={item.guidance ?? ''} maxLength={600} rows={3} onChange={(e) => setItem({ ...item, guidance: e.target.value })} />
     </Field>
     {current && preview.isError && !fieldText(preview.error).pattern ? <p className="field-error" role="alert">{errorText(preview.error)}</p> : null}
-    {current && preview.data ? <div aria-live="polite">
-      {preview.data.metrics.names.length ? <ul className="wb-metric-pattern-preview">
-        {preview.data.metrics.names.map((name) => <li key={name}><code title={name}>{name}</code></li>)}
+    {current && preview.names ? <div>
+      {preview.names.length ? <ul className="wb-metric-pattern-preview" ref={previewList}>
+        {preview.names.map((name) => <li key={name}><code title={name}>{name}</code></li>)}
       </ul> : <p className="wb-settings-note">{t('prometheus.noMetricMatches')}</p>}
-      {preview.data.metrics.truncated ? <p className="wb-settings-note">{t('prometheus.patternPreviewTruncated')}</p> : null}
+      <PrometheusMetricPager metrics={preview} />
     </div> : null}
   </ConfigurationModal>
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from '@console/components/icons'
+import { Button } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import type { Agent, PendingQuestion, ProviderModel, ReasoningEffort } from '@console/types'
 
@@ -85,11 +86,12 @@ export function usePickerPopover(widthRem = 20, verticalAnchor?: RefObject<HTMLE
 
 // Which agent a new thread starts from, or none. Only the first message has to say: the choice is
 // copied into the conversation at creation, so a later edit to the agent never changes this thread.
-export function AgentPicker({ agents, current, disabled, onPick }: {
+export function AgentPicker({ agents, current, disabled, onPick, more }: {
   agents: Agent[]
   current: Agent | null
   disabled: boolean
   onPick: (agent: Agent | null) => void
+  more?: { loading: boolean; load: () => void }
 }) {
   const { t, locale } = useI18n()
   const { open, setOpen, trigger, panel, panelId, anchor, close, onKeyDown } = usePickerPopover()
@@ -107,6 +109,7 @@ export function AgentPicker({ agents, current, disabled, onPick }: {
         <span className="wb-popover-row-meta">{localized(agent.description, agent.defaultLocale, locale)}</span></span>
       {current?.id === agent.id ? <CheckIcon size={14} /> : null}
     </button>)}
+    {more ? <Button type="button" size="sm" disabled={disabled} loading={more.loading} onClick={more.load}>{t('common.loadMore')}</Button> : null}
   </div>
   return <div className="wb-picker">
     <button type="button" ref={trigger} className="wb-picker-trigger" disabled={disabled} title={label}

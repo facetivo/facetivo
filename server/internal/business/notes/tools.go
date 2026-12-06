@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 	"github.com/facetivo/facetivo/server/internal/platform/tooling"
 )
 
@@ -15,6 +16,7 @@ import (
 type noteSearchIn struct {
 	Query string `json:"query" desc:"Text to look for, matched as a substring of what is written down."`
 	Limit int    `json:"limit,omitempty" desc:"How many notes to return, 10 by default, 50 at most."`
+	Page  int    `json:"page,omitempty" desc:"Use nextPage from the previous result with the same query and limit."`
 }
 
 type notePutIn struct {
@@ -38,8 +40,7 @@ func NewNoteSearchTool(n *Service) tooling.Tool {
 		if limit > 50 {
 			limit = 50
 		}
-		// The limit is the page, the same way memory_search reads its own.
-		found, err := n.List(ctx, rt.Actor, rt.ConversationID, in.Query, 1, limit)
+		found, err := n.List(ctx, rt.Actor, rt.ConversationID, in.Query, in.Page, limit)
 		if err != nil {
 			return nil, err
 		}
@@ -51,7 +52,11 @@ func NewNoteSearchTool(n *Service) tooling.Tool {
 		for _, item := range items {
 			shaped = append(shaped, map[string]string{"id": item.ID, "content": item.Content})
 		}
-		return map[string]any{"notes": shaped}, nil
+		result := map[string]any{"notes": shaped}
+		if next := platformdb.NextPage(found.Page, found.PageSize, found.Total); next > 0 {
+			result["nextPage"] = next
+		}
+		return result, nil
 	},
 		tooling.Appearance{Icon: "note", Summary: []string{"query"}})
 }

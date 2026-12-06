@@ -128,12 +128,27 @@ func (h *Handler) SQLRuns(surface, action string) http.HandlerFunc {
 				}
 				source = ""
 			}
-			runs, err := s.repo.listSQLRuns(ctx, actor.ID, surface, group, source)
+			var cursor *uuid.UUID
+			if raw := r.URL.Query().Get("cursor"); raw != "" {
+				id, err := uuid.Parse(raw)
+				if err != nil {
+					httpx.Fail(w, r, httpx.ValidationError(map[string]string{"cursor": "Use a cursor from the previous history page."}))
+					return
+				}
+				cursor = &id
+			}
+			const pageSize = 50
+			runs, err := s.repo.listSQLRuns(ctx, actor.ID, surface, group, source, cursor, pageSize+1)
 			if err != nil {
 				httpx.Fail(w, r, err)
 				return
 			}
-			httpx.JSON(w, http.StatusOK, map[string]any{"items": runs})
+			page := map[string]any{"items": runs}
+			if len(runs) > pageSize {
+				page["items"] = runs[:pageSize]
+				page["nextCursor"] = runs[pageSize-1].ID
+			}
+			httpx.JSON(w, http.StatusOK, page)
 			return
 		}
 		id, err := uuid.Parse(r.PathValue("runID"))

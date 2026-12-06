@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
+	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 	"github.com/facetivo/facetivo/server/internal/platform/tooling"
 )
 
@@ -14,9 +15,9 @@ import (
 // halves of that: what exists, and making one. Editing an existing dashboard's panels is a layout
 // decision with a person in front of it — the page does that — so there is no tool for it.
 
-// dashboardListIn takes no arguments: which dashboards exist is data, and a list narrowed by a guess
-// hides the one that was needed.
-type dashboardListIn struct{}
+type dashboardListIn struct {
+	Page int `json:"page,omitempty" desc:"Use nextPage from the previous result for more dashboards."`
+}
 
 // dashboardBrief is enough to choose one: the id an address carries, what it is called, and how much
 // is on it. Not the body — forty dashboards carrying every panel is a list nobody reads.
@@ -72,7 +73,7 @@ type dashboardCreateOut struct {
 
 // dashboardToolPage is how many dashboards a run is shown at once: a list in a tool result is read,
 // not scrolled.
-const dashboardToolPage = 200
+const dashboardToolPage = 100
 
 // NewDashboardListTool is where a request about dashboards starts.
 func NewDashboardListTool(service *Service) tooling.Tool {
@@ -80,13 +81,12 @@ func NewDashboardListTool(service *Service) tooling.Tool {
 		"List the dashboards this conversation may read: an id to call each one by, what it is "+
 			"called, and how many answers are on it. A dashboard is a page of answers arranged for "+
 			"reading, not a dataset and not a question.",
-		func(ctx context.Context, _ dashboardListIn) (any, error) {
+		func(ctx context.Context, in dashboardListIn) (any, error) {
 			rt, ok := tooling.RuntimeFrom(ctx)
 			if !ok {
 				return nil, fmt.Errorf("dashboards are not reachable from this run")
 			}
-			// One page, because a list in a tool result is read rather than scrolled.
-			listed, err := service.List(ctx, rt.Actor, nil, "", 1, dashboardToolPage)
+			listed, err := service.List(ctx, rt.Actor, nil, "", in.Page, dashboardToolPage)
 			if err != nil {
 				return nil, err
 			}
@@ -103,7 +103,11 @@ func NewDashboardListTool(service *Service) tooling.Tool {
 				}
 				out = append(out, brief)
 			}
-			return out, nil
+			result := map[string]any{"dashboards": out}
+			if next := platformdb.NextPage(listed.Page, listed.PageSize, listed.Total); next > 0 {
+				result["nextPage"] = next
+			}
+			return result, nil
 		})
 }
 

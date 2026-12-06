@@ -1,13 +1,11 @@
 import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
-import { Button, Field, Input, Pagination, Select } from '@console/components/ui'
+import { Button, Field, Input, Select } from '@console/components/ui'
 import { PlayIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { adminApi } from '@console/lib/api'
 import { PrometheusSamples } from '@console/components/PrometheusSamples'
 import type { PrometheusRunInput } from '@console/types'
-
-const pageSize = 30
 
 function localTime(date: Date) {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
@@ -20,17 +18,14 @@ export function RunPreview({ expression, connectionId }: { expression: string; c
   const [start, setStart] = useState(() => localTime(new Date(Date.now() - 60 * 60_000)))
   const [end, setEnd] = useState(() => localTime(new Date()))
   const [step, setStep] = useState('60')
-  const [page, setPage] = useState(1)
   const run = useMutation({
     mutationFn: ({ id, input }: { id: string; input: PrometheusRunInput }) => adminApi.prometheus.run(id, input),
-    onSuccess: () => setPage(1),
   })
   const errors = fieldText(run.error)
   const ready = Boolean(expression.trim() &&
     (mode === 'instant' || (start && end && /^\d+$/.test(step) && Number(step) > 0)))
   const iso = (value: string) => value ? new Date(value).toISOString() : undefined
   const result = run.variables?.id === connectionId && run.variables?.input.expression === expression ? run.data?.result : undefined
-  const total = result?.series.reduce((sum, series) => sum + series.samples.length, 0) ?? 0
 
   return (
     <section className="prometheus-form" aria-label={t('prometheus.preview')}>
@@ -68,10 +63,7 @@ export function RunPreview({ expression, connectionId }: { expression: string; c
         })}>{t(run.isPending ? 'prometheus.running' : 'prometheus.run')}</Button>
       </div>
       {run.isError ? <p className="field-error" role="alert">{errors.expression ?? errors.range ?? errors.at ?? errorText(run.error)}</p> : null}
-      {result ? <>
-        <PrometheusSamples result={result} offset={(page - 1) * pageSize} limit={pageSize} />
-        {total > pageSize ? <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} /> : null}
-      </> : null}
+      {result ? <PrometheusSamples key={run.submittedAt} result={result} /> : null}
     </section>
   )
 }

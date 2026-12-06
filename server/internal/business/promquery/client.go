@@ -188,12 +188,13 @@ func (c *client) query(ctx context.Context, item Connection, credential Credenti
 }
 
 type MetricList struct {
-	Names     []string `json:"names"`
-	Truncated bool     `json:"truncated,omitempty"`
+	Names      []string `json:"names"`
+	NextCursor string   `json:"nextCursor,omitempty"`
+	Truncated  bool     `json:"truncated,omitempty"`
 }
 
-func (c *client) metrics(ctx context.Context, item Connection, credential Credentials, search string, patterns ...string) (MetricList, error) {
-	const limit = 50
+func (c *client) metrics(ctx context.Context, item Connection, credential Credentials, search, cursor string, patterns ...string) (MetricList, error) {
+	const pageSize = 50
 	search = strings.TrimSpace(search)
 	if len(search) > 128 {
 		return MetricList{}, httpx.ValidationError(map[string]string{"search": "Use a metric search of up to 128 bytes."})
@@ -202,7 +203,6 @@ func (c *client) metrics(ctx context.Context, item Connection, credential Creden
 	args := url.Values{
 		"start": {end.Add(-24 * time.Hour).Format(time.RFC3339)},
 		"end":   {end.Format(time.RFC3339)},
-		"limit": {strconv.Itoa(limit + 1)},
 	}
 	matchers := make([]string, 0, 3)
 	matchers = append(matchers, `__name__!=""`)
@@ -222,10 +222,8 @@ func (c *client) metrics(ctx context.Context, item Connection, credential Creden
 	if search != "" {
 		matchers = append(matchers, `__name__=~`+strconv.Quote(".*"+regexp.QuoteMeta(search)+".*"))
 	}
-	if len(compiled) > 0 {
+	if len(matchers) > 1 {
 		args.Set("match[]", "{"+strings.Join(matchers, ",")+"}")
-	} else if search != "" {
-		args.Set("match[]", "{"+matchers[1]+"}")
 	}
 	payload, err := c.read(ctx, item, credential, http.MethodGet, "label/__name__/values", args, false)
 	if err != nil {
@@ -235,24 +233,23 @@ func (c *client) metrics(ctx context.Context, item Connection, credential Creden
 	if err := json.Unmarshal(payload.Data, &names); err != nil {
 		return MetricList{}, requestError("Prometheus returned an invalid metric list.")
 	}
-	truncated := len(names) > limit
-	if len(compiled) > 0 {
-		// Compatible upstreams can ignore matcher parameters. Keep the discovery boundary
-		// here as well, before sending any candidate name to an Agent.
-		kept := make([]string, 0, len(names))
-		for _, name := range names {
-			if strings.Contains(name, search) && slices.ContainsFunc(compiled, func(pattern *regexp.Regexp) bool {
-				return pattern.MatchString(name)
-			}) {
-				kept = append(kept, name)
-			}
+	// Label values have no upstream continuation. Filter locally as well because compatible
+	// endpoints can ignore matchers, then page in metric-name order.
+	slices.Sort(names)
+	result := MetricList{Names: make([]string, 0, min(len(names), pageSize))}
+	for _, name := range slices.Compact(names) {
+		if name <= cursor || !strings.Contains(name, search) || (len(compiled) > 0 &&
+			!slices.ContainsFunc(compiled, func(pattern *regexp.Regexp) bool { return pattern.MatchString(name) })) {
+			continue
 		}
-		names = kept
+		if len(result.Names) == pageSize {
+			result.Truncated = true
+			result.NextCursor = result.Names[pageSize-1]
+			break
+		}
+		result.Names = append(result.Names, name)
 	}
-	if names == nil {
-		names = []string{}
-	}
-	return MetricList{Names: names[:min(len(names), limit)], Truncated: truncated}, nil
+	return result, nil
 }
 
 func (c *client) read(ctx context.Context, item Connection, credential Credentials, method, endpoint string, args url.Values, admin bool) (wireResponse, error) {

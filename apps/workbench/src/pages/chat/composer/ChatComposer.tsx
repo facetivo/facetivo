@@ -22,7 +22,7 @@ export default function ChatComposer({
   commands, availablePresets, onCommand, installed, onDropPreset, staged, onStagePreset, onUnstage, onOpenMemory, onOpenOutbound,
   home, briefs, defaults, defaultBriefs, onToggleBrief, onRemoveBrief,
   context, choices, current, fallbackLabel, contextWindow, effort, pickerDisabled, onPickModel, onSubmit,
-  agents, agent, onPickAgent,
+  agents, agent, onPickAgent, moreAgents,
   hasConversation, onAddImages, richRef, draft, descriptionId, landing = false, uploading = false, modelsLoading = false,
 }: {
   onDraft: (value: string) => void
@@ -64,6 +64,7 @@ export default function ChatComposer({
   pickerDisabled: boolean
   onPickModel: (choice: ModelChoice, contextWindow: number, effort: ReasoningEffort) => void
   agents?: Agent[]
+  moreAgents?: { loading: boolean; load: () => void }
   agent?: Agent | null
   onPickAgent?: (agent: Agent | null) => void
   onSubmit: () => void
@@ -159,7 +160,8 @@ export default function ChatComposer({
               defaultBriefs, staged, onStage: onStagePreset, onUnstage, onDrop: onDropPreset, disabled: handbookDisabled }} />
         </div>
         <div className="wb-composer-pickers">
-          {agents?.length ? <AgentPicker agents={agents} current={agent ?? null} disabled={pickerDisabled} onPick={(next) => onPickAgent?.(next)} /> : null}
+          {agents?.length ? <AgentPicker agents={agents} current={agent ?? null} disabled={pickerDisabled}
+            more={moreAgents} onPick={(next) => onPickAgent?.(next)} /> : null}
           {agent ? null : <ModelPicker choices={choices} current={current} fallbackLabel={fallbackLabel}
             contextWindow={contextWindow} effort={effort} disabled={pickerDisabled} onPick={onPickModel} />}
         </div>

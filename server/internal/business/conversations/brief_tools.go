@@ -7,6 +7,7 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/business/briefs"
 	"github.com/facetivo/facetivo/server/internal/domain"
+	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 	"github.com/facetivo/facetivo/server/internal/platform/tooling"
 )
 
@@ -15,6 +16,7 @@ const briefReadTool = "brief_read"
 
 type briefSearchInput struct {
 	Query string `json:"query" desc:"A short search phrase for the business fact you need."`
+	Page  int    `json:"page,omitempty" desc:"Use nextPage from the previous result with the same query."`
 }
 
 type briefReadInput struct {
@@ -29,8 +31,9 @@ type briefCandidate struct {
 }
 
 type briefSearchOutput struct {
-	Items []briefCandidate `json:"items"`
-	Total int              `json:"total"`
+	Items    []briefCandidate `json:"items"`
+	Total    int              `json:"total"`
+	NextPage int              `json:"nextPage,omitempty"`
 }
 
 const briefToolInstructions = `## Published Handbook briefs
@@ -53,11 +56,12 @@ func BriefTools(library *briefs.Service) tooling.Provider {
 			if query == "" {
 				return nil, errors.New("describe the business fact you need to find")
 			}
-			found, err := library.ListPublished(ctx, rt.Actor, rt.GroupID, query, 1, 12)
+			found, err := library.ListPublished(ctx, rt.Actor, rt.GroupID, query, in.Page, 12)
 			if err != nil {
 				return nil, err
 			}
-			out := briefSearchOutput{Items: make([]briefCandidate, 0, len(found.Items)), Total: found.Total}
+			out := briefSearchOutput{Items: make([]briefCandidate, 0, len(found.Items)), Total: found.Total,
+				NextPage: platformdb.NextPage(found.Page, found.PageSize, found.Total)}
 			for _, item := range found.Items {
 				out.Items = append(out.Items, briefCandidate{
 					BriefReference: briefReference(&item), Applicability: item.Applicability,

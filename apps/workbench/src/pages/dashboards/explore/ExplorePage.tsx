@@ -40,6 +40,7 @@ import ChartCard from '../../../chart-spec/render/ChartCard'
 import { fieldLabelsOf, outputLabel, pickText, structuredChartTitle, type Localized } from '../../../chart-spec/model/text'
 import { arrayParents, EXPANDED_COUNT, fieldParents, fieldPathLabel, fieldPathOf, isScalarField, mapKeySuffix, mapKeysOf } from '../../../chart-spec/model/field'
 import { useDashboardDatasets } from '../model/datasets'
+import { useColumnValues } from '../model/useColumnValues'
 import '../board/dashboard-content.css'
 import {
   answerKeys,
@@ -144,6 +145,7 @@ function ConditionEditor({
   one,
   columns,
   choices,
+  moreChoices,
   label,
   t,
   onChange,
@@ -154,6 +156,7 @@ function ConditionEditor({
   one: PanelFilter
   columns: DatasetShape['columns']
   choices: string[]
+  moreChoices?: { loading: boolean; load: () => void; error?: string }
   label: (name: string) => string
   t: ReturnType<typeof useI18n>['t']
   onChange: (next: Partial<PanelFilter>) => void
@@ -268,6 +271,12 @@ function ConditionEditor({
           </div>)}
         </div> : null}
       </> : <Field label={t(relative ? 'dashboards.lastSpan' : 'dashboards.conditionValue')}>{value}</Field>}
+      {moreChoices && !range && !relative ? <div>
+        {moreChoices.error ? <p className="field-error" role="alert">{moreChoices.error}</p> : null}
+        <Button size="sm" type="button" loading={moreChoices.loading} onClick={moreChoices.load}>
+          {t(moreChoices.error ? 'common.retry' : 'dashboards.loadMoreValues')}
+        </Button>
+      </div> : null}
       {choices.length > 0 ? (
         <datalist id={valuesId}>
           {choices.map((one) => (
@@ -349,7 +358,7 @@ export function ExplorePage() {
   const { homeKey } = useSpace()
   const { id: boardRef = '', panelId } = useParams()
   const id = workspaceRouteID(boardRef)
-  const { t, locale } = useI18n()
+  const { t, locale, errorText } = useI18n()
   const space = useSpace()
   const navigate = useNavigate()
 
@@ -540,15 +549,9 @@ export function ExplorePage() {
   )
 
   const conditionField = filterableColumns.find((one) => one.name === editingCondition?.filter.field)
-  const conditionValues = useQuery({
-    queryKey: ['dataset-values', homeKey, form?.dataset ?? '', conditionField?.name ?? ''],
-    queryFn: () => api.listColumnValues(form!.dataset, conditionField!.name, homeKey),
-    enabled: Boolean(form?.dataset && conditionField?.show &&
-      ['text', 'boolean'].includes(conditionField.type) && !conditionField.time && !arrayParents(conditionField.name).length),
-    staleTime: 60_000,
-  })
-  const choices = (conditionValues.data?.rows ?? [])
-    .flatMap(([value]) => value == null || value === '' ? [] : [String(value)])
+  const conditionValues = useColumnValues(homeKey, form?.dataset ?? '', conditionField?.name ?? '',
+    Boolean(form?.dataset && conditionField?.show && ['text', 'boolean'].includes(conditionField.type) &&
+      !conditionField.time && !arrayParents(conditionField.name).length))
 
   const addCondition = (field?: string, trigger = addConditionButton.current) => {
     const chosen = field ? filterableColumns.find((one) => one.name === field) : filterableColumns[0]
@@ -1807,7 +1810,12 @@ export function ExplorePage() {
       {editingCondition ? <ConditionEditor
         one={editingCondition.filter}
         columns={filterableColumns}
-        choices={choices}
+        choices={conditionValues.values}
+        moreChoices={conditionValues.hasNextPage ? {
+          loading: conditionValues.isFetchingNextPage,
+          load: () => void conditionValues.fetchNextPage({ cancelRefetch: false }),
+          error: conditionValues.isFetchNextPageError ? errorText(conditionValues.error) : undefined,
+        } : undefined}
         label={fieldLabel}
         t={t}
         onChange={(next) => setEditingCondition((current) =>

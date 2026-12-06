@@ -15,6 +15,7 @@ import type {
   UpdateDataSourcePayload,
 } from '@console/types'
 import { DataSourceProbeResult } from './DataSourceProbeResult'
+import { DatasetDomainPrincipalPicker, principalKey } from '../../pages/datasets/DatasetDomainPrincipalPicker'
 
 export function DataSourceDialog({
   source,
@@ -100,30 +101,10 @@ export function DataSourceDialog({
     setGrantsTouched(false)
   }, [grantQuery.data])
 
-  const peopleQuery = useQuery({
-    queryKey: ['users', 'grant-picker'],
-    queryFn: () => api.listUsers({ pageSize: 100 }),
-    enabled: restricted && Boolean(source),
-  })
-  const groupQuery = useQuery({
-    queryKey: ['groups', 'grant-picker'],
-    queryFn: () => api.listGroups({ pageSize: 100 }),
-    enabled: restricted && Boolean(source),
-  })
-
-  const granted = new Set(grants.map((grant) => `${grant.principalType}:${grant.principalId}`))
-  const addGrant = (value: string) => {
-    const [kind, id] = value.split(':')
-    if (!kind || !id) return
-    const name =
-      kind === 'user'
-        ? peopleQuery.data?.items.find((item) => item.id === id)?.name
-        : groupQuery.data?.items.find((item) => item.id === id)?.name
-    setGrants((current) =>
-      current.some((grant) => grant.principalType === kind && grant.principalId === id)
-        ? current
-        : [...current, { principalType: kind as 'user' | 'group', principalId: id, name }],
-    )
+  const granted = new Set(grants.map(principalKey))
+  const addGrant = (grant: DatasourceGrant) => {
+    setGrants((current) => current.some((item) => principalKey(item) === principalKey(grant))
+      ? current : [...current, grant])
     setGrantsTouched(true)
   }
   const removeGrant = (drop: DatasourceGrant) => {
@@ -467,39 +448,8 @@ export function DataSourceDialog({
                   </li>
                 ))}
                 <li className="grant-add">
-                  <Select
-                    value=""
-                    disabled={!can('data:datasources:update')}
-                    onChange={(event) => addGrant(event.target.value)}
-                  >
-                    <option value="">{t('datasource.grantAdd')}</option>
-                    {(peopleQuery.data?.items ?? []).some(
-                      (item) => !granted.has(`user:${item.id}`),
-                    ) ? (
-                      <optgroup label={t('datasource.grantsPeople')}>
-                        {(peopleQuery.data?.items ?? [])
-                          .filter((item) => !granted.has(`user:${item.id}`))
-                          .map((item) => (
-                            <option key={item.id} value={`user:${item.id}`}>
-                              {item.name} · {item.username}
-                            </option>
-                          ))}
-                      </optgroup>
-                    ) : null}
-                    {(groupQuery.data?.items ?? []).some(
-                      (item) => !granted.has(`group:${item.id}`),
-                    ) ? (
-                      <optgroup label={t('datasource.grantsGroups')}>
-                        {(groupQuery.data?.items ?? [])
-                          .filter((item) => !granted.has(`group:${item.id}`))
-                          .map((item) => (
-                            <option key={item.id} value={`group:${item.id}`}>
-                              {item.name}
-                            </option>
-                          ))}
-                      </optgroup>
-                    ) : null}
-                  </Select>
+                  <DatasetDomainPrincipalPicker chosen={granted}
+                    disabled={!can('data:datasources:update')} onSelect={addGrant} />
                 </li>
               </ul>
             ) : (

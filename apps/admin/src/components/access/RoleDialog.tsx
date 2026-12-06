@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Avatar, Button, Field, Input, Modal, Pagination, Spinner, Tabs, Toggle } from '@console/components/ui'
 import { useContentLanguage } from '@console/state/contentLanguage'
 import { LocalizedContent } from '@console/components/LocalizedContent'
@@ -61,10 +61,12 @@ export function RoleDialog({
     enabled: open && Boolean(role),
   })
 
-  const candidates = useQuery({
-    queryKey: ['users', { q: debouncedMemberSearch, pageSize: 8 }],
-    queryFn: () => api.listUsers({ q: debouncedMemberSearch || undefined, pageSize: 8 }),
+  const candidates = useInfiniteQuery({
+    queryKey: ['users', 'role-member-candidates', debouncedMemberSearch],
+    queryFn: ({ pageParam }) => api.listUsers({ q: debouncedMemberSearch, page: pageParam, pageSize: 8 }),
     enabled: open && tab === 'members' && debouncedMemberSearch.length > 0,
+    initialPageParam: 1,
+    getNextPageParam: (last) => last.page * last.pageSize < last.total ? last.page + 1 : undefined,
   })
 
   const membersQuery = useQuery({
@@ -121,7 +123,7 @@ export function RoleDialog({
 
   const canAssign = can('platform:users:update')
   const memberIds = new Set((membersQuery.data?.items ?? []).map((member) => member.id))
-  const matched = candidates.data?.items ?? []
+  const matched = candidates.data?.pages.flatMap((page) => page.items) ?? []
   const suggestions = matched.filter(
     (candidate) => candidate.role !== role?.key && !memberIds.has(candidate.id),
   )
@@ -342,7 +344,7 @@ export function RoleDialog({
               </>
             )}
 
-            {comboOpen && comboAnchor && memberSearch.trim()
+            {comboOpen && comboAnchor && debouncedMemberSearch && memberSearch.trim() === debouncedMemberSearch
               ? createPortal(
                   <div
                     className="combo-popover"
@@ -355,7 +357,7 @@ export function RoleDialog({
                   >
                     {candidates.isPending ? (
                       <p className="combo-empty">{t('access.searching')}</p>
-                    ) : suggestions.length === 0 ? (
+                    ) : suggestions.length === 0 && !candidates.hasNextPage ? (
                       <p className="combo-empty">
                         {matched.length > 0
                           ? t('access.allMembers')
@@ -385,6 +387,9 @@ export function RoleDialog({
                         </button>
                       ))
                     )}
+                    {candidates.hasNextPage ? <Button type="button" size="sm"
+                      loading={candidates.isFetchingNextPage} onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => void candidates.fetchNextPage({ cancelRefetch: false })}>{t('common.loadMore')}</Button> : null}
                   </div>,
                   document.body,
                 )

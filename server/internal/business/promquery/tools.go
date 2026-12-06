@@ -12,7 +12,8 @@ import (
 type metricInput struct {
 	ConnectionID string `json:"connectionId" desc:"The connection ID returned by prometheus_list."`
 	PatternID    string `json:"patternId,omitempty" desc:"Optional pattern ID returned by prometheus_list. Select it to look at just that domain."`
-	Search       string `json:"search,omitempty" desc:"Search metric names by substring. Refine the search if the result is truncated."`
+	Search       string `json:"search,omitempty" desc:"Search metric names by substring."`
+	Cursor       string `json:"cursor,omitempty" desc:"Use nextCursor from the previous page with the same connection, pattern and search."`
 }
 
 type toolInput struct {
@@ -58,7 +59,7 @@ func Tools(s *Service) tooling.Provider {
 				return nil, err
 			}
 			if in.PatternID == "" && !limited {
-				return s.metrics(ctx, source, in.Search)
+				return s.metrics(ctx, source, in.Search, in.Cursor)
 			}
 			matchers := make([]string, 0, len(patterns))
 			for _, pattern := range patterns {
@@ -72,7 +73,7 @@ func Tools(s *Service) tooling.Provider {
 				}
 				return MetricList{Names: []string{}}, nil
 			}
-			return s.metrics(ctx, source, in.Search, matchers...)
+			return s.metrics(ctx, source, in.Search, in.Cursor, matchers...)
 		}, tooling.Appearance{Icon: "chart", Summary: []string{"search"}})
 	query := tooling.Define("prometheus_query",
 		"Run a read-only PromQL expression on an available connection. "+
@@ -89,7 +90,8 @@ func Tools(s *Service) tooling.Provider {
 	return tooling.ProviderOf("prometheus",
 		"For monitoring questions, use prometheus_list to discover authorized connections and the active metric patterns. "+
 			"Read the selected patterns' guidance as domain reference and pass the most relevant patternId to prometheus_metrics "+
-			"to find candidate names on its connection. When discoveryLimited is true, use discovered metric names or names "+
+			"to find candidate names on its connection. If more candidates are needed, pass nextCursor as cursor with the same discovery inputs. "+
+			"When discoveryLimited is true, use discovered metric names or names "+
 			"explicitly supplied by the user. Use native PromQL with prometheus_query on an authorized connection. "+
 			"PromQL is independent of dataset SQL. "+
 			"Samples carry Unix seconds and string values (including NaN and infinities). "+

@@ -470,8 +470,8 @@ export type AuthAPI = Pick<ReturnType<typeof sharedEndpoints>, 'authConfig' | 'l
 
 function sqlRunEndpoints(request: typeof adminRequest) {
   return {
-    listSQLRuns: (scope: { groupId?: string; dataSourceId?: string }) =>
-      request<{ items: SQLRun[] }>(`/sql/runs${toQuery(scope)}`),
+    listSQLRuns: (scope: { groupId?: string; dataSourceId?: string; cursor?: string }) =>
+      request<{ items: SQLRun[]; nextCursor?: string }>(`/sql/runs${toQuery(scope)}`),
     sqlRun: (id: string) => request<{ run: SQLRun }>(`/sql/runs/${encodeURIComponent(id)}`),
     sqlResult: (id: string, position: number, offset = 0, limit = 100) =>
       request<SQLResultPage>(`/sql/runs/${encodeURIComponent(id)}/results/${position}${toQuery({ offset, limit })}`),
@@ -802,8 +802,8 @@ export const workbenchApi = {
   prometheus: {
     connections: (group?: string) =>
       workbenchRequest<{ items: PrometheusConnectionRef[] }>(`/prometheus/connections${toQuery({ group })}`),
-    metrics: (id: string, q?: string, group?: string, pattern?: string) =>
-      workbenchRequest<{ metrics: PrometheusMetrics }>(`/prometheus/connections/${encodeURIComponent(id)}/metrics${toQuery({ group, q, pattern })}`),
+    metrics: (id: string, q?: string, group?: string, pattern?: string, cursor?: string) =>
+      workbenchRequest<{ metrics: PrometheusMetrics }>(`/prometheus/connections/${encodeURIComponent(id)}/metrics${toQuery({ group, q, pattern, cursor })}`),
     patterns: (group: string) =>
       workbenchRequest<{ settings: PrometheusWorkspacePatterns }>(`${prometheusHome(group)}/prometheus/patterns`),
     savePatterns: (group: string, settings: PrometheusWorkspacePatterns) =>
@@ -1054,9 +1054,9 @@ export const workbenchApi = {
     return workbenchRequest<{ items: StoredObject[]; more: boolean }>(`/objects${query ? `?${query}` : ''}`)
   },
 
-  listColumnValues: (slug: string, field: string, groupId = '', domainId = '') =>
-    workbenchRequest<DatasetAnswer>(`/datasets/${encodeURIComponent(slug)}/values?${new URLSearchParams({
-      field, ...(groupId ? { group: groupId } : {}), ...(domainId ? { domainId } : {}),
+  listColumnValues: (slug: string, field: string, groupId = '', domainId = '', offset?: number) =>
+    workbenchRequest<DatasetAnswer & { nextOffset?: number }>(`/datasets/${encodeURIComponent(slug)}/values${toQuery({
+      field, group: groupId || undefined, domainId: domainId || undefined, offset,
     })}`),
 
   listMapKeys: (slug: string, field: string, groupId = '') =>

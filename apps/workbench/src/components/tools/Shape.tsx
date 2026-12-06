@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
+import { Pagination } from '@console/components/ui'
 import { useI18n, type I18n } from '@console/i18n'
 
 // What to draw for a tool that has no view of its own. The rule is shape, not tool name: an answer
@@ -73,6 +74,7 @@ const MAX_COLUMNS = 5
 
 export function ShapeView({ result, fallbackLabel }: { result: Record<string, unknown>; fallbackLabel: string }): ReactNode {
   const { t } = useI18n()
+  const [page, setPage] = useState(1)
   const fields = shapeFields(result)
   if (fields) {
     return <dl className="tool-fields">
@@ -88,11 +90,13 @@ export function ShapeView({ result, fallbackLabel }: { result: Record<string, un
 
   const shaped = shapeRows(result)
   if (!shaped) return null
+  const pageSize = 50
+  const current = Math.min(page, Math.ceil(shaped.rows.length / pageSize))
+  const from = (current - 1) * pageSize
   const columns = [...new Set(shaped.rows.flatMap((row) => Object.keys(row)))].slice(0, MAX_COLUMNS)
   return <div className="tool-shape">
     <div className="tool-shape-head">
       <span>{shaped.label ?? fallbackLabel}</span>
-      <span className="tool-shape-count">{shaped.rows.length}</span>
     </div>
     <div className="tool-grid-scroll" role="region" tabIndex={0} aria-label={shaped.label ?? fallbackLabel}>
       <table className="tool-grid">
@@ -100,7 +104,7 @@ export function ShapeView({ result, fallbackLabel }: { result: Record<string, un
           <tr>{columns.map((column) => <th key={column} scope="col"><span title={column}>{column}</span></th>)}</tr>
         </thead>
         <tbody>
-          {shaped.rows.slice(0, 50).map((row, at) => (
+          {shaped.rows.slice(from, from + pageSize).map((row, at) => (
             <tr key={at}>
               {columns.map((column) => {
                 const value = row[column]
@@ -113,6 +117,6 @@ export function ShapeView({ result, fallbackLabel }: { result: Record<string, un
         </tbody>
       </table>
     </div>
-    {shaped.rows.length > 50 ? <span className="tool-shape-more">+{shaped.rows.length - 50}</span> : null}
+    <Pagination page={current} pageSize={pageSize} total={shaped.rows.length} onPageChange={setPage} />
   </div>
 }

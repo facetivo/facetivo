@@ -24,9 +24,15 @@ func enumerableColumn(column domain.DatasetColumn) bool {
 	return column.Dimension && column.Filterable && querylang.IsScalar(column.DataType)
 }
 
+type columnValuePage struct {
+	*domain.QueryResult
+	NextOffset int `json:"nextOffset,omitempty"`
+}
+
 // columnValues accepts one declared field and constructs the complete query on the server.
 func (s *DatasetService) columnValues(ctx context.Context, actor *domain.User,
-	slug, groupID, domainID, field string) (*domain.QueryResult, error) {
+	slug, groupID, domainID, field string, offset int) (*columnValuePage, error) {
+	const pageSize = 100
 	if err := s.RequireQueryGroup(ctx, actor, groupID); err != nil {
 		return nil, err
 	}
@@ -43,11 +49,24 @@ func (s *DatasetService) columnValues(ctx context.Context, actor *domain.User,
 	if strings.Contains(field, "[") {
 		key = "value"
 	}
-	return s.readColumnChoices(ctx, actor, dataset, domainID, domain.Question{
-		From: domain.Source{Dataset: dataset.Slug}, Distinct: true, Limit: 500,
+	result, err := s.readColumnChoices(ctx, actor, dataset, domainID, domain.Question{
+		From: domain.Source{Dataset: dataset.Slug}, Distinct: true, Limit: pageSize + 1, Offset: offset,
 		Select: []domain.Select{{Expr: value, Key: key}},
 		Order:  []domain.Sort{{Expr: value}},
 	})
+	if err != nil {
+		return nil, err
+	}
+	page := &columnValuePage{QueryResult: result}
+	if len(result.Rows) > pageSize {
+		result.Rows = result.Rows[:pageSize]
+		result.RowCount = len(result.Rows)
+		result.Truncated = true
+	}
+	if result.Truncated && len(result.Rows) > 0 {
+		page.NextOffset = offset + len(result.Rows)
+	}
+	return page, nil
 }
 
 func (s *DatasetService) mapKeys(ctx context.Context, actor *domain.User,

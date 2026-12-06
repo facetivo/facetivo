@@ -154,6 +154,7 @@ export default function ToolCall({ message, tool, pendingCallId, paused = false,
             <ToolRequestView name={name} request={request} />
             <ToolResultView name={name} result={result} onOpenPage={onOpenPage} />
           </>}
+          {typeof result.nextPage === 'number' && result.nextPage > 0 ? <p className="tool-note">{t('tools.moreInChat')}</p> : null}
           {/* With a view, the payload is one folded line: the same statement and rows twice on screen
               is two accounts of one fact, and a reader has to work out which to believe. */}
           {hasView || hasAsk ? (

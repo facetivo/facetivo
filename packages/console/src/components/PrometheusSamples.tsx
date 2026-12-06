@@ -1,5 +1,7 @@
+import { useState } from 'react'
 import { useI18n } from '../i18n'
 import type { PrometheusResult } from '../types'
+import { Pagination } from './ui'
 import './prometheus-samples.css'
 
 export function prometheusLabel(labels: Record<string, string>) {
@@ -14,16 +16,18 @@ export function PrometheusSampleNotices({ result }: { result: PrometheusResult }
   </>
 }
 
-export function PrometheusSamples({ result, limit, offset = 0, name }: {
-  result: PrometheusResult; limit?: number; offset?: number; name?: string
-}) {
+export function PrometheusSamples({ result, name }: { result: PrometheusResult; name?: string }) {
   const { t, locale } = useI18n()
+  const [page, setPage] = useState(1)
   const date = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'medium' })
   const rows = result.series.flatMap((series, index) => {
     const label = prometheusLabel(series.labels) || (result.series.length > 1 ? t('prometheus.seriesAt', { index: index + 1 }) : '—')
     return series.samples.map((point) => ({ label, point }))
   })
-  const visible = rows.slice(offset, limit === undefined ? undefined : offset + limit)
+  const pageSize = 30
+  const current = Math.min(page, Math.max(1, Math.ceil(rows.length / pageSize)))
+  const offset = (current - 1) * pageSize
+  const visible = rows.slice(offset, offset + pageSize)
   return <div className="prometheus-samples">
     <PrometheusSampleNotices result={result} />
     {rows.length === 0 ? <p className="prometheus-result-notice">{t('prometheus.noSamples')}</p> :
@@ -38,5 +42,6 @@ export function PrometheusSamples({ result, limit, offset = 0, name }: {
             </tr>)}</tbody>
         </table>
       </div>}
+    <Pagination page={current} pageSize={pageSize} total={rows.length} onPageChange={setPage} />
   </div>
 }

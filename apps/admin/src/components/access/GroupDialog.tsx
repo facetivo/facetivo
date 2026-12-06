@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
 import { Avatar, Button, Field, Input, Modal, Spinner, Tabs } from '@console/components/ui'
 import { PlusIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
@@ -8,6 +8,9 @@ import { useToast } from '@console/state/toast'
 import type { Group, UpdateGroupPayload, User } from '@console/types'
 
 type Tab = 'members' | 'details'
+
+const nextPage = (page: { page: number; pageSize: number; total: number }) =>
+  page.page * page.pageSize < page.total ? page.page + 1 : undefined
 
 export function GroupDialog({
   open,
@@ -57,24 +60,26 @@ export function GroupDialog({
     return () => window.clearTimeout(timer)
   }, [addSearch])
 
-  const membersQuery = useQuery({
+  const membersQuery = useInfiniteQuery({
     queryKey: ['group-members', group?.id],
-    queryFn: () => api.groupMembers(group!.id),
-    enabled: open && Boolean(group),
+    queryFn: ({ pageParam }) => api.groupMembers(group!.id, { page: pageParam, pageSize: 30 }),
+    enabled: open && tab === 'members' && Boolean(group),
+    initialPageParam: 1, getNextPageParam: nextPage,
   })
 
-  const candidates = useQuery({
-    queryKey: ['users', { q: debounced, pageSize: 8 }],
-    queryFn: () => api.listUsers({ q: debounced || undefined, pageSize: 8 }),
-    enabled: open && debounced.length > 0,
+  const candidates = useInfiniteQuery({
+    queryKey: ['users', 'group-member-candidates', group?.id, debounced],
+    queryFn: ({ pageParam }) => api.listUsers({ q: debounced, page: pageParam, pageSize: 8, excludeGroupId: group!.id }),
+    enabled: open && tab === 'members' && Boolean(group) && debounced.length > 0,
+    initialPageParam: 1, getNextPageParam: nextPage,
   })
 
-  const members = membersQuery.data?.items ?? []
+  const members = membersQuery.data?.pages.flatMap((page) => page.items) ?? []
   const takenIds = new Set([
     ...members.map((member) => member.id),
     ...pendingAdds.map((user) => user.id),
   ])
-  const suggestions = (candidates.data?.items ?? []).filter((user) => !takenIds.has(user.id))
+  const suggestions = (candidates.data?.pages.flatMap((page) => page.items) ?? []).filter((user) => !takenIds.has(user.id))
 
   const detailsDirty =
     name.trim() !== (group?.name ?? '') ||
@@ -217,11 +222,11 @@ export function GroupDialog({
               />
             </div>
 
-            {debounced ? (
+            {debounced && addSearch.trim() === debounced ? (
               <div className="access-list">
                 {candidates.isPending ? (
                   <p className="field-hint">{t('access.searching')}</p>
-                ) : suggestions.length === 0 ? (
+                ) : suggestions.length === 0 && !candidates.hasNextPage ? (
                   <p className="field-hint">{t('groups.noCandidates', { query: debounced })}</p>
                 ) : (
                   suggestions.map((user) => (
@@ -242,6 +247,8 @@ export function GroupDialog({
                     </button>
                   ))
                 )}
+                {candidates.hasNextPage ? <Button type="button" size="sm" loading={candidates.isFetchingNextPage}
+                  onClick={() => void candidates.fetchNextPage({ cancelRefetch: false })}>{t('common.loadMore')}</Button> : null}
               </div>
             ) : null}
 
@@ -331,6 +338,8 @@ export function GroupDialog({
                     )
                   })}
                 </div>
+                {membersQuery.hasNextPage ? <Button type="button" size="sm" loading={membersQuery.isFetchingNextPage}
+                  onClick={() => void membersQuery.fetchNextPage({ cancelRefetch: false })}>{t('common.loadMore')}</Button> : null}
               </div>
             )}
 
