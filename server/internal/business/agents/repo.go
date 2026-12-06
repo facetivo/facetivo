@@ -95,10 +95,16 @@ type AgentListResult struct {
 // four things somebody types when they are looking for an agent they know exists.
 const agentWhere = agentVisibility + `
 	   AND ($3::text IS NULL OR coalesce(a.group_id::text, '') = $3)
-	   AND ($4 = '' OR a.name::text ILIKE '%' || $4 || '%'
-	                 OR a.description::text ILIKE '%' || $4 || '%'
-	                 OR a.model_id ILIKE '%' || $4 || '%'
-	                 OR u.name ILIKE '%' || $4 || '%')`
+	   AND ($4 = '' OR EXISTS (
+	                  SELECT 1 FROM jsonb_each_text(a.name) AS translation
+	                  WHERE strpos(lower(translation.value), lower($4)) > 0
+	                )
+	                OR EXISTS (
+	                  SELECT 1 FROM jsonb_each_text(a.description) AS translation
+	                  WHERE strpos(lower(translation.value), lower($4)) > 0
+	                )
+	                OR strpos(lower(a.model_id), lower($4)) > 0
+	                OR strpos(lower(u.name), lower($4)) > 0)`
 
 // ListAgentsFor is every agent this person may use, one page at a time. The access case is the same
 // rule the single-agent check uses; the list must not be a second, slightly different answer.

@@ -40,7 +40,7 @@ export interface ContentLanguageSetting {
 }
 
 export interface ContentLanguageReview {
-  gaps: { kind: 'agent' | 'dataset' | 'dashboard' | 'role'; id: string; name: string; field: string }[]
+  gaps: { kind: 'agent' | 'dataset' | 'dashboard' | 'role'; id: string; name: string; field: string; ownerName?: string; spaceName?: string }[]
   total: number
 }
 
@@ -797,6 +797,7 @@ export interface AgentGrant {
 export interface AgentShareTargets {
   users: { id: string; name: string; username: string }[]
   groups: { id: string; name: string }[]
+  nextPage?: number
 }
 
 export interface AgentPayload {

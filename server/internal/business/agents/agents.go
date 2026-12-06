@@ -66,7 +66,7 @@ type Spaces interface {
 	VisibleTo(ctx context.Context, actor *domain.User) ([]string, error)
 	PrincipalsExist(ctx context.Context, users, groups []string) (bool, error)
 	List(ctx context.Context, p groups.ListParams) (groups.ListResult, error)
-	ListForUser(ctx context.Context, userID, query string, limit int) ([]domain.GroupRef, error)
+	ListForUser(ctx context.Context, userID, query string, page, pageSize int) ([]domain.GroupRef, bool, error)
 }
 
 // AgentInput is what a form sends. It carries the whole configuration because an agent has no
@@ -321,32 +321,38 @@ type ShareGroup struct {
 }
 
 type ShareTargets struct {
-	Users  []ShareUser  `json:"users"`
-	Groups []ShareGroup `json:"groups"`
+	Users    []ShareUser  `json:"users"`
+	Groups   []ShareGroup `json:"groups"`
+	NextPage int          `json:"nextPage,omitempty"`
 }
 
 // ShareTargets is the search behind the sharing dialog. A group administrator may name any group;
 // everybody else is offered the groups they already belong to, which is the set they can explain.
 func (s *Service) ShareTargets(ctx context.Context, actor *domain.User,
-	query string) (ShareTargets, error) {
+	query string, page int) (ShareTargets, error) {
 	query = strings.TrimSpace(query)
+	page = max(page, 1)
+	const usersPerPage, groupsPerPage = 10, 20
 	users, err := s.users.List(ctx, accounts.ListParams{
-		Query: query, Status: string(domain.StatusActive), Page: 1, PageSize: 10,
+		Query: strings.TrimPrefix(query, "@"), Status: string(domain.StatusActive), ExcludeID: actor.ID,
+		Page: page, PageSize: usersPerPage,
 	})
 	if err != nil {
 		return ShareTargets{}, err
 	}
 	result := ShareTargets{
-		Users:  make([]ShareUser, 0, len(users.Items)),
-		Groups: make([]ShareGroup, 0, 10),
+		Users:    make([]ShareUser, 0, len(users.Items)),
+		Groups:   make([]ShareGroup, 0, groupsPerPage),
+		NextPage: platformdb.NextPage(page, usersPerPage, users.Total),
 	}
-	for _, user := range users.Items {
-		if user.ID == actor.ID {
-			continue
+	// The general users directory clamps a page beyond its end back to the final one.
+	// That page is already loaded here if the group results continue further.
+	if users.Page == page {
+		for _, user := range users.Items {
+			result.Users = append(result.Users, ShareUser{
+				ID: user.ID, Name: user.Name, Username: user.Username,
+			})
 		}
-		result.Users = append(result.Users, ShareUser{
-			ID: user.ID, Name: user.Name, Username: user.Username,
-		})
 	}
 
 	manageGroups, err := authorization.Allow(ctx, s.authz, actor, domain.PermGroupsUpdate)
@@ -354,20 +360,24 @@ func (s *Service) ShareTargets(ctx context.Context, actor *domain.User,
 		return ShareTargets{}, err
 	}
 	if manageGroups {
-		found, err := s.groups.List(ctx, groups.ListParams{Query: query, Page: 1, PageSize: 20})
+		found, err := s.groups.List(ctx, groups.ListParams{Query: query, Page: page, PageSize: groupsPerPage})
 		if err != nil {
 			return ShareTargets{}, err
 		}
 		for _, group := range found.Items {
 			result.Groups = append(result.Groups, ShareGroup{ID: group.ID, Name: group.Name})
 		}
+		result.NextPage = max(result.NextPage, platformdb.NextPage(page, groupsPerPage, found.Total))
 	} else {
-		found, err := s.groups.ListForUser(ctx, actor.ID, query, 20)
+		found, more, err := s.groups.ListForUser(ctx, actor.ID, query, page, groupsPerPage)
 		if err != nil {
 			return ShareTargets{}, err
 		}
 		for _, group := range found {
 			result.Groups = append(result.Groups, ShareGroup{ID: group.ID, Name: group.Name})
+		}
+		if more {
+			result.NextPage = page + 1
 		}
 	}
 	return result, nil

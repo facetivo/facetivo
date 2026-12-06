@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Field, InfoTip, Select, Spinner } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
@@ -10,10 +10,15 @@ import { DataScopeChoices, sameDataSelections } from './DataScopeChoices'
 export function GroupDataAdmission({ groupId }: { groupId: string }) {
   const { t, errorText } = useI18n()
   const [editing, setEditing] = useState(false)
+  const section = useRef<HTMLElement>(null)
   const admissionKey = ['groups', groupId, 'data-admission']
   const query = useQuery({ queryKey: admissionKey, queryFn: () => api.groupDataAdmission(groupId) })
 
-  return <section className="wb-settings-section wb-group-data">
+  useEffect(() => {
+    if (window.location.hash === '#data-admission') section.current?.scrollIntoView({ block: 'start' })
+  }, [])
+
+  return <section id="data-admission" ref={section} className="wb-settings-section wb-group-data">
     <div className="heading-with-info">
       <h2 className="wb-settings-title">{t('spaces.dataAdmission')}</h2>
       <InfoTip label={t('spaces.dataAdmission')}>{t('spaces.dataAdmissionHint')}</InfoTip>

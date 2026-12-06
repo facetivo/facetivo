@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useAuth } from '@console/state/auth'
 import { useSpaceOrNull } from '../../state/space'
 import { createPortal } from 'react-dom'
@@ -6,30 +6,37 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Button,
   Combobox,
+  EmptyState,
   Field,
   IconButton,
   InfoTip,
   Input,
+  Menu,
   Modal,
   Select,
   Spinner,
+  Tabs,
+  Textarea,
   Toggle,
 } from '@console/components/ui'
 import {
-  CheckIcon,
-  ChevronDownIcon,
+  ChevronRightIcon,
   CloseIcon,
+  EyeIcon,
+  MaximizeIcon,
+  MoreIcon,
   PlusIcon,
   TrashIcon,
+  WorkbenchIcon,
 } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { useContentLanguage } from '@console/state/contentLanguage'
 import { LocalizedContent } from '@console/components/LocalizedContent'
 import { press } from '@console/lib/analytics'
 import { catalogs, isLocale, type Locale } from '@console/i18n/locales'
-import type { MessageKey } from '@console/i18n/locales'
 import { ApiError, workbenchApi as api } from '@console/lib/api'
 import { localizedText } from '@console/lib/text'
+import { validateFields } from '@console/lib/validation'
 import { useToast } from '@console/state/toast'
 import type {
   Agent,
@@ -41,30 +48,57 @@ import type {
   ToolInfo,
 } from '@console/types'
 import AgentGlyph, { AGENT_ICONS } from './AgentGlyph'
+import { AgentToolGroups } from './AgentToolGroups'
+import { useAgentSettingSummaries } from './useAgentSettingSummaries'
 import { AgentDataScopeDialog } from './AgentDataScopeDialog'
 import { AgentMetricPatternsDialog } from './AgentMetricPatternsDialog'
 import { HandbookDefaultsDrawer } from '../HandbookDefaultsDrawer'
 import ShareAgentDialog from './ShareAgentDialog'
-import ToolGlyph from '../../pages/chat/thread/ToolGlyph'
 import { OutboundChannels } from '../../pages/integrations/OutboundChannels'
 import '../../pages/configuration.css'
+import './agent-editor.css'
 
 const MAX_STARTERS = 4
 const MAX_PROMPT = 32000
+const fieldLocations = [
+  { field: 'name', section: 'identity', control: 'ag-name' },
+  { field: 'description', section: 'identity', control: 'ag-description' },
+  { field: 'icon', section: 'identity' },
+  { field: 'providerId', section: 'model', control: 'ag-provider' },
+  { field: 'modelId', section: 'model', control: 'ag-model-id' },
+  { field: 'contextWindow', section: 'model', control: 'ag-context' },
+  { field: 'reasoningEffort', section: 'model', control: 'ag-effort' },
+  { field: 'systemPrompt', section: 'instructions', control: 'ag-prompt' },
+  { field: 'tools', section: 'tools' },
+  { field: 'starters', section: 'starters' },
+  { field: 'visibility', section: 'settings', control: 'ag-visibility' },
+] as const
+type FieldLocation = typeof fieldLocations[number]
+type AgentTab = 'configuration' | 'tools' | 'settings'
 
 // The content languages are the interface languages: a language the editor cannot show is not a
 // language an author can write. `locales` comes from the i18n catalog, which is the other half of
 // the server's domain.ContentLocales list.
 
-// The domains are a fixed vocabulary, so their headings can be translated; a tool's name and
-// sentence cannot, because they belong to the domain that wrote the tool. This table is headings,
-// not tool knowledge.
-const DOMAIN_LABELS: Record<string, MessageKey> = {
-  memory: 'agents.domain.memory',
-  notes: 'agents.domain.notes',
-  datasources: 'agents.domain.datasources',
-  datasets: 'agents.domain.datasets',
-  context: 'agents.domain.context',
+function AgentSettingRow({ title, help, summary, action, error, notice }: {
+  title: string
+  help?: string
+  summary?: string
+  action?: ReactNode
+  error?: ReactNode
+  notice?: string
+}) {
+  return <div className="ag-setting-row">
+    <div className="heading-with-info">
+      <h3 className="ag-setting-name">{title}</h3>
+      {help ? <InfoTip label={title}>{help}</InfoTip> : null}
+    </div>
+    {action || summary ? <div className="ag-setting-action">
+      {summary ? <span className="ag-setting-summary" title={summary}>{summary}</span> : null}{action}
+    </div> : null}
+    {notice ? <p className="ag-setting-notice ag-note">{notice}</p> : null}
+    {error}
+  </div>
 }
 
 interface FormState {
@@ -89,6 +123,9 @@ interface FormState {
 interface Props {
   agentId?: string
   providers: Provider[]
+  providersPending?: boolean
+  providersError?: string
+  onRetryProviders?: () => void
   /** The space a new agent is made in: an empty id is the person's own, otherwise a group. */
   home: string
   homeName: string
@@ -206,6 +243,9 @@ function signatureOf(form: FormState): string {
 export default function AgentEditor({
   agentId,
   providers,
+  providersPending = false,
+  providersError,
+  onRetryProviders,
   home,
   homeName,
   onDirtyChange,
@@ -243,31 +283,38 @@ export default function AgentEditor({
   const [baseline, setBaseline] = useState<string | null>(null)
   const [touched, setTouched] = useState(false)
   const [errors, setErrors] = useState<Record<string, string>>({})
+  const [selectedLanguage, setSelectedLanguage] = useState<Locale>()
+  const [addedLanguages, setAddedLanguages] = useState<Locale[]>([])
+  const [focusError, setFocusError] = useState<FieldLocation>()
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
   const [scopeOpen, setScopeOpen] = useState(false)
   const [metricPatternsOpen, setMetricPatternsOpen] = useState(false)
   const [handbookOpen, setHandbookOpen] = useState(false)
   const [outboundOpen, setOutboundOpen] = useState(false)
-  const [currentSection, setCurrentSection] = useState('identity')
+  const [activeTab, setActiveTab] = useState<AgentTab>(outboundLinked ? 'settings' : 'configuration')
+  const tabId = useId()
   const scrollArea = useRef<HTMLDivElement>(null)
-  const jumpDestination = useRef<number | null>(null)
+  const starterList = useRef<HTMLDivElement>(null)
+  const addStarter = useRef<HTMLButtonElement>(null)
   const interfaceLanguage = useRef(locale)
   interfaceLanguage.current = locale
   const currentForm = useRef(form)
   currentForm.current = form
   const appliedAgent = useRef<{ id: string; version: number } | null>(null)
   const saveVersion = useRef(0)
+  const starting = useRef(false)
+  const customTools = useRef<string[] | undefined>(undefined)
   const [reloadOpen, setReloadOpen] = useState(false)
   const [conflict, setConflict] = useState(false)
-  // Which tool groups are folded. All open on arrival: the list is short enough to scan, and a
-  // group that started closed is a capability somebody never learns exists.
-  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
+  const [promptExpanded, setPromptExpanded] = useState(false)
+  const expandedPrompt = useRef<HTMLTextAreaElement>(null)
 
   const applyAgent = (nextAgent: Agent) => {
     const next = formOf(nextAgent)
     appliedAgent.current = { id: nextAgent.id, version: nextAgent.version }
     saveVersion.current = nextAgent.version
+    customTools.current = undefined
     currentForm.current = next
     setForm(next)
     setBaseline(signatureOf(next))
@@ -330,7 +377,10 @@ export default function AgentEditor({
     }))
   }, [editingId, choices, form.providerId])
 
-  const currentProvider = providers.find((provider) => provider.id === form.providerId)
+  const savedProvider = providers.find((provider) => provider.id === form.providerId)
+  const savedModel = savedProvider?.models.find((model) => model.id === form.modelId)
+  const currentProvider = savedProvider?.enabled ? savedProvider : undefined
+  const selectableProvider = providerChoices.some((provider) => provider.id === form.providerId)
   const models = useMemo(
     () =>
       (currentProvider?.models ?? []).filter(
@@ -341,6 +391,10 @@ export default function AgentEditor({
   const currentModel = models.find((model) => model.id === form.modelId)
   const contextOptions = currentModel?.contextWindows ?? []
   const effortOptions = currentModel?.reasoningEfforts ?? []
+  const contextUnavailable = form.contextWindow !== 0 && contextOptions.length > 0 &&
+    !contextOptions.some((option) => option.value === form.contextWindow)
+  const effortUnavailable = form.reasoningEffort !== '' && effortOptions.length > 0 &&
+    !effortOptions.includes(form.reasoningEffort)
 
   const groups = useMemo(() => {
     const order: string[] = []
@@ -371,9 +425,19 @@ export default function AgentEditor({
   const canEditOutbound = showOutbound && (!agent?.groupId || Boolean(space?.canManage))
   const canConfigureScope = Boolean(scopeGroup && scopeGroup === space?.homeKey && space.canEdit)
   const canConfigureMetrics = Boolean(agent && space && (scopeGroup ? canConfigureScope : !readOnly && space.personal))
+  const settingsSummary = useAgentSettingSummaries(agent?.id ?? '', scopeGroup, {
+    visible: activeTab === 'settings',
+    editable: !readOnly,
+    outbound: showOutbound,
+    metrics: canConfigureMetrics,
+    customScope: canConfigureScope && agent?.customDataScope === true,
+  })
 
   const dirty =
     creating ? touched : baseline !== null && signatureOf(form) !== baseline
+  const toolsReady = toolsQuery.data !== undefined
+  const showSettings = !readOnly || showOutbound || Boolean(scopeGroup) || canConfigureMetrics
+  const tab = activeTab === 'settings' && !showSettings ? 'configuration' : activeTab
 
   useEffect(() => {
     onDirtyChange(dirty)
@@ -390,7 +454,7 @@ export default function AgentEditor({
   }, [dirty])
 
   const patch = (fields: Partial<FormState>) => {
-    if (readOnly || remove.isPending) return
+    if (readOnly || starting.current || remove.isPending) return
     const nextForm = { ...currentForm.current, ...fields }
     currentForm.current = nextForm
     setForm(nextForm)
@@ -430,12 +494,12 @@ export default function AgentEditor({
   }
 
   const setAllTools = (all: boolean) => {
-    // Turning the master switch off starts from everything rather than nothing: an author is more
-    // often removing a few capabilities from the default than adding every one back by hand.
-    patch({
-      toolsAll: all,
-      tools: all ? [] : form.tools.length > 0 ? form.tools : allToolNames,
-    })
+    if (all) {
+      customTools.current = currentForm.current.tools
+      patch({ toolsAll: true, tools: [] })
+    } else if (toolsReady) {
+      patch({ toolsAll: false, tools: customTools.current ?? allToolNames })
+    }
   }
 
   const setGroupTools = (names: string[], on: boolean) => {
@@ -447,12 +511,33 @@ export default function AgentEditor({
     patch({ tools: [...next] })
   }
 
-  const toggleGroup = (provider: string) => {
-    setCollapsedGroups((current) => ({ ...current, [provider]: !current[provider] }))
-  }
-
   const patchStarterSet = (language: Locale, values: string[]) => {
     patch({ starters: { ...form.starters, [language]: values } })
+  }
+
+  const focusStarter = (index: number) => {
+    requestAnimationFrame(() => {
+      const next = starterList.current?.querySelectorAll('input')[index] ?? addStarter.current
+      next?.focus()
+    })
+  }
+
+  const selectLanguage = (language: Locale) => {
+    setSelectedLanguage(language)
+    if (language !== contentLocale) {
+      setAddedLanguages((current) => current.includes(language) ? current : [...current, language])
+    }
+  }
+  const hasLanguage = (language: Locale) => addedLanguages.includes(language) ||
+    Boolean(form.name[language]?.trim() || form.description[language]?.trim() ||
+      form.starters[language]?.some((starter) => starter.trim()))
+
+  const revealError = (reported: Record<string, string>) => {
+    const location = fieldLocations.find(({ field }) => reported[field])
+    if (!location) return
+    if (location.section === 'identity' || location.section === 'starters') selectLanguage(contentLocale)
+    setActiveTab(location.section === 'tools' || location.section === 'settings' ? location.section : 'configuration')
+    setFocusError(location)
   }
 
   const save = useMutation({
@@ -471,6 +556,7 @@ export default function AgentEditor({
       queryClient.setQueryData(['agent', result.agent.id], { agent: result.agent })
       void queryClient.invalidateQueries({ queryKey: ['agents'] })
       if (unchanged) {
+        customTools.current = undefined
         currentForm.current = next
         setForm(next)
       }
@@ -487,8 +573,10 @@ export default function AgentEditor({
           setConflict(true)
           void agentQuery.refetch()
         }
-        setErrors(fieldText(failure))
-        push('error', t('agents.saveFailed'), failure.message)
+        const reported = fieldText(failure)
+        setErrors(reported)
+        revealError(reported)
+        push('error', t('agents.saveFailed'), errorText(failure))
         return
       }
       push('error', t('agents.saveFailed'), errorText(failure))
@@ -500,11 +588,8 @@ export default function AgentEditor({
       const result = await api.startAgentConversation(editingId!)
       return { id: result.conversation.id, groupId: result.conversation.groupId }
     },
-    onSuccess: ({ id, groupId }) => {
-      queryClient.invalidateQueries({ queryKey: ['conversations'] })
-      onStartChat(id, groupId)
-    },
     onError: (failure) => push('error', t('agents.startChat'), errorText(failure)),
+    onSettled: () => { starting.current = false },
   })
 
   const remove = useMutation({
@@ -519,28 +604,15 @@ export default function AgentEditor({
     onError: (failure) => push('error', t('agents.delete'), errorText(failure)),
   })
 
-  const jump = (section: string) => {
-    const area = scrollArea.current
-    const target = area?.querySelector<HTMLElement>(`#ag-${section}`)
-    if (!area || !target) return
-    if (target instanceof HTMLDetailsElement) target.open = true
-    const margin = parseFloat(getComputedStyle(target).scrollMarginTop) || 0
-    const offset = area.scrollTop + target.getBoundingClientRect().top - area.getBoundingClientRect().top - margin
-    const top = Math.max(0, Math.min(offset, area.scrollHeight - area.clientHeight))
-    setCurrentSection(section)
-    jumpDestination.current = Math.abs(area.scrollTop - top) > 1 ? top : null
-    area.scrollTo({ top, behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
-  }
-
-  const trackSection = (area: HTMLDivElement) => {
-    if (jumpDestination.current !== null) return
-    const nodes = Array.from(area.querySelectorAll<HTMLElement>('.ag-section[id]'))
-    const atEnd = area.scrollTop > 0 && area.scrollTop + area.clientHeight >= area.scrollHeight - 1
-    const readingLine = area.getBoundingClientRect().top + Math.min(area.clientHeight / 5, 80)
-    const first = nodes[0]
-    const current = atEnd ? nodes.at(-1) : nodes.reverse().find((node) => node.getBoundingClientRect().top <= readingLine) ?? first
-    if (current) setCurrentSection(current.id.slice('ag-'.length))
-  }
+  useEffect(() => {
+    if (!focusError || !scrollArea.current) return
+    const target = scrollArea.current.querySelector<HTMLElement>(`#ag-${focusError.section}`)
+    if (!target) return
+    const field = 'control' in focusError ? target.querySelector<HTMLElement>(`#${focusError.control}`) : null
+    const focusTarget = field ?? target
+    focusTarget.focus()
+    setFocusError(undefined)
+  }, [focusError])
 
   if (editingId && agentQuery.isPending) {
     return (
@@ -553,22 +625,19 @@ export default function AgentEditor({
   }
 
   if (editingId && !agent && agentQuery.isError) {
-    return (
-      <div className="ag-workspace ag-empty-main">
-        <span className="ag-empty-glyph">
-          <AgentGlyph icon="compass" size={26} />
-        </span>
-        <h1 className="ag-empty-title" role="alert">{errorText(agentQuery.error)}</h1>
-        <Button variant="secondary" onClick={() => void agentQuery.refetch()}>{t('docs.reload')}</Button>
-        <Button variant="secondary" onClick={onBack}>
-          {t('agents.backToList')}
-        </Button>
+    const unavailable = agentQuery.error instanceof ApiError && [403, 404].includes(agentQuery.error.status)
+    const title = <h1 className="wb-resource-title">{t('agents.title')}</h1>
+    return <>
+      {headSlot ? createPortal(title, headSlot) : title}
+      <div className="ag-empty-main" role="alert">
+        <EmptyState title={t(unavailable ? 'agents.notFound' : 'agents.loadFailed')}
+          description={unavailable ? '' : errorText(agentQuery.error)}
+          action={unavailable ? (!headSlot ? <Button size="sm" onClick={onBack}>{t('agents.backToList')}</Button> : undefined)
+            : <Button size="sm" onClick={() => void agentQuery.refetch()}>{t('common.retry')}</Button>} />
       </div>
-    )
+    </>
   }
 
-  const providerName = currentProvider?.name ?? ''
-  const modelName = currentModel?.displayName || currentModel?.id
   const headerName = localizedText(form.name, contentLocale, locale)
   const defaultNameMissing = !form.name[contentLocale]?.trim()
   const accessMeta = readOnly
@@ -576,52 +645,56 @@ export default function AgentEditor({
       ? t('agents.platformAgent')
       : agent?.ownerName ? t('agents.sharedBy', { name: agent.ownerName }) : t('agents.sharedTag')
     : ''
-  const meta = [...new Set([accessMeta, providerName, modelName].filter(Boolean))].join(' · ')
-
-  const sections = [
-    { id: 'identity', label: t('agents.identity') },
-    { id: 'model', label: t('agents.model') },
-    { id: 'instructions', label: t('agents.instructions') },
-    ...(!readOnly ? [{ id: 'handbook', label: t('handbook.defaults') }] : []),
-    ...(showOutbound ? [{ id: 'outbound', label: t('integrations.outboundChannels') }] : []),
-    { id: 'tools', label: t('agents.tools') },
-    ...(scopeGroup ? [{ id: 'data-scope', label: t('agents.dataScope') }] : []),
-    ...(canConfigureMetrics ? [{ id: 'metric-patterns', label: t('prometheus.patterns') }] : []),
-    { id: 'starters', label: t('agents.starters') },
-    ...(editingId && !readOnly ? [{ id: 'sharing', label: t('agents.share') }] : []),
-    ...(editingId && !readOnly ? [{ id: 'advanced', label: t('agents.advanced') }] : []),
+  const sections: { value: AgentTab; label: string }[] = [
+    { value: 'configuration', label: t('agents.configuration') },
+    { value: 'tools', label: t('agents.tools') },
+    ...(showSettings ? [{ value: 'settings' as const, label: t('agents.settings') }] : []),
   ]
 
-  const canSave =
-    !readOnly &&
-    !defaultNameMissing &&
-    form.providerId !== '' &&
-    form.modelId !== ''
+  const canUseModel = Boolean(currentProvider && currentModel && !contextUnavailable && !effortUnavailable)
+  const canSave = !readOnly && canUseModel && !starting.current
+  const beginConversation = () => {
+    if (dirty || !canUseModel || starting.current || save.isPending || remove.isPending || conflict) return
+    starting.current = true
+    start.mutate(undefined, { onSuccess: ({ id, groupId }) => {
+      void queryClient.invalidateQueries({ queryKey: ['conversations'] })
+      onStartChat(id, groupId)
+    } })
+  }
+  const saveForm = () => {
+    if (!canSave || !dirty || save.isPending || remove.isPending || conflict) return
+    if (defaultNameMissing) {
+      revealError({ name: t('agents.defaultNameRequired') })
+      return
+    }
+    if (tab !== 'configuration' || validateFields(scrollArea.current)) save.mutate(currentForm.current)
+  }
+
+  const panel = (value: AgentTab) => ({
+    id: `${tabId}-panel-${value}`, role: 'tabpanel', 'aria-labelledby': `${tabId}-tab-${value}`, hidden: tab !== value,
+  })
 
   const head = (
-      <header className="ag-header">
-        <div className="ag-header-inner">
-        <span className="ag-header-glyph">
-          <AgentGlyph icon={form.icon} size={18} />
-        </span>
-        <div className="ag-header-text">
-          <h1 className="wb-resource-title" title={headerName}>{headerName.trim() || t('agents.new')}</h1>
-          {errors.name || meta ? <p className={`ag-header-meta${errors.name ? ' ag-header-error' : ''}`}>
-            {errors.name || meta}
-          </p> : null}
-        </div>
-        {readOnly ? <span className="ag-readonly">{t('agents.readOnly')}</span> : null}
-        {dirty && !readOnly ? <span className="ag-dirty">{t('agents.unsaved')}</span> : null}
-        {conflict && !readOnly ? <Button size="sm" variant="secondary" disabled={save.isPending || remove.isPending} onClick={() => setReloadOpen(true)}>{t('docs.reload')}</Button> : null}
+      <div className="ag-header">
+        <h1 className="wb-resource-title" title={headerName}>{headerName.trim() || t('agents.new')}</h1>
+        {readOnly ? <span className="ag-header-status" title={t('agents.readOnlyProfile')}>
+          <EyeIcon size={15} aria-hidden="true" /><span className="wb-visually-hidden">{t('agents.readOnlyProfile')}</span>
+        </span> : null}
+        {dirty && !readOnly ? <span className="ag-header-status" data-dirty role="status" title={t('agents.unsaved')}>
+          <span className="wb-visually-hidden">{t('agents.unsaved')}</span>
+        </span> : null}
         <div className="ag-header-actions">
           {editingId && agent ? <Button
             variant={readOnly ? 'primary' : 'secondary'}
             size="sm"
-            disabled={dirty || start.isPending || save.isPending || remove.isPending}
-            title={dirty ? t('agents.startChatHint') : undefined}
-            onClick={() => start.mutate()}
+            disabled={dirty || !canUseModel || save.isPending || remove.isPending || conflict}
+            loading={start.isPending}
+            icon={<WorkbenchIcon size={15} aria-hidden="true" />}
+            aria-label={t('agents.startChat')}
+            title={dirty ? t('agents.startChatHint') : t('agents.startChat')}
+            onClick={beginConversation}
           >
-            {t('agents.startChat')}
+            <span className="ag-start-label">{t('agents.startChat')}</span>
           </Button> : null}
           {!readOnly ? (
             <Button
@@ -629,486 +702,308 @@ export default function AgentEditor({
               size="sm"
               loading={save.isPending}
               disabled={!dirty || !canSave || remove.isPending || conflict}
-              onClick={() => { if (!save.isPending) save.mutate(currentForm.current) }}
+              onClick={saveForm}
             >
               {t('agents.save')}
             </Button>
           ) : null}
+          {editingId && agent && !readOnly ? <Menu label={t('workbench.moreActions')}
+            trigger={<IconButton label={t('workbench.moreActions')}><MoreIcon size={16} /></IconButton>}
+            items={[{ label: t('agents.delete'), icon: <TrashIcon size={14} />, tone: 'danger',
+              disabled: save.isPending || remove.isPending || start.isPending, onSelect: () => setDeleteOpen(true) }]} /> : null}
         </div>
-        </div>
-      </header>
+      </div>
   )
 
   return (
     <>
       {headSlot ? createPortal(head, headSlot) : null}
-      <div className={`ag-workspace${readOnly ? ' ag-workspace-readonly' : ''}`}>
+      <div className="ag-workspace">
         {headSlot ? null : head}
 
-      <nav className="ag-toc" aria-label={t('agents.sections')}>
-        <div className="ag-section-picker">
-          <Select aria-label={t('agents.sections')} value={currentSection} onChange={(event) => jump(event.target.value)}>
-            {sections.map((section) => <option key={section.id} value={section.id}>{section.label}</option>)}
-          </Select>
-        </div>
-        <div className="ag-toc-inner">
-          {sections.map((section) => (
-            <a
-              key={section.id}
-              href={`#ag-${section.id}`}
-              aria-current={currentSection === section.id ? 'location' : undefined}
-              className="ag-toc-item"
-              onClick={(event) => { event.preventDefault(); jump(section.id) }}
-            >
-              {section.label}
-            </a>
-          ))}
-        </div>
-      </nav>
+        <Tabs id={tabId} label={t('agents.sections')} className="ag-tabs" value={tab} items={sections} onChange={(next) => {
+          setActiveTab(next)
+          if (scrollArea.current) scrollArea.current.scrollTop = 0
+        }} />
 
-      <div className="ag-scroll" ref={scrollArea}
-        onScroll={(event) => trackSection(event.currentTarget)}
-        onScrollEnd={(event) => {
-          const destination = jumpDestination.current
-          jumpDestination.current = null
-          if (destination !== null && Math.abs(event.currentTarget.scrollTop - destination) > 1) trackSection(event.currentTarget)
-        }}>
-        <div className="ag-column">
-          {agentQuery.isError ? <p role="alert">{errorText(agentQuery.error)} <Button onClick={() => void agentQuery.refetch()}>{t('docs.reload')}</Button></p> : null}
-          {conflict ? <p role="alert">{t('docs.conflict')}</p> : null}
-          <section id="ag-identity" className="ag-section">
-            <header className="ag-section-head">
-              <h2 className="ag-section-title">{t('agents.identity')}</h2>
-              {editingId && actualHomeName ? <span className="configuration-inline-meta" title={actualHomeName}>{actualHomeName}</span> : null}
-            </header>
-            <LocalizedContent primary={contentLocale} defaultLocale={contentLocale} readOnly={readOnly}
-              errorLocale={errors.name || errors.description ? contentLocale : undefined}
-              written={(language) => Boolean(form.name[language]?.trim() || form.description[language]?.trim())}>
-              {(language) => {
-                const primary = language === contentLocale
-                const nameId = primary ? 'ag-name' : `ag-name-${language}`
-                const descriptionId = primary ? 'ag-description' : `ag-description-${language}`
-                return <>
-                  <Field label={t('agents.name')} htmlFor={nameId}
-                    error={primary ? errors.name || (defaultNameMissing && touched ? t('agents.defaultNameRequired') : undefined) : undefined}>
-                    <Input id={nameId} lang={language} value={form.name[language] ?? ''}
-                      required={primary && !readOnly}
-                      placeholder={(!primary ? localizedText(form.name, contentLocale, language).trim() : '') || t('agents.namePlaceholder')}
-                      maxLength={80} spellCheck={false} readOnly={readOnly}
-                      onChange={(event) => patch({ name: { ...form.name, [language]: event.target.value } })} />
-                  </Field>
-                  <Field label={t('agents.description')} htmlFor={descriptionId} error={primary ? errors.description : undefined}>
-                    <Input id={descriptionId} lang={language} value={form.description[language] ?? ''} disabled={readOnly} maxLength={500}
-                      placeholder={(!primary ? localizedText(form.description, contentLocale, language).trim() : '') || t('agents.descriptionPlaceholder')}
-                      onChange={(event) => patch({ description: { ...form.description, [language]: event.target.value } })} />
-                  </Field>
-                </>
-              }}
-            </LocalizedContent>
-            <Field label={t('agents.icon')}>
-              <div className="ag-icon-row" role="radiogroup" aria-label={t('agents.icon')}>
-                {AGENT_ICONS.map((icon) => (
-                  <button
-                    key={icon}
-                    type="button"
-                    role="radio"
-                    aria-checked={form.icon === icon}
-                    aria-label={icon}
-                    className={`ag-icon-choice${form.icon === icon ? ' ag-icon-choice-on' : ''}`}
-                    disabled={readOnly}
-                    onClick={() => patch({ icon })}
-                  >
-                    <AgentGlyph icon={icon} size={16} />
-                  </button>
-                ))}
-              </div>
-            </Field>
-
-          </section>
-
-          <section id="ag-model" className="ag-section">
-            <header className="ag-section-head">
-              <h2 className="ag-section-title">{t('agents.model')}</h2>
-            </header>
-
-            {providerChoices.length === 0 ? (
-              <p className="ag-note">{t('workbench.noModels')}</p>
-            ) : (
-              <>
-                <div className="ag-grid">
-                  <Field
-                    label={t('agents.provider')}
-                    htmlFor="ag-provider"
-                    error={errors.providerId}
-                  >
-                    <Select
-                      id="ag-provider"
-                      required={!readOnly}
-                      value={form.providerId}
-                      disabled={readOnly}
-                      invalid={Boolean(errors.providerId)}
-                      onChange={(event) => chooseProvider(event.target.value)}
-                    >
-                      {providerChoices.map((provider) => (
-                        <option key={provider.id} value={provider.id}>
-                          {provider.name}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
-
-                  <Field label={t('agents.modelId')} htmlFor="ag-model-id" error={errors.modelId} required={!readOnly}>
-                    <Combobox
-                      id="ag-model-id"
-                      value={form.modelId}
-                      disabled={readOnly}
-                      invalid={Boolean(errors.modelId)}
-                      placeholder={t('agents.modelId')}
-                      onChange={chooseModel}
-                      options={models.map((model) => ({
-                        value: model.id,
-                        label: model.displayName || model.id,
-                        keywords: model.id,
-                      }))}
-                    />
-                  </Field>
-
-                  {contextOptions.length > 0 ? (
-                    <Field
-                      label={t('agents.contextWindow')}
-                      htmlFor="ag-context"
-                      error={errors.contextWindow}
-                    >
-                      <Select
-                        id="ag-context"
-                        value={String(form.contextWindow)}
-                        disabled={readOnly}
-                        onChange={(event) =>
-                          patch({ contextWindow: Number(event.target.value) })
-                        }
-                      >
-                        {contextOptions.map((option) => (
-                          <option key={option.value} value={option.value}>
-                            {option.label || option.value}
-                          </option>
-                        ))}
-                      </Select>
-                    </Field>
-                  ) : null}
-
-                  {effortOptions.length > 0 ? (
-                    <Field
-                      label={t('agents.reasoningEffort')}
-                      htmlFor="ag-effort"
-                      error={errors.reasoningEffort}
-                    >
-                      <Select
-                        id="ag-effort"
-                        value={form.reasoningEffort}
-                        disabled={readOnly}
-                        onChange={(event) =>
-                          patch({ reasoningEffort: event.target.value as ReasoningEffort })
-                        }
-                      >
-                        {effortOptions.map((option) => (
-                          <option key={option} value={option}>
-                            {option}
-                          </option>
-                        ))}
-                      </Select>
-                    </Field>
-                  ) : null}
-                </div>
-              </>
-            )}
-            <div className="ag-switch-row configuration-runtime">
-              <span className="ag-switch-title" title={t('agents.asksHint')}>{t('agents.asks')}</span>
-              <Toggle checked={form.asks} onChange={(checked) => patch({ asks: checked })}
-                label={t('agents.asks')} disabled={readOnly} />
-            </div>
-          </section>
-
-          <section id="ag-instructions" className="ag-section">
-            <header className="ag-section-head">
-              <h2 className="ag-section-title">{t('agents.instructions')}</h2>
-            </header>
-            <textarea
-              className="input ag-textarea"
-              value={form.systemPrompt}
-              rows={6}
-              maxLength={MAX_PROMPT}
-              readOnly={readOnly}
-              placeholder={t('agents.instructionsPlaceholder')}
-              aria-label={t('agents.instructions')}
-              onChange={(event) => patch({ systemPrompt: event.target.value })}
-            />
-            {!readOnly && form.systemPrompt.length >= MAX_PROMPT * 0.9 ? <p className="ag-counter">
-              {form.systemPrompt.length.toLocaleString(locale)} / {MAX_PROMPT.toLocaleString(locale)}
-            </p> : null}
-          </section>
-
-          {!readOnly ? <section id="ag-handbook" className="ag-section">
-            <div className="ag-switch-row">
-              <div className="ag-switch-text">
-                <h2 className="ag-section-title">{t('handbook.defaults')}</h2>
-                {creating ? <p className="ag-switch-hint">{t('handbook.defaultsAfterCreate')}</p> : null}
-              </div>
-              {agent ? <Button type="button" size="sm" aria-label={t('handbook.defaults')}
-                disabled={save.isPending || remove.isPending} onClick={() => setHandbookOpen(true)}>{t('handbook.configureDefaults')}</Button> : null}
-            </div>
-          </section> : null}
-
-          {showOutbound && <section id="ag-outbound" className="ag-section">
-            <div className="ag-switch-row">
-              <h2 id="ag-outbound-title" className="ag-section-title">{t('integrations.outboundChannels')}</h2>
-              <Button id="ag-outbound-edit" size="sm" aria-labelledby="ag-outbound-edit ag-outbound-title"
-                onClick={() => setOutboundOpen(true)}>{t(canEditOutbound ? 'common.edit' : 'integrations.viewChannels')}</Button>
-            </div>
-          </section>}
-
-          <details id="ag-tools" className="ag-section configuration-disclosure">
-            <summary className="configuration-summary">
-              <span>{t('agents.tools')}</span>
-              <span className="configuration-inline-meta">{form.toolsAll ? t('agents.toolsAll') : `${form.tools.length} / ${allToolNames.length}`}</span>
-              <ChevronDownIcon size={14} />
-            </summary>
-
-            <div className="ag-switch-row">
-              <div className="ag-switch-text">
-                <div className="heading-with-info">
-                  <p className="ag-switch-title">{t('agents.toolsAll')}</p>
-                  <InfoTip label={t('agents.toolsAll')}>{t('agents.toolsAllHint')}</InfoTip>
-                </div>
-                {!form.toolsAll ? <p className="ag-switch-hint">
-                  {t('agents.toolsSelected', { count: form.tools.length, total: allToolNames.length })}
-                </p> : null}
-              </div>
-              <Toggle
-                checked={form.toolsAll}
-                onChange={setAllTools}
-                label={t('agents.toolsAll')}
-                disabled={readOnly}
-              />
-            </div>
-            {errors.tools ? <p className="field-error">{errors.tools}</p> : null}
-            {toolsQuery.isError ? <p className="field-error" role="alert">{errorText(toolsQuery.error)} <Button onClick={() => void toolsQuery.refetch()}>{t('docs.reload')}</Button></p> : null}
-
-            {!form.toolsAll ? (
-              toolsQuery.isPending ? (
-                <div className="ag-tools-loading">
-                  <Spinner />
-                </div>
-              ) : (
-                groups.map((group) => {
-                  const names = group.items.map((tool) => tool.name)
-                  const selectedCount = names.filter((name) => selectedTools.has(name)).length
-                  const all = selectedCount === names.length
-                  const partial = selectedCount > 0 && !all
-                  const folded = Boolean(collapsedGroups[group.provider])
-                  const label = DOMAIN_LABELS[group.provider]
-                    ? t(DOMAIN_LABELS[group.provider])
-                    : group.provider
-                  return (
-                    <div
-                      key={group.provider}
-                      className={`ag-tool-group${folded ? ' ag-tool-group-closed' : ''}`}
-                    >
-                      <div className="ag-tool-group-head">
-                        <button
-                          type="button"
-                          role="checkbox"
-                          aria-checked={all ? true : partial ? 'mixed' : false}
-                          aria-label={label}
-                          title={all ? t('agents.toolsClear') : t('agents.toolsSelectAll')}
-                          className={`ag-group-check${all ? ' ag-group-check-on' : ''}${
-                            partial ? ' ag-group-check-partial' : ''
-                          }`}
-                          disabled={readOnly}
-                          onClick={() => setGroupTools(names, !all)}
-                        >
-                          {all ? (
-                            <CheckIcon size={11} />
-                          ) : partial ? (
-                            <span className="ag-group-dash" />
-                          ) : null}
-                        </button>
-                        <button
-                          type="button"
-                          className="ag-group-toggle"
-                          aria-expanded={!folded}
-                          onClick={() => toggleGroup(group.provider)}
-                        >
-                          <span className="ag-tool-group-title">{label}</span>
-                          <span className="ag-tool-group-count">
-                            {selectedCount}/{names.length}
-                          </span>
-                          <ChevronDownIcon
-                            size={12}
-                            className={`ag-group-chevron${folded ? ' ag-group-chevron-closed' : ''}`}
-                          />
-                        </button>
-                      </div>
-                      {!folded ? (
-                        <div className="ag-tool-grid">
-                          {group.items.map((tool) => {
-                            const on = selectedTools.has(tool.name)
-                            return (
-                              <button
-                                key={tool.name}
-                                type="button"
-                                role="switch"
-                                aria-checked={on}
-                                className={`ag-tool${on ? ' ag-tool-on' : ''}`}
-                                disabled={readOnly}
-                                onClick={() => toggleTool(tool.name)}
-                              >
-                                <span className="ag-tool-icon">
-                                  <ToolGlyph name={tool.icon} />
-                                </span>
-                                <span className="ag-tool-body">
-                                  <span className="ag-tool-name" title={tool.name}>{tool.name}</span>
-                                  <span className="ag-tool-desc" title={tool.description}>{tool.description}</span>
-                                </span>
-                                <span className="ag-tool-check">
-                                  {on ? <CheckIcon size={13} /> : null}
-                                </span>
-                              </button>
-                            )
-                          })}
+        <div className="ag-scroll" ref={scrollArea} inert={start.isPending} aria-busy={start.isPending || undefined}>
+          <div className="ag-column" data-active-tab={tab}>
+            {agentQuery.isError ? <p role="alert">{errorText(agentQuery.error)} <Button onClick={() => void agentQuery.refetch()}>{t('docs.reload')}</Button></p> : null}
+            {conflict ? <div className="ag-form-notice" role="alert">
+              <span>{t('docs.conflict')}</span>
+              <Button size="sm" disabled={save.isPending || remove.isPending} onClick={() => setReloadOpen(true)}>{t('docs.reload')}</Button>
+            </div> : null}
+            <div {...panel('configuration')} tabIndex={0}>
+              <section id="ag-identity" className="ag-section" tabIndex={-1}>
+                <LocalizedContent primary={contentLocale} defaultLocale={contentLocale} readOnly={readOnly}
+                  errorLocale={errors.name || errors.description || errors.starters ? contentLocale : undefined}
+                  selectedLanguage={selectedLanguage} onLanguageChange={selectLanguage} written={hasLanguage}
+                  heading={<h2 className="ag-section-title">{t('agents.identity')}</h2>}
+                  actions={<div className="ag-identity-actions">
+                    {readOnly ? <span className="ag-current-icon" title={t('agents.icon')}><AgentGlyph icon={form.icon} size={18} /></span>
+                      : <Menu label={t('agents.icon')} align="end"
+                        trigger={<IconButton label={t('agents.icon')}><AgentGlyph icon={form.icon} size={18} /></IconButton>}
+                        items={AGENT_ICONS.map((icon) => ({ label: t(`agents.icon.${icon}`), icon: <AgentGlyph icon={icon} size={16} />,
+                          checked: form.icon === icon, onSelect: () => patch({ icon }) }))} />}
+                  </div>}>
+                  {(language) => {
+                    const primary = language === contentLocale
+                    const nameId = primary ? 'ag-name' : `ag-name-${language}`
+                    const descriptionId = primary ? 'ag-description' : `ag-description-${language}`
+                    const starters = form.starters[language] ?? []
+                    return <>
+                      <Field label={t('agents.name')} htmlFor={nameId} required={primary && !readOnly}
+                        error={primary ? errors.name || (defaultNameMissing && touched ? t('agents.defaultNameRequired') : undefined) : undefined}>
+                        <Input id={nameId} lang={language} value={form.name[language] ?? ''}
+                          required={primary && !readOnly}
+                          placeholder={(!primary ? localizedText(form.name, contentLocale, language).trim() : '') || t('agents.namePlaceholder')}
+                          maxLength={80} spellCheck={false} readOnly={readOnly}
+                          onChange={(event) => patch({ name: { ...form.name, [language]: event.target.value } })} />
+                      </Field>
+                      {!readOnly || form.description[language]?.trim() ? <Field label={t('agents.description')} htmlFor={descriptionId} error={primary ? errors.description : undefined}>
+                        <Textarea id={descriptionId} lang={language} className="ag-description" rows={1} value={form.description[language] ?? ''} readOnly={readOnly} maxLength={500}
+                          placeholder={(!primary ? localizedText(form.description, contentLocale, language).trim() : '') || t('agents.descriptionPlaceholder')}
+                          onChange={(event) => patch({ description: { ...form.description, [language]: event.target.value } })} />
+                      </Field> : null}
+                      {!readOnly || starters.length > 0 ? <div id="ag-starters" className="ag-starters" tabIndex={-1}>
+                        <div className="ag-starters-head">
+                          <div className="heading-with-info">
+                            <h3 className="ag-setting-name">{t('agents.starters')}</h3>
+                            {!readOnly ? <InfoTip label={t('agents.starters')}>{t('contentLanguage.startersHint')}</InfoTip> : null}
+                          </div>
+                          {!readOnly && starters.length < MAX_STARTERS ? <IconButton ref={addStarter} type="button" label={t('agents.addStarter')}
+                            onClick={() => {
+                              patchStarterSet(language, [...starters, ''])
+                              focusStarter(starters.length)
+                            }}>
+                            <PlusIcon size={16} />
+                          </IconButton> : null}
                         </div>
+                        {starters.length ? <div ref={starterList} className="ag-starter-list">
+                          {starters.map((starter, index) => (
+                            <div className="ag-starter" key={index}>
+                              <Input lang={language} value={starter} placeholder={t('agents.starterPlaceholder')}
+                                maxLength={200} readOnly={readOnly}
+                                aria-label={`${t('agents.starters')} ${catalogs[language].name} ${index + 1}`}
+                                onChange={(event) => patchStarterSet(language, starters.map((item, at) => at === index ? event.target.value : item))} />
+                              {!readOnly ? <IconButton type="button" label={t('agents.removeStarter')}
+                                onClick={() => {
+                                  patchStarterSet(language, starters.filter((_, at) => at !== index))
+                                  focusStarter(Math.min(index, starters.length - 2))
+                                }}>
+                                <CloseIcon size={14} />
+                              </IconButton> : null}
+                            </div>
+                          ))}
+                        </div> : null}
+                        {errors.starters && primary ? <p className="field-error" role="alert">{errors.starters}</p> : null}
+                      </div> : null}
+                    </>
+                  }}
+                </LocalizedContent>
+                {accessMeta || (actualHomeName && actualHomeName !== homeName) ? <p className="ag-section-status">{accessMeta || actualHomeName}</p> : null}
+              </section>
+
+              <section id="ag-instructions" className="ag-section">
+                <header className="ag-section-head">
+                  <h2 className="ag-section-title">{t('agents.instructions')}</h2>
+                  <IconButton type="button" label={t('agents.expandInstructions')} onClick={() => setPromptExpanded(true)}>
+                    <MaximizeIcon size={16} />
+                  </IconButton>
+                </header>
+                <Field label={t('agents.instructions')} hideLabel htmlFor="ag-prompt" error={errors.systemPrompt}>
+                  <Textarea
+                    id="ag-prompt"
+                    className="ag-textarea"
+                    value={form.systemPrompt}
+                    rows={6}
+                    maxLength={MAX_PROMPT}
+                    readOnly={readOnly}
+                    placeholder={t('agents.instructionsPlaceholder')}
+                    onChange={(event) => patch({ systemPrompt: event.target.value })}
+                  />
+                </Field>
+                {!readOnly && form.systemPrompt.length >= MAX_PROMPT * 0.9 ? <p className="ag-counter">
+                  {form.systemPrompt.length.toLocaleString(locale)} / {MAX_PROMPT.toLocaleString(locale)}
+                </p> : null}
+              </section>
+
+              <section id="ag-model" className="ag-section">
+                <header className="ag-section-head">
+                  <h2 className="ag-section-title">{t('agents.model')}</h2>
+                </header>
+
+                {providersPending ? <div className="ag-tools-loading" role="status"><Spinner /></div> : null}
+                {providersError ? <div role="alert" className="dialog-stack">
+                  <p className="field-error">{providersError}</p>
+                  <div><Button size="sm" onClick={onRetryProviders}>{t('common.retry')}</Button></div>
+                </div> : null}
+                {!providersPending && !providersError && !providerChoices.length
+                  ? <p className="ag-note">{t('workbench.noModels')}</p> : null}
+                {!providersPending && (providerChoices.length > 0 || Boolean(form.providerId)) ? (
+                  <>
+                    <div className="ag-grid">
+                      <Field
+                        label={t('agents.provider')}
+                        htmlFor="ag-provider"
+                        required={!readOnly}
+                        error={errors.providerId || (form.providerId && !currentProvider && !providersError ? t('agents.providerUnavailable') : undefined)}
+                      >
+                        <Select
+                          id="ag-provider"
+                          required={!readOnly}
+                          value={form.providerId}
+                          disabled={readOnly || !providerChoices.length}
+                          onChange={(event) => chooseProvider(event.target.value)}
+                        >
+                          {!selectableProvider ? <option value={form.providerId} disabled>
+                            {savedProvider?.name ?? t('agents.chooseProvider')}
+                          </option> : null}
+                          {providerChoices.map((provider) => (
+                            <option key={provider.id} value={provider.id}>
+                              {provider.name}
+                            </option>
+                          ))}
+                        </Select>
+                      </Field>
+
+                      <Field label={t('agents.modelId')} htmlFor="ag-model-id" required={!readOnly}
+                        error={errors.modelId || (currentProvider && form.modelId && !currentModel ? t('agents.modelUnavailable') : undefined)}>
+                        <Combobox
+                          id="ag-model-id"
+                          value={form.modelId}
+                          disabled={readOnly || !models.length}
+                          placeholder={savedModel?.displayName || form.modelId || t('agents.modelId')}
+                          onChange={chooseModel}
+                          options={models.map((model) => ({
+                            value: model.id,
+                            label: model.displayName || model.id,
+                            keywords: model.id,
+                          }))}
+                        />
+                      </Field>
+
+                      {contextOptions.length > 0 ? (
+                        <Field
+                          label={t('agents.contextWindow')}
+                          htmlFor="ag-context"
+                          error={errors.contextWindow || (contextUnavailable ? t('agents.contextUnavailable') : undefined)}
+                        >
+                          <Select
+                            id="ag-context"
+                            value={String(form.contextWindow || contextOptions.at(-1)?.value || 0)}
+                            disabled={readOnly}
+                            onChange={(event) =>
+                              patch({ contextWindow: Number(event.target.value) })
+                            }
+                          >
+                            {contextUnavailable ? <option value={form.contextWindow} disabled>{form.contextWindow}</option> : null}
+                            {contextOptions.map((option) => (
+                              <option key={option.value} value={option.value}>
+                                {option.label || option.value}
+                              </option>
+                            ))}
+                          </Select>
+                        </Field>
+                      ) : null}
+
+                      {effortOptions.length > 0 ? (
+                        <Field
+                          label={t('agents.reasoningEffort')}
+                          htmlFor="ag-effort"
+                          error={errors.reasoningEffort || (effortUnavailable ? t('agents.effortUnavailable') : undefined)}
+                        >
+                          <Select
+                            id="ag-effort"
+                            value={form.reasoningEffort || effortOptions[0] || ''}
+                            disabled={readOnly}
+                            onChange={(event) =>
+                              patch({ reasoningEffort: event.target.value as ReasoningEffort })
+                            }
+                          >
+                            {effortUnavailable ? <option value={form.reasoningEffort} disabled>{form.reasoningEffort}</option> : null}
+                            {effortOptions.map((option) => (
+                              <option key={option} value={option}>
+                                {option}
+                              </option>
+                            ))}
+                          </Select>
+                        </Field>
                       ) : null}
                     </div>
-                  )
-                })
-              )
-            ) : null}
-          </details>
-
-          {scopeGroup ? <section id="ag-data-scope" className="ag-section">
-            <header className="ag-section-head"><div className="heading-with-info">
-              <h2 className="ag-section-title">{t('agents.dataScope')}</h2>
-              <InfoTip label={t('agents.dataScope')}>{t(agent?.customDataScope ? 'agents.dataScopeHint' : 'agents.dataScopeInheritHint')}</InfoTip>
-            </div></header>
-            <div className="ag-switch-row">
-              <div className="ag-switch-text">
-                <p className="ag-switch-title">{t(agent?.customDataScope ? 'agents.dataScopeCustom' : 'agents.dataScopeInherit')}</p>
-                {creating && canConfigureScope ? <p className="ag-switch-hint">{t('agents.dataScopeAfterCreate')}</p> : null}
-              </div>
-              {canConfigureScope && agent ? <Button size="sm" disabled={dirty || save.isPending || remove.isPending || conflict}
-                onClick={() => setScopeOpen(true)}>{t('agents.dataScopeEdit')}</Button> : null}
-            </div>
-          </section> : null}
-
-          {canConfigureMetrics ? <section id="ag-metric-patterns" className="ag-section">
-            <header className="ag-section-head"><div className="heading-with-info">
-              <h2 className="ag-section-title">{t('prometheus.patterns')}</h2>
-              <InfoTip label={t('prometheus.patterns')}>{t('prometheus.agentPatternsHelp')}</InfoTip>
-            </div></header>
-            <div className="ag-switch-row">
-              <Button size="sm" onClick={() => setMetricPatternsOpen(true)}>{t('prometheus.configurePatterns')}</Button>
-            </div>
-          </section> : null}
-
-          <details id="ag-starters" className="ag-section configuration-disclosure">
-            <summary className="configuration-summary">
-              <span>{t('agents.starters')}</span>
-              <span className="configuration-inline-meta">{form.starters[contentLocale]?.length ?? 0} / {MAX_STARTERS}</span>
-              <ChevronDownIcon size={14} />
-            </summary>
-            <LocalizedContent primary={contentLocale} defaultLocale={contentLocale} readOnly={readOnly}
-              errorLocale={errors.starters ? contentLocale : undefined}
-              written={(language) => Boolean(form.starters[language]?.some((starter) => starter.trim()))}
-              hint={t('contentLanguage.startersHint')}>
-              {(language) => {
-                const starters = form.starters[language] ?? []
-                return <>
-                  {starters.length ? <div className="ag-starter-list">
-                    {starters.map((starter, index) => (
-                      <div className="ag-starter" key={index}>
-                        <Input lang={language} value={starter} placeholder={t('agents.starterPlaceholder')}
-                          maxLength={200} disabled={readOnly}
-                          aria-label={`${t('agents.starters')} ${catalogs[language].name} ${index + 1}`}
-                          onChange={(event) => patchStarterSet(language, starters.map((item, at) =>
-                            at === index ? event.target.value : item))} />
-                        {!readOnly ? <IconButton label={t('agents.removeStarter')}
-                          onClick={() => patchStarterSet(language, starters.filter((_, at) => at !== index))}>
-                          <CloseIcon size={14} />
-                        </IconButton> : null}
-                      </div>
-                    ))}
-                  </div> : null}
-                  {!readOnly && starters.length < MAX_STARTERS ? (
-                    <Button variant="ghost" size="sm" icon={<PlusIcon size={13} />}
-                      onClick={() => patchStarterSet(language, [...starters, ''])}>
-                      {t('agents.addStarter')}
-                    </Button>
-                  ) : null}
-                  {errors.starters && language === contentLocale ? <p className="field-error">{errors.starters}</p> : null}
-                </>
-              }}
-            </LocalizedContent>
-          </details>
-
-          {editingId && agent && !readOnly ? (
-            <details id="ag-sharing" className="ag-section configuration-disclosure">
-              <summary className="configuration-summary">
-                <span>{t('agents.share')}</span>
-                <span className="configuration-inline-meta">{t(form.visibility === 'platform' ? 'agents.visibilityPlatform' : 'agents.visibilityPrivate')}</span>
-                <ChevronDownIcon size={14} />
-              </summary>
-              <div className="ag-grid">
-                <Field label={t('agents.visibility')} htmlFor="ag-visibility"
-                  help={form.visibility === 'private' ? t('agents.visibilityPrivateHint') : undefined}
-                  hint={form.visibility === 'platform' ? t('agents.visibilityPlatformHint') : undefined}>
-                  <Select
-                    id="ag-visibility"
-                    value={form.visibility}
-                    onChange={(event) =>
-                      patch({ visibility: event.target.value as AgentVisibility })
-                    }
-                  >
-                    <option value="private">{t('agents.visibilityPrivate')}</option>
-                    <option value="platform">{t('agents.visibilityPlatform')}</option>
-                  </Select>
-                </Field>
-              </div>
-              <div className="ag-share-row">
-                <div className="heading-with-info">
-                  <p className="ag-switch-title">{t('agents.grants')}</p>
-                  <InfoTip label={t('agents.grants')}>{t('agents.grantsHint')}</InfoTip>
+                  </>
+                ) : null}
+                <div className="ag-switch-row configuration-runtime">
+                  <div className="heading-with-info"><span className="ag-setting-name">{t('agents.asks')}</span>
+                    <InfoTip label={t('agents.asks')}>{t('agents.asksHint')}</InfoTip></div>
+                  <Toggle checked={form.asks} onChange={(checked) => patch({ asks: checked })}
+                    label={t('agents.asks')} disabled={readOnly} />
                 </div>
-                <Button variant="secondary" size="sm" onClick={() => setShareOpen(true)}>
-                  {t('agents.manageSharing')}
-                </Button>
-              </div>
-            </details>
-          ) : null}
+              </section>
+            </div>
 
-          {editingId && agent && !readOnly ? <details id="ag-advanced" className="ag-section configuration-disclosure">
-            <summary className="configuration-summary">
-              <span>{t('agents.advanced')}</span><ChevronDownIcon size={14} />
-            </summary>
-
-            {editingId && agent && !readOnly ? (
-              <div className="ag-danger">
-                <div className="ag-switch-text">
-                  <p className="ag-danger-title">{t('agents.delete')}</p>
-                </div>
-                <Button
-                  variant="danger"
-                  size="sm"
-                  icon={<TrashIcon size={13} />}
-                  disabled={save.isPending || remove.isPending}
-                  onClick={() => setDeleteOpen(true)}
-                >
-                  {t('agents.delete')}
-                </Button>
+            <section {...panel('tools')} className="ag-section ag-tab-only ag-tools-panel" tabIndex={0}>
+              <div id="ag-tools" tabIndex={-1}>
+                <AgentSettingRow title={t('agents.toolsAll')} help={t('agents.toolsAllHint')}
+                  action={<Toggle checked={form.toolsAll} onChange={setAllTools} label={t('agents.toolsAll')}
+                    disabled={readOnly || (form.toolsAll && !toolsReady)} />} />
+                {errors.tools ? <p className="field-error" role="alert">{errors.tools}</p> : null}
+                {toolsQuery.isError ? <div className="ag-form-notice" role="alert">
+                  <span>{errorText(toolsQuery.error)}</span>
+                  <Button size="sm" onClick={() => void toolsQuery.refetch()}>{t('common.retry')}</Button>
+                </div> : null}
+                {toolsQuery.isPending ? <div className="ag-tools-loading" role="status"><Spinner /></div> : null}
+                {!form.toolsAll && toolsReady ? <AgentToolGroups groups={groups} selected={selectedTools} readOnly={readOnly}
+                  onToolChange={toggleTool} onGroupChange={setGroupTools} /> : null}
               </div>
-            ) : null}
-          </details> : null}
+            </section>
+
+            {showSettings ? <section {...panel('settings')} className="ag-section ag-tab-only" tabIndex={0}>
+              <div id="ag-settings">
+                {creating ? <p className="ag-note">{t('agents.settingsAfterCreate')}</p> : <>
+                  {!readOnly ? <AgentSettingRow title={t('handbook.defaults')} summary={settingsSummary.handbook}
+                    action={<IconButton type="button" label={t('handbook.defaults')}
+                      disabled={save.isPending || remove.isPending} onClick={() => setHandbookOpen(true)}><ChevronRightIcon size={16} /></IconButton>} /> : null}
+                  {showOutbound ? <AgentSettingRow title={t('integrations.outboundChannels')} summary={settingsSummary.channels}
+                    action={<IconButton type="button" label={t('integrations.outboundChannels')}
+                      title={t(canEditOutbound ? 'agents.configureOutbound' : 'integrations.viewChannels')}
+                      onClick={() => setOutboundOpen(true)}><ChevronRightIcon size={16} /></IconButton>} /> : null}
+                  {scopeGroup ? <AgentSettingRow title={t('agents.dataScope')}
+                    help={t(agent?.customDataScope ? 'agents.dataScopeHint' : 'agents.dataScopeInheritHint')}
+                    summary={agent?.customDataScope ? settingsSummary.scope || t('agents.dataScopeCustom') : t('agents.scopeInherited')}
+                    notice={dirty && canConfigureScope ? t('agents.saveBeforeScope') : undefined}
+                    action={canConfigureScope && agent ? <IconButton type="button" label={t('agents.dataScopeEdit')}
+                      disabled={dirty || save.isPending || remove.isPending || conflict}
+                      onClick={() => setScopeOpen(true)}><ChevronRightIcon size={16} /></IconButton> : undefined} /> : null}
+                  {canConfigureMetrics ? <AgentSettingRow title={t('prometheus.patterns')} help={t('prometheus.agentPatternsHelp')} summary={settingsSummary.metrics}
+                    action={<IconButton type="button" label={t('prometheus.configurePatterns')} onClick={() => setMetricPatternsOpen(true)}>
+                      <ChevronRightIcon size={16} /></IconButton>} /> : null}
+                  {!readOnly && agent ? <>
+                    <AgentSettingRow title={t('agents.visibility')}
+                      help={t(form.visibility === 'platform' ? 'agents.visibilityPlatformHint' : scopeGroup ? 'agents.visibilityTeamHint' : 'agents.visibilityPrivateHint')}
+                      error={errors.visibility ? <p id="ag-visibility-error" className="field-error" role="alert">{errors.visibility}</p> : undefined}
+                      action={<Select id="ag-visibility" aria-label={t('agents.visibility')} value={form.visibility}
+                        invalid={Boolean(errors.visibility)} aria-describedby={errors.visibility ? 'ag-visibility-error' : undefined}
+                        onChange={(event) => patch({ visibility: event.target.value as AgentVisibility })}>
+                        <option value="private">{t(scopeGroup ? 'agents.visibilityTeam' : 'agents.visibilityPrivate')}</option>
+                        <option value="platform">{t('agents.visibilityPlatform')}</option>
+                      </Select>} />
+                    <AgentSettingRow title={t('agents.grants')} help={t('agents.grantsHint')} summary={settingsSummary.grants}
+                      action={<IconButton type="button" label={t('agents.manageSharing')} onClick={() => setShareOpen(true)}>
+                        <ChevronRightIcon size={16} /></IconButton>} />
+                  </> : null}
+                </>}
+              </div>
+            </section> : null}
+          </div>
         </div>
-      </div>
 
+      {promptExpanded ? <Modal open size="xl" title={t('agents.instructions')} initialFocusRef={expandedPrompt} onClose={() => setPromptExpanded(false)}>
+        <Field label={t('agents.instructions')} hideLabel htmlFor="ag-prompt-expanded" error={errors.systemPrompt}>
+          <Textarea ref={expandedPrompt} id="ag-prompt-expanded" className="ag-textarea ag-prompt-editor" value={form.systemPrompt}
+            maxLength={MAX_PROMPT} readOnly={readOnly} onChange={(event) => patch({ systemPrompt: event.target.value })} />
+        </Field>
+      </Modal> : null}
       {scopeOpen && canConfigureScope && agent ? <AgentDataScopeDialog agentId={agent.id} groupId={scopeGroup}
         onClose={() => setScopeOpen(false)} /> : null}
       {metricPatternsOpen && canConfigureMetrics && agent ? <AgentMetricPatternsDialog

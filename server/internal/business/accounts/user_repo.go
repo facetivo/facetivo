@@ -191,6 +191,7 @@ func (r *Repo) writePassword(ctx context.Context, id, hash string, first bool) e
 
 type ListParams struct {
 	ExcludeGroup string
+	ExcludeID    string
 	Query        string
 	Role         string
 	Status       string
@@ -443,6 +444,10 @@ func buildUserFilter(p ListParams) (string, []any) {
 	if p.ExcludeGroup != "" {
 		clauses = append(clauses, "NOT EXISTS (SELECT 1 FROM group_members WHERE group_id = ? AND user_id = users.id)")
 		args = append(args, p.ExcludeGroup)
+	}
+	if p.ExcludeID != "" {
+		clauses = append(clauses, "users.id <> ?")
+		args = append(args, p.ExcludeID)
 	}
 
 	if q := strings.TrimSpace(p.Query); q != "" {

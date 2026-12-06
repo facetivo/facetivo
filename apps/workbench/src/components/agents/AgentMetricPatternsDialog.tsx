@@ -1,22 +1,28 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Field, Select, Spinner } from '@console/components/ui'
+import { Button, Field, Select, Spinner } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { workbenchApi as api } from '@console/lib/api'
 import type { PrometheusAgentPatterns, PrometheusWorkspacePatterns } from '@console/types'
 import { ConfigurationDrawer } from '../ConfigurationDrawer'
 import { metricPatternsKey } from '../../pages/space/MetricPatterns'
+import { agentPatternsQuery } from './agent-settings-queries'
 
 export function AgentMetricPatternsDialog({ group, agent, close }: { group: string; agent: string; close: () => void }) {
   const { t, errorText } = useI18n()
-  const agentKey = ['prometheus', 'agent-patterns', group, agent]
   const workspace = useQuery({ queryKey: metricPatternsKey(group), queryFn: () => api.prometheus.patterns(group) })
-  const choice = useQuery({ queryKey: agentKey, queryFn: () => api.prometheus.agentPatterns(group, agent), staleTime: 0 })
+  const choice = useQuery(agentPatternsQuery(group, agent))
   if (workspace.data && choice.data) return <AgentMetricPatternsForm group={group} agent={agent} initial={choice.data.settings}
     workspace={workspace.data.settings} close={close} />
   const error = choice.error ?? workspace.error
   return <ConfigurationDrawer title={t('prometheus.patterns')} onClose={close}>
-    {error ? <p className="field-error" role="alert">{errorText(error)}</p> : <Spinner />}
+    {error ? <div className="dialog-stack" role="alert">
+      <p className="field-error">{errorText(error)}</p>
+      <div><Button type="button" size="sm" loading={workspace.isFetching || choice.isFetching} onClick={() => {
+        if (workspace.isError) void workspace.refetch()
+        if (choice.isError) void choice.refetch()
+      }}>{t('common.retry')}</Button></div>
+    </div> : <div role="status"><Spinner /></div>}
   </ConfigurationDrawer>
 }
 
@@ -31,7 +37,7 @@ function AgentMetricPatternsForm({ group, agent, initial, workspace, close }: {
       ...draft, patternIds: workspace.patterns.filter((item) => draft.patternIds.includes(item.id)).map((item) => item.id),
     }),
     onSuccess: (result) => {
-      cache.setQueryData(['prometheus', 'agent-patterns', group, agent], result)
+      cache.setQueryData(agentPatternsQuery(group, agent).queryKey, result)
       close()
     },
   })

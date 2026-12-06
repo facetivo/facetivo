@@ -8,6 +8,7 @@ import type { AgentHandbookSettings, GroupHandbookSettings, HandbookDefaultEntry
 import { nextPage, useDirectoryQuery, useLoaded } from '../paging'
 import { PanelSearch } from '../pages/shell/Pane'
 import { ConfigurationDrawer } from './ConfigurationDrawer'
+import { agentHandbookQuery } from './agents/agent-settings-queries'
 import './handbook-defaults.css'
 
 const categories = ['brief', 'playbook', 'guideline'] as const
@@ -75,12 +76,11 @@ function editableSignature(settings: Settings) {
     .map(([key, value]) => [key, Array.isArray(value) ? [...value].sort() : value]))
 }
 
-const settingsKey = (target: Target) => ['handbook-defaults', target.type, target.id]
-
 export function HandbookDefaultsDrawer({ target, onClose }: { target: Target; onClose: () => void }) {
   const { t, errorText, fieldText, locale } = useI18n()
   const client = useQueryClient()
-  const key = settingsKey(target)
+  const agentOptions = agentHandbookQuery(target.id)
+  const key = target.type === 'group' ? ['handbook-defaults', 'group', target.id] : agentOptions.queryKey
   const settings = useQuery({ queryKey: key, queryFn: (): Promise<Settings> => target.type === 'group'
     ? api.groupHandbookDefaults(target.id) : api.agentHandbookDefaults(target.id) })
   const [draft, setDraft] = useState<Settings>()
@@ -170,7 +170,7 @@ export function HandbookDefaultsDrawer({ target, onClose }: { target: Target; on
         {!pending && !catalog.isError && !options.length && !catalog.hasNextPage ? <p className="wb-scope-state field-hint" role="status">
           {t(queryText ? 'common.nothingMatches' : emptyLabels[category])}
         </p> : null}
-        {!pending && options.length ? <ul className="wb-admission-choices wb-handbook-default-choices">
+        {!pending && options.length ? <ul className="wb-admission-choices wb-handbook-default-choices" data-scroll-in-drawer={target.type === 'agent' || undefined}>
           {options.map((one) => {
             const { checked, hint } = selection(current, category, one.id)
             return <li key={one.id}><label className="wb-checkbox">

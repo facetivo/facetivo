@@ -32,3 +32,16 @@ it('groups multiple issues into one row per resource and names nested fields in 
   await user.click(within(report).getByText('Daily operations'))
   expect(within(report).getByText('Panel group 1 · Filter 2 name')).toBeVisible()
 })
+
+it('distinguishes same-named agents by owner and workspace', () => {
+  render(<I18nProvider><ContentLanguageReview language="zh" report={{
+    total: 2,
+    gaps: [
+      { kind: 'agent', id: 'owner-agent', name: 'Daily brief', field: 'name', ownerName: 'Anna' },
+      { kind: 'agent', id: 'team-agent', name: 'Daily brief', field: 'starters', ownerName: 'Bo', spaceName: 'Operations' },
+    ],
+  }} /></I18nProvider>)
+
+  expect(screen.getByTitle('Daily brief · Personal · Anna')).toBeVisible()
+  expect(screen.getByTitle('Daily brief · Operations · Bo')).toBeVisible()
+})

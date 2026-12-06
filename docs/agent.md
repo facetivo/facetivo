@@ -134,14 +134,11 @@ reader's language. Translating the prompt would make each language a different a
 behaviour and its own testing burden. An author who truly needs different behaviour should make a
 second agent, not a second translation of the prompt.
 
-The editor has **one** content-language switch in the bar under the section links. It applies to
-Identity and Starters together; Instructions stays one shared prompt. The default language is
-chosen in the same bar. Each language tab shows whether it has any content. The interface language
-(`facetivo.locale`) is a different control: one is "which language am I editing", the other is
-"which language is this browser showing".
-
-Existing content is Chinese, so the migration makes `zh` the default for old rows. New agents start
-with `en`, the platform's default interface language, and the author can change it before saving.
+The configuration groups the name, description, and conversation starters in one content-language
+editor. The language tabs apply to all three. Instructions stays one shared prompt. A star marks the
+default content language. Once the platform sets a default, authors must provide an Agent name in
+that language. The interface language (`facetivo.locale`) controls the language of the browser UI
+independently.
 
 ## Ownership
 

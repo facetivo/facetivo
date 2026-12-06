@@ -105,8 +105,9 @@ func (h *Handler) DeleteAgent(w http.ResponseWriter, r *http.Request) {
 // handleAgentShareTargets is the search behind the sharing dialog: people by name or username,
 // and the groups the caller may name. It answers with ids and names, never an email or a role.
 func (h *Handler) AgentShareTargets(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
 	targets, err := h.service.ShareTargets(r.Context(), httpx.Actor(r.Context()),
-		r.URL.Query().Get("q"))
+		query.Get("q"), httpx.IntQuery(query.Get("page"), 1))
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return

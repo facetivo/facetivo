@@ -450,30 +450,30 @@ type scanner interface {
 
 // ListGroupsForUser is the group picker for somebody who is not a group administrator: the groups
 // they are already in. An administrator is offered every group by the service instead.
-func (r *Repo) ListForUser(ctx context.Context, userID, query string, limit int) ([]domain.GroupRef, error) {
-	if limit < 1 || limit > 50 {
-		limit = 20
-	}
-	like := "%" + strings.ToLower(strings.TrimSpace(query)) + "%"
+func (r *Repo) ListForUser(ctx context.Context, userID, query string, page, pageSize int) ([]domain.GroupRef, bool, error) {
+	page, pageSize = platformdb.ClampPage(page, pageSize)
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT g.id, g.name
 		FROM groups g
 		JOIN group_members m ON m.group_id = g.id AND m.user_id = $1
-		WHERE $2 = '' OR lower(g.name) LIKE $3
+		WHERE $2 = '' OR strpos(lower(g.name), lower($2)) > 0
 		ORDER BY lower(g.name) ASC, g.id ASC
-		LIMIT $4`, userID, strings.TrimSpace(query), like, limit)
+		LIMIT $3 OFFSET $4`, userID, strings.TrimSpace(query), pageSize+1, (page-1)*pageSize)
 	if err != nil {
-		return nil, fmt.Errorf("list groups for user: %w", err)
+		return nil, false, fmt.Errorf("list groups for user: %w", err)
 	}
 	defer rows.Close()
 
-	items := make([]domain.GroupRef, 0, limit)
+	items := make([]domain.GroupRef, 0, pageSize+1)
 	for rows.Next() {
 		var group domain.GroupRef
 		if err := rows.Scan(&group.ID, &group.Name); err != nil {
-			return nil, fmt.Errorf("scan group ref: %w", err)
+			return nil, false, fmt.Errorf("scan group ref: %w", err)
 		}
 		items = append(items, group)
 	}
-	return items, rows.Err()
+	if len(items) > pageSize {
+		return items[:pageSize], true, rows.Err()
+	}
+	return items, false, rows.Err()
 }

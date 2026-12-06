@@ -292,6 +292,46 @@
   list-style: none;
 }
 
+.wb-admission-choices[data-scroll-in-drawer] {
+  max-height: none;
+  overflow: visible;
+}
+
+.wb-inherited-scope {
+  display: grid;
+  gap: 0.5rem;
+  padding-block-start: 0.75rem;
+  border-block-start: 1px solid rgb(var(--border-light));
+}
+
+.wb-inherited-scope-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.wb-inherited-scope h3,
+.wb-inherited-scope :is(p, dl, dd) {
+  margin: 0;
+  font-size: var(--font-size-sm);
+}
+
+.wb-inherited-scope dl {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.wb-inherited-scope dt {
+  color: rgb(var(--text-secondary));
+  font-size: var(--font-size-xs);
+}
+
+.wb-inherited-scope dd {
+  overflow-wrap: anywhere;
+}
+
 .wb-admission-choices .wb-checkbox {
   min-height: var(--wb-control-height, 2rem);
   padding-inline: 0.5rem;

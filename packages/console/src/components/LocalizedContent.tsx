@@ -41,7 +41,7 @@ export function DefaultLanguageStar() {
 }
 
 export function LocalizedContent({
-  primary, written, defaultLocale, hint, errorLocale, readOnly, children,
+  primary, written, defaultLocale, hint, errorLocale, readOnly, selectedLanguage, onLanguageChange, heading, actions, children,
 }: {
   primary: Locale
   written: (locale: Locale) => boolean
@@ -49,6 +49,10 @@ export function LocalizedContent({
   hint?: string
   errorLocale?: Locale
   readOnly?: boolean
+  selectedLanguage?: Locale
+  onLanguageChange?: (language: Locale) => void
+  heading?: ReactNode
+  actions?: ReactNode
   children: (locale: Locale) => ReactNode
 }) {
   const { t } = useI18n()
@@ -59,25 +63,31 @@ export function LocalizedContent({
   const available = (language: Locale) => language === primary || language === defaultLocale ||
     language === errorLocale || added.includes(language) || written(language)
   const languages = [primary, ...locales.filter((language) => language !== primary && available(language))]
-  const language = selection && languages.includes(selection) ? selection : primary
+  const requestedLanguage = onLanguageChange ? selectedLanguage : selection
+  const language = requestedLanguage && languages.includes(requestedLanguage) ? requestedLanguage : primary
   const missing = readOnly ? [] : locales.filter((language) => !available(language))
 
   useEffect(() => {
-    if (errorLocale) setSelection(errorLocale)
-  }, [errorLocale])
+    if (errorLocale && !onLanguageChange) setSelection(errorLocale)
+  }, [errorLocale, onLanguageChange])
+
+  function selectLanguage(next: Locale) {
+    if (onLanguageChange) onLanguageChange(next)
+    else {
+      setSelection(next)
+      if (next !== primary) setAdded((current) => current.includes(next) ? current : [...current, next])
+    }
+  }
 
   function addLanguage(next: Locale) {
-    setAdded((current) => [...current, next])
-    setSelection(next)
+    selectLanguage(next)
     requestAnimationFrame(() => toolbar.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus())
   }
 
   return <div className="localized-content">
     <div ref={toolbar} className="localized-content-toolbar">
-      <Tabs id={id} value={language} onChange={(next) => {
-        setSelection(next)
-        if (next !== primary) setAdded((current) => current.includes(next) ? current : [...current, next])
-      }} label={t('contentLanguage.label')}
+      {heading}
+      <Tabs id={id} value={language} onChange={selectLanguage} label={t('contentLanguage.label')}
         className="localized-content-tabs" items={languages.map((language) => ({
           value: language,
           label: catalogs[language].name,
@@ -90,6 +100,7 @@ export function LocalizedContent({
         trigger={<IconButton type="button" className="localized-content-add" label={t('contentLanguage.addLanguage')}><PlusIcon size={15} /></IconButton>}
         items={missing.map((language) => ({ label: catalogs[language].name, onSelect: () => addLanguage(language) }))} /> : null}
       {hint ? <InfoTip label={t('contentLanguage.label')}>{hint}</InfoTip> : null}
+      {actions}
     </div>
     {languages.map((one) => <div key={one} className="localized-content-fields" role="tabpanel"
       id={`${id}-panel-${one}`} aria-labelledby={`${id}-tab-${one}`} hidden={one !== language}>

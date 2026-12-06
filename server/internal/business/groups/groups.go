@@ -443,8 +443,8 @@ func (s *Service) MemberGroups(ctx context.Context, userID string) ([]domain.Gro
 
 // ListForUser is the group picker for somebody who is not a group administrator: the groups they
 // are already in.
-func (s *Service) ListForUser(ctx context.Context, userID, query string, limit int) ([]domain.GroupRef, error) {
-	return s.repo.ListForUser(ctx, userID, query, limit)
+func (s *Service) ListForUser(ctx context.Context, userID, query string, page, pageSize int) ([]domain.GroupRef, bool, error) {
+	return s.repo.ListForUser(ctx, userID, query, page, pageSize)
 }
 
 // PrincipalsExist says whether every user and group a grant names is real. The users are the

@@ -21,12 +21,13 @@ export function sameDataSelections(before: DatasetSelections, after: DatasetSele
   })
 }
 
-export function DataScopeChoices({ groupId, draft, onChange, saving, empty }: {
+export function DataScopeChoices({ groupId, draft, onChange, saving, empty, scrollInDrawer }: {
   groupId: string
   draft: DatasetSelections
   onChange: (value: DatasetSelections) => void
   saving: boolean
   empty: string
+  scrollInDrawer?: boolean
 }) {
   const { t, errorText, locale } = useI18n()
   const [kind, setKind] = useState<'domains' | 'datasets'>('domains')
@@ -79,7 +80,8 @@ export function DataScopeChoices({ groupId, draft, onChange, saving, empty }: {
     {!pending && !failed && !options.length ? <p className="wb-scope-state field-hint" role="status">
       {onlySelected && !term ? t('spaces.dataAdmissionNothingSelected') : t(term ? 'common.nothingMatches' : 'spaces.dataAdmissionNoChoices')}
     </p> : null}
-    {!pending && options.length ? <ul className="wb-admission-choices" aria-label={t(domainMode ? 'spaces.dataAdmissionDomains' : 'nav.datasets')}>
+    {!pending && options.length ? <ul className="wb-admission-choices" data-scroll-in-drawer={scrollInDrawer || undefined}
+      aria-label={t(domainMode ? 'spaces.dataAdmissionDomains' : 'nav.datasets')}>
       {options.map((item) => <li key={item.id}>
         <label className="wb-checkbox">
           <input type="checkbox" disabled={saving} checked={checked.has(item.id)} onChange={(event) => select(item, event.target.checked)} />

@@ -188,6 +188,8 @@ export interface WorkPaneProps {
   head?: ReactNode
   headVariant?: PageHeadVariant
   headSlot?: HeadSlot
+  /** Keep the title over the detail pane whenever a split view is visible. */
+  alignDetailHead?: boolean
   /** What the page does to the whole of itself: saving, settings, the rest of it. */
   action?: ReactNode
   /** Collection-wide actions available on the index and while its directory is visible. */
@@ -218,7 +220,7 @@ export function usePaneNavigationFocus(pathname: string, list: boolean, compact:
 
 export function WorkPane({
   label, listHref, detailSelected: selected, directoryIndex, onShowList, detailBack, className,
-  open, onOpenChange, panel, head, headVariant, headSlot, action, listAction, children, auxiliary, expanded = false,
+  open, onOpenChange, panel, head, headVariant, headSlot, alignDetailHead, action, listAction, children, auxiliary, expanded = false,
 }: WorkPaneProps) {
   const { phone } = useShell()
   const { t } = useI18n()
@@ -240,7 +242,7 @@ export function WorkPane({
   const panelResize = usePanelResize({ storageKey: `wb.pane.width:${listHref.replace(/^\/s\/[^/]+/, '')}`, availableWidth: width })
 
   const collectionAction = showListAction && listAction ? <div className="wb-main-list-actions">{listAction}</div> : null
-  const splitCommands = visible.list && detailSelected && !compact && !auxiliary && width - panelResize.width >= 640
+  const splitCommands = visible.list && detailSelected && !compact && !auxiliary && (alignDetailHead || width - panelResize.width >= 640)
 
   usePaneNavigationFocus(pathname, !detailSelected || listSelected, compact, visible.detail ? detailRef : panelRef)
 

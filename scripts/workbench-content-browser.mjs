@@ -437,30 +437,49 @@ try {
     await shot('preset')
   })
 
-  await test('Agent core fields, progressive disclosure, and content language', async () => {
+  await test('Agent configuration, keyboard tab navigation, and shared content language', async () => {
     await go(`/agents/${fixture.agent.id}`)
     await ready('#ag-name')
-    check('Agent identity, model, and instructions remain visible', await page.locator('#ag-identity').isVisible() && await page.locator('#ag-model').isVisible() && await page.locator('#ag-instructions').isVisible())
-    const folded = await page.locator('#ag-tools, #ag-starters, #ag-sharing, #ag-advanced').evaluateAll(nodes => nodes.map(node => ({ id: node.id, tag: node.tagName, open: node.open })))
-    check('Agent advanced fields are collapsed by default', folded.length === 4 && folded.every(one => one.tag === 'DETAILS' && !one.open), folded)
+    const sections = page.getByRole('tablist', { name: 'Sections' })
+    const configurationTab = sections.getByRole('tab', { name: 'Configuration', exact: true })
+    const toolsTab = sections.getByRole('tab', { name: 'Tools', exact: true })
+    const settingsTab = sections.getByRole('tab', { name: 'Settings', exact: true })
+    const configuration = page.getByRole('tabpanel', { name: 'Configuration', exact: true })
+    const tools = page.getByRole('tabpanel', { name: 'Tools', exact: true })
+    const settings = page.getByRole('tabpanel', { name: 'Settings', exact: true })
+    check('Agent opens on Configuration with identity, starters, model, and instructions', await configurationTab.getAttribute('aria-selected') === 'true' &&
+      (await Promise.all(['#ag-identity', '#ag-starters', '#ag-model', '#ag-instructions'].map(selector => configuration.locator(selector).isVisible()))).every(Boolean))
+    check('Only the selected Agent tab panel is visible by default', !await tools.isVisible() && !await settings.isVisible())
     await shot('agents')
-    for (const id of ['tools', 'starters', 'sharing', 'advanced']) {
-      await page.locator(`.ag-toc a[href="#ag-${id}"]`).click()
-      check(`Agent TOC ${id} expands the details section`, await page.locator(`#ag-${id}`).getAttribute('open') !== null)
-      await page.locator(`#ag-${id} > summary`).click()
-    }
-    await page.locator('.ag-scroll').evaluate(node => { node.scrollTop = 0 })
-    const identity = page.locator('#ag-identity')
+    await configurationTab.press('ArrowRight')
+    check('Right arrow selects Tools and moves focus', await toolsTab.getAttribute('aria-selected') === 'true' &&
+      await toolsTab.evaluate(node => node === document.activeElement) &&
+      await tools.getByRole('switch', { name: 'All tools', exact: true }).isVisible())
+    await toolsTab.press('End')
+    check('End selects Settings for visibility and sharing', await settingsTab.getAttribute('aria-selected') === 'true' &&
+      await settings.locator('#ag-visibility').isVisible() &&
+      await settings.getByRole('button', { name: 'Manage access' }).isVisible())
+    await settingsTab.press('Home')
+    const identity = configuration.locator('#ag-identity')
     const translations = identity.getByRole('tablist', { name: 'Content language' })
+    check('Home returns to Configuration with one content language control', await configurationTab.getAttribute('aria-selected') === 'true' &&
+      await configuration.getByRole('tablist', { name: 'Content language' }).count() === 1)
     const originalLanguage = await identity.locator('input[id^="ag-name"]').getAttribute('lang')
+    const originalPrompt = await configuration.locator('#ag-prompt').inputValue()
     const target = originalLanguage === 'en' ? /中文/ : /English/
     const translatedTab = translations.getByRole('tab', { name: target })
     if (!(await translatedTab.count())) await identity.getByRole('button', { name: /^Add .* translation$/ }).click()
     await translatedTab.click()
+    const translationLanguage = originalLanguage === 'en' ? 'zh' : 'en'
     check('Content language switches independently of the interface language',
       await translatedTab.getAttribute('aria-selected') === 'true' &&
-      await identity.locator('input[id^="ag-name"]').getAttribute('lang') !== originalLanguage &&
+      await identity.locator('input[id^="ag-name"]').getAttribute('lang') === translationLanguage &&
       await page.locator('html').getAttribute('lang') !== 'zh')
+    check('Name, description and starters use the same content language and instructions remain shared',
+      await identity.locator('textarea[id^="ag-description"]').getAttribute('lang') === translationLanguage &&
+      JSON.stringify(await identity.locator('#ag-starters input').evaluateAll(nodes => nodes.map(node => ({ lang: node.lang, value: node.value })))) ===
+        JSON.stringify(fixture.agent.starters[translationLanguage].map(value => ({ lang: translationLanguage, value }))) &&
+      await configuration.locator('#ag-prompt').inputValue() === originalPrompt)
     const inactive = translations.getByRole('tab', { selected: false })
     if (await inactive.count()) await inactive.first().click()
     check('The original language remains available', await identity.locator('input[id^="ag-name"]').getAttribute('lang') === originalLanguage)

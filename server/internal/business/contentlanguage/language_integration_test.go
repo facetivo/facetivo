@@ -50,12 +50,14 @@ func TestContentLanguageWithoutStoredFunctions(t *testing.T) {
 		dataset   = "00000000-0000-0000-0000-000000000006"
 		board     = "00000000-0000-0000-0000-000000000007"
 		unchanged = "00000000-0000-0000-0000-000000000008"
+		group     = "00000000-0000-0000-0000-000000000009"
 	)
 	exec(`INSERT INTO users (id, username, name, role_key, status) VALUES ($1, 'locale-owner', 'Owner', 'owner', 'active')`, owner.ID)
+	exec(`INSERT INTO groups (id, name, created_by) VALUES ($1, 'Operations', $2)`, group, owner.ID)
 	exec(`INSERT INTO providers (id, slug, name, base_url) VALUES ($1, 'locale-provider', 'Provider', 'http://localhost')`, provider)
-	exec(`INSERT INTO agents (id, owner_id, provider_id, name, name_key, model_id, default_locale, starters)
-		VALUES ($1,$3,$4,'{"en":"North","zh":"South"}','North','test','en','{"en":["Hello"]}'),
-		       ($2,$3,$4,'{"en":"South","zh":"SOUTH"}','South','test','en','{}')`, first, second, owner.ID, provider)
+	exec(`INSERT INTO agents (id, owner_id, provider_id, name, name_key, model_id, default_locale, starters, group_id)
+		VALUES ($1,$3,$4,'{"en":"North","zh":"South"}','North','test','en','{"en":["Hello"]}',NULL),
+		       ($2,$3,$4,'{"en":"South","zh":"SOUTH"}','South','test','en','{}',$5)`, first, second, owner.ID, provider, group)
 	exec(`INSERT INTO datasources (id, slug, name, engine, host, port, username)
 		VALUES ($1, 'locale-source', 'Source', 'postgresql', 'localhost', 5432, 'postgres')`, source)
 	exec(`INSERT INTO datasets (id, slug, name, datasource_id, kind, schema_name, table_name, default_locale)
@@ -79,13 +81,13 @@ func TestContentLanguageWithoutStoredFunctions(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []Gap{
-		{"agent", first, "North", "duplicateName"},
-		{"agent", first, "North", "starters"},
-		{"agent", second, "South", "duplicateName"},
-		{"dashboard", board, "Board", "sections[0].filters[0].name"},
-		{"dataset", dataset, "Dataset", "columns[3] (events).element.fields[0] (event).labels"},
-		{"dataset", dataset, "Dataset", "measures[1] (total).description"},
-		{"role", "locale-reviewer", "locale-reviewer", "translations.zh.name"},
+		{Kind: "agent", ID: first, Name: "North", Field: "duplicateName", OwnerName: "Owner"},
+		{Kind: "agent", ID: first, Name: "North", Field: "starters", OwnerName: "Owner"},
+		{Kind: "agent", ID: second, Name: "South", Field: "duplicateName", OwnerName: "Owner", SpaceName: "Operations"},
+		{Kind: "dashboard", ID: board, Name: "Board", Field: "sections[0].filters[0].name"},
+		{Kind: "dataset", ID: dataset, Name: "Dataset", Field: "columns[3] (events).element.fields[0] (event).labels"},
+		{Kind: "dataset", ID: dataset, Name: "Dataset", Field: "measures[1] (total).description"},
+		{Kind: "role", ID: "locale-reviewer", Name: "locale-reviewer", Field: "translations.zh.name"},
 	}
 	if pending.Setting != current || pending.Total != len(want) || !reflect.DeepEqual(pending.Gaps, want) {
 		t.Fatalf("expected the switch to report gaps without applying it: %+v", pending)

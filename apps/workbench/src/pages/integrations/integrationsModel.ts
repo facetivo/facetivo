@@ -4,7 +4,8 @@ import { spaceHref } from '../../state/space'
 
 export const integrationTabs = ['connections', 'triggers', 'runs'] as const
 export type IntegrationTab = typeof integrationTabs[number]
-export const integrationKeys = { index: (group: string) => ['integrations', group] as const, runs: (group: string) => ['integration-runs', group] as const, run: (group: string, id: string) => ['integration-run', group, id] as const }
+export const integrationKeys = { index: (group: string) => ['integrations', group] as const, runs: (group: string) => ['integration-runs', group] as const, run: (group: string, id: string) => ['integration-run', group, id] as const,
+  outbound: (group: string, kind: 'agent' | 'conversation' | 'draft', id: string) => ['outbound-channels', group, kind, id] as const }
 
 export const wecomReplyLabels = {
   off: 'integrations.replyOff',

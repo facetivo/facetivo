@@ -1191,8 +1191,8 @@ export const workbenchApi = {
   startAgentConversation: (id: string) =>
     workbenchRequest<{ conversation: Conversation }>(`/agents/${id}/conversations`, { method: 'POST' }),
 
-  agentShareTargets: (query: string) =>
-    workbenchRequest<AgentShareTargets>(`/agents/share-targets?q=${encodeURIComponent(query)}`),
+  agentShareTargets: (q: string, page = 1) =>
+    workbenchRequest<AgentShareTargets>(`/agents/share-targets${toQuery({ q, page })}`),
 
   listAgentGrants: (id: string) =>
     workbenchRequest<{ grants: AgentGrant[] }>(`/agents/${id}/grants`),

@@ -17,6 +17,7 @@ import { useDirectoryQuery, nextPage, useLoaded } from '../../paging'
 import { spaceHref, spaceKeyOf, useSpace } from '../../state/space'
 import { workspaceRouteID } from '../../routing/workspaceUrl'
 import { useHeadSlot, usePaneOpen, useUnsavedNavigation, WorkPane } from '../shell/Pane'
+import './agent-directory.css'
 
 const PAGE_SIZE = 20
 
@@ -50,6 +51,7 @@ export function AgentsPage() {
     queryFn: () => collectPages((page, pageSize) => api.listProviders({ page, pageSize })),
   })
   const agents = useLoaded(agentsQuery.data)
+  const nextPageError = agentsQuery.isFetchNextPageError
   const homeName = space.personal ? t('spaces.personal') : space.group?.name || space.key
   const creating = agentId === 'new'
   const listHref = space.href('/agents')
@@ -61,6 +63,7 @@ export function AgentsPage() {
   return (
     <>
       <WorkPane
+        alignDetailHead
         directoryIndex
         className="configuration-page configuration-agents"
         label={t('agents.title')}
@@ -70,12 +73,13 @@ export function AgentsPage() {
         onOpenChange={setOpen}
         headSlot={head}
         head={agentId ? null : <h1 className="wb-page-title">{t('agents.title')}</h1>}
-        listAction={!creating ? <Button variant={agentId ? 'secondary' : 'primary'} size="sm" iconLabel={t('agents.new')} icon={<PlusIcon size={16} />} onClick={openNewAgent} /> : null}
         panel={
           <ResourceDirectory columns={{ name: t('agents.name'), detail: t('agents.description') }}
+            controls={!creating ? <Button className="agent-directory-create" variant={agentId ? 'secondary' : 'primary'} size="sm"
+              iconLabel={t('agents.new')} icon={<PlusIcon size={16} />} onClick={openNewAgent} /> : null}
             placeholder={t('agents.search')}
             search={search} onSearch={setSearch} pending={agentsQuery.isPending}
-            error={agentsQuery.isError ? errorText(agentsQuery.error) : undefined}
+            error={agentsQuery.isError && !nextPageError ? errorText(agentsQuery.error) : undefined}
             onRetry={() => void agentsQuery.refetch()}
             empty={!agents.length ? t(query ? 'agents.emptyFiltered' : 'agents.emptyTitle') : undefined}>
             {agents.map((agent) => {
@@ -87,16 +91,22 @@ export function AgentsPage() {
                 tag={access} detail={description}
                 title={[name, description, access].filter(Boolean).join(' · ')} />
             })}
-            {agentsQuery.hasNextPage ? <LoadMore fetching={agentsQuery.isFetchingNextPage} onReach={() => void agentsQuery.fetchNextPage()} /> : null}
+            {nextPageError ? <div className="wb-pane-empty" role="alert">
+              {errorText(agentsQuery.error)}{' '}
+              <Button size="sm" onClick={() => void agentsQuery.fetchNextPage()}>{t('common.retry')}</Button>
+            </div> : agentsQuery.hasNextPage ? <LoadMore fetching={agentsQuery.isFetchingNextPage}
+              onReach={() => void agentsQuery.fetchNextPage()} /> : null}
           </ResourceDirectory>
         }
       >
-        {providers.isError ? <p role="alert">{errorText(providers.error)} <Button onClick={() => void providers.refetch()}>{t('docs.reload')}</Button></p> : null}
         {agentId ? (
           <AgentEditor
             key={agentId}
             agentId={creating ? undefined : agentId}
             providers={providers.data ?? []}
+            providersPending={providers.isPending}
+            providersError={providers.isError ? errorText(providers.error) : undefined}
+            onRetryProviders={() => void providers.refetch()}
             home={homeKey}
             homeName={homeName}
             headSlot={head.node}

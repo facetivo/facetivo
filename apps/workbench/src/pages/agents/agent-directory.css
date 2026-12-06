@@ -1,0 +1,14 @@
+.configuration-agents .resource-directory-tools[data-has-controls] {
+  flex-wrap: nowrap;
+  align-items: center;
+}
+
+.wb-page-host .configuration-agents .resource-directory-tools[data-has-controls] .wb-pane-search {
+  flex-basis: 0;
+}
+
+.configuration-agents .agent-directory-create {
+  inline-size: var(--wb-control-height);
+  block-size: var(--wb-control-height);
+  border-radius: var(--theme-control-radius);
+}

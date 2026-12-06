@@ -1,13 +1,14 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { workbenchApi as api } from '@console/lib/api'
-import type { Agent, Provider } from '@console/types'
+import { ApiError, workbenchApi as api } from '@console/lib/api'
+import type { Agent, Provider, ToolInfo } from '@console/types'
 import AgentEditor from './AgentEditor'
 
 vi.mock('@console/i18n', () => ({ useI18n: () => ({
   locale: 'en', t: (key: string) => key,
   errorText: (error: unknown) => error instanceof Error ? error.message : String(error),
+  fieldText: (error: unknown) => error instanceof ApiError ? error.fields : {},
 }) }))
 vi.mock('@console/state/auth', () => ({ useAuth: () => ({ user: { id: 'owner' } }) }))
 vi.mock('@console/state/toast', () => ({ useToast: () => ({ push: vi.fn() }) }))
@@ -36,19 +37,20 @@ function deferred<T>() {
   const promise = new Promise<T>((yes) => { resolve = yes })
   return { promise, resolve }
 }
-async function openEditor(creating = false, outboundLinked = false) {
+async function openEditor(creating = false, outboundLinked = false, availableProviders = providers) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } } })
   const onSaved = vi.fn()
   const onDirtyChange = vi.fn()
   const onCloseOutboundLink = vi.fn()
+  const onStartChat = vi.fn()
   render(<QueryClientProvider client={client}><AgentEditor
-    agentId={creating ? undefined : 'agent'} providers={providers} home="" homeName="Wrong URL home"
-    onSaved={onSaved} onDirtyChange={onDirtyChange} onDeleted={() => {}} onStartChat={() => {}} onBack={() => {}}
+    agentId={creating ? undefined : 'agent'} providers={availableProviders} home="" homeName="Wrong URL home"
+    onSaved={onSaved} onDirtyChange={onDirtyChange} onDeleted={() => {}} onStartChat={onStartChat} onBack={() => {}}
     outboundLinked={outboundLinked} onCloseOutboundLink={onCloseOutboundLink}
   /></QueryClientProvider>)
   const name = await screen.findByRole('textbox', { name: 'agents.name', hidden: outboundLinked })
   if (!creating) await waitFor(() => expect(name).toHaveValue('Original'))
-  return { client, name, onSaved, onDirtyChange, onCloseOutboundLink }
+  return { client, name, onSaved, onDirtyChange, onCloseOutboundLink, onStartChat }
 }
 
 beforeEach(() => {
@@ -56,6 +58,8 @@ beforeEach(() => {
   vi.spyOn(api, 'getAgent').mockResolvedValue({ agent })
   vi.spyOn(api, 'listTools').mockResolvedValue({ items: [] })
 })
+
+const agentTab = (name: string) => within(screen.getByRole('tablist', { name: 'agents.sections' })).getByRole('tab', { name })
 
 it('preserves edits made while saving and uses the returned version for the next save', async () => {
   const first = deferred<{ agent: Agent }>()
@@ -75,6 +79,118 @@ it('preserves edits made while saving and uses the returned version for the next
   await waitFor(() => expect(update).toHaveBeenCalledTimes(2))
   expect(update).toHaveBeenLastCalledWith('agent', expect.objectContaining({ name: { en: 'Newer draft' }, expectedVersion: 2 }))
   await waitFor(() => expect(onSaved).toHaveBeenLastCalledWith(expect.objectContaining({ version: 3 }), false))
+})
+
+it('locks the editable form until starting a conversation completes', async () => {
+  const first = deferred<Awaited<ReturnType<typeof api.startAgentConversation>>>()
+  vi.spyOn(api, 'startAgentConversation').mockReturnValue(first.promise)
+  const { name, onStartChat } = await openEditor()
+  fireEvent.click(screen.getByRole('button', { name: 'agents.startChat' }))
+  await waitFor(() => expect(name.closest('[inert]')).not.toBeNull())
+  fireEvent.change(name, { target: { value: 'Written during launch' } })
+  expect(name).toHaveValue('Original')
+  await act(async () => {
+    first.resolve({ conversation: { ...agent, id: 'new-chat', title: 'New chat', createdBy: 'owner' } })
+    await first.promise
+  })
+  expect(onStartChat).toHaveBeenCalledWith('new-chat', agent.groupId)
+})
+
+it('blocks saving a retired model until a replacement is picked', async () => {
+  const originalProvider = providers[0]
+  const originalModel = originalProvider.models[0]
+  const { name } = await openEditor(false, false, [{ ...originalProvider, models: [
+    { ...originalModel, enabled: false },
+    { ...originalModel, id: 'replacement', displayName: 'Replacement' },
+  ] }])
+  fireEvent.change(name, { target: { value: 'Renamed' } })
+  const save = screen.getByRole('button', { name: 'agents.save' })
+  expect(screen.getByText('agents.modelUnavailable')).toBeVisible()
+  expect(save).toBeDisabled()
+  fireEvent.click(screen.getByRole('combobox', { name: 'agents.modelId' }))
+  fireEvent.click(screen.getByRole('option', { name: 'Replacement' }))
+  expect(screen.queryByText('agents.modelUnavailable')).not.toBeInTheDocument()
+  expect(save).toBeEnabled()
+})
+
+it('waits for the tool directory before initializing a custom tool selection', async () => {
+  const tools = deferred<{ items: ToolInfo[] }>()
+  vi.mocked(api.listTools).mockReturnValue(tools.promise)
+  vi.mocked(api.getAgent).mockResolvedValue({ agent: { ...agent, tools: null } })
+  const save = vi.spyOn(api, 'updateAgent').mockResolvedValue({ agent: { ...agent, tools: ['context'], version: 2 } })
+  await openEditor()
+  fireEvent.click(agentTab('agents.tools'))
+  const allTools = screen.getByRole('switch', { name: 'agents.toolsAll' })
+  expect(allTools).toBeDisabled()
+  await act(async () => {
+    tools.resolve({ items: [{ name: 'context', description: 'Read context', provider: 'context' }] })
+    await tools.promise
+  })
+  await waitFor(() => expect(allTools).toBeEnabled())
+  fireEvent.click(allTools)
+  fireEvent.click(screen.getByRole('button', { name: 'agents.save' }))
+  await waitFor(() => expect(save).toHaveBeenCalledWith('agent', expect.objectContaining({ tools: ['context'] })))
+})
+
+it('remembers a custom tool selection when switching to all tools and back in the same draft', async () => {
+  vi.mocked(api.listTools).mockResolvedValue({ items: [{ name: 'context', description: 'Read context', provider: 'context' }] })
+  const { onDirtyChange } = await openEditor()
+  fireEvent.click(agentTab('agents.tools'))
+  const allTools = screen.getByRole('switch', { name: 'agents.toolsAll' })
+  fireEvent.click(allTools)
+  expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+  fireEvent.click(allTools)
+  expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+})
+
+it('uses one content language for name, description and starters and keeps instructions shared', async () => {
+  const save = vi.spyOn(api, 'createAgent').mockResolvedValue({ agent })
+  await openEditor(true)
+  const panel = within(screen.getByRole('tabpanel', { name: 'agents.configuration' }))
+  const prompt = panel.getByRole('textbox', { name: 'agents.instructions' })
+  fireEvent.change(prompt, { target: { value: 'Shared instructions' } })
+  expect(panel.getAllByRole('tablist', { name: 'contentLanguage.label' })).toHaveLength(1)
+  fireEvent.click(panel.getByRole('button', { name: 'contentLanguage.addTranslation' }))
+  fireEvent.change(screen.getByRole('textbox', { name: 'agents.name' }), { target: { value: '第二语言' } })
+  const translatedDescription = screen.getByRole('textbox', { name: 'agents.description' })
+  expect(translatedDescription).toHaveAttribute('lang', 'zh')
+  fireEvent.change(translatedDescription, { target: { value: '中文描述' } })
+  fireEvent.click(screen.getByRole('button', { name: 'agents.addStarter' }))
+  const starter = screen.getByRole('textbox', { name: 'agents.starters 中文 1' })
+  expect(starter).toHaveAttribute('lang', 'zh')
+  fireEvent.change(starter, { target: { value: '中文问题' } })
+  expect(prompt).toHaveValue('Shared instructions')
+  fireEvent.click(agentTab('agents.tools'))
+  fireEvent.click(screen.getByRole('button', { name: 'agents.save' }))
+  const defaultName = screen.getByRole('textbox', { name: 'agents.name' })
+  expect(agentTab('agents.configuration')).toHaveAttribute('aria-selected', 'true')
+  expect(defaultName).toHaveFocus()
+  expect(defaultName).toHaveAttribute('lang', 'en')
+  expect(screen.getByText('agents.defaultNameRequired')).toBeVisible()
+  expect(screen.getByRole('textbox', { name: 'agents.description' })).toHaveValue('')
+  expect(screen.queryByRole('textbox', { name: 'agents.starters 中文 1' })).not.toBeInTheDocument()
+  expect(prompt).toHaveValue('Shared instructions')
+  expect(save).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('tab', { name: '中文' }))
+  expect(screen.getByRole('textbox', { name: 'agents.name' })).toHaveValue('第二语言')
+  expect(screen.getByRole('textbox', { name: 'agents.description' })).toHaveValue('中文描述')
+  expect(screen.getByRole('textbox', { name: 'agents.starters 中文 1' })).toHaveValue('中文问题')
+})
+
+it('opens Tools and moves focus to the relevant section after a save error', async () => {
+  vi.spyOn(api, 'updateAgent').mockRejectedValue(new ApiError(400, {
+    code: 'validation_failed', message: 'Check required fields.', fields: { tools: 'The selected tool no longer exists.' },
+  }))
+  const { name } = await openEditor()
+  expect(screen.queryByRole('tabpanel', { name: 'agents.tools' })).not.toBeInTheDocument()
+  fireEvent.change(name, { target: { value: 'Renamed' } })
+  fireEvent.click(screen.getByRole('button', { name: 'agents.save' }))
+  const error = await screen.findByText('The selected tool no longer exists.')
+  const tools = screen.getByRole('tabpanel', { name: 'agents.tools' })
+  expect(tools).toContainElement(error)
+  expect(error).toBeVisible()
+  expect(agentTab('agents.tools')).toHaveAttribute('aria-selected', 'true')
+  expect(tools.querySelector('#ag-tools')).toHaveFocus()
 })
 
 it('creation responses preserve newer drafts and subsequent saves update the created Agent rather than creating again', async () => {
@@ -110,9 +226,9 @@ it('keeps a shared Agent read-only and omits the ownership label when the group 
   const { name } = await openEditor()
   expect(name).toHaveAttribute('readonly')
   expect(screen.getByRole('textbox', { name: 'agents.instructions' })).toHaveAttribute('readonly')
-  fireEvent.click(screen.getByText('agents.tools', { selector: 'summary > span' }))
-  expect(screen.getByRole('switch', { name: 'agents.toolsAll' })).toBeDisabled()
   expect(screen.getByRole('switch', { name: 'agents.asks' })).toBeDisabled()
+  fireEvent.click(agentTab('agents.tools'))
+  expect(screen.getByRole('switch', { name: 'agents.toolsAll' })).toBeDisabled()
   expect(screen.queryByRole('button', { name: 'agents.save' })).not.toBeInTheDocument()
   expect(screen.queryByRole('heading', { name: 'integrations.outboundChannels' })).not.toBeInTheDocument()
   expect(screen.queryByText('unavailable-group')).not.toBeInTheDocument()
@@ -122,11 +238,12 @@ it('keeps a shared Agent read-only and omits the ownership label when the group 
 it('opens the Agent’s own outbound declarations from a labeled settings section', async () => {
   const declarations = vi.spyOn(api, 'outboundChannels').mockResolvedValue({ bindings: [], connections: [] })
   const { onDirtyChange } = await openEditor()
+  fireEvent.click(agentTab('agents.settings'))
+  expect(screen.getByRole('tabpanel', { name: 'agents.settings' })).toBeVisible()
   expect(screen.getByRole('heading', { name: 'integrations.outboundChannels' })).toBeVisible()
-  expect(screen.getByRole('link', { name: 'integrations.outboundChannels' })).toHaveAttribute('href', '#ag-outbound')
-  fireEvent.click(screen.getByRole('button', { name: 'common.edit integrations.outboundChannels' }))
+  fireEvent.click(screen.getByRole('button', { name: 'integrations.outboundChannels' }))
   expect(await screen.findByRole('dialog', { name: 'integrations.outboundChannels' })).toBeVisible()
-  expect(await screen.findByRole('heading', { name: 'integrations.agentOutbound' })).toBeVisible()
+  expect(await screen.findByRole('link', { name: 'integrations.configureConnection' })).toBeVisible()
   await waitFor(() => expect(declarations).toHaveBeenCalledWith('known-group', 'agent', 'agent'))
   expect(onDirtyChange).toHaveBeenLastCalledWith(false)
 })
@@ -138,8 +255,10 @@ it('shows inherited team Agent channels without mutation controls to a team memb
     id: 'channel', kind: 'send', ownerType: 'agent', ownerId: agent.id, name: 'Operations', enabled: true,
   }], connections: [] })
   await openEditor()
-  fireEvent.click(screen.getByRole('button', { name: 'integrations.viewChannels integrations.outboundChannels' }))
-  expect(await screen.findByText('Operations')).toBeVisible()
+  fireEvent.click(agentTab('agents.settings'))
+  fireEvent.click(screen.getByRole('button', { name: 'integrations.outboundChannels' }))
+  const dialog = within(await screen.findByRole('dialog', { name: 'integrations.outboundChannels' }))
+  expect(await dialog.findByText('Operations')).toBeVisible()
   expect(declarations).toHaveBeenCalledWith(testSpace.homeKey, 'agent', agent.id)
   expect(screen.queryByRole('button', { name: 'integrations.addOutbound' })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'integrations.channelActions Operations' })).not.toBeInTheDocument()
@@ -150,62 +269,62 @@ it('opens the Agent’s own outbound settings when following a connection link',
   const { onCloseOutboundLink } = await openEditor(false, true)
   expect(await screen.findByRole('dialog', { name: 'integrations.outboundChannels' })).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: 'common.close' }))
+  expect(agentTab('agents.settings')).toHaveAttribute('aria-selected', 'true')
   expect(onCloseOutboundLink).toHaveBeenCalledOnce()
   await waitFor(() => expect(declarations).toHaveBeenCalledWith('known-group', 'agent', 'agent'))
 })
 
-it('keeps core configuration visible and preserves starter drafts and unsaved state when collapsed', async () => {
+it('keeps core configuration together and preserves starter drafts when switching tabs', async () => {
   const { onDirtyChange } = await openEditor()
   expect(screen.getByRole('textbox', { name: 'agents.instructions' })).toHaveValue('Original instructions')
   expect(screen.getByRole('combobox', { name: 'agents.provider' })).toBeVisible()
   expect(screen.getByRole('switch', { name: 'agents.asks' })).toBeVisible()
-  const summary = screen.getByText('agents.starters', { selector: 'summary > span' })
-  expect(summary.closest('details')).not.toHaveAttribute('open')
-  fireEvent.click(summary)
   expect(onDirtyChange).toHaveBeenLastCalledWith(false)
   fireEvent.click(screen.getByRole('button', { name: 'agents.addStarter' }))
   const starter = screen.getByRole('textbox', { name: 'agents.starters English 1' })
   fireEvent.change(starter, { target: { value: '  Keep this starter  ' } })
-  fireEvent.click(summary)
+  fireEvent.click(agentTab('agents.tools'))
   expect(starter).not.toBeVisible()
   expect(onDirtyChange).toHaveBeenLastCalledWith(true)
-  fireEvent.click(summary)
+  fireEvent.click(agentTab('agents.configuration'))
   expect(screen.getByRole('textbox', { name: 'agents.starters English 1' })).toHaveValue('  Keep this starter  ')
 })
 
-it('keeps both chapter controls in sync when jumping and scrolling without marking the form dirty', async () => {
+it('switches the shared tab panels with arrow keys, End and Home without marking the form dirty', async () => {
   const { onDirtyChange } = await openEditor()
-  const target = screen.getByText('agents.tools', { selector: 'summary > span' }).closest('details')!
-  const area = target.closest<HTMLElement>('.ag-scroll')!
-  const picker = screen.getByRole('combobox', { name: 'agents.sections' })
-  const tools = screen.getByRole('link', { name: 'agents.tools' })
-  area.scrollTo = vi.fn()
-  Object.defineProperties(area, { clientHeight: { value: 500 }, scrollHeight: { value: 1000 } })
-  expect(picker).toHaveValue('identity')
-  fireEvent.change(picker, { target: { value: 'tools' } })
-  expect(target).toHaveAttribute('open')
-  expect(area.scrollTo).toHaveBeenCalledWith({ behavior: 'smooth', top: 0 })
-  expect(tools).toHaveAttribute('aria-current', 'location')
+  const configuration = agentTab('agents.configuration')
+  const tools = agentTab('agents.tools')
+  const settings = agentTab('agents.settings')
+  const configurationPanel = screen.getByRole('tabpanel', { name: 'agents.configuration' })
+  expect(configuration).toHaveAttribute('aria-selected', 'true')
+  expect(configuration).toHaveAttribute('aria-controls', configurationPanel.id)
+  configuration.focus()
+  fireEvent.keyDown(configuration, { key: 'ArrowRight' })
+  expect(tools).toHaveFocus()
+  expect(tools).toHaveAttribute('aria-selected', 'true')
+  expect(configurationPanel).not.toBeVisible()
   expect(screen.getByRole('switch', { name: 'agents.toolsAll' })).toBeVisible()
-  area.scrollTop = 500
-  fireEvent.scroll(area)
-  expect(picker).toHaveValue('advanced')
-  expect(tools).not.toHaveAttribute('aria-current')
-  fireEvent.click(screen.getByRole('link', { name: 'agents.identity' }))
-  expect(picker).toHaveValue('identity')
+  fireEvent.keyDown(tools, { key: 'End' })
+  expect(settings).toHaveFocus()
+  expect(settings).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('combobox', { name: 'agents.visibility' })).toBeVisible()
+  fireEvent.keyDown(settings, { key: 'Home' })
+  expect(configuration).toHaveFocus()
+  expect(configuration).toHaveAttribute('aria-selected', 'true')
+  expect(configurationPanel).toBeVisible()
   expect(onDirtyChange).toHaveBeenLastCalledWith(false)
 })
 
 it('failed deletion keeps the confirmation dialog open with visible errors and retries', async () => {
   const remove = vi.spyOn(api, 'deleteAgent').mockRejectedValue(new Error('delete failed'))
   await openEditor()
-  fireEvent.click(screen.getByText('agents.advanced', { selector: 'summary > span' }))
+  fireEvent.click(screen.getByRole('button', { name: 'workbench.moreActions' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: 'agents.delete' }))
   fireEvent.click(screen.getByRole('button', { name: 'agents.delete' }))
-  fireEvent.click(screen.getAllByRole('button', { name: 'agents.delete' }).at(-1)!)
   await screen.findByText('delete failed')
   expect(screen.getByRole('dialog')).toBeInTheDocument()
   remove.mockResolvedValue(undefined)
-  fireEvent.click(screen.getAllByRole('button', { name: 'agents.delete' }).at(-1)!)
+  fireEvent.click(screen.getByRole('button', { name: 'agents.delete' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   expect(remove).toHaveBeenCalledTimes(2)
 })

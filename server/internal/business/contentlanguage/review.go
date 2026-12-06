@@ -25,28 +25,29 @@ const translationRows = `
 	)
 	SELECT 'agent' AS kind, a.id::text, a.name_key, '' AS path,
 		jsonb_build_object('name', a.name, 'description', a.description, 'starters', a.starters) AS content,
-		a.owner_id::text, COALESCE(lower(a.name ->> $1::text), '') AS folded_name
-	FROM agents a
+		a.owner_id::text, COALESCE(lower(a.name ->> $1::text), '') AS folded_name,
+		COALESCE(NULLIF(u.name, ''), u.username), COALESCE(g.name, '')
+	FROM agents a JOIN users u ON u.id = a.owner_id LEFT JOIN groups g ON g.id = a.group_id
 	WHERE $2 IN ('', 'agent') AND ($3 = '' OR a.id = (SELECT id FROM target))
 	UNION ALL
 	SELECT 'dataset', d.id::text, d.name, 'columns[' || c.position || '] (' || c.name || ')',
-		c.column_schema || jsonb_build_object('labels', c.labels, 'description', c.description), '', ''
+		c.column_schema || jsonb_build_object('labels', c.labels, 'description', c.description), '', '', '', ''
 	FROM datasets d JOIN dataset_columns c ON c.dataset_id = d.id
 	WHERE $2 IN ('', 'dataset') AND ($3 = '' OR d.id = (SELECT id FROM target))
 	UNION ALL
 	SELECT 'dataset', d.id::text, d.name, 'measures[' || m.position || '] (' || m.name || ')',
-		jsonb_build_object('labels', m.labels, 'description', m.description), '', ''
+		jsonb_build_object('labels', m.labels, 'description', m.description), '', '', '', ''
 	FROM datasets d JOIN dataset_measures m ON m.dataset_id = d.id
 	WHERE $2 IN ('', 'dataset') AND ($3 = '' OR d.id = (SELECT id FROM target))
 	UNION ALL
 	SELECT 'dashboard', d.id::text, d.name, '',
-		jsonb_build_object('panels', d.body -> 'panels', 'sections', d.body -> 'sections'), '', ''
+		jsonb_build_object('panels', d.body -> 'panels', 'sections', d.body -> 'sections'), '', '', '', ''
 	FROM dashboards d
 	WHERE $2 IN ('', 'dashboard') AND ($3 = '' OR d.id = (SELECT id FROM target))
 	UNION ALL
 	SELECT 'role', r.key, r.key, '',
 		jsonb_build_object('name', jsonb_object_agg(t.locale, t.name) FILTER (WHERE t.locale IS NOT NULL),
-			'description', jsonb_object_agg(t.locale, t.description) FILTER (WHERE t.locale IS NOT NULL)), '', ''
+			'description', jsonb_object_agg(t.locale, t.description) FILTER (WHERE t.locale IS NOT NULL)), '', '', '', ''
 	FROM roles r LEFT JOIN role_translations t ON t.role_key = r.key
 	WHERE $2 IN ('', 'role') AND $3 IN ('', r.key) AND NOT r.builtin
 	GROUP BY r.key
@@ -175,7 +176,8 @@ func translationGaps(ctx context.Context, db queryer, locale, kind, id string) (
 		var resource Gap
 		var path, ownerID, folded string
 		var raw []byte
-		if err := rows.Scan(&resource.Kind, &resource.ID, &resource.Name, &path, &raw, &ownerID, &folded); err != nil {
+		if err := rows.Scan(&resource.Kind, &resource.ID, &resource.Name, &path, &raw, &ownerID, &folded,
+			&resource.OwnerName, &resource.SpaceName); err != nil {
 			return nil, err
 		}
 		var value any

@@ -20,10 +20,12 @@ type Setting struct {
 }
 
 type Gap struct {
-	Kind  string `json:"kind"`
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Field string `json:"field"`
+	Kind      string `json:"kind"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Field     string `json:"field"`
+	OwnerName string `json:"ownerName,omitempty"`
+	SpaceName string `json:"spaceName,omitempty"`
 }
 
 type Review struct {

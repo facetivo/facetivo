@@ -2,7 +2,7 @@ import { useId, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, IconButton, InfoTip, Menu, Modal, type MenuItem } from '@console/components/ui'
-import { AlertIcon, ConnectorIcon, MoreIcon, PencilIcon, PlusIcon, RefreshIcon, StopIcon, TrashIcon, WebhookIcon, WeComIcon } from '@console/components/icons'
+import { AlertIcon, ArrowUpRightIcon, ConnectorIcon, MoreIcon, PencilIcon, PlusIcon, RefreshIcon, StopIcon, TrashIcon, WebhookIcon, WeComIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { workbenchApi as api } from '@console/lib/api'
 import type { ChannelBinding, ChannelBindingInput, Connector } from '@console/types'
@@ -26,7 +26,7 @@ export function OutboundChannels({ owner, onClose, agentHref, draft }: {
   const { t, locale, errorText } = useI18n()
   const cache = useQueryClient()
   const canEdit = owner.ownerType === 'conversation' || space.personal || space.canManage
-  const key = ['outbound-channels', group, draft ? 'draft' : owner.ownerType, draft?.agentId ?? owner.ownerId] as const
+  const key = integrationKeys.outbound(group, draft ? 'draft' : owner.ownerType, draft?.agentId ?? owner.ownerId)
   const configuration = useQuery({ queryKey: key, queryFn: () => draft ? api.draftOutboundChannels(group, draft.agentId) : api.outboundChannels(group, owner.ownerType, owner.ownerId) })
   const [editor, setEditor] = useState<ChannelBinding | null>()
   const saving = useRef(false)
@@ -34,6 +34,7 @@ export function OutboundChannels({ owner, onClose, agentHref, draft }: {
   const [deleting, setDeleting] = useState<ChannelBinding>()
   const manageConnections = integrationPath(group, 'connections')
   const connections = configuration.data?.connections ?? []
+  const needsConnection = canEdit && configuration.isSuccess && connections.length === 0
   const bindings = configuration.data?.bindings ?? []
   const inherited = configuration.data?.inherited ?? []
   const overridden = configuration.data?.overridden ?? []
@@ -79,17 +80,23 @@ export function OutboundChannels({ owner, onClose, agentHref, draft }: {
   return <>
     <Modal open size="sm" title={t('integrations.outboundChannels')} busy={mute.isPending} onClose={onClose}>
       <div className="dialog-stack">
-        <div className="outbound-channel-heading">
+        {(!needsConnection || configured.length > 0) && <div className="outbound-channel-heading">
           <h3>{t(owner.ownerType === 'conversation' ? 'integrations.conversationOutbound' : 'integrations.agentOutbound')}</h3>
-          {canEdit && configuration.data && <Button size="sm" variant="secondary" icon={<PlusIcon size={15} />}
+          {canEdit && connections.length > 0 && <Button size="sm" variant="secondary" icon={<PlusIcon size={15} />}
             iconLabel={t('integrations.addOutbound')} onClick={() => setEditor(null)} />}
-        </div>
+        </div>}
         {configuration.isPending && <p className="field-hint" role="status">{t('workbench.resourcesWait')}</p>}
         {configuration.isError && <div className="dialog-stack" role="alert">
           <p className="field-error">{errorText(configuration.error)}</p>
           <div><Button size="sm" onClick={() => void configuration.refetch()}>{t('common.retry')}</Button></div>
         </div>}
-        {configuration.data && !configured.length && <p className="field-hint">{t(defaults.length ? 'integrations.noConversationOutbound'
+        {needsConnection ? <div className="outbound-channel-empty">
+          <p className="field-hint">{t(space.personal || space.canManage ? 'integrations.noSendConnections' : 'integrations.requestConnection')}</p>
+          {(space.personal || space.canManage) && <a className="btn btn-secondary btn-sm" href={manageConnections} target="_blank" rel="noreferrer">
+            {t('integrations.configureConnection')}<ArrowUpRightIcon size={14} aria-hidden="true" />
+          </a>}
+        </div> : null}
+        {configuration.data && !needsConnection && !configured.length && <p className="field-hint">{t(defaults.length ? 'integrations.noConversationOutbound'
           : canEdit ? 'integrations.noOutbound' : 'integrations.noConfiguredOutbound')}</p>}
         {configured.length > 0 && <ul className="outbound-channel-list">
           {configured.map((binding) => <ChannelRow key={binding.id} binding={binding} connection={connectionFor(binding)}

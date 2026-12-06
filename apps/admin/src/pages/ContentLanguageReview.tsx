@@ -80,16 +80,23 @@ export function ContentLanguageReview({ report, language }: { report: Review; la
     <div className="content-language-review-groups">
       {[...groups].map(([kind, resources]) => <section key={kind} className="content-language-review-group">
         <h4>{t(resourceHeadings[kind])}</h4>
-        {[...resources].map(([id, gaps]) => <details className="content-language-review-resource" key={id}>
-          <summary>
-            <ChevronRightIcon size={14} />
-            <span className="content-language-review-name" title={gaps[0].name}>{gaps[0].name}</span>
-            <span className="content-language-review-count">
-              {t(gaps.length === 1 ? 'contentLanguage.oneIssue' : 'contentLanguage.issueCount', { count: gaps.length })}
-            </span>
-          </summary>
-          <ul>{gaps.map((gap) => <li key={gap.field}>{fieldLabel(gap, t)}</li>)}</ul>
-        </details>)}
+        {[...resources].map(([id, gaps]) => {
+          const { name, ownerName, spaceName } = gaps[0]
+          const context = ownerName ? [spaceName || t('spaces.personal'), ownerName].join(' · ') : spaceName
+          return <details className="content-language-review-resource" key={id}>
+            <summary>
+              <ChevronRightIcon size={14} />
+              <span className="content-language-review-name" title={context ? `${name} · ${context}` : name}>
+                <span>{name}</span>
+                {context ? <span className="muted"> · {context}</span> : null}
+              </span>
+              <span className="content-language-review-count">
+                {t(gaps.length === 1 ? 'contentLanguage.oneIssue' : 'contentLanguage.issueCount', { count: gaps.length })}
+              </span>
+            </summary>
+            <ul>{gaps.map((gap) => <li key={gap.field}>{fieldLabel(gap, t)}</li>)}</ul>
+          </details>
+        })}
       </section>)}
     </div>
     {report.total > report.gaps.length ? <p className="muted">{t('contentLanguage.moreGaps', { count: report.gaps.length })}</p> : null}

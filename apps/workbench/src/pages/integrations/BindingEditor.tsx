@@ -202,7 +202,8 @@ export function BindingEditor({ owner, binding, connectors, endpoints, kinds = a
   const tooLong = (value: string | undefined, count: number) =>
     utf8Length(value ?? '') > count ? t('validation.maxBytes', { count }) : undefined
   const targetLabel = useId()
-  const canSave = !selectedOccupied && !missingConnection && (fixedDestination || !bot || Boolean(recipient))
+  const canCreateOutbound = !outboundOnly || fixedDestination || Boolean(draft.name.trim() && selectedConnector)
+  const canSave = canCreateOutbound && !selectedOccupied && !missingConnection && (fixedDestination || !bot || Boolean(recipient))
   const saveLabel = t(binding ? 'common.saveChanges' : 'common.save')
   const fieldsContent = <fieldset className="integration-editor" data-outbound-only={outboundOnly || undefined} disabled={saving}>
         {!outboundOnly && <div className="integration-selected-target" aria-labelledby={targetLabel}>
