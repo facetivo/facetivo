@@ -538,7 +538,8 @@ export interface PrometheusConnectionInput {
   name: string
   baseUrl: string
   auth: PrometheusAuth
-  groupIds: string[]
+  restricted: boolean
+  grants: DatasourceGrant[]
   allowPersonal: boolean
   credential?: {
     password?: string
@@ -559,6 +560,27 @@ export interface PrometheusConnection extends Omit<PrometheusConnectionInput, 'c
 export interface PrometheusConnectionRef {
   id: string
   name: string
+}
+
+export interface PrometheusMetricPattern {
+  id: string
+  connectionId: string
+  name: string
+  pattern: string
+  guidance?: string
+  default: boolean
+}
+
+export interface PrometheusWorkspacePatterns {
+  limited: boolean
+  patterns: PrometheusMetricPattern[]
+  version: number
+}
+
+export interface PrometheusAgentPatterns {
+  custom: boolean
+  patternIds: string[]
+  version: number
 }
 
 export interface PrometheusMetrics {

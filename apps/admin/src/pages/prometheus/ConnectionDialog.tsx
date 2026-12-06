@@ -6,18 +6,19 @@ import { adminApi } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
 import type { PrometheusAuthMode, PrometheusConnection, PrometheusConnectionInput } from '@console/types'
 
-import { WorkspaceGrants } from './WorkspaceGrants'
+import { ConnectionAccess } from './ConnectionAccess'
 
 const authModes = ['none', 'basic', 'bearer', 'sigv4'] as const
 
-export function ConnectionDialog({ source, close, saved }: {
-  source: PrometheusConnection | null; close: () => void; saved: () => void
+export function ConnectionDialog({ source, close, saved, initialTab = 'connection' }: {
+  source: PrometheusConnection | null; initialTab?: 'connection' | 'access'; close: () => void; saved: () => void
 }) {
   const { t, errorText, fieldText } = useI18n()
   const { can } = useAuth()
-  const [tab, setTab] = useState<'connection' | 'access'>('connection')
+  const [tab, setTab] = useState<'connection' | 'access'>(initialTab)
   const [allowPersonal, setAllowPersonal] = useState(source?.allowPersonal ?? false)
-  const [groupIds, setGroupIds] = useState(source?.groupIds ?? [])
+  const [restricted, setRestricted] = useState(source?.restricted ?? false)
+  const [grants, setGrants] = useState(source?.grants ?? [])
   const [name, setName] = useState(source?.name ?? '')
   const [baseUrl, setBaseURL] = useState(source?.baseUrl ?? '')
   const [mode, setMode] = useState<PrometheusAuthMode>(source?.auth.mode ?? 'none')
@@ -37,7 +38,7 @@ export function ConnectionDialog({ source, close, saved }: {
     onSuccess: saved,
     onError: (error) => {
       const fields = fieldText(error)
-      if (Object.keys(fields).length > 0) setTab(fields.groupIds ? 'access' : 'connection')
+      if (Object.keys(fields).length > 0) setTab(fields.grants ? 'access' : 'connection')
     },
   })
   const test = useMutation({
@@ -54,7 +55,8 @@ export function ConnectionDialog({ source, close, saved }: {
   const payload = (): PrometheusConnectionInput => ({
     name,
     baseUrl,
-    groupIds,
+    restricted,
+    grants,
     allowPersonal,
     auth: mode === 'basic' ? { mode, username } :
       mode === 'sigv4' ? { mode, region, service, credentials } : { mode },
@@ -74,7 +76,7 @@ export function ConnectionDialog({ source, close, saved }: {
   const secretPlaceholder = keepSecret ? t('prometheus.replaceSecret') : undefined
   return (
     <Modal open onClose={busy ? () => undefined : close}
-      title={source ? t('prometheus.connection') : t('prometheus.newConnection')} size="md"
+      title={source?.name ?? t('prometheus.newConnection')} size="md"
       footer={<>
         {mayTest && tab === 'connection' ? <Button disabled={!baseUrl.trim() || busy} onClick={() => {
           save.reset()
@@ -85,7 +87,7 @@ export function ConnectionDialog({ source, close, saved }: {
           {save.isPending ? t('prometheus.saving') : t('common.save')}
         </Button> : null}
       </>}>
-      <form className="prometheus-form" id="prometheus-connection-form" noValidate onSubmit={(event) => {
+      <form className={tab === 'access' ? 'prometheus-form domain-access-form' : 'prometheus-form'} id="prometheus-connection-form" noValidate onSubmit={(event) => {
         event.preventDefault()
         if (maySave && !busy) {
           test.reset()
@@ -96,8 +98,9 @@ export function ConnectionDialog({ source, close, saved }: {
           { value: 'connection', label: t('prometheus.connection') },
           { value: 'access', label: t('prometheus.access') },
         ]} />
-        {tab === 'access' ? <WorkspaceGrants personal={allowPersonal} setPersonal={setAllowPersonal}
-          groupIds={groupIds} setGroupIds={setGroupIds} disabled={busy || !maySave} error={errors.groupIds} /> : <>
+        {tab === 'access' ? <ConnectionAccess restricted={restricted} setRestricted={(value) => edit(setRestricted, value)}
+          personal={allowPersonal} removePersonal={() => edit(setAllowPersonal, false)}
+          grants={grants} setGrants={(value) => edit(setGrants, value)} disabled={busy || !maySave} error={errors.grants} /> : <>
           <Field label={t('prometheus.name')} error={errors.name}>
             <Input value={name} disabled={busy} required onChange={(e) => edit(setName, e.target.value)} />
           </Field>

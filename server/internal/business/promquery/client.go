@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -191,7 +192,7 @@ type MetricList struct {
 	Truncated bool     `json:"truncated,omitempty"`
 }
 
-func (c *client) metrics(ctx context.Context, item Connection, credential Credentials, search string) (MetricList, error) {
+func (c *client) metrics(ctx context.Context, item Connection, credential Credentials, search string, patterns ...string) (MetricList, error) {
 	const limit = 50
 	search = strings.TrimSpace(search)
 	if len(search) > 128 {
@@ -203,8 +204,28 @@ func (c *client) metrics(ctx context.Context, item Connection, credential Creden
 		"end":   {end.Format(time.RFC3339)},
 		"limit": {strconv.Itoa(limit + 1)},
 	}
+	matchers := make([]string, 0, 3)
+	matchers = append(matchers, `__name__!=""`)
+	var compiled []*regexp.Regexp
+	if len(patterns) > 0 {
+		alternatives := make([]string, 0, len(patterns))
+		for _, pattern := range patterns {
+			matcher, err := compileMetricPattern(pattern)
+			if err != nil {
+				return MetricList{}, httpx.ValidationError(map[string]string{"pattern": err.Error()})
+			}
+			compiled = append(compiled, matcher)
+			alternatives = append(alternatives, "(?:"+pattern+")")
+		}
+		matchers = append(matchers, `__name__=~`+strconv.Quote(strings.Join(alternatives, "|")))
+	}
 	if search != "" {
-		args.Set("match[]", `{__name__=~`+strconv.Quote(".*"+regexp.QuoteMeta(search)+".*")+`}`)
+		matchers = append(matchers, `__name__=~`+strconv.Quote(".*"+regexp.QuoteMeta(search)+".*"))
+	}
+	if len(compiled) > 0 {
+		args.Set("match[]", "{"+strings.Join(matchers, ",")+"}")
+	} else if search != "" {
+		args.Set("match[]", "{"+matchers[1]+"}")
 	}
 	payload, err := c.read(ctx, item, credential, http.MethodGet, "label/__name__/values", args, false)
 	if err != nil {
@@ -214,10 +235,24 @@ func (c *client) metrics(ctx context.Context, item Connection, credential Creden
 	if err := json.Unmarshal(payload.Data, &names); err != nil {
 		return MetricList{}, requestError("Prometheus returned an invalid metric list.")
 	}
+	truncated := len(names) > limit
+	if len(compiled) > 0 {
+		// Compatible upstreams can ignore matcher parameters. Keep the discovery boundary
+		// here as well, before sending any candidate name to an Agent.
+		kept := make([]string, 0, len(names))
+		for _, name := range names {
+			if strings.Contains(name, search) && slices.ContainsFunc(compiled, func(pattern *regexp.Regexp) bool {
+				return pattern.MatchString(name)
+			}) {
+				kept = append(kept, name)
+			}
+		}
+		names = kept
+	}
 	if names == nil {
 		names = []string{}
 	}
-	return MetricList{Names: names[:min(len(names), limit)], Truncated: len(names) > limit}, nil
+	return MetricList{Names: names[:min(len(names), limit)], Truncated: truncated}, nil
 }
 
 func (c *client) read(ctx context.Context, item Connection, credential Credentials, method, endpoint string, args url.Values, admin bool) (wireResponse, error) {

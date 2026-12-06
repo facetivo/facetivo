@@ -5,6 +5,14 @@ func (a *API) mountWorkbench(routes surfaceRoutes) {
 		routes.scoped("GET /prometheus/connections", a.requireAuth(h.WorkspaceConnections))
 		routes.scoped("GET /prometheus/connections/{connectionID}/metrics", a.requireAuth(h.WorkspaceMetrics))
 		routes.scoped("POST /prometheus/connections/{connectionID}/query", a.requireAuth(h.WorkspaceQuery))
+		routes.scoped("GET /prometheus/patterns", a.requireAuth(h.WorkspacePatterns))
+		routes.scoped("PUT /prometheus/patterns", a.requireAuth(h.WorkspacePatterns))
+		routes.scoped("GET /agents/{agentID}/prometheus-patterns", a.requireAuth(h.AgentPatterns))
+		routes.scoped("PUT /agents/{agentID}/prometheus-patterns", a.requireAuth(h.AgentPatterns))
+		routes.scoped("GET /groups/{groupID}/prometheus/patterns", a.requireAuth(a.requireGroupDataEditor(h.WorkspacePatterns)))
+		routes.scoped("PUT /groups/{groupID}/prometheus/patterns", a.requireAuth(a.requireGroupDataEditor(h.WorkspacePatterns)))
+		routes.scoped("GET /groups/{groupID}/agents/{agentID}/prometheus-patterns", a.requireAuth(a.requireGroupDataEditor(h.AgentPatterns)))
+		routes.scoped("PUT /groups/{groupID}/agents/{agentID}/prometheus-patterns", a.requireAuth(a.requireGroupDataEditor(h.AgentPatterns)))
 	}
 
 	routes.scoped("POST /datasets/sql/runs", a.requireAuth(a.sqlRuns.SQLRuns("workbench", "submit")))

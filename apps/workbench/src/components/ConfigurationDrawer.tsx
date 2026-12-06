@@ -50,6 +50,7 @@ function ConfigurationForm({
     </> : footer,
     children: onSave ? <form id={formId} className="dialog-stack" onSubmit={(event) => {
       event.preventDefault()
+      event.stopPropagation()
       if (!busy && canSave) onSave()
     }}>{children}</form> : children,
   }

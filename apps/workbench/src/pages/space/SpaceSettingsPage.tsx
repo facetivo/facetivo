@@ -9,6 +9,7 @@ import { HandbookDefaultsDrawer } from '../../components/HandbookDefaultsDrawer'
 import { useSpace } from '../../state/space'
 import { PageHead, useUnsavedNavigation } from '../shell/Pane'
 import { GroupDataAdmission } from './GroupDataAdmission'
+import { MetricPatterns } from './MetricPatterns'
 
 // What this space is, and what it prefers.
 //
@@ -17,9 +18,6 @@ export function SpaceSettingsPage() {
   const { t } = useI18n()
   const space = useSpace()
   if (space.personal) {
-    // A personal space holds one person's work, so there is nobody for a rule to be shared with —
-    // and no name, roster or notes to keep. The page says so rather than offering a form that
-    // changes nothing.
     return (
       <main className="wb-main">
         <PageHead variant="page"><h1 className="wb-page-title">{t('spaces.settings')}</h1></PageHead>
@@ -31,6 +29,7 @@ export function SpaceSettingsPage() {
                 <p className="wb-settings-hint">{t('spaces.personalSettingsHint')}</p>
               </div>
             </section>
+            <MetricPatterns group="" />
           </div>
         </div>
       </main>
@@ -48,6 +47,7 @@ export function SpaceSettingsPage() {
               <GroupPanel key={space.group.id} />
               {space.canEdit ? <GroupHandbook key={space.group.id + ':handbook'} groupId={space.group.id} /> : null}
               {space.canEdit ? <GroupDataAdmission key={space.group.id + ':data'} groupId={space.group.id} /> : null}
+              {space.canEdit ? <MetricPatterns key={space.group.id + ':metrics'} group={space.group.id} /> : null}
             </>
           ) : <Spinner />}
         </div>

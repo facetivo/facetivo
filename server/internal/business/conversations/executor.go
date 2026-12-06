@@ -58,6 +58,7 @@ func (s *Service) newRuntime(ctx context.Context, conversation *domain.Conversat
 			ConversationID:   conversation.ID,
 			GroupID:          conversation.GroupID,
 			DataScopeAgentID: conversation.DataScopeAgentID,
+			AgentID:          conversation.AgentID,
 			Actor:            actor,
 			Disclosed:        resident,
 			Turn:             sequence,

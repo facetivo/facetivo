@@ -1,0 +1,68 @@
+.wb-metric-pattern-head,
+.wb-metric-pattern-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.wb-metric-pattern-head h3 {
+  flex: 1;
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.wb-metric-pattern-list,
+.wb-metric-pattern-preview {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wb-metric-pattern-list > li {
+  border-bottom: 1px solid rgb(var(--border-light));
+}
+
+.wb-metric-pattern-row {
+  min-height: 2.25rem;
+  padding-inline: 0.25rem;
+}
+
+.wb-metric-pattern-row input,
+.wb-metric-pattern-row button.icon-btn {
+  flex: none;
+}
+
+.wb-metric-pattern-name,
+.wb-metric-pattern-label,
+.wb-metric-pattern-preview code {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-metric-pattern-name {
+  flex: 1;
+  padding: 0.375rem 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.wb-metric-pattern-name:hover {
+  text-decoration: underline;
+}
+
+.wb-metric-pattern-preview {
+  max-height: 8rem;
+  overflow: auto;
+}
+
+.wb-metric-pattern-preview li {
+  padding-block: 0.125rem;
+}

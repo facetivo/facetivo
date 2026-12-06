@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 	"github.com/google/uuid"
 )
@@ -37,33 +38,36 @@ type Credentials struct {
 }
 
 type Connection struct {
-	ID            string   `json:"id"`
-	Name          string   `json:"name"`
-	BaseURL       string   `json:"baseUrl"`
-	Auth          Auth     `json:"auth"`
-	GroupIDs      []string `json:"groupIds"`
-	AllowPersonal bool     `json:"allowPersonal"`
-	HasCredential bool     `json:"hasCredential"`
-	Version       int64    `json:"version"`
+	ID            string                   `json:"id"`
+	Name          string                   `json:"name"`
+	BaseURL       string                   `json:"baseUrl"`
+	Auth          Auth                     `json:"auth"`
+	Restricted    bool                     `json:"restricted"`
+	Grants        []domain.DatasourceGrant `json:"grants"`
+	AllowPersonal bool                     `json:"allowPersonal"`
+	HasCredential bool                     `json:"hasCredential"`
+	Version       int64                    `json:"version"`
 
 	credential []byte
 }
 
 type ConnectionInput struct {
-	Name          string       `json:"name"`
-	BaseURL       string       `json:"baseUrl"`
-	Auth          Auth         `json:"auth"`
-	GroupIDs      []string     `json:"groupIds"`
-	AllowPersonal bool         `json:"allowPersonal"`
-	Credential    *Credentials `json:"credential,omitempty"`
-	Version       int64        `json:"version,omitempty"`
+	Name          string                   `json:"name"`
+	BaseURL       string                   `json:"baseUrl"`
+	Auth          Auth                     `json:"auth"`
+	Restricted    *bool                    `json:"restricted,omitempty"`
+	Grants        []domain.DatasourceGrant `json:"grants,omitempty"`
+	GroupIDs      []string                 `json:"groupIds,omitempty"`
+	AllowPersonal *bool                    `json:"allowPersonal,omitempty"`
+	Credential    *Credentials             `json:"credential,omitempty"`
+	Version       int64                    `json:"version,omitempty"`
 }
 
 var awsIdentifier = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
 
 func validateConnection(in ConnectionInput, previous Connection) (Connection, error) {
 	fields := make(map[string]string)
-	item := Connection{AllowPersonal: in.AllowPersonal, GroupIDs: make([]string, 0, len(in.GroupIDs)), Name: strings.TrimSpace(in.Name), Auth: Auth{Mode: in.Auth.Mode}}
+	item := Connection{Name: strings.TrimSpace(in.Name), Auth: Auth{Mode: in.Auth.Mode}}
 	if len(item.Name) == 0 || len(item.Name) > 160 {
 		fields["name"] = "Enter a connection name up to 160 bytes."
 	}
@@ -110,16 +114,43 @@ func validateConnection(in ConnectionInput, previous Connection) (Connection, er
 	default:
 		fields["mode"] = "Select a supported authentication method."
 	}
-	for _, id := range in.GroupIDs {
-		group, err := uuid.Parse(id)
-		if err != nil {
-			fields["groupIds"] = "Select valid workspaces."
+	item.Restricted = previous.Restricted
+	item.AllowPersonal = previous.AllowPersonal
+	item.Grants = previous.Grants
+	if in.Restricted != nil {
+		item.Restricted = *in.Restricted
+	}
+	if in.Grants != nil {
+		item.Grants = in.Grants
+	}
+	if in.GroupIDs != nil {
+		item.Grants = make([]domain.DatasourceGrant, 0, len(in.GroupIDs))
+		for _, id := range in.GroupIDs {
+			item.Grants = append(item.Grants, domain.DatasourceGrant{PrincipalType: "group", PrincipalID: id})
+		}
+	}
+	if in.AllowPersonal != nil {
+		item.AllowPersonal = *in.AllowPersonal
+	}
+	if previous.ID == "" && in.Restricted == nil && (in.GroupIDs != nil || in.AllowPersonal != nil || in.Grants != nil) {
+		item.Restricted = true
+	}
+	if len(item.Grants) > 200 {
+		fields["grants"] = "Select at most 200 people or teams."
+	}
+	grants := make([]domain.DatasourceGrant, 0, len(item.Grants))
+	for _, grant := range item.Grants {
+		id, err := uuid.Parse(grant.PrincipalID)
+		if err != nil || grant.PrincipalType != "user" && grant.PrincipalType != "group" {
+			fields["grants"] = "Select valid people or teams."
 			break
 		}
-		item.GroupIDs = append(item.GroupIDs, group.String())
+		grants = append(grants, domain.DatasourceGrant{PrincipalType: grant.PrincipalType, PrincipalID: id.String()})
 	}
-	slices.Sort(item.GroupIDs)
-	item.GroupIDs = slices.Compact(item.GroupIDs)
+	slices.SortFunc(grants, func(a, b domain.DatasourceGrant) int {
+		return strings.Compare(string(a.PrincipalType)+a.PrincipalID, string(b.PrincipalType)+b.PrincipalID)
+	})
+	item.Grants = slices.Compact(grants)
 
 	if len(fields) > 0 {
 		return Connection{}, httpx.ValidationError(fields)

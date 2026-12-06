@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/facetivo/facetivo/server/internal/domain"
 )
 
 const (
@@ -182,5 +184,37 @@ func TestCredentialsAreNotForwardedAcrossRedirects(t *testing.T) {
 		Credentials{Token: "proof"}, RunInput{Expression: "up"}, agentSeriesLimit, false)
 	if err == nil || !strings.Contains(err.Error(), "redirected") || len(redirected) != 0 {
 		t.Fatalf("redirect did not stop at the configured endpoint: %v", err)
+	}
+}
+
+func TestConnectionAudienceDefaultsAndUpdates(t *testing.T) {
+	base := ConnectionInput{Name: "Prometheus", BaseURL: "https://example.net", Auth: Auth{Mode: authNone}}
+	item, err := validateConnection(base, Connection{})
+	if err != nil || item.Restricted {
+		t.Fatalf("new connection should be open: %+v %v", item, err)
+	}
+	restricted := true
+	team := "c10b49aa-a4a6-468f-9d7b-5732375d01a8"
+	legacy := base
+	legacy.GroupIDs = []string{team}
+	item, err = validateConnection(legacy, Connection{})
+	if err != nil || !item.Restricted || len(item.Grants) != 1 || item.Grants[0].PrincipalType != "group" {
+		t.Fatalf("legacy team grant changed: %+v %v", item, err)
+	}
+	item.ID = team
+	edited, err := validateConnection(base, item)
+	if err != nil || !edited.Restricted || len(edited.Grants) != 1 {
+		t.Fatalf("connection-only edit changed the audience: %+v %v", edited, err)
+	}
+	base.Restricted = &restricted
+	base.Grants = []domain.DatasourceGrant{{PrincipalType: "user", PrincipalID: team}}
+	edited, err = validateConnection(base, item)
+	if err != nil || !edited.Restricted || len(edited.Grants) != 1 || edited.Grants[0].PrincipalType != "user" {
+		t.Fatalf("explicit person grant was not accepted: %+v %v", edited, err)
+	}
+	restricted = false
+	edited, err = validateConnection(base, item)
+	if err != nil || edited.Restricted || len(edited.Grants) != 1 {
+		t.Fatalf("open track should preserve selections for a future restriction: %+v %v", edited, err)
 	}
 }

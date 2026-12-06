@@ -92,12 +92,12 @@ func (s *Service) RequireConnection(ctx context.Context, actor *domain.User, gro
 	return err
 }
 
-func (s *Service) metrics(ctx context.Context, item Connection, search string) (MetricList, error) {
+func (s *Service) metrics(ctx context.Context, item Connection, search string, patterns ...string) (MetricList, error) {
 	credential, err := s.decrypt(item)
 	if err != nil {
 		return MetricList{}, err
 	}
-	return s.client.metrics(ctx, item, credential, search)
+	return s.client.metrics(ctx, item, credential, search, patterns...)
 }
 
 func (s *Service) visibleConnections(ctx context.Context, actor *domain.User, group string) ([]ConnectionRef, error) {
@@ -105,7 +105,7 @@ func (s *Service) visibleConnections(ctx context.Context, actor *domain.User, gr
 	if err != nil {
 		return nil, err
 	}
-	return s.repo.scopedConnections(ctx, groupID)
+	return s.repo.scopedConnections(ctx, groupID, actor.ID)
 }
 
 func (s *Service) visibleConnection(ctx context.Context, actor *domain.User, group, value string) (Connection, error) {
@@ -117,7 +117,7 @@ func (s *Service) visibleConnection(ctx context.Context, actor *domain.User, gro
 	if err != nil {
 		return Connection{}, httpx.ErrNotFound
 	}
-	return s.repo.scopedConnection(ctx, groupID, id.String())
+	return s.repo.scopedConnection(ctx, groupID, actor.ID, id.String())
 }
 
 func (s *Service) workspace(ctx context.Context, actor *domain.User, groupID string) (string, error) {

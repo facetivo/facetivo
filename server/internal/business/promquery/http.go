@@ -145,8 +145,54 @@ func (h *Handler) WorkspaceMetrics(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, err)
 		return
 	}
-	result, err := h.service.metrics(r.Context(), item, r.URL.Query().Get("q"))
+	query := r.URL.Query()
+	var patterns []string
+	if query.Has("pattern") {
+		patterns = []string{query.Get("pattern")}
+	}
+	result, err := h.service.metrics(r.Context(), item, query.Get("q"), patterns...)
 	respond(w, r, http.StatusOK, "metrics", result, err)
+}
+
+func (h *Handler) WorkspacePatterns(w http.ResponseWriter, r *http.Request) {
+	actor, ctx := httpx.Actor(r.Context()), r.Context()
+	group := r.PathValue("groupID")
+	if r.Method == http.MethodGet {
+		result, err := h.service.repo.workspacePatterns(ctx, actor.ID, group)
+		respond(w, r, http.StatusOK, "settings", result, err)
+		return
+	}
+	var input WorkspacePatterns
+	if !read(w, r, &input, "") {
+		return
+	}
+	result, err := h.service.saveWorkspacePatterns(ctx, actor, group, input)
+	respond(w, r, http.StatusOK, "settings", result, err)
+}
+
+func (h *Handler) AgentPatterns(w http.ResponseWriter, r *http.Request) {
+	actor, ctx := httpx.Actor(r.Context()), r.Context()
+	group := r.PathValue("groupID")
+	id, err := uuid.Parse(r.PathValue("agentID"))
+	if err != nil {
+		httpx.Fail(w, r, httpx.ErrNotFound)
+		return
+	}
+	if err := h.service.repo.checkPatternAgent(ctx, actor.ID, group, id.String()); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	if r.Method == http.MethodGet {
+		result, err := h.service.repo.agentPatterns(ctx, id.String(), actor.ID, group)
+		respond(w, r, http.StatusOK, "settings", result, err)
+		return
+	}
+	var input AgentPatterns
+	if !read(w, r, &input, "") {
+		return
+	}
+	result, err := h.service.saveAgentPatterns(ctx, actor, group, id.String(), input)
+	respond(w, r, http.StatusOK, "settings", result, err)
 }
 
 func read(w http.ResponseWriter, r *http.Request, dst any, id string) bool {

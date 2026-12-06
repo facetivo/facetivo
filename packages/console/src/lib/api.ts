@@ -35,6 +35,8 @@ import type {
   PrometheusConnection,
   PrometheusConnectionInput,
   PrometheusConnectionRef,
+  PrometheusAgentPatterns,
+  PrometheusWorkspacePatterns,
   PrometheusMetrics,
   PrometheusResult,
   PrometheusRunInput,
@@ -794,12 +796,24 @@ function conversationHeaders(id?: string): HeadersInit | undefined {
   return id ? { 'X-Facetivo-Conversation': id } : undefined
 }
 
+const prometheusHome = (group: string) => group ? `/groups/${encodeURIComponent(group)}` : ''
+
 export const workbenchApi = {
   prometheus: {
     connections: (group?: string) =>
       workbenchRequest<{ items: PrometheusConnectionRef[] }>(`/prometheus/connections${toQuery({ group })}`),
-    metrics: (id: string, q?: string, group?: string) =>
-      workbenchRequest<{ metrics: PrometheusMetrics }>(`/prometheus/connections/${encodeURIComponent(id)}/metrics${toQuery({ group, q })}`),
+    metrics: (id: string, q?: string, group?: string, pattern?: string) =>
+      workbenchRequest<{ metrics: PrometheusMetrics }>(`/prometheus/connections/${encodeURIComponent(id)}/metrics${toQuery({ group, q, pattern })}`),
+    patterns: (group: string) =>
+      workbenchRequest<{ settings: PrometheusWorkspacePatterns }>(`${prometheusHome(group)}/prometheus/patterns`),
+    savePatterns: (group: string, settings: PrometheusWorkspacePatterns) =>
+      workbenchRequest<{ settings: PrometheusWorkspacePatterns }>(`${prometheusHome(group)}/prometheus/patterns`,
+        { method: 'PUT', body: JSON.stringify(settings) }),
+    agentPatterns: (group: string, agent: string) =>
+      workbenchRequest<{ settings: PrometheusAgentPatterns }>(`${prometheusHome(group)}/agents/${encodeURIComponent(agent)}/prometheus-patterns`),
+    saveAgentPatterns: (group: string, agent: string, settings: PrometheusAgentPatterns) =>
+      workbenchRequest<{ settings: PrometheusAgentPatterns }>(`${prometheusHome(group)}/agents/${encodeURIComponent(agent)}/prometheus-patterns`,
+        { method: 'PUT', body: JSON.stringify(settings) }),
     run: (id: string, input: PrometheusRunInput, group?: string) =>
       workbenchRequest<{ result: PrometheusResult }>(`/prometheus/connections/${encodeURIComponent(id)}/query${toQuery({ group })}`,
         { method: 'POST', body: JSON.stringify(input) }),

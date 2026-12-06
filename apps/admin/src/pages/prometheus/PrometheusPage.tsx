@@ -11,7 +11,7 @@ import { QueryDialog } from './QueryDialog'
 import '../../components/resource-list.css'
 import './prometheus.css'
 
-type Dialog = { kind: 'connection'; source: PrometheusConnection | null } |
+type Dialog = { kind: 'connection'; source: PrometheusConnection | null; tab?: 'access' } |
   { kind: 'debug'; source: PrometheusConnection }
 
 export function PrometheusPage() {
@@ -31,8 +31,9 @@ export function PrometheusPage() {
       refresh()
     },
   })
+  const mayEdit = can('data:datasources:update')
   const mayRun = can('data:datasources:query')
-  const mayOpenConnection = can('data:datasources:update') || can('data:datasources:test')
+  const mayOpenConnection = mayEdit || can('data:datasources:test')
   const mayDelete = can('data:datasources:delete')
   const term = search.trim().toLocaleLowerCase()
   const items = (connections.data?.items ?? []).filter((item) => item.name.toLocaleLowerCase().includes(term))
@@ -68,13 +69,18 @@ export function PrometheusPage() {
                 <span className="admin-resource-identity">
                   <span className="access-row-name admin-resource-name" title={item.name}>{item.name}</span>
                 </span>
-                {!item.allowPersonal && item.groupIds.length === 0 ? <span className="access-chip">{t('prometheus.adminOnly')}</span> : null}
                 <span className="access-row-meta admin-resource-kind">{t(`prometheus.auth.${item.auth.mode}`)}</span>
               </>
+              const access = t(!item.restricted ? 'prometheus.openBadge' :
+                item.allowPersonal || item.grants.length ? 'prometheus.restrictedBadge' : 'prometheus.adminOnly')
               return <div className="access-row access-row-clickable admin-resource-row" key={item.id}>
                 {mayOpenConnection ? <button type="button" className="access-row-main"
                   onClick={() => setDialog({ kind: 'connection', source: item })}>{content}</button> :
                   <div className="access-row-main">{content}</div>}
+                {mayEdit ? <button type="button" className="access-chip prometheus-access-action"
+                  aria-label={t('prometheus.accessFor', { name: item.name, access })}
+                  onClick={() => setDialog({ kind: 'connection', source: item, tab: 'access' })}>{access}</button>
+                  : <span className="access-chip">{access}</span>}
                 {mayRun ? <IconButton label={t('prometheus.debugFor', { name: item.name })}
                   onClick={() => setDialog({ kind: 'debug', source: item })}><PlayIcon size={14} /></IconButton> : null}
                 {mayDelete ? <Menu label={t('datasources.actionsFor', { name: item.name })} items={[
@@ -86,7 +92,7 @@ export function PrometheusPage() {
               </div>
             })}
           </div>}
-      {dialog?.kind === 'connection' ? <ConnectionDialog source={dialog.source} close={close} saved={saved} /> : null}
+      {dialog?.kind === 'connection' ? <ConnectionDialog source={dialog.source} initialTab={dialog.tab} close={close} saved={saved} /> : null}
       {dialog?.kind === 'debug' ? <QueryDialog source={dialog.source} close={close} /> : null}
       {deletion ? <Modal open onClose={() => { if (!remove.isPending) setDeletion(null) }} size="sm"
         title={t('prometheus.deleteConnection')}

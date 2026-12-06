@@ -18,6 +18,8 @@ type Runtime struct {
 	// in a group is not handed another group's pages or datasets. Empty is the person's own.
 	GroupID          string
 	DataScopeAgentID string
+	// AgentID is the source Agent, including those in personal workspaces.
+	AgentID string
 	// Turn is the seq of the message this run is answering: the clock residency is measured against.
 	Turn int64
 	// Actor is who is running: a domain tool answers for itself — permissions, ownership — and that

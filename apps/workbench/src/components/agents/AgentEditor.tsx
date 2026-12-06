@@ -42,6 +42,7 @@ import type {
 } from '@console/types'
 import AgentGlyph, { AGENT_ICONS } from './AgentGlyph'
 import { AgentDataScopeDialog } from './AgentDataScopeDialog'
+import { AgentMetricPatternsDialog } from './AgentMetricPatternsDialog'
 import { HandbookDefaultsDrawer } from '../HandbookDefaultsDrawer'
 import ShareAgentDialog from './ShareAgentDialog'
 import ToolGlyph from '../../pages/chat/thread/ToolGlyph'
@@ -245,6 +246,7 @@ export default function AgentEditor({
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
   const [scopeOpen, setScopeOpen] = useState(false)
+  const [metricPatternsOpen, setMetricPatternsOpen] = useState(false)
   const [handbookOpen, setHandbookOpen] = useState(false)
   const [outboundOpen, setOutboundOpen] = useState(false)
   const [currentSection, setCurrentSection] = useState('identity')
@@ -368,6 +370,7 @@ export default function AgentEditor({
   const showOutbound = Boolean(agent && (agent.groupId ? agent.groupId === space?.homeKey : !readOnly && !space?.homeKey))
   const canEditOutbound = showOutbound && (!agent?.groupId || Boolean(space?.canManage))
   const canConfigureScope = Boolean(scopeGroup && scopeGroup === space?.homeKey && space.canEdit)
+  const canConfigureMetrics = Boolean(agent && space && (scopeGroup ? canConfigureScope : !readOnly && space.personal))
 
   const dirty =
     creating ? touched : baseline !== null && signatureOf(form) !== baseline
@@ -583,6 +586,7 @@ export default function AgentEditor({
     ...(showOutbound ? [{ id: 'outbound', label: t('integrations.outboundChannels') }] : []),
     { id: 'tools', label: t('agents.tools') },
     ...(scopeGroup ? [{ id: 'data-scope', label: t('agents.dataScope') }] : []),
+    ...(canConfigureMetrics ? [{ id: 'metric-patterns', label: t('prometheus.patterns') }] : []),
     { id: 'starters', label: t('agents.starters') },
     ...(editingId && !readOnly ? [{ id: 'sharing', label: t('agents.share') }] : []),
     ...(editingId && !readOnly ? [{ id: 'advanced', label: t('agents.advanced') }] : []),
@@ -993,6 +997,16 @@ export default function AgentEditor({
             </div>
           </section> : null}
 
+          {canConfigureMetrics ? <section id="ag-metric-patterns" className="ag-section">
+            <header className="ag-section-head"><div className="heading-with-info">
+              <h2 className="ag-section-title">{t('prometheus.patterns')}</h2>
+              <InfoTip label={t('prometheus.patterns')}>{t('prometheus.agentPatternsHelp')}</InfoTip>
+            </div></header>
+            <div className="ag-switch-row">
+              <Button size="sm" onClick={() => setMetricPatternsOpen(true)}>{t('prometheus.configurePatterns')}</Button>
+            </div>
+          </section> : null}
+
           <details id="ag-starters" className="ag-section configuration-disclosure">
             <summary className="configuration-summary">
               <span>{t('agents.starters')}</span>
@@ -1095,6 +1109,8 @@ export default function AgentEditor({
 
       {scopeOpen && canConfigureScope && agent ? <AgentDataScopeDialog agentId={agent.id} groupId={scopeGroup}
         onClose={() => setScopeOpen(false)} /> : null}
+      {metricPatternsOpen && canConfigureMetrics && agent ? <AgentMetricPatternsDialog
+        group={scopeGroup} agent={agent.id} close={() => setMetricPatternsOpen(false)} /> : null}
       {handbookOpen && !readOnly && agent ? <HandbookDefaultsDrawer target={{ type: 'agent', id: agent.id, home: agent.groupId ?? '' }}
         onClose={() => setHandbookOpen(false)} /> : null}
       {agent && showOutbound && (outboundOpen || outboundLinked) && <OutboundChannels

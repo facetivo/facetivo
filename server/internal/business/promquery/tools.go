@@ -2,12 +2,16 @@ package promquery
 
 import (
 	"context"
+	"slices"
+
+	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 
 	"github.com/facetivo/facetivo/server/internal/platform/tooling"
 )
 
 type metricInput struct {
 	ConnectionID string `json:"connectionId" desc:"The connection ID returned by prometheus_list."`
+	PatternID    string `json:"patternId,omitempty" desc:"Optional pattern ID returned by prometheus_list. Select it to look at just that domain."`
 	Search       string `json:"search,omitempty" desc:"Search metric names by substring. Refine the search if the result is truncated."`
 }
 
@@ -26,7 +30,21 @@ func Tools(s *Service) tooling.Provider {
 		func(ctx context.Context, _ struct{}) (any, error) {
 			rt, _ := tooling.RuntimeFrom(ctx)
 			items, err := s.visibleConnections(ctx, rt.Actor, rt.GroupID)
-			return map[string]any{"connections": items}, err
+			if err != nil {
+				return nil, err
+			}
+			limited, patterns, err := s.patternsForRun(ctx, rt.Actor, rt.GroupID, rt.AgentID)
+			if err != nil {
+				return nil, err
+			}
+			catalog := make([]discoveredPattern, 0, len(patterns))
+			for _, item := range patterns {
+				if slices.ContainsFunc(items, func(conn ConnectionRef) bool { return conn.ID == item.ConnectionID }) {
+					catalog = append(catalog, discoveredPattern{ID: item.ID, ConnectionID: item.ConnectionID,
+						Name: item.Name, Guidance: item.Guidance})
+				}
+			}
+			return map[string]any{"connections": items, "metricPatterns": catalog, "discoveryLimited": limited}, nil
 		}, tooling.Appearance{Icon: "chart"})
 	metrics := tooling.Define("prometheus_metrics", "Find metric names seen in the last 24 hours on an available connection.",
 		func(ctx context.Context, in metricInput) (any, error) {
@@ -35,7 +53,26 @@ func Tools(s *Service) tooling.Provider {
 			if err != nil {
 				return nil, err
 			}
-			return s.metrics(ctx, source, in.Search)
+			limited, patterns, err := s.patternsForRun(ctx, rt.Actor, rt.GroupID, rt.AgentID)
+			if err != nil {
+				return nil, err
+			}
+			if in.PatternID == "" && !limited {
+				return s.metrics(ctx, source, in.Search)
+			}
+			matchers := make([]string, 0, len(patterns))
+			for _, pattern := range patterns {
+				if pattern.ConnectionID == source.ID && (in.PatternID == "" || in.PatternID == pattern.ID) {
+					matchers = append(matchers, pattern.Pattern)
+				}
+			}
+			if len(matchers) == 0 {
+				if in.PatternID != "" {
+					return nil, httpx.ErrNotFound
+				}
+				return MetricList{Names: []string{}}, nil
+			}
+			return s.metrics(ctx, source, in.Search, matchers...)
 		}, tooling.Appearance{Icon: "chart", Summary: []string{"search"}})
 	query := tooling.Define("prometheus_query",
 		"Run a read-only PromQL expression on an available connection. "+
@@ -50,8 +87,11 @@ func Tools(s *Service) tooling.Provider {
 			return toolResult{Name: source.Name, Result: result}, err
 		}, tooling.Appearance{Icon: "chart", Summary: []string{"expression"}})
 	return tooling.ProviderOf("prometheus",
-		"For monitoring questions, discover connections with prometheus_list, find metric names with prometheus_metrics, "+
-			"then use native PromQL with prometheus_query. PromQL is independent of dataset SQL. "+
+		"For monitoring questions, use prometheus_list to discover authorized connections and the active metric patterns. "+
+			"Read the selected patterns' guidance as domain reference and pass the most relevant patternId to prometheus_metrics "+
+			"to find candidate names on its connection. When discoveryLimited is true, use discovered metric names or names "+
+			"explicitly supplied by the user. Use native PromQL with prometheus_query on an authorized connection. "+
+			"PromQL is independent of dataset SQL. "+
 			"Samples carry Unix seconds and string values (including NaN and infinities). "+
 			"A range result has a time-series chart in the tool details. Report truncation and warnings.",
 		list, metrics, query)
