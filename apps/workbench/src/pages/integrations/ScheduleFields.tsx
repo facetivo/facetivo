@@ -24,12 +24,18 @@ export function ScheduleFields({ value, change, error }: { value: ScheduleDraft;
   const { homeKey: group } = useSpace()
   const { t, locale, errorText } = useI18n()
   const update = <K extends keyof ScheduleDraft>(key: K, item: ScheduleDraft[K]) => change({ ...value, [key]: item, occurrence: key === 'occurrence' ? Number(item) : 0 })
-  const schedule = toSchedule(value)
+  const zone = value.timezone.trim()
+  let zoneValid = Boolean(zone)
+  if (zoneValid) {
+    try { new Intl.DateTimeFormat(locale, { timeZone: zone }) }
+    catch { zoneValid = false }
+  }
+  const cronInvalid = value.frequency === 'cron' && value.cron.trim().split(/\s+/).length !== 5
+  const schedule = zoneValid && !cronInvalid ? toSchedule(value) : undefined
   const preview = useQuery({
     queryKey: ['integration-schedule-preview', group, schedule], enabled: !!schedule,
     queryFn: () => api.previewChannelSchedule(group, schedule!), retry: false, staleTime: 20_000,
   })
-  const zone = value.timezone.trim()
   const instants = value.frequency === 'once' ? civilInstants(value.localRunAt, zone) : []
   const describeDay = (day: number) => new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone: 'UTC' }).format(new Date(Date.UTC(2026, 0, 4 + day)))
   return <div className="integration-form-grid">
@@ -37,7 +43,7 @@ export function ScheduleFields({ value, change, error }: { value: ScheduleDraft;
       const current = toSchedule(value)
       change({ ...value, frequency: e.target.value as Frequency, cron: current?.cron ?? value.cron, occurrence: 0 })
     }}>{frequencies.map((frequency) => <option key={frequency} value={frequency}>{t(`integrations.${frequency}`)}</option>)}</Select></Field>
-    <Field label={t('integrations.timezone')} help={t('integrations.timezoneHelp')}><Input required value={value.timezone}
+    <Field label={t('integrations.timezone')} help={t('integrations.timezoneHelp')} validation={zone && !zoneValid ? t('integrations.invalidTimezone') : undefined}><Input required value={value.timezone}
       onChange={(e) => update('timezone', e.target.value)} placeholder="Asia/Shanghai" /></Field>
     {value.frequency === 'weekly' && <fieldset className="integration-span integration-weekdays">
       <legend>{t('integrations.weekdays')}</legend>
@@ -55,6 +61,7 @@ export function ScheduleFields({ value, change, error }: { value: ScheduleDraft;
       <option value="0">{t('integrations.timeFirst')}</option><option value="1">{t('integrations.timeSecond')}</option>
     </Select></Field>}
     {value.frequency === 'cron' && <div className="integration-span"><Field label={t('integrations.cron')} help={t('integrations.cronHelp')}
+      validation={value.cron.trim() && value.cron.trim().split(/\s+/).length !== 5 ? t('integrations.cronFieldCount') : undefined}
       error={error ?? (preview.error ? errorText(preview.error) : undefined)}>
       <Input className="mono" required value={value.cron} placeholder="30 9 * * 1,3" spellCheck={false} onChange={(e) => update('cron', e.target.value)} />
     </Field></div>}

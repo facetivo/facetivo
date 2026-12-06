@@ -14,13 +14,14 @@ export type CodeEditorProps = {
   onChange: (value: string) => void
   descriptionId?: string
   invalid?: boolean
+  required?: boolean
   readOnly?: boolean
   autoFocus?: boolean
   placeholder?: string
 }
 
 export default function CodeEditor(props: CodeEditorProps) {
-  const { id, label, language, value, descriptionId, invalid, readOnly, placeholder } = props
+  const { id, label, language, value, descriptionId, invalid, readOnly, placeholder, required } = props
   const host = useRef<HTMLDivElement>(null)
   const editor = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
   const latest = useRef(props)
@@ -95,7 +96,9 @@ export default function CodeEditor(props: CodeEditorProps) {
     else input.removeAttribute('aria-describedby')
     if (invalid) input.setAttribute('aria-invalid', 'true')
     else input.removeAttribute('aria-invalid')
-  }, [language, id, label, descriptionId, invalid, readOnly, placeholder])
+    if (required) input.setAttribute('aria-required', 'true')
+    else input.removeAttribute('aria-required')
+  }, [language, id, label, descriptionId, invalid, readOnly, placeholder, required])
 
   return <div className="code-field-editor" ref={host} />
 }

@@ -22,6 +22,7 @@ import { roleText } from '../../state/roles'
 import { ChevronDownIcon, KeyIcon, PlusIcon, SearchIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { ApiError, adminApi as api } from '@console/lib/api'
+import { passwordProblem } from '@console/lib/validation'
 import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
 import type { CreateUserPayload, UpdateUserPayload, User } from '@console/types'
@@ -53,6 +54,7 @@ export function UsersPage() {
   const [deleteTarget, setDeleteTarget] = useState<User | null>(null)
   const [resetTarget, setResetTarget] = useState<User | null>(null)
   const [newPassword, setNewPassword] = useState('')
+  const passwordIssue = newPassword ? passwordProblem(newPassword) : undefined
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -437,7 +439,7 @@ export function UsersPage() {
             <Button
               variant="primary"
               loading={resetMutation.isPending}
-              disabled={newPassword.length < 8}
+              disabled={!newPassword || Boolean(passwordIssue)}
               onClick={() =>
                 resetTarget && resetMutation.mutate({ id: resetTarget.id, password: newPassword })
               }
@@ -449,9 +451,11 @@ export function UsersPage() {
       >
         {/* The operator reads this out or sends it on; it never comes back from the
             API, so the box is the only copy. */}
-        <Field label={t('drawer.password')} htmlFor="reset-password" hint={t('drawer.passwordHint')}>
+        <Field label={t('drawer.password')} htmlFor="reset-password" help={t('drawer.passwordHint')}
+          validation={passwordIssue ? t(passwordIssue) : undefined}>
           <Input
             id="reset-password"
+            required
             type="password"
             autoComplete="new-password"
             value={newPassword}

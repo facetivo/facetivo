@@ -1,3 +1,4 @@
+import { passwordProblem, validateFields } from '@console/lib/validation'
 import { useState } from 'react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import type { SyntheticEvent } from 'react'
@@ -26,6 +27,7 @@ export function ChangePasswordPage() {
   const [current, setCurrent] = useState('')
   const [next, setNext] = useState('')
   const [confirm, setConfirm] = useState('')
+  const passwordIssue = next ? passwordProblem(next) : undefined
   const [error, setError] = useState<string | null>(null)
   const [fields, setFields] = useState<Record<string, string>>({})
   const [submitting, setSubmitting] = useState(false)
@@ -38,13 +40,7 @@ export function ChangePasswordPage() {
 
   const onSubmit = async (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault()
-    const local: Record<string, string> = {}
-    if (next.length < 8) local.newPassword = t('password.tooShort')
-    if (next !== confirm) local.confirm = t('password.mismatch')
-    if (Object.keys(local).length > 0) {
-      setFields(local)
-      return
-    }
+    if (!validateFields(event.currentTarget)) return
 
     setError(null)
     setFields({})
@@ -103,7 +99,7 @@ export function ChangePasswordPage() {
               autoComplete="current-password"
               value={current}
               invalid={Boolean(fields.currentPassword)}
-              onChange={(event) => setCurrent(event.target.value)}
+              onChange={(event) => { setCurrent(event.target.value); setFields((old) => ({ ...old, currentPassword: '' })) }}
               required
             />
           </Field>
@@ -111,8 +107,9 @@ export function ChangePasswordPage() {
           <Field
             label={t('password.new')}
             htmlFor="new-password"
-            hint={t('password.hint')}
-            error={fields.newPassword}
+            help={t('password.hint')}
+            error={fields.newPassword ?? fields.password}
+            validation={passwordIssue ? t(passwordIssue) : undefined}
           >
             <Input
               id="new-password"
@@ -125,7 +122,7 @@ export function ChangePasswordPage() {
             />
           </Field>
 
-          <Field label={t('password.confirm')} htmlFor="confirm-password" error={fields.confirm}>
+          <Field label={t('password.confirm')} htmlFor="confirm-password" error={fields.confirm} validation={confirm && confirm !== next ? t('password.mismatch') : undefined}>
             <Input
               id="confirm-password"
               type="password"

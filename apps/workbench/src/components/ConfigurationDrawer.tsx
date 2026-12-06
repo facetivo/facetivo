@@ -1,6 +1,7 @@
 import { useId, useState, type ReactNode, type RefObject } from 'react'
 import { Button, Drawer, Modal } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
+import { validateFields } from '@console/lib/validation'
 import { DiscardChangesDialog } from './DiscardChangesDialog'
 
 type ConfigurationProps = {
@@ -48,10 +49,10 @@ function ConfigurationForm({
         {saveLabel ?? t('common.saveChanges')}
       </Button>
     </> : footer,
-    children: onSave ? <form id={formId} className="dialog-stack" onSubmit={(event) => {
+    children: onSave ? <form id={formId} className="dialog-stack" noValidate onSubmit={(event) => {
       event.preventDefault()
       event.stopPropagation()
-      if (!busy && canSave) onSave()
+      if (!busy && canSave && validateFields(event.currentTarget)) onSave()
     }}>{children}</form> : children,
   }
 

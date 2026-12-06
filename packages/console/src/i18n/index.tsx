@@ -45,6 +45,9 @@ const fieldKeys: Record<string, MessageKey> = {
   'This identity already opens another account.': 'drawer.subjectTaken',
   'Set a password: it is how this account signs in.': 'drawer.passwordRequired',
   'Use at least 8 characters.': 'drawer.passwordTooShort',
+  'Keep the password under 72 bytes.': 'validation.passwordBytes',
+  'Enter a valid email address.': 'drawer.emailInvalid',
+  'Enter a valid RE2 regular expression.': 'validation.re2',
   'That is not your current password.': 'password.currentWrong',
   'This deployment signs in with passwords; a directory subject is not used.':
     'drawer.subjectNotUsed',
@@ -153,6 +156,13 @@ export function I18nProvider({ children }: { children: ReactNode }) {
         return t(error instanceof TypeError ? 'error.unreachable' : 'error.internal')
       }
       const key = errorKeys[error.code]
+      if (error.code === 'validation_failed') {
+        const message = Object.values(error.fields).find(Boolean)
+        if (message) {
+          const fieldKey = fieldKeys[message]
+          return fieldKey ? t(fieldKey) : message
+        }
+      }
       return key ? t(key) : error.message
     },
     [t],

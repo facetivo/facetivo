@@ -5,6 +5,7 @@ import { CloseIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import type { MessageKey } from '@console/i18n/locales'
 import { ApiError, adminApi as api } from '@console/lib/api'
+import { resourceSlug } from '@console/lib/validation'
 import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
 import type {
@@ -117,16 +118,18 @@ export function DataSourceDialog({
     setGrantsTouched(true)
   }
 
+  const validation = {
+    name: !name.trim() ? t('validation.required') : Array.from(name.trim()).length > 80 ? t('validation.maxLength', { count: 80 }) : undefined,
+    slug: !resourceSlug.test(slug.trim()) ? t(slug.trim() ? 'validation.slug' : 'validation.required') : undefined,
+    host: !host.trim() ? t('validation.required') : /[ \t/]|^http/.test(host.trim()) ? t('validation.host') : undefined,
+    port: port.trim() && (!/^\d+$/.test(port.trim()) || Number(port) > 65535) ? t('validation.port') : undefined,
+    database: selected?.requiresDatabase && !database.trim() ? t('validation.required') : undefined,
+    username: !username.trim() ? t('validation.required') : undefined,
+    password: !source && !password.trim() ? t('validation.required') : undefined,
+  }
+
   const save = async () => {
-    const next: Record<string, string> = {}
-    if (!name.trim()) next.name = t('drawer.nameRequired')
-    if (!slug.trim()) next.slug = t('drawer.nameRequired')
-    if (!host.trim()) next.host = t('drawer.nameRequired')
-    // Only where the name is the connection. Leaving it empty on the others is how one account
-    // against a cluster of many databases is described, so it is not a missing field there.
-    if (!database.trim() && selected?.requiresDatabase) next.database = t('drawer.nameRequired')
-    if (!username.trim()) next.username = t('drawer.nameRequired')
-    if (!source && !password.trim()) next.password = t('drawer.nameRequired')
+    const next = Object.fromEntries(Object.entries(validation).filter((entry): entry is [string, string] => Boolean(entry[1])))
     if (Object.keys(next).length > 0) {
       setFields(next)
       // The fields that are wrong are on the other tab: say so where they are.
@@ -234,12 +237,12 @@ export function DataSourceDialog({
         {tab === 'connection' ? (
           <>
         <div className="form-row">
-          <Field label={t('datasource.name')} htmlFor="source-name" error={fields.name}>
+          <Field label={t('datasource.name')} htmlFor="source-name" error={fields.name} validation={validation.name}>
             <Input
-              id="source-name"
+              id="source-name" required
               value={name}
               invalid={Boolean(fields.name)}
-              onChange={(event) => setName(event.target.value)}
+              onChange={(event) => { setName(event.target.value); setFields((current) => ({ ...current, name: '' })) }}
               autoComplete="off"
             />
           </Field>
@@ -247,13 +250,13 @@ export function DataSourceDialog({
             label={t('datasource.slug')}
             htmlFor="source-slug"
             help={t('datasource.slugHint')}
-            error={fields.slug}
+            error={fields.slug} validation={validation.slug}
           >
             <Input
-              id="source-slug"
+              id="source-slug" required
               value={slug}
               invalid={Boolean(fields.slug)}
-              onChange={(event) => setSlug(event.target.value)}
+              onChange={(event) => { setSlug(event.target.value); setFields((current) => ({ ...current, slug: '' })) }}
               autoComplete="off"
               autoCapitalize="none"
               spellCheck={false}
@@ -280,27 +283,27 @@ export function DataSourceDialog({
               ))}
             </Select>
           </Field>
-          <Field label={t('datasource.port')} htmlFor="source-port" error={fields.port}>
+          <Field label={t('datasource.port')} htmlFor="source-port" error={fields.port} validation={validation.port}>
             <Input
               id="source-port"
               value={port}
               invalid={Boolean(fields.port)}
               inputMode="numeric"
               placeholder={selected ? String(selected.defaultPort) : ''}
-              onChange={(event) => setPort(event.target.value.replace(/[^0-9]/g, ''))}
+              onChange={(event) => { setPort(event.target.value); setFields((current) => ({ ...current, port: '' })) }}
               autoComplete="off"
             />
           </Field>
         </div>
 
         <div className="form-row">
-          <Field label={t('datasource.host')} htmlFor="source-host" error={fields.host}>
+          <Field label={t('datasource.host')} htmlFor="source-host" error={fields.host} validation={validation.host}>
             <Input
-              id="source-host"
+              id="source-host" required
               value={host}
               invalid={Boolean(fields.host)}
               placeholder="starrocks-fe.internal"
-              onChange={(event) => setHost(event.target.value)}
+              onChange={(event) => { setHost(event.target.value); setFields((current) => ({ ...current, host: '' })) }}
               autoComplete="off"
               spellCheck={false}
             />
@@ -329,13 +332,13 @@ export function DataSourceDialog({
                 ? t('datasource.databaseOptional')
                 : undefined
             }
-            error={fields.database}
+            error={fields.database} validation={validation.database}
           >
             <Input
-              id="source-database"
+              id="source-database" required={selected?.requiresDatabase}
               value={database}
               invalid={Boolean(fields.database)}
-              onChange={(event) => setDatabase(event.target.value)}
+              onChange={(event) => { setDatabase(event.target.value); setFields((current) => ({ ...current, database: '' })) }}
               autoComplete="off"
               spellCheck={false}
             />
@@ -343,12 +346,12 @@ export function DataSourceDialog({
         </div>
 
         <div className="form-row">
-          <Field label={t('datasource.username')} htmlFor="source-user" error={fields.username}>
+          <Field label={t('datasource.username')} htmlFor="source-user" error={fields.username} validation={validation.username}>
             <Input
-              id="source-user"
+              id="source-user" required
               value={username}
               invalid={Boolean(fields.username)}
-              onChange={(event) => setUsername(event.target.value)}
+              onChange={(event) => { setUsername(event.target.value); setFields((current) => ({ ...current, username: '' })) }}
               autoComplete="off"
               spellCheck={false}
             />
@@ -358,16 +361,16 @@ export function DataSourceDialog({
             htmlFor="source-password"
             help={!clearPassword && source?.hasPassword ? t('datasource.passwordStored', { hint: source.passwordHint }) : undefined}
             hint={!clearPassword && source && !source.hasPassword ? t('datasource.passwordMissing') : undefined}
-            error={fields.password}
+            error={fields.password} validation={validation.password}
           >
             <div className="input-with-action">
               <Input
-                id="source-password"
+                id="source-password" required={!source}
                 type="password"
                 value={password}
                 invalid={Boolean(fields.password)}
                 placeholder={source?.hasPassword ? '••••••••' : ''}
-                onChange={(event) => setPassword(event.target.value)}
+                onChange={(event) => { setPassword(event.target.value); setFields((current) => ({ ...current, password: '' })) }}
                 autoComplete="new-password"
                 spellCheck={false}
               />

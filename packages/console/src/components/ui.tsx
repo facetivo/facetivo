@@ -29,6 +29,7 @@ import { avatarTone, initials } from '../lib/format'
 import { useI18n } from '../i18n'
 import { AlertIcon, CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, InfoIcon } from './icons'
 import type { UserStatus } from '../types'
+import { fieldControls, validationEvent } from '../lib/validation'
 
 export function cn(...values: Array<string | false | null | undefined>): string {
   return values.filter(Boolean).join(' ')
@@ -158,6 +159,10 @@ interface FieldProps {
   hint?: string
   help?: string
   error?: string
+  /** A local constraint evaluated from the current values, including related fields. */
+  validation?: string
+  /** Use for composite inputs without a native required attribute. */
+  required?: boolean
   children: ReactNode
 }
 
@@ -166,13 +171,60 @@ interface FieldContextValue {
   labelId: string
   descriptionId?: string
   invalid: boolean
+  required?: boolean
   register: (id: string) => () => void
+  touch: () => void
 }
 
 const FieldContext = createContext<FieldContextValue | null>(null)
 
-export function Field({ label, hideLabel, htmlFor, hint, help, error, children }: FieldProps) {
+export function Field({ label, hideLabel, htmlFor, hint, help, error, validation, required, children }: FieldProps) {
+  const { t } = useI18n()
   const id = useId()
+  const root = useRef<HTMLDivElement>(null)
+  const [interacted, setInteracted] = useState(false)
+  const [nativeError, setNativeError] = useState<string>()
+  const check = useCallback(() => {
+    if (!root.current) return undefined
+    for (const control of fieldControls(root.current)) {
+      if (!('validity' in control) || !('willValidate' in control) || !control.willValidate) continue
+      const input = control as HTMLInputElement
+      const state = input.validity
+      if (state.badInput) return t('validation.format')
+      if (state.valueMissing || (input.required && input.type !== 'password' && !input.value.trim())) return t('validation.required')
+      if (state.typeMismatch && input.type === 'email') return t('drawer.emailInvalid')
+      if (state.typeMismatch && input.type === 'url') return t('validation.url')
+      if (state.patternMismatch) return t('validation.format')
+      if (input.value && input.minLength > 0 && input.value.length < input.minLength) return t('validation.minLength', { count: input.minLength })
+      if (state.rangeUnderflow) return t('validation.minimum', { value: input.min })
+      if (state.rangeOverflow) return t('validation.maximum', { value: input.max })
+      if (state.stepMismatch) return t('validation.step')
+    }
+    return undefined
+  }, [t])
+  const reveal = useCallback(() => {
+    const issue = check()
+    setInteracted(true)
+    setNativeError(issue)
+    return issue || validation
+  }, [check, validation])
+  useLayoutEffect(() => {
+    const element = root.current
+    if (!element) return
+    const validate = (event: Event) => { if (reveal()) event.preventDefault() }
+    element.addEventListener(validationEvent, validate)
+    return () => element.removeEventListener(validationEvent, validate)
+  }, [reveal])
+  const edited = (event: React.SyntheticEvent<HTMLDivElement>) => {
+    if (!(event.target instanceof HTMLElement) || !fieldControls(event.currentTarget).includes(event.target)) return
+    reveal()
+    if (event.type === 'invalid') {
+      event.preventDefault()
+      const input = event.target as HTMLInputElement
+      if (input.form?.querySelector('input:invalid, textarea:invalid, select:invalid') === input) input.focus()
+    }
+  }
+  const feedback = (interacted ? validation || nativeError : undefined) || error
   const [controls, setControls] = useState<string[]>([])
   const register = useCallback((controlId: string) => {
     setControls((current) => [...current, controlId])
@@ -181,23 +233,27 @@ export function Field({ label, hideLabel, htmlFor, hint, help, error, children }
   const context = useMemo(() => ({
     htmlFor,
     labelId: `${id}-label`,
-    descriptionId: cn((error || hint) && `${id}-description`, help && `${id}-help`) || undefined,
-    invalid: Boolean(error),
+    descriptionId: cn((feedback || hint) && `${id}-description`, help && `${id}-help`) || undefined,
+    invalid: Boolean(feedback),
+    required,
     register,
-  }), [htmlFor, id, error, hint, help, register])
+    touch: reveal,
+  }), [htmlFor, id, feedback, hint, help, register, reveal, required])
   const fieldLabel = <label id={context.labelId} className="field-label" hidden={hideLabel} htmlFor={htmlFor ?? controls[0]}>{label}</label>
   return (
     <FieldContext.Provider value={context}>
-      <div className="field">
-        {help ? <div className="heading-with-info">
+      <div ref={root} className="field" role="group" data-validation-field="" data-required={required || undefined}
+        onChange={edited} onBlur={edited} onInvalid={edited}>
+        {hideLabel && !help ? fieldLabel : <div className="heading-with-info">
           {fieldLabel}
-          <InfoTip label={typeof label === 'string' ? label : undefined} descriptionId={`${id}-help`}>{help}</InfoTip>
-        </div> : fieldLabel}
+          {hideLabel ? null : <span className="field-required-mark" aria-hidden="true">*</span>}
+          {help ? <InfoTip label={typeof label === 'string' ? label : undefined} descriptionId={`${id}-help`}>{help}</InfoTip> : null}
+        </div>}
         {children}
-        {error ? (
-          <p id={`${id}-description`} className="field-error">
+        {feedback ? (
+          <p id={`${id}-description`} className="field-error" aria-live="polite">
             <AlertIcon size={13} />
-            {error}
+            {feedback}
           </p>
         ) : hint ? (
           <p id={`${id}-description`} className="field-hint">{hint}</p>
@@ -205,6 +261,10 @@ export function Field({ label, hideLabel, htmlFor, hint, help, error, children }
       </div>
     </FieldContext.Provider>
   )
+}
+
+export function useFieldInteraction() {
+  return useContext(FieldContext)?.touch
 }
 
 type FieldControlProps = Pick<InputHTMLAttributes<HTMLInputElement>,
@@ -223,6 +283,7 @@ export function useFieldControl(props: FieldControlProps) {
     'aria-labelledby': props['aria-labelledby'] ?? (props['aria-label'] ? undefined : field?.labelId),
     'aria-describedby': cn(props['aria-describedby'], field?.descriptionId) || undefined,
     'aria-invalid': invalid || props['aria-invalid'],
+    'aria-required': field?.required || undefined,
   }
 }
 

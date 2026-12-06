@@ -1,3 +1,4 @@
+import { validateFields } from '@console/lib/validation'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
@@ -41,7 +42,7 @@ export default function PresetEditor({
   headSlot?: HTMLElement | null
   canDelete: boolean
 }) {
-  const { t, errorText } = useI18n()
+  const { t, fieldText, errorText } = useI18n()
   const queryClient = useQueryClient()
 
   const [key, setKey] = useState(preset?.key ?? '')
@@ -106,6 +107,16 @@ export default function PresetEditor({
     onError: (err) => setError(errorText(err)),
   })
 
+  const form = useRef<HTMLDivElement>(null)
+  const fields = fieldText(save.error)
+  const keyIssue = key.trim() && !/^[a-z0-9][a-z0-9._-]{0,59}$/.test(key.trim()) ? t('validation.presetKey') : undefined
+  const titleIssue = Array.from(title.trim()).length > 120 ? t('validation.maxLength', { count: 120 }) : undefined
+  const bodyIssue = Array.from(body).length > 20000 ? t('validation.maxLength', { count: 20000 }) : undefined
+  const saveCurrent = () => {
+    if (bodyIssue) setPreview(false)
+    if (validateFields(form.current) && !bodyIssue) save.mutate({ key, kind, title, body })
+  }
+
   const head = (
       <header className="configuration-resource-head">
         <h1 className="wb-resource-title" title={title}>{title.trim() || t(kind === 'playbook' ? 'handbook.newPlaybook' : 'handbook.newGuideline')}</h1>
@@ -129,7 +140,7 @@ export default function PresetEditor({
             size="sm"
             loading={save.isPending}
             disabled={!dirty || remove.isPending}
-            onClick={() => save.mutate({ key, kind, title, body })}
+            onClick={saveCurrent}
           >
             {t('common.save')}
           </Button>
@@ -143,13 +154,13 @@ export default function PresetEditor({
       <div className="wb-doc-editor wb-preset-editor configuration-preset">
         {headSlot ? null : head}
 
-      <div className="preset-form">
-        <Field label={t('presets.name')} htmlFor="preset-title">
-          <Input id="preset-title" value={title} onChange={(event) => setTitle(event.target.value)} />
+      <div className="preset-form" ref={form}>
+        <Field label={t('presets.name')} htmlFor="preset-title" error={fields.title} validation={titleIssue}>
+          <Input id="preset-title" required value={title} onChange={(event) => { setTitle(event.target.value); if (save.isError) save.reset() }} />
         </Field>
-        <Field label={t('presets.key')} htmlFor="preset-key" help={t('presets.keyHint')}>
-          <Input id="preset-key" value={key} spellCheck={false} autoCapitalize="none"
-            onChange={(event) => setKey(event.target.value)} />
+        <Field label={t('presets.key')} htmlFor="preset-key" help={t('presets.keyHint')} error={fields.key} validation={keyIssue}>
+          <Input id="preset-key" required value={key} spellCheck={false} autoCapitalize="none"
+            onChange={(event) => { setKey(event.target.value); if (save.isError) save.reset() }} />
         </Field>
 
         <section className="preset-body-section" aria-label={t('presets.body')}>
@@ -170,8 +181,10 @@ export default function PresetEditor({
             </div>
           </div>
           <div id="preset-edit-panel" role="tabpanel" aria-labelledby="preset-edit-tab" hidden={preview}>
-            <CodeField id="preset-body" label={t('presets.body')} language="markdown" height="22rem"
-              value={body} onChange={setBody} />
+            <Field label={t('presets.body')} hideLabel error={fields.body} validation={bodyIssue}>
+              <CodeField id="preset-body" label={t('presets.body')} language="markdown" height="22rem"
+                value={body} onChange={(value) => { setBody(value); if (save.isError) save.reset() }} />
+            </Field>
           </div>
           <div id="preset-preview-panel" className="preset-preview" role="tabpanel" aria-labelledby="preset-preview-tab" hidden={!preview}>
             {preview ? <Suspense fallback={<p role="status">{t('workbench.resourcesWait')}</p>}><Markdown text={body} /></Suspense> : null}

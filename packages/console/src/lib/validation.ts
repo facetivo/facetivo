@@ -14,7 +14,7 @@ import type { DatasetColumn } from '../types'
 const NAME = /^[\p{L}_][\p{L}\p{N}_ -]{0,62}$/u
 
 /** A slug, which usually arrives from a table name. */
-const SLUG = /^[a-z0-9][a-z0-9._-]{1,38}[a-z0-9]$/
+export const resourceSlug = /^[a-z0-9][a-z0-9._-]{1,38}[a-z0-9]$/
 
 export type Problem = '' | 'validation.nameRequired' | 'validation.nameShape' | 'validation.nameTaken'
   | 'validation.slugRequired' | 'validation.slugShape'
@@ -32,7 +32,7 @@ export function nameProblem(name: string, taken = false): Problem {
 export function slugProblem(slug: string): Problem {
   const trimmed = slug.trim()
   if (!trimmed) return 'validation.slugRequired'
-  if (!SLUG.test(trimmed)) return 'validation.slugShape'
+  if (!resourceSlug.test(trimmed)) return 'validation.slugShape'
   return ''
 }
 
@@ -66,4 +66,51 @@ export function timeProblem(column: {
   if (format.kind === 'layout') return typeof format.layout === 'string' && format.layout.trim() ? '' : 'validation.layoutRequired'
   if (format.kind === 'epoch') return typeof format.unit === 'string' && format.unit.trim() ? '' : 'validation.unitRequired'
   return 'validation.layoutRequired'
+}
+
+export const utf8Length = (value: string) => new TextEncoder().encode(value).length
+
+export function passwordProblem(value: string) {
+  if (Array.from(value).length < 8) return 'password.tooShort'
+  if (utf8Length(value) > 72) return 'validation.passwordBytes'
+  return undefined
+}
+
+export function httpURL(value: string): URL | undefined {
+  if (!/^https?:\/\//i.test(value.trim())) return undefined
+  try {
+    return new URL(value.trim())
+  } catch {
+    return undefined
+  }
+}
+
+
+export const validationEvent = 'facetivo:validate-field'
+const fieldSelector = '[data-validation-field]'
+const controlSelector = 'input:not([type="hidden"]), textarea, select, [role="textbox"], [role="combobox"], [contenteditable="true"]'
+
+export function fieldControls(field: Element) {
+  return Array.from(field.querySelectorAll<HTMLElement>(controlSelector))
+    .filter((control) => control.closest(fieldSelector) === field && !control.matches(':disabled'))
+}
+
+/** Reveal all errors in the current form or tab and focus the first field that needs attention. */
+export function validateFields(scope: HTMLElement | null): boolean {
+  if (!scope) return true
+  let first: HTMLElement | undefined
+  let valid = true
+  for (const field of scope.querySelectorAll<HTMLElement>(fieldSelector)) {
+    if (field.closest('[hidden], [inert]')) continue
+    if (!field.dispatchEvent(new Event(validationEvent, { cancelable: true }))) {
+      valid = false
+      for (let details = field.closest<HTMLDetailsElement>('details:not([open])'); details;
+        details = details.parentElement?.closest<HTMLDetailsElement>('details:not([open])') ?? null) {
+        details.open = true
+      }
+      first ??= fieldControls(field)[0]
+    }
+  }
+  first?.focus()
+  return valid
 }

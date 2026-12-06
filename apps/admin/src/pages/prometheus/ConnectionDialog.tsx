@@ -3,11 +3,13 @@ import { useMutation } from '@tanstack/react-query'
 import { Button, Field, Input, Modal, Select, Tabs } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { adminApi } from '@console/lib/api'
+import { httpURL, utf8Length } from '@console/lib/validation'
 import { useAuth } from '@console/state/auth'
 import type { PrometheusAuthMode, PrometheusConnection, PrometheusConnectionInput } from '@console/types'
 
 import { ConnectionAccess } from './ConnectionAccess'
 
+const awsIdentifier = /^[a-z][a-z0-9-]{0,62}$/
 const authModes = ['none', 'basic', 'bearer', 'sigv4'] as const
 
 export function ConnectionDialog({ source, close, saved, initialTab = 'connection' }: {
@@ -16,6 +18,7 @@ export function ConnectionDialog({ source, close, saved, initialTab = 'connectio
   const { t, errorText, fieldText } = useI18n()
   const { can } = useAuth()
   const [tab, setTab] = useState<'connection' | 'access'>(initialTab)
+  const [attempt, setAttempt] = useState<'save' | 'test'>()
   const [allowPersonal, setAllowPersonal] = useState(source?.allowPersonal ?? false)
   const [restricted, setRestricted] = useState(source?.restricted ?? false)
   const [grants, setGrants] = useState(source?.grants ?? [])
@@ -45,12 +48,45 @@ export function ConnectionDialog({ source, close, saved, initialTab = 'connectio
     mutationFn: (input: PrometheusConnectionInput) => adminApi.prometheus.test(input, source?.id),
   })
   const error = save.error ?? test.error
-  const errors = fieldText(error)
+  const serverErrors = fieldText(error)
   const unchangedAuth = source?.baseUrl === baseUrl.trim().replace(/\/+$/, '') && source.auth.mode === mode &&
     (mode !== 'basic' || source.auth.username === username.trim()) &&
     (mode !== 'sigv4' || (source.auth.credentials === credentials && source.auth.region === region.trim() &&
       (source.auth.service ?? 'aps') === (service.trim() || 'aps')))
   const keepSecret = unchangedAuth && source?.hasCredential
+
+  const url = httpURL(baseUrl)
+  const validation = {
+    name: !name.trim() ? t('validation.required') : utf8Length(name.trim()) > 160 ? t('validation.maxBytes', { count: 160 }) : undefined,
+    baseUrl: !baseUrl.trim() ? t('validation.required')
+      : !url || url.username || url.password || /[?#]/.test(baseUrl) || utf8Length(baseUrl) > 2048 ? t('validation.endpointURL')
+        : mode !== 'none' && url.protocol !== 'https:' ? t('validation.requireHTTPS') : undefined,
+    username: mode === 'basic' && (!username.trim() || username.includes(':') || utf8Length(username.trim()) > 256)
+      ? t(username.trim() ? 'validation.basicUsername' : 'validation.required') : undefined,
+    password: mode === 'basic' && !keepSecret && !password ? t('validation.required') : undefined,
+    token: mode === 'bearer' && (!token.trim() && (!keepSecret || token !== '') || /[ \t\r\n]/.test(token.trim()))
+      ? t(token.trim() ? 'validation.tokenWhitespace' : 'validation.required') : undefined,
+    region: mode === 'sigv4' && !awsIdentifier.test(region.trim())
+      ? t(region.trim() ? 'validation.awsIdentifier' : 'validation.required') : undefined,
+    service: mode === 'sigv4' && service.trim() && !awsIdentifier.test(service.trim()) ? t('validation.awsIdentifier') : undefined,
+    accessKeyId: mode === 'sigv4' && credentials === 'static' &&
+      (!accessKeyId.trim() && (!keepSecret || secretAccessKey || sessionToken || accessKeyId) || /[ \t\r\n,=/]/.test(accessKeyId.trim()))
+      ? t(accessKeyId.trim() ? 'validation.format' : 'validation.required') : undefined,
+    secretAccessKey: mode === 'sigv4' && credentials === 'static' &&
+      !secretAccessKey.trim() && (!keepSecret || accessKeyId || sessionToken || secretAccessKey) ? t('validation.required') : undefined,
+    sessionToken: mode === 'sigv4' && credentials === 'static' && /[ \t\r\n]/.test(sessionToken.trim()) ? t('validation.tokenWhitespace') : undefined,
+  }
+  const errors = { ...serverErrors }
+  const problems = (action: 'save' | 'test') => Object.entries(validation).filter(([key, message]) => message && (action === 'save' || key !== 'name'))
+  if (attempt) {
+    for (const [key, message] of problems(attempt)) if (message) errors[key] = message
+  }
+  const check = (action: 'save' | 'test') => {
+    setAttempt(action)
+    if (!problems(action).length) return true
+    setTab('connection')
+    return false
+  }
 
   const payload = (): PrometheusConnectionInput => ({
     name,
@@ -78,7 +114,8 @@ export function ConnectionDialog({ source, close, saved, initialTab = 'connectio
     <Modal open onClose={busy ? () => undefined : close}
       title={source?.name ?? t('prometheus.newConnection')} size="md"
       footer={<>
-        {mayTest && tab === 'connection' ? <Button disabled={!baseUrl.trim() || busy} onClick={() => {
+        {mayTest && tab === 'connection' ? <Button disabled={busy} onClick={() => {
+          if (!check('test')) return
           save.reset()
           test.mutate({ ...payload(), name: name.trim() || t('prometheus.connection') })
         }}>{test.isPending ? t('prometheus.testing') : t('datasource.test')}</Button> : null}
@@ -89,7 +126,7 @@ export function ConnectionDialog({ source, close, saved, initialTab = 'connectio
       </>}>
       <form className={tab === 'access' ? 'prometheus-form domain-access-form' : 'prometheus-form'} id="prometheus-connection-form" noValidate onSubmit={(event) => {
         event.preventDefault()
-        if (maySave && !busy) {
+        if (maySave && !busy && check('save')) {
           test.reset()
           save.mutate(payload())
         }
@@ -101,10 +138,10 @@ export function ConnectionDialog({ source, close, saved, initialTab = 'connectio
         {tab === 'access' ? <ConnectionAccess restricted={restricted} setRestricted={(value) => edit(setRestricted, value)}
           personal={allowPersonal} removePersonal={() => edit(setAllowPersonal, false)}
           grants={grants} setGrants={(value) => edit(setGrants, value)} disabled={busy || !maySave} error={errors.grants} /> : <>
-          <Field label={t('prometheus.name')} error={errors.name}>
+          <Field label={t('prometheus.name')} error={errors.name} validation={validation.name}>
             <Input value={name} disabled={busy} required onChange={(e) => edit(setName, e.target.value)} />
           </Field>
-          <Field label={t('prometheus.baseUrl')} error={errors.baseUrl} help={t('prometheus.baseUrlHelp')}>
+          <Field label={t('prometheus.baseUrl')} error={errors.baseUrl} validation={validation.baseUrl} help={t('prometheus.baseUrlHelp')}>
             <Input type="url" value={baseUrl} disabled={busy} required onChange={(e) => edit(setBaseURL, e.target.value)} />
           </Field>
           <div className={mode === 'sigv4' ? 'prometheus-fields' : undefined}>
@@ -128,46 +165,46 @@ export function ConnectionDialog({ source, close, saved, initialTab = 'connectio
             </Field> : null}
           </div>
           {mode === 'basic' ? <>
-            <Field label={t('prometheus.username')} error={errors.username}>
-              <Input value={username} disabled={busy} autoComplete="off" onChange={(e) => edit(setUsername, e.target.value)} />
+            <Field label={t('prometheus.username')} error={errors.username} validation={validation.username}>
+              <Input value={username} required disabled={busy} autoComplete="off" onChange={(e) => edit(setUsername, e.target.value)} />
             </Field>
-            <Field label={t('prometheus.password')} error={errors.password ?? errors.credential} help={secretHint}>
-              <Input type="password" autoComplete="new-password" value={password} placeholder={secretPlaceholder}
+            <Field label={t('prometheus.password')} error={errors.password ?? errors.credential} validation={validation.password} help={secretHint}>
+              <Input type="password" autoComplete="new-password" value={password} required={!keepSecret} placeholder={secretPlaceholder}
                 disabled={busy} onChange={(e) => edit(setPassword, e.target.value)} />
             </Field>
           </> : null}
-          {mode === 'bearer' ? <Field label={t('prometheus.token')} error={errors.token ?? errors.credential} help={secretHint}>
-            <Input type="password" autoComplete="new-password" value={token} placeholder={secretPlaceholder}
+          {mode === 'bearer' ? <Field label={t('prometheus.token')} error={errors.token ?? errors.credential} validation={validation.token} help={secretHint}>
+            <Input type="password" autoComplete="new-password" value={token} required={!keepSecret} placeholder={secretPlaceholder}
               disabled={busy} onChange={(e) => edit(setToken, e.target.value)} />
           </Field> : null}
           {mode === 'sigv4' ? <>
             <div className="prometheus-fields">
-              <Field label={t('prometheus.region')} error={errors.region}>
-                <Input value={region} placeholder="us-east-1" disabled={busy} onChange={(e) => edit(setRegion, e.target.value)} />
+              <Field label={t('prometheus.region')} error={errors.region} validation={validation.region}>
+                <Input value={region} required placeholder="us-east-1" disabled={busy} onChange={(e) => edit(setRegion, e.target.value)} />
               </Field>
-              <Field label={t('prometheus.service')} error={errors.service} help={t('prometheus.serviceHelp')}>
+              <Field label={t('prometheus.service')} error={errors.service} validation={validation.service} help={t('prometheus.serviceHelp')}>
                 <Input value={service} placeholder="aps" disabled={busy} onChange={(e) => edit(setService, e.target.value)} />
               </Field>
             </div>
             {credentials === 'static' ? <>
               <div className="prometheus-fields">
-                <Field label={t('prometheus.accessKey')} error={errors.accessKeyId}>
-                  <Input autoComplete="off" value={accessKeyId} placeholder={secretPlaceholder}
+                <Field label={t('prometheus.accessKey')} error={errors.accessKeyId} validation={validation.accessKeyId}>
+                  <Input autoComplete="off" value={accessKeyId} required={!keepSecret || Boolean(secretAccessKey || sessionToken)} placeholder={secretPlaceholder}
                     disabled={busy} onChange={(e) => edit(setAccessKey, e.target.value)} />
                 </Field>
-                <Field label={t('prometheus.secretKey')} error={errors.secretAccessKey ?? errors.credential} help={secretHint}>
-                  <Input type="password" autoComplete="new-password" value={secretAccessKey} placeholder={secretPlaceholder}
+                <Field label={t('prometheus.secretKey')} error={errors.secretAccessKey ?? errors.credential} validation={validation.secretAccessKey} help={secretHint}>
+                  <Input type="password" autoComplete="new-password" value={secretAccessKey} required={!keepSecret || Boolean(accessKeyId || sessionToken)} placeholder={secretPlaceholder}
                     disabled={busy} onChange={(e) => edit(setSecret, e.target.value)} />
                 </Field>
               </div>
-              <Field label={t('prometheus.sessionToken')} error={errors.sessionToken}>
+              <Field label={t('prometheus.sessionToken')} error={errors.sessionToken} validation={validation.sessionToken}>
                 <Input type="password" autoComplete="new-password" value={sessionToken}
                   disabled={busy} onChange={(e) => edit(setSessionToken, e.target.value)} />
               </Field>
             </> : null}
           </> : null}
         </>}
-        {error && !Object.keys(errors).length ? <p className="field-error" role="alert">{errorText(error)}</p> : null}
+        {error && (!Object.keys(serverErrors).length || serverErrors.version || serverErrors.body) ? <p className="field-error" role="alert">{errorText(error)}</p> : null}
         {test.isSuccess && tab === 'connection' ? <p className="prometheus-success" role="status">{t('prometheus.connectionOK')}</p> : null}
       </form>
     </Modal>

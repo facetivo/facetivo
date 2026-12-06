@@ -692,6 +692,7 @@ export default function AgentEditor({
                   <Field label={t('agents.name')} htmlFor={nameId}
                     error={primary ? errors.name || (defaultNameMissing && touched ? t('agents.defaultNameRequired') : undefined) : undefined}>
                     <Input id={nameId} lang={language} value={form.name[language] ?? ''}
+                      required={primary && !readOnly}
                       placeholder={(!primary ? localizedText(form.name, contentLocale, language).trim() : '') || t('agents.namePlaceholder')}
                       maxLength={80} spellCheck={false} readOnly={readOnly}
                       onChange={(event) => patch({ name: { ...form.name, [language]: event.target.value } })} />
@@ -742,6 +743,7 @@ export default function AgentEditor({
                   >
                     <Select
                       id="ag-provider"
+                      required={!readOnly}
                       value={form.providerId}
                       disabled={readOnly}
                       invalid={Boolean(errors.providerId)}
@@ -755,7 +757,7 @@ export default function AgentEditor({
                     </Select>
                   </Field>
 
-                  <Field label={t('agents.modelId')} htmlFor="ag-model-id" error={errors.modelId}>
+                  <Field label={t('agents.modelId')} htmlFor="ag-model-id" error={errors.modelId} required={!readOnly}>
                     <Combobox
                       id="ag-model-id"
                       value={form.modelId}

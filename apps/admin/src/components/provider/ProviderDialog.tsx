@@ -1,3 +1,4 @@
+import { httpURL, resourceSlug } from '@console/lib/validation'
 import { useRef, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { Button, Field, InfoTip, Input, Modal, Select, Tabs, Toggle, cn } from '@console/components/ui'
@@ -141,16 +142,17 @@ export function ProviderDialog({
     setModelDraft('')
   }
 
+  const validation = {
+    slug: !resourceSlug.test(slug.trim()) ? t(slug.trim() ? 'validation.slug' : 'validation.required') : undefined,
+    name: !name.trim() ? t('validation.required') : Array.from(name.trim()).length > 80 ? t('validation.maxLength', { count: 80 }) : undefined,
+    region: kind === 'bedrock' && !region.trim() ? t('validation.required') : undefined,
+    baseUrl: baseUrl.trim() ? (!httpURL(baseUrl) ? t('validation.url') : undefined)
+      : kind !== 'bedrock' ? t('validation.required') : undefined,
+    apiKey: kind === 'openai' && !provider && !apiKey.trim() ? t('validation.required') : undefined,
+  }
+
   const save = async () => {
-    const next: Record<string, string> = {}
-    if (!slug.trim()) next.slug = t('drawer.nameRequired')
-    if (!name.trim()) next.name = t('drawer.nameRequired')
-    if (kind === 'bedrock') {
-      if (!region.trim()) next.region = t('drawer.nameRequired')
-    } else {
-      if (!baseUrl.trim()) next.baseUrl = t('drawer.nameRequired')
-      if (!provider && !apiKey.trim()) next.apiKey = t('drawer.nameRequired')
-    }
+    const next = Object.fromEntries(Object.entries(validation).filter((entry): entry is [string, string] => Boolean(entry[1])))
     if (Object.keys(next).length > 0) {
       setFields(next)
       setTab('connection')
@@ -246,12 +248,12 @@ export function ProviderDialog({
         {tab === 'connection' ? (
           <>
             <div className="form-row">
-              <Field label={t('provider.name')} htmlFor="provider-name" error={fields.name}>
+              <Field label={t('provider.name')} htmlFor="provider-name" error={fields.name} validation={validation.name}>
                 <Input
-                  id="provider-name"
+                  id="provider-name" required
                   value={name}
                   invalid={Boolean(fields.name)}
-                  onChange={(event) => setName(event.target.value)}
+                  onChange={(event) => { setName(event.target.value); setFields((current) => ({ ...current, name: '' })) }}
                   autoComplete="off"
                 />
               </Field>
@@ -259,13 +261,13 @@ export function ProviderDialog({
                 label={t('provider.slug')}
                 htmlFor="provider-slug"
                 help={t('provider.slugHint')}
-                error={fields.slug}
+                error={fields.slug} validation={validation.slug}
               >
                 <Input
-                  id="provider-slug"
+                  id="provider-slug" required
                   value={slug}
                   invalid={Boolean(fields.slug)}
-                  onChange={(event) => setSlug(event.target.value)}
+                  onChange={(event) => { setSlug(event.target.value); setFields((current) => ({ ...current, slug: '' })) }}
                   autoComplete="off"
                   autoCapitalize="none"
                   spellCheck={false}
@@ -289,14 +291,14 @@ export function ProviderDialog({
                   label={t('provider.region')}
                   htmlFor="provider-region"
                   help={t('provider.regionHint')}
-                  error={fields.region}
+                  error={fields.region} validation={validation.region}
                 >
                   <Input
-                    id="provider-region"
+                    id="provider-region" required
                     value={region}
                     invalid={Boolean(fields.region)}
                     placeholder="us-east-1"
-                    onChange={(event) => setRegion(event.target.value)}
+                    onChange={(event) => { setRegion(event.target.value); setFields((current) => ({ ...current, region: '' })) }}
                     autoComplete="off"
                     spellCheck={false}
                   />
@@ -335,13 +337,13 @@ export function ProviderDialog({
               label={kind === 'bedrock' ? t('provider.endpoint') : t('provider.baseUrl')}
               htmlFor="provider-base"
               help={kind === 'bedrock' ? t('provider.endpointHint') : t('provider.baseUrlHint')}
-              error={fields.baseUrl}
+              error={fields.baseUrl} validation={validation.baseUrl}
             >
               <Input
-                id="provider-base"
+                id="provider-base" required={kind !== 'bedrock'}
                 value={baseUrl}
                 invalid={Boolean(fields.baseUrl)}
-                onChange={(event) => setBaseUrl(event.target.value)}
+                onChange={(event) => { setBaseUrl(event.target.value); setFields((current) => ({ ...current, baseUrl: '' })) }}
                 autoComplete="off"
                 spellCheck={false}
               />
@@ -353,16 +355,16 @@ export function ProviderDialog({
                 htmlFor="provider-key"
                 help={!clearCredential && provider?.hasCredential ? t('provider.apiKeyStored', { hint: provider.credentialHint }) : undefined}
                 hint={!clearCredential && provider && !provider.hasCredential ? t('provider.credentialMissing') : undefined}
-                error={fields.apiKey}
+                error={fields.apiKey} validation={validation.apiKey}
               >
                 <div className="input-with-action">
                   <Input
-                    id="provider-key"
+                    id="provider-key" required={!provider}
                     type="password"
                     value={apiKey}
                     invalid={Boolean(fields.apiKey)}
                     placeholder={provider?.hasCredential ? '••••••••' : ''}
-                    onChange={(event) => setApiKey(event.target.value)}
+                    onChange={(event) => { setApiKey(event.target.value); setFields((current) => ({ ...current, apiKey: '' })) }}
                     autoComplete="new-password"
                     spellCheck={false}
                   />

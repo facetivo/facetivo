@@ -1,3 +1,4 @@
+import { validateFields } from '@console/lib/validation'
 import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
@@ -65,10 +66,15 @@ export function BriefEditor({ brief, home, headSlot, initialPublished, onDirtyCh
     mutationFn: () => api.deleteBrief(brief!.id, brief!.version),
     onSuccess: () => { refresh(); onDeleted() },
   })
-  const set = <K extends keyof BriefDraft>(key: K, value: BriefDraft[K]) => setDraft((old) => ({ ...old, [key]: value }))
+  const set = <K extends keyof BriefDraft>(key: K, value: BriefDraft[K]) => {
+    if (save.isError) save.reset()
+    setDraft((old) => ({ ...old, [key]: value }))
+  }
   const busy = save.isPending || remove.isPending
   const invalidDates = draft.effectiveFrom && draft.effectiveUntil && draft.effectiveFrom > draft.effectiveUntil
-  const valid = Boolean(draft.title.trim() && draft.body.trim() && !invalidDates)
+  const bodyIssue = !draft.body.trim() ? t('validation.required')
+    : Array.from(draft.body.replace(/\r\n?/g, '\n')).length > 20000 ? t('validation.maxLength', { count: 20000 }) : undefined
+  const valid = Boolean(draft.title.trim() && !bodyIssue && !invalidDates)
   const errors = Object.fromEntries(Object.entries(fieldText(save.error)).map(([key, message]) => [key, briefValidationMessage(message, t)]))
   const head = <header className="configuration-resource-head">
     <h1 className="wb-resource-title" title={draft.title}>{draft.title.trim() || t('handbook.newBrief')}</h1>
@@ -77,27 +83,28 @@ export function BriefEditor({ brief, home, headSlot, initialPublished, onDirtyCh
         icon={<TrashIcon size={16} />} onClick={() => setConfirmDelete(true)} /> : null}
       <Button variant="ghost" size="sm" disabled={busy} onClick={onCancel}>{t('common.cancel')}</Button>
       <Button type="submit" form={formId} variant="primary" size="sm" loading={save.isPending && !save.variables}
-        disabled={!dirty || !valid || busy}>{t(draft.published ? (brief?.published ? 'common.save' : 'handbook.publish') : 'handbook.saveDraft')}</Button>
+        disabled={!dirty || busy}>{t(draft.published ? (brief?.published ? 'common.save' : 'handbook.publish') : 'handbook.saveDraft')}</Button>
     </div>
   </header>
 
   return <>
     {headSlot ? createPortal(head, headSlot) : head}
-    <form id={formId} className="handbook-editor" onSubmit={(event) => {
+    <form id={formId} className="handbook-editor" noValidate onSubmit={(event) => {
       event.preventDefault()
-      if (valid && dirty && !busy) save.mutate(false)
+      if (bodyIssue) setBodyTab('edit')
+      if (!busy && dirty && validateFields(event.currentTarget) && valid) save.mutate(false)
     }}>
       <Field label={t('presets.name')} error={errors.title}>
         <Input ref={titleInput} required maxLength={200} disabled={busy} value={draft.title} onChange={(event) => set('title', event.target.value)} />
       </Field>
       <section className="preset-body-section" aria-label={t('presets.body')}>
-        <div className="preset-body-toolbar"><span>{t('presets.body')}</span>
+        <div className="preset-body-toolbar"><span>{t('presets.body')} <span aria-hidden="true">*</span></span>
           <Tabs id={bodyId} value={bodyTab} label={t('presets.body')} onChange={setBodyTab} items={[
             { value: 'edit', label: t('common.edit') }, { value: 'preview', label: t('docs.viewPreview') },
           ]} />
         </div>
         <div id={`${bodyId}-panel-edit`} role="tabpanel" aria-labelledby={`${bodyId}-tab-edit`} hidden={bodyTab !== 'edit'}>
-          <Field label={t('presets.body')} hideLabel error={errors.body}>
+          <Field label={t('presets.body')} hideLabel required error={errors.body} validation={bodyIssue}>
             <CodeField label={t('presets.body')} language="markdown" height="22rem" readOnly={busy} value={draft.body}
               onChange={(body) => set('body', body)} />
           </Field>
@@ -132,7 +139,7 @@ export function BriefEditor({ brief, home, headSlot, initialPublished, onDirtyCh
           {t('handbook.publish')}
         </div>
         {!brief ? <Button type="button" size="sm" disabled={!dirty || !valid || busy} loading={save.isPending && save.variables}
-          onClick={() => save.mutate(true)}>{t('handbook.saveAndContinue')}</Button> : null}
+          onClick={(event) => { if (validateFields(event.currentTarget.form)) save.mutate(true) }}>{t('handbook.saveAndContinue')}</Button> : null}
       </div>
       {save.isError ? <p className="field-error" role="alert">{errorText(save.error)}</p> : null}
     </form>

@@ -89,9 +89,12 @@ export function GroupDialog({
   const membersDirty = pendingAdds.length > 0 || pendingRemoves.size > 0
   const canSave = name.trim().length > 0 && (!group || detailsDirty || membersDirty)
 
+  const nameIssue = Array.from(name.trim()).length > 60 ? t('validation.maxLength', { count: 60 }) : undefined
+  const descriptionIssue = Array.from(description.trim()).length > 200 ? t('validation.maxLength', { count: 200 }) : undefined
+
   const save = async () => {
-    if (!name.trim()) {
-      setError(t('access.nameRequired'))
+    if (!name.trim() || nameIssue || descriptionIssue) {
+      setError(!name.trim() ? t('access.nameRequired') : nameIssue ?? '')
       setTab('details')
       return
     }
@@ -143,7 +146,7 @@ export function GroupDialog({
           <Button variant="ghost" onClick={onClose} disabled={saving}>
             {t('common.cancel')}
           </Button>
-          <Button variant="primary" loading={saving} disabled={!canSave} onClick={save}>
+          <Button variant="primary" loading={saving} disabled={!canSave || Boolean(nameIssue || descriptionIssue)} onClick={save}>
             {group ? t('common.saveChanges') : t('groups.create')}
           </Button>
         </>
@@ -164,9 +167,9 @@ export function GroupDialog({
 
         {tab === 'details' ? (
           <>
-            <Field label={t('access.groupName')} htmlFor="access-group-name" error={error || undefined}>
+            <Field label={t('access.groupName')} htmlFor="access-group-name" error={error || undefined} validation={nameIssue}>
               <Input
-                id="access-group-name"
+                id="access-group-name" required
                 value={name}
                 placeholder={t('access.groupNamePlaceholder')}
                 invalid={Boolean(error)}
@@ -174,7 +177,7 @@ export function GroupDialog({
                 autoComplete="off"
               />
             </Field>
-            <Field label={t('access.groupDesc')} htmlFor="access-group-desc">
+            <Field label={t('access.groupDesc')} htmlFor="access-group-desc" validation={descriptionIssue}>
               <Input
                 id="access-group-desc"
                 value={description}

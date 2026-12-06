@@ -12,6 +12,6 @@ export function AccountPage({ title, onSubmit, children }: {
     {children}
   </>
   return <main className="login-shell">
-    {onSubmit ? <form className="login-card" onSubmit={onSubmit}>{content}</form> : <section className="login-card">{content}</section>}
+    {onSubmit ? <form className="login-card" onSubmit={onSubmit} noValidate>{content}</form> : <section className="login-card">{content}</section>}
   </main>
 }

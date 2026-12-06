@@ -4,6 +4,7 @@ import { Button, Field, Input, Select } from '@console/components/ui'
 import { PlayIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { adminApi } from '@console/lib/api'
+import { utf8Length } from '@console/lib/validation'
 import { PrometheusSamples } from '@console/components/PrometheusSamples'
 import type { PrometheusRunInput } from '@console/types'
 
@@ -22,8 +23,13 @@ export function RunPreview({ expression, connectionId }: { expression: string; c
     mutationFn: ({ id, input }: { id: string; input: PrometheusRunInput }) => adminApi.prometheus.run(id, input),
   })
   const errors = fieldText(run.error)
-  const ready = Boolean(expression.trim() &&
-    (mode === 'instant' || (start && end && /^\d+$/.test(step) && Number(step) > 0)))
+  const elapsed = (Date.parse(end) - Date.parse(start)) / 1000
+  const validStep = /^\d+$/.test(step) && Number(step) > 0 && Number(step) <= 31 * 86400
+  const endIssue = start && end && (!Number.isFinite(elapsed) || elapsed <= 0 || elapsed > 31 * 86400)
+    ? t('validation.prometheusRange') : undefined
+  const stepIssue = validStep && elapsed / Number(step) >= 500 ? t('validation.prometheusSamples') : undefined
+  const ready = Boolean(expression.trim() && utf8Length(expression.trim()) <= 16384 &&
+    (mode === 'instant' || (start && end && validStep && !endIssue && !stepIssue)))
   const iso = (value: string) => value ? new Date(value).toISOString() : undefined
   const result = run.variables?.id === connectionId && run.variables?.input.expression === expression ? run.data?.result : undefined
 
@@ -43,14 +49,14 @@ export function RunPreview({ expression, connectionId }: { expression: string; c
       {mode === 'range' ? <>
         <div className="prometheus-fields">
           <Field label={t('prometheus.start')}>
-            <Input type="datetime-local" value={start} onChange={(event) => setStart(event.target.value)} />
+            <Input type="datetime-local" required value={start} onChange={(event) => setStart(event.target.value)} />
           </Field>
-          <Field label={t('prometheus.end')}>
-            <Input type="datetime-local" value={end} onChange={(event) => setEnd(event.target.value)} />
+          <Field label={t('prometheus.end')} error={endIssue}>
+            <Input type="datetime-local" required value={end} onChange={(event) => setEnd(event.target.value)} />
           </Field>
         </div>
-        <Field label={t('prometheus.step')} error={errors.range} help={t('prometheus.stepHelp')}>
-          <Input type="number" value={step} min={1} onChange={(event) => setStep(event.target.value)} />
+        <Field label={t('prometheus.step')} error={stepIssue ?? errors.range} help={t('prometheus.stepHelp')}>
+          <Input type="number" required value={step} min={1} max={2678400} onChange={(event) => setStep(event.target.value)} />
         </Field>
       </> : null}
       <div className="prometheus-run-actions">

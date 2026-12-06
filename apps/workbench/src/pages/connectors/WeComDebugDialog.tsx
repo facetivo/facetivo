@@ -183,7 +183,8 @@ export function WeComDebugDialog({ group, connector, onClose }: { group: string;
   return <Modal open title={t('connector.debug.title')} size={active ? 'lg' : 'md'} busy={busy} onClose={onClose}
     footer={<>
       {(active || waiting) && <Button variant="secondary" disabled={busy} onClick={() => void stop()}>{t('connector.debug.stop')}</Button>}
-      {starting && <Button variant="primary" loading={busy} disabled={!connector.enabled || !(Number(duration) >= 1 && Number(duration) <= 120)}
+      {starting && <Button variant="primary" loading={busy}
+        disabled={!connector.enabled || !Number.isInteger(Number(duration)) || Number(duration) < 1 || Number(duration) > 120}
         onClick={() => void start()}>{t('connector.debug.generate')}</Button>}
     </>}>
     {view.isPending && !command && <Spinner />}
@@ -193,7 +194,8 @@ export function WeComDebugDialog({ group, connector, onClose }: { group: string;
       {session?.status === 'revoked' && <p role="status">{t('connector.debug.revoked')}</p>}
       {session?.status === 'expired' && <p role="status">{t('connector.debug.expired')}</p>}
       {waiting && <p role="status">{t('connector.debug.commandUnavailable')}</p>}
-      <Field label={t('connector.debug.duration')}><Input type="number" min={1} max={120} value={duration} onChange={(e) => setDuration(e.target.value)} /></Field>
+      <Field label={t('connector.debug.duration')}><Input type="number" required step={1} min={1} max={120} value={duration}
+        onChange={(e) => setDuration(e.target.value)} /></Field>
       <label className="wb-checkbox"><input type="checkbox" checked={history} onChange={(e) => setHistory(e.target.checked)} />{t('connector.debug.history')}</label>
     </div>}
     {usableCommand && <div className="connector-debug-settings">

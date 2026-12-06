@@ -532,7 +532,7 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetW
 		fields["answerTtlSeconds"] = "Seconds an answer may be reused, at most a day; leave it out for the platform's default."
 	}
 	if in.RefreshSeconds != nil && *in.RefreshSeconds != 0 && (*in.RefreshSeconds < 1 || *in.RefreshSeconds > 86_400) {
-		fields["refresh"] = "Seconds an answer may be served before it is refreshed, at most a day; leave it out to never refresh."
+		fields["refreshSeconds"] = "Seconds an answer may be served before it is refreshed, at most a day; leave it out to never refresh."
 	}
 	// The language the display names are written in. Defaulted rather than required, because a
 	// dataset with no labels in any language has nothing to be written in, and a form that has

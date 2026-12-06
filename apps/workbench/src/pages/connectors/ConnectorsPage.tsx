@@ -1,3 +1,4 @@
+import { httpURL, utf8Length, validateFields } from '@console/lib/validation'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -309,7 +310,28 @@ function ConnectorEditor({ connectorId, onClose, route, connectorDetails, initia
     enabled: !!editingId && current?.kind === 'wecom',
     refetchInterval: 10000,
   })
-  const save = async (event: FormEvent) => {
+  const webhookURL = httpURL(draft.webhookUrl)
+  const wecomKey = webhookURL?.searchParams.get('key') ?? ''
+  const webhookIssue = draft.webhookUrl.trim() ? visibleKind === 'wecom_webhook'
+    ? (!webhookURL || webhookURL.protocol !== 'https:' || webhookURL.host !== 'qyapi.weixin.qq.com' ||
+      webhookURL.pathname !== '/cgi-bin/webhook/send' || webhookURL.username || webhookURL.password || webhookURL.hash ||
+      [...webhookURL.searchParams].length !== 1 || utf8Length(wecomKey) < 8 || utf8Length(wecomKey) > 256 ? t('validation.wecomWebhook') : undefined)
+    : (!webhookURL || webhookURL.protocol !== 'https:' || webhookURL.username || webhookURL.password || /#/.test(draft.webhookUrl) ||
+      (webhookURL.port && webhookURL.port !== '443') ? t('validation.webhookURL') : undefined)
+    : undefined
+  let headerValues: Record<string, string> | undefined
+  let headersIssue: string | undefined
+  if (visibleKind === 'custom_webhook' && headersText.trim()) {
+    try {
+      const parsed: unknown = JSON.parse(headersText)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||
+        !Object.values(parsed).every((value) => typeof value === 'string')) throw new Error()
+      headerValues = parsed as Record<string, string>
+    } catch {
+      headersIssue = t('connector.customHeadersError')
+    }
+  }
+  const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (savingRef.current || deletingRef.current || connectionTestRequest.current || !visibleKind) return
     const submitted = editor
@@ -317,18 +339,9 @@ function ConnectorEditor({ connectorId, onClose, route, connectorDetails, initia
     const payload = { ...submitted.draft }
     setError('')
     setFields({})
-    if (payload.kind === 'custom_webhook' && submitted.headersText.trim()) {
-      try {
-        const parsed: unknown = JSON.parse(submitted.headersText)
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||
-          !Object.values(parsed).every((value) => typeof value === 'string')) throw new Error()
-        payload.headers = parsed as Record<string, string>
-      } catch {
-        setHeadersExpanded(true)
-        setFields({ headers: t('connector.customHeadersError') })
-        return
-      }
-    }
+    if (headersIssue && !headersExpanded) { setHeadersExpanded(true); setFields({ headers: headersIssue }) }
+    if (!validateFields(event.currentTarget) || headersIssue) return
+    if (headerValues) payload.headers = headerValues
     savingRef.current = true
     setSaving(true)
     try {
@@ -418,7 +431,7 @@ function ConnectorEditor({ connectorId, onClose, route, connectorDetails, initia
           <ConnectionSummary connector={current} control={enableConnection} />
           {connectorDetails?.(current)}
         </>}
-        <form id="connector-settings" className="automation-form" onSubmit={save}>
+        <form id="connector-settings" className="automation-form" noValidate onSubmit={save}>
           {!current && !initialKind && <section className="connector-section" aria-labelledby="connector-type-heading">
             <h2 id="connector-type-heading" className="connector-section-title">{t('connector.kind')}</h2>
             <div className="connector-type-grid" role="group" aria-label={t('connector.kind')}>
@@ -446,7 +459,7 @@ function ConnectorEditor({ connectorId, onClose, route, connectorDetails, initia
                 {connectionTypes.map((option) => <option key={option.kind} value={option.kind}>{t(option.title)}</option>)}
               </Select>
             </Field>}
-            <Field label={t('connector.name')} htmlFor="connector-name" error={fields.name}>
+            <Field label={t('connector.name')} htmlFor="connector-name" error={fields.name} validation={utf8Length(draft.name.trim()) > 120 ? t('validation.maxBytes', { count: 120 }) : undefined}>
               <Input id="connector-name" required maxLength={120} value={draft.name}
                 onChange={(e) => patch('name', e.target.value)} placeholder={t('connector.namePlaceholder')} />
             </Field>
@@ -479,31 +492,27 @@ function ConnectorEditor({ connectorId, onClose, route, connectorDetails, initia
               {showTestHint && <p id="connector-test-hint" className="automation-hint connector-test-hint">{t('connector.testSingleSession')}</p>}
             </div>
           </> : draft.kind === 'wecom_webhook' ? <>
-            <Field label={t('connector.webhookUrl')} htmlFor="connector-webhook-url" error={fields.webhookUrl} help={current ? t('connector.webhookKeep') : undefined}>
+            <Field label={t('connector.webhookUrl')} htmlFor="connector-webhook-url" error={fields.webhookUrl} validation={webhookIssue} help={current ? t('connector.webhookKeep') : undefined}>
               <Input id="connector-webhook-url" type="password" required={!current} value={draft.webhookUrl} onChange={(e) => patch('webhookUrl', e.target.value)}
                 autoComplete="new-password" placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…" /></Field>
             <a className="automation-link" href="https://open.work.weixin.qq.com/help2/pc/14931" target="_blank" rel="noopener noreferrer">{t('connector.webhookDocs')}</a>
           </> : <>
-            <Field label={t('connector.customUrl')} htmlFor="connector-custom-url" error={fields.webhookUrl} help={current ? t('connector.customUrlKeep') : t('connector.customUrlHint')}>
+            <Field label={t('connector.customUrl')} htmlFor="connector-custom-url" error={fields.webhookUrl} validation={webhookIssue} help={current ? t('connector.customUrlKeep') : t('connector.customUrlHint')}>
               <Input id="connector-custom-url" type="password" required={!current} maxLength={2048} value={draft.webhookUrl}
                 onChange={(e) => patch('webhookUrl', e.target.value)} autoComplete="new-password" placeholder="https://hooks.example.com/facetivo" /></Field>
             <details className="configuration-disclosure connector-headers" open={headersExpanded}
               onToggle={(event) => setHeadersExpanded(event.currentTarget.open)}>
               <summary className="configuration-summary"><span>{t('connector.customHeaders')}</span><ChevronDownIcon size={14} /></summary>
-              {headersExpanded ? <div className="field">
+              {headersExpanded ? <Field label={t('connector.customHeaders')} hideLabel htmlFor="connector-custom-headers"
+                error={fields.headers} validation={headersIssue} help={current ? t('connector.customHeadersKeep') : undefined}>
                 <CodeField id="connector-custom-headers" label={t('connector.customHeaders')} language="json" height="7.5rem"
-                  invalid={Boolean(fields.headers)} descriptionId={fields.headers || current ? 'connector-headers-description' : undefined}
                   value={headersText} readOnly={saving}
                   onChange={(value) => {
                     setEditor((previous) => ({ ...previous, headersText: value }))
                     if (fields.headers) setFields((previous) => ({ ...previous, headers: '' }))
                   }}
                   placeholder='{"Authorization":"Bearer …"}' />
-                {fields.headers || current ? <p id="connector-headers-description" role={fields.headers ? 'alert' : undefined}
-                  className={fields.headers ? 'field-error' : 'field-hint'}>
-                  {fields.headers || t('connector.customHeadersKeep')}
-                </p> : null}
-              </div> : null}
+              </Field> : null}
             </details>
           </>}
           </section>}

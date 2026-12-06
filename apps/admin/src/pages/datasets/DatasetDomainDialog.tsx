@@ -53,13 +53,13 @@ export function DatasetDomainDialog({ domain, sources, onClose, onSaved }: {
     </>}>
     {confirming ? <p>{domain?.name}</p> : <div className="form-stack">
       <Field label={t('datasets.name')} htmlFor="dataset-domain-name" error={fields.name}>
-        <Input id="dataset-domain-name" value={name} maxLength={100} onChange={(event) => setName(event.target.value)} />
+        <Input id="dataset-domain-name" required value={name} maxLength={100} onChange={(event) => setName(event.target.value)} />
       </Field>
       <Field label={t('datasets.description')} htmlFor="dataset-domain-description" error={fields.description}>
         <textarea id="dataset-domain-description" className="input" value={description} maxLength={2000} onChange={(event) => setDescription(event.target.value)} />
       </Field>
       <Field label={t('datasets.dataSource')} htmlFor="dataset-domain-source" error={fields.dataSourceId}>
-        <Select id="dataset-domain-source" value={source} disabled={Boolean(domain)} onChange={(event) => setSource(event.target.value)}>
+        <Select id="dataset-domain-source" required value={source} disabled={Boolean(domain)} onChange={(event) => setSource(event.target.value)}>
           <option value="">{t('datasets.dataSource')}</option>
           {sources.map((one) => <option value={one.id} key={one.id}>{one.name}</option>)}
         </Select>

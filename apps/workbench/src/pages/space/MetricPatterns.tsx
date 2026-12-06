@@ -4,6 +4,7 @@ import { Button, Field, IconButton, InfoTip, Input, Select, Spinner, Textarea } 
 import { PlusIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { workbenchApi as api } from '@console/lib/api'
+import { utf8Length } from '@console/lib/validation'
 import type { PrometheusConnectionRef, PrometheusMetricPattern, PrometheusWorkspacePatterns } from '@console/types'
 import { ConfigurationDrawer, ConfigurationModal } from '../../components/ConfigurationDrawer'
 import { PrometheusMetricPager, usePrometheusMetricPages } from '../../components/PrometheusMetricPages'
@@ -111,33 +112,37 @@ function MetricPatternForm({ group, initial, connections, existing, close, apply
   const previewList = useRef<HTMLUListElement>(null)
   const available = connections.some((connection) => connection.id === item.connectionId)
   const pattern = item.pattern.trim()
+  const patternIssue = utf8Length(pattern) > 160 ? t('validation.maxBytes', { count: 160 }) : undefined
   const current = available && requested?.connection === item.connectionId && requested.pattern === pattern
   const preview = usePrometheusMetricPages({ connection: item.connectionId, group, pattern, enabled: current })
+  const previewPatternError = current ? fieldText(preview.error).pattern : undefined
   useEffect(() => { if (previewList.current) previewList.current.scrollTop = 0 }, [preview.page, item.connectionId, pattern])
-  const valid = Boolean(item.name.trim() && item.pattern.trim()) && (available || existing && initial.connectionId === item.connectionId)
+  const valid = !previewPatternError && (available || existing && initial.connectionId === item.connectionId)
   return <ConfigurationModal title={t(existing ? 'prometheus.editPattern' : 'prometheus.addPattern')}
     onClose={close} canSave={valid} onSave={() => apply(item)} saveLabel={t('dashboards.apply')}
-    secondaryAction={<Button type="button" size="sm" disabled={!available || !pattern}
+    secondaryAction={<Button type="button" size="sm" disabled={!available || !pattern || Boolean(patternIssue || previewPatternError)}
       loading={current && preview.isFetching && !preview.isFetchingNextPage} onClick={() => {
         if (current) preview.restart()
         else setRequested({ connection: item.connectionId, pattern })
       }}>{t('prometheus.preview')}</Button>}>
-    <Field label={t('prometheus.name')}><Input value={item.name} maxLength={120}
+    <Field label={t('prometheus.name')} validation={utf8Length(item.name.trim()) > 120 ? t('validation.maxBytes', { count: 120 }) : undefined}>
+      <Input value={item.name} required
       onChange={(e) => setItem({ ...item, name: e.target.value })} /></Field>
-    <Field label={t('prometheus.connection')}><Select value={item.connectionId}
+    <Field label={t('prometheus.connection')}><Select value={item.connectionId} required
       onChange={(e) => { setRequested(undefined); setItem({ ...item, connectionId: e.target.value }) }}>
       {!available ? <option value={item.connectionId}>{t('prometheus.panelUnavailable')}</option> : null}
       {connections.map((connection) => <option key={connection.id} value={connection.id}>{connection.name}</option>)}
     </Select></Field>
     <Field label={t('prometheus.pattern')} help={t('prometheus.patternHelp')}
-      error={current ? fieldText(preview.error).pattern : undefined}>
-      <Input value={item.pattern} placeholder="http_request_.*|rpc_server_.*" maxLength={160} spellCheck={false}
+      validation={patternIssue} error={previewPatternError}>
+      <Input value={item.pattern} placeholder="http_request_.*|rpc_server_.*" required spellCheck={false}
         onChange={(e) => { setRequested(undefined); setItem({ ...item, pattern: e.target.value }) }} />
     </Field>
-    <Field label={t('prometheus.patternGuidance')} help={t('prometheus.patternGuidanceHelp')}>
-      <Textarea value={item.guidance ?? ''} maxLength={600} rows={3} onChange={(e) => setItem({ ...item, guidance: e.target.value })} />
+    <Field label={t('prometheus.patternGuidance')} help={t('prometheus.patternGuidanceHelp')}
+      validation={utf8Length(item.guidance?.trim() ?? '') > 600 ? t('validation.maxBytes', { count: 600 }) : undefined}>
+      <Textarea value={item.guidance ?? ''} rows={3} onChange={(e) => setItem({ ...item, guidance: e.target.value })} />
     </Field>
-    {current && preview.isError && !fieldText(preview.error).pattern ? <p className="field-error" role="alert">{errorText(preview.error)}</p> : null}
+    {current && preview.isError && !previewPatternError ? <p className="field-error" role="alert">{errorText(preview.error)}</p> : null}
     {current && preview.names ? <div>
       {preview.names.length ? <ul className="wb-metric-pattern-preview" ref={previewList}>
         {preview.names.map((name) => <li key={name}><code title={name}>{name}</code></li>)}

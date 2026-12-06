@@ -71,7 +71,7 @@ function GroupHandbook({ groupId }: { groupId: string }) {
 // The group's own row: everything the space says about itself, saved together. What it holds is
 // shared by everybody answered here — that is the point of a space rather than a thread.
 function GroupPanel() {
-  const { t } = useI18n()
+  const { t, errorText, fieldText } = useI18n()
   const space = useSpace()
   const group = space.group!
   const client = useQueryClient()
@@ -80,11 +80,13 @@ function GroupPanel() {
   const [instructions, setInstructions] = useState(group.instructions)
   const [saving, setSaving] = useState(false)
   const [failure, setFailure] = useState('')
+  const [errors, setErrors] = useState<Record<string, string>>({})
   const [saved, setSaved] = useState(false)
 
   useEffect(() => {
     setSaved(false)
     setFailure('')
+    setErrors({})
   }, [name, description, instructions])
 
   // Nothing here reaches past this space: whether it is open to every account is a platform
@@ -94,8 +96,11 @@ function GroupPanel() {
   const navigation = useUnsavedNavigation(dirty)
   const readonly = !space.canEdit
 
+  const nameIssue = Array.from(name.trim()).length > 60 ? t('validation.maxLength', { count: 60 }) : undefined
+  const descriptionIssue = Array.from(description.trim()).length > 200 ? t('validation.maxLength', { count: 200 }) : undefined
+
   const save = async () => {
-    if (readonly || saving) return
+    if (readonly || saving || nameIssue || descriptionIssue || !name.trim()) return
     press('space.settings.save')
     setSaving(true)
     setFailure('')
@@ -108,8 +113,10 @@ function GroupPanel() {
       })
       await client.invalidateQueries({ queryKey: ['groups'] })
       setSaved(true)
-    } catch {
-      setFailure(t('spaces.settingsSaveFailed'))
+    } catch (error) {
+      const fields = fieldText(error)
+      setErrors(fields)
+      if (!fields.name && !fields.description && !fields.instructions) setFailure(errorText(error))
     } finally {
       setSaving(false)
     }
@@ -121,16 +128,16 @@ function GroupPanel() {
         <h2 className="wb-settings-title">{t('spaces.settingsGroup')}</h2>
       </div>
       <div className="wb-space-profile-fields">
-        <Field label={t('groups.name')} htmlFor="space-name"><Input id="space-name" disabled={readonly || saving} value={name} onChange={(event) => setName(event.target.value)} /></Field>
-        <Field label={t('spaces.description')} htmlFor="space-description"><Input id="space-description" disabled={readonly || saving} value={description} onChange={(event) => setDescription(event.target.value)} /></Field>
+        <Field label={t('groups.name')} htmlFor="space-name" error={errors.name} validation={nameIssue}><Input id="space-name" required disabled={readonly || saving} value={name} onChange={(event) => setName(event.target.value)} /></Field>
+        <Field label={t('spaces.description')} htmlFor="space-description" error={errors.description} validation={descriptionIssue}><Input id="space-description" disabled={readonly || saving} value={description} onChange={(event) => setDescription(event.target.value)} /></Field>
       </div>
-      <Field label={t('spaces.notes')} help={t('spaces.notesHint')} htmlFor="space-instructions">
+      <Field label={t('spaces.notes')} help={t('spaces.notesHint')} htmlFor="space-instructions" error={errors.instructions}>
         <textarea id="space-instructions" className="textarea" disabled={readonly || saving} rows={5} value={instructions}
           placeholder={t('spaces.notesPlaceholder')}
           onChange={(event) => setInstructions(event.target.value)} />
       </Field>
       <div className="wb-settings-actions">
-        <Button variant="primary" loading={saving} disabled={readonly || !dirty || saving || !name.trim()} onClick={save}>
+        <Button variant="primary" loading={saving} disabled={readonly || !dirty || saving || !name.trim() || Boolean(nameIssue || descriptionIssue)} onClick={save}>
           {t('common.saveChanges')}
         </Button>
         {saved && !dirty ? <span className="wb-settings-note" role="status">{t('spaces.settingsSaved')}</span> : null}

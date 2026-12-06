@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ApiError, workbenchApi as api } from '@console/lib/api'
+import { utf8Length } from '@console/lib/validation'
 import { Button, Field, IconButton, InfoTip, Input, Modal, Select, Spinner, Tabs } from '@console/components/ui'
 import { CodeField } from '@console/components/editor/CodeField'
 import { LocalizedTextField, trimLocalizedValue } from '@console/components/LocalizedContent'
@@ -136,8 +137,7 @@ function PrometheusExploreEditor({ dashboard, editing, target }: {
     ...outcome, query: source.queries!.find((query) => query.id === outcome.query.id)!,
   }))
   const valid = hasSource && source.queries!.every((query) => query.expression &&
-    new TextEncoder().encode(query.expression).length <= 16384 &&
-    new TextEncoder().encode(query.legend ?? '').length <= 256)
+    utf8Length(query.expression) <= 16384 && utf8Length(query.legend ?? '') <= 256)
   const ready = valid && !preview.isPending
   const run = () => preview.mutate(source)
   const addQuery = (expression = '') => {
@@ -299,10 +299,14 @@ function PrometheusExploreEditor({ dashboard, editing, target }: {
                 }}><CloseIcon size={14} /></IconButton>
               </div>
               {expanded ? <div className="wb-prometheus-query-body">
-                <CodeField label={`PromQL ${query.id}`} value={query.expression} language="promql" height="6rem"
-                  onChange={(expression) => updateQuery(query.id, { expression })} />
-                <Field label={t('prometheus.legend')} help={t('prometheus.legendHelp')}>
-                  <Input value={query.legend ?? ''} maxLength={256} placeholder={t('prometheus.autoLegend')}
+                <Field label={`PromQL ${query.id}`} hideLabel required validation={!query.expression.trim() ? t('validation.required')
+                  : utf8Length(query.expression.trim()) > 16384 ? t('validation.maxBytes', { count: 16384 }) : undefined}>
+                  <CodeField label={`PromQL ${query.id}`} value={query.expression} language="promql" height="6rem"
+                    onChange={(expression) => updateQuery(query.id, { expression })} />
+                </Field>
+                <Field label={t('prometheus.legend')} help={t('prometheus.legendHelp')}
+                  validation={utf8Length(query.legend?.trim() ?? '') > 256 ? t('validation.maxBytes', { count: 256 }) : undefined}>
+                  <Input value={query.legend ?? ''} placeholder={t('prometheus.autoLegend')}
                     onChange={(event) => updateQuery(query.id, { legend: event.target.value })} />
                 </Field>
               </div> : null}

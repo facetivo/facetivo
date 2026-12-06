@@ -795,6 +795,15 @@ select:focus-visible {
   color: var(--cui-color-text-default);
 }
 
+.field-required-mark {
+  display: none;
+  color: var(--settings-danger-fg);
+}
+
+.field:is([data-required], :has(> [required], > .select-wrap > select[required], > .input-with-action > [required])) > .heading-with-info > .field-required-mark {
+  display: inline;
+}
+
 .input {
   width: 100%;
   height: 2rem;

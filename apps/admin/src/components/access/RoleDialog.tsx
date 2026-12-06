@@ -189,8 +189,10 @@ export function RoleDialog({
     queryClient.invalidateQueries({ queryKey: ['overview'] })
   }
 
+  const roleKeyIssue = !role && key.trim() && !/^[a-z][a-z0-9_-]{2,31}$/.test(key.trim().toLowerCase())
+    ? t('validation.roleKey') : undefined
   const saveDetails = async () => {
-    if (!role && !key.trim() || !hasName && !lockedIdentity) return
+    if (!role && (!key.trim() || roleKeyIssue) || !hasName && !lockedIdentity) return
     setSaving(true)
     setError('')
     setFields({})
@@ -405,10 +407,10 @@ export function RoleDialog({
                 label={t('access.roleKey')}
                 htmlFor="role-key"
                 help={t('access.roleKeyHint')}
-                error={fields.key}
+                error={fields.key} validation={roleKeyIssue}
               >
                 <Input
-                  id="role-key"
+                  id="role-key" required
                   value={key}
                   invalid={Boolean(fields.key)}
                   onChange={(event) => setKey(event.target.value)}
@@ -431,7 +433,7 @@ export function RoleDialog({
                 return <>
                   <Field label={t('access.roleName')} htmlFor={nameId}
                     error={fields[`translations.${language}.name`] || (language === locale ? fields.name : undefined)}>
-                    <Input id={nameId} lang={language} value={entry?.name ?? ''}
+                    <Input id={nameId} required={!lockedIdentity && language === contentLocale} lang={language} value={entry?.name ?? ''}
                       placeholder={roleTranslation(translations, 'name', language, contentLocale)}
                       disabled={lockedIdentity} onChange={(event) => patchTranslation(language, { name: event.target.value })} autoComplete="off" />
                   </Field>

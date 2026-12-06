@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { SyntheticEvent } from 'react'
 import { useI18n } from '@console/i18n'
 import { ApiError } from '@console/lib/api'
+import { passwordProblem, validateFields } from '@console/lib/validation'
 import { useAuth } from '@console/state/auth'
 import { AlertIcon, TrashIcon } from '@console/components/icons'
 import { Avatar, Button, Drawer, Field, Input, Select, StatusBadge } from '@console/components/ui'
@@ -61,29 +62,12 @@ export function UserDrawer({
 
   const canGrantOwner = actorRole === 'owner'
   const isSelf = mode === 'edit' && user?.id === actorId
+  const handle = username.trim().toLowerCase()
+  const passwordIssue = password ? passwordProblem(password) : undefined
 
   const submit = async (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault()
-    const nextFields: Record<string, string> = {}
-    if (!name.trim()) nextFields.name = t('drawer.nameRequired')
-    const handle = username.trim().toLowerCase()
-    if (!handle) nextFields.username = t('drawer.usernameRequired')
-    else if (!handlePattern.test(handle)) {
-      nextFields.username = t('drawer.usernameInvalid')
-    }
-    if (email.trim() && !emailPattern.test(email.trim())) nextFields.email = t('drawer.emailInvalid')
-    // Creating needs a way in, and which one is this deployment's decision.
-    if (mode === 'create') {
-      if (standalone) {
-        if (password.length < 8) nextFields.password = t('drawer.passwordTooShort')
-      } else if (!subject.trim()) {
-        nextFields.subject = t('drawer.subjectRequired')
-      }
-    }
-    if (Object.keys(nextFields).length > 0) {
-      setFields(nextFields)
-      return
-    }
+    if (!validateFields(event.currentTarget)) return
 
     setFields({})
     setError(null)
@@ -183,9 +167,11 @@ export function UserDrawer({
       <form id="user-form" onSubmit={submit} noValidate className="form-stack">
         <div className="form-section">
           <p className="form-section-title">{t('drawer.profile')}</p>
-          <Field label={t('drawer.fullName')} htmlFor="user-name" error={fields.name}>
+          <Field label={t('drawer.fullName')} htmlFor="user-name" error={fields.name}
+            validation={Array.from(name.trim()).length > 80 ? t('validation.maxLength', { count: 80 }) : undefined}>
             <Input
               id="user-name"
+              required
               value={name}
               placeholder="Ada Lovelace"
               invalid={Boolean(fields.name)}
@@ -198,9 +184,11 @@ export function UserDrawer({
             htmlFor="user-username"
             help={t('drawer.usernameHint')}
             error={fields.username}
+            validation={handle && !handlePattern.test(handle) ? t('drawer.usernameInvalid') : undefined}
           >
             <Input
               id="user-username"
+              required
               value={username}
               placeholder="ada.lovelace"
               invalid={Boolean(fields.username)}
@@ -210,7 +198,8 @@ export function UserDrawer({
               spellCheck={false}
             />
           </Field>
-          <Field label={t('drawer.email')} htmlFor="user-email" error={fields.email}>
+          <Field label={t('drawer.email')} htmlFor="user-email" error={fields.email}
+            validation={email.trim() && !emailPattern.test(email.trim()) ? t('drawer.emailInvalid') : undefined}>
             <Input
               id="user-email"
               type="email"
@@ -227,12 +216,14 @@ export function UserDrawer({
                 <Field
                   label={t('drawer.password')}
                   htmlFor="user-password"
-                  hint={t('drawer.passwordHint')}
+                  help={t('drawer.passwordHint')}
                   error={fields.password}
+                  validation={passwordIssue ? t(passwordIssue) : undefined}
                 >
                   <Input
                     id="user-password"
                     type="password"
+                    required
                     value={password}
                     invalid={Boolean(fields.password)}
                     onChange={(event) => setPassword(event.target.value)}
@@ -257,6 +248,7 @@ export function UserDrawer({
             >
               <Input
                 id="user-subject"
+                required={mode === 'create'}
                 value={subject}
                 placeholder="00u1abcd…"
                 invalid={Boolean(fields.subject)}

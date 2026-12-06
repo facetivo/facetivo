@@ -1,3 +1,4 @@
+import { validateFields } from '@console/lib/validation'
 import { useEffect, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import type { SyntheticEvent } from 'react'
@@ -57,6 +58,7 @@ export function LoginPage() {
 
   const onSubmit = async (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (!validateFields(event.currentTarget)) return
     setError(null)
     setFields({})
     setSubmitting(true)

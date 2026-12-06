@@ -169,7 +169,8 @@ export function DatasetDefinitions({ home, dataset, defaultLocale, canEdit }: {
           </Field>
         </div>
         <Field htmlFor={id + '-expression'} label={t('datasets.columnExpression')}
-          help={t('datasets.dataDefinitionExpressionHint')} error={fields.expression}>
+          help={t('datasets.dataDefinitionExpressionHint')} error={fields.expression} required
+          validation={!draft.expression.trim() ? t('validation.required') : undefined}>
           <CodeField id={id + '-expression'} label={t('datasets.columnExpression')} language="sql" autoFocus={Boolean(draft.version)}
             placeholder={draft.kind === 'metric' ? 'SUM(amount)' : "status = 'paid'"}
             value={draft.expression} readOnly={save.isPending || reloading} onChange={(expression) => set({ expression })} />

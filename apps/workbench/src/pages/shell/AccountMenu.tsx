@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { passwordProblem, validateFields } from '@console/lib/validation'
+import { useState, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Avatar, Button, Field, Input, Menu, Modal, Select } from '@console/components/ui'
 import { ConnectorIcon, LogOutIcon, SettingsIcon } from '@console/components/icons'
@@ -39,7 +40,7 @@ export function AccountMenu() {
 }
 
 function Preferences({ onClose }: { onClose: () => void }) {
-  const { t, errorText, locale, setLocale } = useI18n()
+  const { t, errorText, fieldText, locale, setLocale } = useI18n()
   const { user, config, applyUser } = useAuth()
   const { choice, setChoice } = useTheme()
   const [name, setName] = useState(user?.name ?? '')
@@ -48,27 +49,36 @@ function Preferences({ onClose }: { onClose: () => void }) {
   const [confirmation, setConfirmation] = useState('')
   const [saving, setSaving] = useState(false)
   const [failure, setFailure] = useState('')
+  const [errors, setErrors] = useState<Record<string, string>>({})
+  const form = useRef<HTMLDivElement>(null)
   const [saved, setSaved] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const dirty = name.trim() !== user?.name || Boolean(password || currentPassword || confirmation)
+  const changingPassword = Boolean(password || currentPassword || confirmation)
+  const passwordIssue = password ? passwordProblem(password) : undefined
+  const nameIssue = Array.from(name.trim()).length > 80 ? t('validation.maxLength', { count: 80 }) : undefined
   const save = async () => {
-    if (!user || saving) return
+    if (!user || saving || !validateFields(form.current)) return
     setFailure('')
-    if ((password || confirmation || currentPassword) && (!password || password !== confirmation || password.length < 8 || !currentPassword)) { setFailure(t('account.passwordValidation')); return }
+    setErrors({})
     setSaving(true)
     try {
       if (name.trim() !== user.name) { const result = await api.updateProfile(name.trim()); applyUser(result.user) }
       if (password) { await api.changePassword(currentPassword, password); setCurrentPassword(''); setPassword(''); setConfirmation('') }
       setSaved(true)
-    } catch (error) { setFailure(errorText(error)) }
+    } catch (error) {
+      const fields = fieldText(error)
+      setErrors(fields)
+      if (!fields.name && !fields.currentPassword && !fields.password) setFailure(errorText(error))
+    }
     finally { setSaving(false) }
   }
   const close = () => { if (!saving) { if (dirty) setConfirming(true); else onClose() } }
   return <><Modal open busy={saving} onClose={close}
     title={t('account.preferences')} size="md"
-    footer={<Button loading={saving} disabled={!dirty || !name.trim()} variant="primary" onClick={() => void save()}>{t('common.save')}</Button>}>
-    <div className="dialog-stack">
-      <Field label={t('account.name')}><Input value={name} disabled={saving} onChange={(event) => { setName(event.target.value); setSaved(false) }} /></Field>
+    footer={<Button loading={saving} disabled={!dirty} variant="primary" onClick={() => void save()}>{t('common.save')}</Button>}>
+    <div className="dialog-stack" ref={form}>
+      <Field label={t('account.name')} error={errors.name} validation={nameIssue}><Input required value={name} disabled={saving} onChange={(event) => { setName(event.target.value); setSaved(false) }} /></Field>
       <div className="wb-preference-options">
         <Field label={t('layout.language')}><Select value={locale} onChange={(event) => { const next = event.target.value; if (next === 'en' || next === 'zh') setLocale(next) }}>
           {Object.entries(catalogs).map(([code, one]) => <option key={code} value={code}>{one.name}</option>)}
@@ -80,9 +90,10 @@ function Preferences({ onClose }: { onClose: () => void }) {
       {config?.mode === 'standalone' ? <details className="wb-password-settings">
         <summary>{t('layout.changePassword')}</summary>
         <div className="dialog-stack">
-          <Field label={t('account.currentPassword')}><Input type="password" autoComplete="current-password" disabled={saving} value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></Field>
-          <Field label={t('account.newPassword')} hint={t('account.passwordHint')}><Input type="password" autoComplete="new-password" disabled={saving} value={password} onChange={(event) => setPassword(event.target.value)} /></Field>
-          <Field label={t('account.confirmPassword')}><Input type="password" autoComplete="new-password" disabled={saving} value={confirmation} onChange={(event) => setConfirmation(event.target.value)} /></Field>
+          <Field label={t('account.currentPassword')} error={errors.currentPassword}><Input required={changingPassword} type="password" autoComplete="current-password" disabled={saving} value={currentPassword} onChange={(event) => { setCurrentPassword(event.target.value); setErrors((old) => ({ ...old, currentPassword: '' })) }} /></Field>
+          <Field label={t('account.newPassword')} help={t('account.passwordHint')} error={errors.password}
+            validation={passwordIssue ? t(passwordIssue) : undefined}><Input required={changingPassword} type="password" autoComplete="new-password" disabled={saving} value={password} onChange={(event) => setPassword(event.target.value)} /></Field>
+          <Field label={t('account.confirmPassword')} validation={confirmation && confirmation !== password ? t('password.mismatch') : undefined}><Input required={changingPassword} type="password" autoComplete="new-password" disabled={saving} value={confirmation} onChange={(event) => setConfirmation(event.target.value)} /></Field>
         </div>
       </details> : null}
       {failure ? <p className="field-error" role="alert">{failure}</p> : null}

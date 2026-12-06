@@ -416,8 +416,15 @@ export function DatasetEditor({
 
   // The same rules the server checks, asked here so the button says "not yet" instead of the dialog
   // saying "no" after a round trip. The server still decides; this only stops an obvious mistake.
+  const slugIssue = slugProblem(slug)
+  const durationIssue = (value: string, max: number) =>
+    value.trim() && (!/^\d+$/.test(value.trim()) || Number(value) > max) ? t('validation.seconds', { max }) : undefined
+  const timeoutIssue = durationIssue(queryTimeout, 3600)
+  const ttlIssue = durationIssue(answerTtl, 86400)
+  const refreshIssue = durationIssue(refresh, 86400)
   const blocking = (() => {
-    if (slugProblem(slug)) return true
+    if (!name.trim() || slugIssue) return true
+    if (kind !== 'table' && (timeoutIssue || ttlIssue || refreshIssue)) return true
     const names = new Map<string, number>()
     for (const column of columns) {
       const key = column.name.trim().toLowerCase()
@@ -640,7 +647,7 @@ export function DatasetEditor({
               <div className="form-row">
                 <Field label={t('datasets.name')} htmlFor="dataset-name" error={fields.name}>
                   <Input disabled={formDisabled}
-                    id="dataset-name"
+                    id="dataset-name" required
                     value={name}
                     invalid={Boolean(fields.name)}
                     onChange={(event) => setName(event.target.value)}
@@ -651,10 +658,10 @@ export function DatasetEditor({
                   label={t('datasets.slug')}
                   htmlFor="dataset-slug"
                   help={t('datasets.slugHint')}
-                  error={fields.slug}
+                  error={fields.slug} validation={slugIssue ? t(slugIssue) : undefined}
                 >
                   <Input disabled={formDisabled}
-                    id="dataset-slug"
+                    id="dataset-slug" required
                     value={slug}
                     invalid={Boolean(fields.slug)}
                     onChange={(event) => setSlug(event.target.value)}
@@ -858,7 +865,7 @@ export function DatasetEditor({
                 <Field
                   label={t('datasets.queryTimeout')}
                   htmlFor="dataset-timeout"
-                  error={fields.queryTimeoutSeconds}
+                  error={fields.queryTimeoutSeconds} validation={timeoutIssue}
                 >
                   <Input disabled={formDisabled}
                     id="dataset-timeout"
@@ -873,7 +880,7 @@ export function DatasetEditor({
                 <Field
                   label={t('datasets.answerTtl')}
                   htmlFor="dataset-ttl"
-                  error={fields.answerTtlSeconds}
+                  error={fields.answerTtlSeconds} validation={ttlIssue}
                 >
                   <Input disabled={formDisabled}
                     id="dataset-ttl"
@@ -888,7 +895,7 @@ export function DatasetEditor({
                 <Field
                   label={t('datasets.refresh')}
                   htmlFor="dataset-refresh"
-                  error={fields.refreshSeconds}
+                  error={fields.refreshSeconds} validation={refreshIssue}
                 >
                   <Input disabled={formDisabled}
                     id="dataset-refresh"

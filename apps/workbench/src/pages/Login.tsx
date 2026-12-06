@@ -1,3 +1,4 @@
+import { validateFields } from '@console/lib/validation'
 import { useState } from 'react'
 import { Button, Field, Input, Spinner } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
@@ -14,6 +15,7 @@ export function LoginPage() {
   const [busy, setBusy] = useState(false)
   const submit = async (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (!validateFields(event.currentTarget)) return
     setBusy(true)
     setError('')
     try {
@@ -59,7 +61,7 @@ export function LoginPage() {
     <AccountPage title={t('auth.signIn')} onSubmit={submit}>
       <Field label={t('auth.identifier')} htmlFor="identifier">
         <Input
-          id="identifier"
+          id="identifier" required
           value={identifier}
           onChange={(event) => setIdentifier(event.target.value)}
           autoComplete="username"
@@ -67,7 +69,7 @@ export function LoginPage() {
       </Field>
       <Field label={t('auth.password')} htmlFor="password">
         <Input
-          id="password"
+          id="password" required
           type="password"
           value={password}
           onChange={(event) => setPassword(event.target.value)}
@@ -75,7 +77,7 @@ export function LoginPage() {
         />
       </Field>
       {error ? <p className="field-error" role="alert">{error}</p> : null}
-      <Button variant="primary" type="submit" loading={busy} disabled={!identifier || !password}>
+      <Button variant="primary" type="submit" loading={busy}>
         {t('auth.continue')}
       </Button>
     </AccountPage>

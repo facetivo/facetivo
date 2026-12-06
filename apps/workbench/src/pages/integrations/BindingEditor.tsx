@@ -1,3 +1,4 @@
+import { utf8Length, validateFields } from '@console/lib/validation'
 import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -191,6 +192,15 @@ export function BindingEditor({ owner, binding, connectors, endpoints, kinds = a
   }
   const chatTypeCondition = draft.kind === 'wecom' && draft.condition?.field === 'chatType'
   const invalidChatType = chatTypeCondition && conditionValue !== '' && conditionValue !== 'group' && conditionValue !== 'single'
+  let conditionIssue: string | undefined
+  if (filter && draft.kind === 'webhook' && conditionValue.trim()) {
+    try {
+      const value: unknown = JSON.parse(conditionValue)
+      if (value !== null && typeof value === 'object') conditionIssue = t('integrations.filterSingleValue')
+    } catch { conditionIssue = t('integrations.invalidJSON') }
+  }
+  const tooLong = (value: string | undefined, count: number) =>
+    utf8Length(value ?? '') > count ? t('validation.maxBytes', { count }) : undefined
   const targetLabel = useId()
   const canSave = !selectedOccupied && !missingConnection && (fixedDestination || !bot || Boolean(recipient))
   const saveLabel = t(binding ? 'common.saveChanges' : 'common.save')
@@ -200,7 +210,7 @@ export function BindingEditor({ owner, binding, connectors, endpoints, kinds = a
           {onChangeTarget && <Button type="button" variant="ghost" size="sm" onClick={onChangeTarget}>{t('integrations.changeTarget')}</Button>}
         </div>}
         <div className="integration-form-grid" data-outbound-only={outboundOnly || undefined}>
-          <Field label={t(outboundOnly ? 'integrations.name' : 'integrations.triggerNameLabel')} error={fields.name}>
+          <Field label={t(outboundOnly ? 'integrations.name' : 'integrations.triggerNameLabel')} error={fields.name} validation={tooLong(draft.name.trim(), 240)}>
             <Input ref={nameInput} value={draft.name} onChange={(e) => update('name', e.target.value)} maxLength={120} required />
           </Field>
           {!outboundOnly && !binding && <Field label={t('integrations.triggerType')} error={fields.kind}><Select value={draft.kind} onChange={(e) => changeKind(e.target.value as ChannelKind)}>
@@ -290,7 +300,7 @@ export function BindingEditor({ owner, binding, connectors, endpoints, kinds = a
                   onChange={(e) => update('condition', { field: e.target.value, equals: null })} />}
               </Field>
               <Field label={t(chatTypeCondition ? 'integrations.testChatType' : draft.kind === 'webhook' ? 'integrations.filterValueJSON' : 'integrations.filterValue')}
-                error={fields.conditionValue || (invalidChatType ? t('integrations.invalidChatType') : undefined)}>
+                validation={conditionIssue} error={fields.conditionValue || (invalidChatType ? t('integrations.invalidChatType') : undefined)}>
                 {chatTypeCondition ? <Select required value={invalidChatType ? '' : conditionValue}
                   onChange={(e) => { setConditionValue(e.target.value); setFields((current) => ({ ...current, conditionValue: '' })) }}>
                   <option value="">{t('integrations.selectChatType')}</option>
@@ -302,7 +312,7 @@ export function BindingEditor({ owner, binding, connectors, endpoints, kinds = a
           </section>
           <section className="integration-editor-section">
             <h2>{t('integrations.agentInput')}</h2>
-            <Field label={t('integrations.input')} help={t(draft.kind === 'webhook' ? 'integrations.webhookInputHelp' : 'integrations.inputHelp')} error={fields.input}>
+            <Field label={t('integrations.input')} help={t(draft.kind === 'webhook' ? 'integrations.webhookInputHelp' : 'integrations.inputHelp')} error={fields.input} validation={tooLong(draft.input, 8000)}>
               <Textarea ref={template} rows={3} value={draft.input ?? ''} onChange={(e) => update('input', e.target.value)} />
               {variables.length > 0 && <div className="integration-template-variables" role="group" aria-label={t('integrations.templateVariables')}>
                 {variables.map((name) => {
@@ -313,7 +323,7 @@ export function BindingEditor({ owner, binding, connectors, endpoints, kinds = a
                 })}
               </div>}
             </Field>
-            <Field label={t('integrations.instructions')} error={fields.instructions}>
+            <Field label={t('integrations.instructions')} error={fields.instructions} validation={tooLong(draft.instructions, 8000)}>
               <Textarea rows={2} value={draft.instructions ?? ''} onChange={(e) => update('instructions', e.target.value)} />
             </Field>
             {(wecom || scheduled) && <Field label={t('integrations.context')} error={fields.context}
@@ -333,7 +343,7 @@ export function BindingEditor({ owner, binding, connectors, endpoints, kinds = a
             </Select>
           </Field>}
           {(draft.kind === 'send' || (draft.kind === 'wecom' && replyMode === 'tool')) && <Field label={t(draft.kind === 'wecom' ? 'integrations.replyInstructions' : 'integrations.sendInstructions')}
-            help={t(draft.kind === 'wecom' ? 'integrations.replyHelp' : 'integrations.sendHelp')} error={fields.outboundInstructions}>
+            help={t(draft.kind === 'wecom' ? 'integrations.replyHelp' : 'integrations.sendHelp')} error={fields.outboundInstructions} validation={tooLong(draft.outboundInstructions?.trim(), 4000)}>
             <Textarea rows={3} maxLength={4000} value={draft.outboundInstructions ?? ''} onChange={(e) => update('outboundInstructions', e.target.value)} />
           </Field>}
         </section>}
@@ -348,9 +358,9 @@ export function BindingEditor({ owner, binding, connectors, endpoints, kinds = a
       <Button size="sm" variant="ghost" type="button" disabled={saving} onClick={onClose}>{t('common.cancel')}</Button>
       <Button size="sm" variant="primary" type="submit" form={formId} disabled={!canSave} loading={saving}>{saveLabel}</Button>
     </>, trigger.footer)}
-    <form id={formId} className="trigger-editor" onSubmit={(event) => {
+    <form id={formId} className="trigger-editor" noValidate onSubmit={(event) => {
       event.preventDefault()
-      if (canSave) void save()
+      if (canSave && validateFields(event.currentTarget)) void save()
     }}>{fieldsContent}</form>
   </>
 }
