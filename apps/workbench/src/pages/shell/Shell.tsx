@@ -48,10 +48,12 @@ const navGroups: { label?: MessageKey; items: NavItem[] }[] = [
     { path: '', section: 'chat', label: 'nav.conversations', icon: <WorkbenchIcon size={17} /> },
   ] },
   { label: 'nav.resources', items: [
-    { path: '/doc', section: 'docs', label: 'docs.title', icon: <NotePenIcon size={17} /> },
-    { path: '/handbook', section: 'handbook', label: 'handbook.title', icon: <BookOpenIcon size={17} /> },
     { path: '/datasets', section: 'datasets', label: 'nav.datasets', icon: <SchemaIcon size={17} /> },
+    { path: '/handbook', section: 'handbook', label: 'handbook.title', icon: <BookOpenIcon size={17} /> },
+  ] },
+  { label: 'nav.artifacts', items: [
     { path: '/dashboard', section: 'dashboards', label: 'dashboards.title', icon: <DashboardIcon size={17} /> },
+    { path: '/doc', section: 'docs', label: 'docs.title', icon: <NotePenIcon size={17} /> },
   ] },
   { label: 'workbench.tools', items: [
     { path: '/agents', section: 'agents', label: 'agents.title', icon: <RobotIcon size={17} /> },
@@ -207,12 +209,13 @@ export function Shell() {
       </header>
       <div className={`wb-shell${section === 'chat' && artifactsExpanded ? ' wb-artifacts-expanded' : ''}`} ref={shellRef}>
         <aside id="wb-navigation" className={phone ? 'wb-mobile-navigation' : `wb-rail${folded ? ' wb-rail-collapsed' : ''}`}
-          ref={navRef} aria-label={t('nav.resources')} role={phone ? 'dialog' : undefined} aria-modal={phone && navigationOpen ? true : undefined}
+          ref={navRef} aria-label={t('workbench.layout.navigation')} role={phone ? 'dialog' : undefined} aria-modal={phone && navigationOpen ? true : undefined}
           hidden={phone && !navigationOpen} inert={phone && !navigationOpen}>
-          {phone ? <div className="wb-mobile-navigation-head"><span>{t('nav.resources')}</span><button type="button" className="wb-pane-switch" aria-label={t('common.close')} onClick={() => setNavigationOpen(false)}><CloseIcon size={18} /></button></div> : null}
+          {phone ? <div className="wb-mobile-navigation-head"><span>{t('workbench.layout.navigation')}</span><button type="button" className="wb-pane-switch" aria-label={t('common.close')} onClick={() => setNavigationOpen(false)}><CloseIcon size={18} /></button></div> : null}
           <nav className="wb-rail-links" aria-label={t('nav.primary')}>
-            {navGroups.map(({ label, items }) => <div className="wb-nav-group" key={label ?? 'conversation'}>
-              {label && !folded ? <div className="wb-nav-label">{t(label)}</div> : null}
+            {navGroups.map(({ label, items }) => <div className="wb-nav-group" key={label ?? 'conversation'}
+              role={label ? 'group' : undefined} aria-label={label ? t(label) : undefined}>
+              {label && !folded ? <div className="wb-nav-label" aria-hidden="true">{t(label)}</div> : null}
               {items.filter((item) => inSpace(item, space.personal)).map((item) =>
                 <Link key={item.path} to={space.href(item.path)} className="wb-rail-item"
                   aria-current={activeNav === item.section ? 'page' : undefined}

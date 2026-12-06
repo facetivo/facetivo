@@ -106,6 +106,7 @@ export const zh: Record<MessageKey, string> = {
   'common.saved': '已保存',
   'nav.primary': '主导航',
   'nav.resources': '资源',
+  'nav.artifacts': '产物',
   'account.preferences': '账户偏好',
   'account.name': '显示名称',
   'account.currentPassword': '当前密码',

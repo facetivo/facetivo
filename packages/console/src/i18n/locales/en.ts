@@ -110,6 +110,7 @@ export const en = {
   'common.saved': 'Saved',
   'nav.primary': 'Primary navigation',
   'nav.resources': 'Resources',
+  'nav.artifacts': 'Artifacts',
   'account.preferences': 'Account preferences',
   'account.name': 'Display name',
   'account.currentPassword': 'Current password',
