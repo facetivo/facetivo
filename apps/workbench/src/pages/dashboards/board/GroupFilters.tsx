@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Button, Field, Input, Menu, Modal, Select, Spinner } from '@console/components/ui'
 import { LocalizedTextField, trimLocalizedValue } from '@console/components/LocalizedContent'
@@ -37,7 +37,7 @@ function kindsOf(column: Column): DashboardFilter['kind'][] {
   return []
 }
 
-export function GroupFilters({ section, home, editing, collapsed, values, onValue, onChange, children }: {
+export function GroupFilters({ section, home, editing, collapsed, values, onValue, onChange, onEditingChange, children }: {
   section: DashboardSection
   home: string
   editing: boolean
@@ -45,12 +45,18 @@ export function GroupFilters({ section, home, editing, collapsed, values, onValu
   values: FilterValues
   onValue: (id: string, value: string[]) => void
   onChange: (filters: DashboardFilter[]) => void
+  onEditingChange: (open: boolean) => void
   children: (slots: { addFilter: ReactNode; filterBar: ReactNode }) => ReactNode
 }) {
   const { t, locale, errorText } = useI18n()
   const filters = section.filters ?? []
   const [selected, setSelected] = useState<DashboardFilter | null>(null)
   const [editor, setEditor] = useState<{ id: string; original?: DashboardFilter; draft?: DashboardFilter } | null>(null)
+  const formId = useId()
+  const openEditor = (next: typeof editor) => {
+    setEditor(next)
+    onEditingChange(next !== null)
+  }
   const changeDefinition = (draft: DashboardFilter) => setEditor((current) => current && { ...current, draft })
   const adding = editor !== null && !editor.original
   const [input, setInput] = useState<string[]>([])
@@ -87,7 +93,7 @@ export function GroupFilters({ section, home, editing, collapsed, values, onValu
 
   const addFilter = editing && !collapsed && filters.length < 12 ? <Button type="button" size="sm" variant="ghost"
     iconLabel={t('dashboards.addFilter')} icon={<FunnelIcon size={16} />} aria-haspopup="dialog"
-    onClick={() => setEditor({ id: Math.random().toString(36).slice(2, 10) })} /> : null
+    onClick={() => openEditor({ id: Math.random().toString(36).slice(2, 10) })} /> : null
   const filterBar = filters.length > 0 ? <div className="wb-group-filters" role="group" aria-label={t('dashboards.groupFilters')}>
     {filters.map((filter) => {
       const held = values[filter.id] ?? []
@@ -110,7 +116,7 @@ export function GroupFilters({ section, home, editing, collapsed, values, onValu
           trigger={<Button size="sm" variant="ghost" iconLabel={t('dashboards.groupFilterSettings', { name: nameOf(filter) })}
             icon={<MoreIcon size={15} />} />}
           items={[
-            { label: t('dashboards.groupEditFilter'), onSelect: () => setEditor({ id: filter.id, original: filter }) },
+            { label: t('dashboards.groupEditFilter'), onSelect: () => openEditor({ id: filter.id, original: filter }) },
             ...(selection && JSON.stringify(currentDefault) !== JSON.stringify(filter.default)
               ? [{ label: t('dashboards.defaultCurrent'), onSelect: () => setDefault(currentDefault) }] : []),
             ...(filter.default != null ? [{ label: t('dashboards.defaultNone'), onSelect: () => setDefault() }] : []),
@@ -132,9 +138,9 @@ export function GroupFilters({ section, home, editing, collapsed, values, onValu
     {selected && selected.kind !== 'enum' ? <Modal open title={nameOf(selected)} onClose={() => setSelected(null)} size="sm"
       footer={<>
         <Button variant="ghost" onClick={() => apply([])}>{t('common.clear')}</Button>
-        <Button variant="primary" type="submit" form={`group-filter-value-${section.id}`} disabled={invertedRange}>{t('dashboards.apply')}</Button>
+        <Button variant="primary" type="submit" form={formId} disabled={invertedRange}>{t('dashboards.apply')}</Button>
       </>}>
-      <form id={`group-filter-value-${section.id}`} className="dialog-stack" onSubmit={(event) => {
+      <form id={formId} className="dialog-stack" onSubmit={(event) => {
         event.preventDefault()
         if (!invertedRange) apply(input.map((value) => value.trim()))
       }}>
@@ -149,12 +155,12 @@ export function GroupFilters({ section, home, editing, collapsed, values, onValu
     </Modal> : null}
     {editing && editor ? <ConfigurationDrawer
       title={t(adding ? 'dashboards.addFilter' : 'dashboards.groupEditFilter')}
-      onClose={() => setEditor(null)} dirty={definitionDirty} canSave={Boolean(definitionColumn)} saveLabel={t('dashboards.apply')}
+      onClose={() => openEditor(null)} dirty={definitionDirty} canSave={Boolean(definitionColumn)} saveLabel={t('dashboards.apply')}
       onSave={defined ? () => {
         if (!definitionColumn) return
         const updated = { ...defined, name: trimLocalizedValue(defined.name) }
         onChange(adding ? [...filters, updated] : filters.map((one) => one.id === defined.id ? updated : one))
-        setEditor(null)
+        openEditor(null)
       } : undefined}>
       {defined ? <>
         <Field label={t('dashboards.filterColumn')}>

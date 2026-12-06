@@ -2,6 +2,7 @@ import { ArrowUpRightIcon } from '@console/components/icons'
 import Markdown from '../content/Markdown'
 import HtmlDocument from '../documents/HtmlDocument'
 import { useI18n } from '@console/i18n'
+import { pickText } from '../../chart-spec/model/text'
 import { Chip, Note, list, object, text } from './shared'
 
 const PREVIEW_LINES = 12
@@ -98,16 +99,23 @@ export function DashboardView({
   onOpen,
 }: {
   result: Record<string, unknown>
-  onOpen?: (dashboardId: string) => void
+  onOpen?: (dashboardId: string, groupId?: string | null) => void
 }) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
+  const open = (id: string | undefined, value: unknown) => onOpen && id ? (
+    <button type="button" className="tool-link" onClick={() => onOpen(id, value === null ? null : text(value))}>
+      <ArrowUpRightIcon size={12} aria-hidden="true" />
+      {t('artifacts.openDashboard')}
+    </button>
+  ) : null
   const many = list(result.dashboards).map(object)
   if (many.length > 0) {
     return (
       <div className="tool-doclist">
         {many.map((one, index) => (
           <div className="tool-doclist-row" key={text(one.dashboardId) ?? index}>
-            <span className="tool-doclist-title">{text(one.name) ?? text(one.dashboardId) ?? t('dashboards.untitled')}</span>
+            <span className="tool-doclist-title">{text(one.name) ?? t('dashboards.untitled')}</span>
+            {open(text(one.dashboardId), one.groupId)}
           </div>
         ))}
       </div>
@@ -126,22 +134,19 @@ export function DashboardView({
     <div className="tool-dashboard">
       <div className="tool-doc-head">
         <span className="tool-doc-title">{name ?? t('dashboards.untitled')}</span>
-        {onOpen && id ? (
-          <button type="button" className="tool-link" onClick={() => onOpen(id)}>
-            <ArrowUpRightIcon size={12} />
-            {t('workbench.openAsPage')}
-          </button>
-        ) : null}
+        {open(id, dashboard.groupId)}
       </div>
       {description ? <Note>{description}</Note> : null}
       {panels.length > 0 ? (
         <div className="tool-doclist">
-          {panels.map((panel, index) => (
-            <div className="tool-doclist-row" key={text(panel.panelId) ?? index}>
-              <span className="tool-doclist-title">{text(panel.title) ?? text(panel.dataset) ?? t('dashboards.untitledPanel')}</span>
-              <Chip>{text(panel.viz)}</Chip>
+          {panels.map((panel, index) => {
+            const translations = Object.fromEntries(Object.entries(object(panel.title))
+              .filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
+            const title = pickText(text(panel.title) ?? translations, locale, text(panel.defaultLocale))
+            return <div className="tool-doclist-row" key={text(panel.id) ?? text(panel.panelId) ?? index}>
+              <span className="tool-doclist-title">{title ?? text(panel.dataset) ?? t('dashboards.untitledPanel')}</span>
             </div>
-          ))}
+          })}
         </div>
       ) : null}
     </div>

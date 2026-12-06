@@ -148,12 +148,13 @@ export default function DashboardsPanel({
         className="wb-row-main"
         draggable={false}
         aria-current={one.id === activeId ? 'page' : undefined}
-        aria-label={one.name}
+        aria-label={one.published === false ? `${one.name} · ${t('dashboards.boardDraftStatus')}` : one.name}
       >
         <span className="wb-row-twist" aria-hidden="true" />
         <DashboardIcon size={15} />
         <span className="wb-row-name wb-leaf-name" title={one.name}>{one.name}</span>
-        {index ? <time className="wb-directory-entry-meta" dateTime={one.updatedAt}>{new Date(one.updatedAt).toLocaleDateString(locale)}</time> : null}
+        {index ? (one.published === false ? <span className="wb-directory-entry-meta">{t('dashboards.boardDraftStatus')}</span> :
+          <time className="wb-directory-entry-meta" dateTime={one.updatedAt}>{new Date(one.updatedAt).toLocaleDateString(locale)}</time>) : null}
       </Link>
     </div>
   )

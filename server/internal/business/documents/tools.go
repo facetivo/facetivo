@@ -396,7 +396,7 @@ func NewDocumentInsertTool(d *Service) tooling.Tool {
 // for, and the one thing a model gets wrong about them: a page is not a chat reply.
 const documentInstructions = `## Pages
 
-A page is a document somebody keeps: a report, a weekly note, a dashboard. ` + "`document_list`" + ` shows
+A page is a document somebody keeps, such as a report or a weekly note. For a native Workbench dashboard, use the Dashboard tools when available. ` + "`document_list`" + ` shows
 the tree, ` + "`document_read`" + ` reads one in full, and ` + "`document_write`" + ` creates or replaces one.
 ` + "`document_edit`" + ` replaces a piece of one and ` + "`document_insert`" + ` adds a piece to it — prefer those
 two over a rewrite, because they keep the rest of the page byte for byte what its author wrote. An

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { useBeforeUnload, useBlocker, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useBeforeUnload, useBlocker, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { workbenchApi as api, ApiError } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
@@ -26,7 +26,7 @@ import { press } from '@console/lib/analytics'
 import { useSpace } from '../../../state/space'
 import { workspaceRouteID } from '../../../routing/workspaceUrl'
 import { useDirectoryQuery, nextPage, useLoaded } from '../../../paging'
-import { useHeadSlot, WorkPane } from '../../shell/Pane'
+import { PageHead, useHeadSlot, WorkPane } from '../../shell/Pane'
 import { useShell } from '../../shell/Shell'
 import { copyText } from '../../../clipboard'
 import './dashboard-content.css'
@@ -36,6 +36,7 @@ import { GroupFilters } from './GroupFilters'
 import { PanelDimensionFilters } from './PanelDimensionFilters'
 import { PrometheusPanel } from './PrometheusPanel'
 import { useDashboardDatasets } from '../model/datasets'
+import { useDashboardDraft } from '../model/useDashboardDraft'
 import { captureBoard, saveHtml, savePdf, savePng } from './export'
 import { clonePanelForBoard, readPanelClipboard, writePanelClipboard } from './panelClipboard'
 import DashboardsPanel from './DashboardsPanel'
@@ -45,6 +46,8 @@ import {
   parseDashboard,
   parseDashboardBody,
   asChartPanel,
+  dashboardDraftQueryKey,
+  dashboardEditorParams,
   datasetOf,
   defaultsOf,
   filterKey,
@@ -57,6 +60,10 @@ import {
 } from '../model/dashboard'
 
 const PAGE_SIZE = 20
+const DatasetEditor = lazy(() => import('../explore/ExplorePage').then(({ ExplorePage }) => ({ default: ExplorePage })))
+const PrometheusEditor = lazy(() => import('../explore/PrometheusExplorePage').then(({ PrometheusExplorePage }) => ({ default: PrometheusExplorePage })))
+
+const { editor: panelEditorKey, panel: panelKey, section: sectionKey } = dashboardEditorParams
 
 interface Draft {
   grid: { columns: number; rowHeight: number; gap: number }
@@ -77,7 +84,7 @@ const emptyTextPanel = {
   align: 'left' as 'left' | 'center' | 'right',
 }
 
-function fromBoard(dashboard: Dashboard): Draft {
+function fromBoard(dashboard: Pick<Dashboard, 'name' | 'description' | 'body'>): Draft {
   return {
     grid: dashboard.body.grid ?? GRID,
     name: dashboard.name,
@@ -109,18 +116,42 @@ function newID(): string {
   return Math.random().toString(36).slice(2, 10)
 }
 
-export function DashboardPage() {
-  const id = workspaceRouteID(useParams().id ?? '')
+export function DashboardPage({ boardId, embedded = false }: { boardId?: string; embedded?: boolean } = {}) {
+  const route = useParams().id
+  const location = useLocation()
+  const { phone } = useShell()
+  const id = workspaceRouteID(boardId ?? route ?? '')
+  const params = new URLSearchParams(location.search)
+  const kind = params.get(panelEditorKey)
+  if (embedded && !phone && id && (kind === 'dataset' || kind === 'prometheus')) {
+    const panelId = params.get(panelKey) || undefined
+    const sectionId = params.get(sectionKey) || undefined
+    params.delete(panelEditorKey)
+    params.delete(panelKey)
+    params.delete(sectionKey)
+    const source = { id, panelId, sectionId, returnTo: `${location.pathname}${params.size ? `?${params}` : ''}` }
+    return <Suspense fallback={<div className="panel-loading"><Spinner /></div>}>
+      {kind === 'prometheus' ? <PrometheusEditor source={source} /> : <DatasetEditor source={source} />}
+    </Suspense>
+  }
+  return <DashboardBoard id={id} embedded={embedded} />
+}
+
+function DashboardBoard({ id, embedded }: { id: string; embedded: boolean }) {
   const { t, locale, errorText, fieldText } = useI18n()
   const { push } = useToast()
-  const { phone: readOnly } = useShell()
+  const { phone } = useShell()
   const space = useSpace()
+  const location = useLocation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [params, setParams] = useSearchParams()
+  const sectionIdPrefix = useId()
+  const dashboardFlow = useRef<HTMLDivElement>(null)
 
+  const dashboardKey = ['dashboard', space.homeKey, id] as const
   const dashboardQuery = useQuery({
-    queryKey: ['dashboard', space.homeKey, id],
+    queryKey: dashboardKey,
     queryFn: async () => {
       const result = await api.dashboard(id)
       if ((result.dashboard.groupId ?? '') !== space.homeKey) throw new Error(t('dashboards.notFound'))
@@ -132,38 +163,57 @@ export function DashboardPage() {
     staleTime: 30_000,
   })
   const dashboard = dashboardQuery.data?.dashboard
+  const canAccessDraft = Boolean(dashboard) && dashboard?.canEdit !== false
+  const readOnly = phone || dashboard?.canEdit === false
+  const sharedQuery = useDashboardDraft(id, canAccessDraft && (!phone || embedded || dashboard?.published === false), embedded)
+  const shared = canAccessDraft ? sharedQuery.data?.draft : undefined
+  const sharedReady = !canAccessDraft || (phone && !embedded && dashboard?.published !== false) || sharedQuery.data !== undefined
+  const unpublished = dashboard?.published === false
+  const baseConflict = Boolean(shared && dashboard && shared.baseVersion !== dashboard.version)
 
   const [draft, setDraft] = useState<Draft | null>(null)
   const [layoutEditorOpen, setEditingLayout] = useState(false)
-  const editingLayout = !readOnly && layoutEditorOpen
+  const editingLayout = !readOnly && layoutEditorOpen && sharedReady
   const [arranging, setArranging] = useState(false)
-  const visibleBoard = readOnly && dashboard ? fromBoard(dashboard) : draft
   const [readingSections, setReadingSections] = useState<Record<string, boolean>>({})
   const [panelFilters, setPanelFilters] = useState<Record<string, { key: string; filters: ChartDisplayFilters }>>({})
   const [conflict, setConflict] = useState(false)
   /** Something in the draft is not on the dashboard yet. */
   const [dirty, setDirty] = useState(false)
+  const showDraft = canAccessDraft && (embedded || unpublished || !readOnly && (editingLayout || dirty))
+  const visibleBoard = dashboard && !showDraft ? fromBoard(dashboard) : draft
   /** A version on the server that this page has not adopted: somebody else saved. */
-  const [remote, setRemote] = useState<number | null>(null)
+  const [remote, setRemote] = useState(false)
   /** The panel somebody just removed, and where it was: enough to put it back. */
   const [dropped, setDropped] = useState<{ panel: DashboardPanel; at: number; dataset: string } | null>(null)
   const [droppedAt, setDroppedAt] = useState(0)
   const [saving, setSaving] = useState(false)
+  const [discardVersion, setDiscardVersion] = useState<number | null>(null)
   const [exporting, setExporting] = useState<'' | 'png' | 'pdf' | 'html'>('')
   const [exportProblem, setExportProblem] = useState('')
   const version = useRef(0)
+  const draftVersion = useRef(0)
+  const writing = useRef(false)
   const hydrated = useRef<string | null>(null)
   const identity = `${space.homeKey}:${id}`
   const currentIdentity = useRef(identity)
   currentIdentity.current = identity
   const [saveProblem, setSaveProblem] = useState('')
+  const [settings, setSettings] = useState<Pick<Draft, 'description' | 'theme'>>()
+  const [textEditing, setTextEditing] = useState<DashboardPanel | 'new' | null>(null)
+  const [sectionEditing, setSectionEditing] = useState<DashboardSection | 'new' | null>(null)
+  const [sectionDeleting, setSectionDeleting] = useState<DashboardSection | null>(null)
+  const [jsonOpen, setJsonOpen] = useState(false)
+  const [groupFilterEditing, setGroupFilterEditing] = useState(false)
+  const editingSubform = Boolean(settings || textEditing || sectionEditing || sectionDeleting || jsonOpen || groupFilterEditing)
   const [deleting, setDeleting] = useState(false)
   const [deleteProblem, setDeleteProblem] = useState('')
   const [reloadOpen, setReloadOpen] = useState(false)
   const [reloading, setReloading] = useState(false)
   const acceptedNavigation = useRef(false)
-  const blocker = useBlocker(({ currentLocation, nextLocation }) => !readOnly && dirty && !acceptedNavigation.current &&
-    currentLocation.pathname !== nextLocation.pathname &&
+  const routeChanged = (next: typeof location) => next.pathname !== location.pathname ||
+    embedded && new URLSearchParams(next.search).get('artifact') !== params.get('artifact')
+  const blocker = useBlocker(({ nextLocation }) => !readOnly && dirty && !acceptedNavigation.current && routeChanged(nextLocation) &&
     !nextLocation.pathname.startsWith(`${space.href(`/dashboard/${id}/explore`)}`))
   useBeforeUnload((event) => {
     if (readOnly || !dirty) return
@@ -179,64 +229,110 @@ export function DashboardPage() {
     setPanelFilters({})
     setDirty(false)
     setConflict(false)
-    setRemote(null)
+    setRemote(false)
     setDropped(null)
+    setSettings(undefined)
+    setTextEditing(null)
+    setSectionEditing(null)
+    setSectionDeleting(null)
+    setJsonOpen(false)
+    setGroupFilterEditing(false)
+    setDiscardVersion(null)
     setSaveProblem('')
     setDeleteProblem('')
     hydrated.current = null
     acceptedNavigation.current = false
   }, [identity])
 
-  // Hydrated once per dashboard, and again whenever the server is **ahead** of what this page last
-  // wrote: that is somebody else's save — a panel edited in the workspace, another tab — and the
-  // page has to show it. A save of our own records its version, so it never re-hydrates itself.
+  // The local revision takes precedence over live updates until the author saves or reloads it.
   useEffect(() => {
     if (!dashboard) return
+    if (!sharedReady) {
+      if (!showDraft && hydrated.current !== identity) setDraft(fromBoard(dashboard))
+      return
+    }
+    const incomingBase = shared?.baseVersion ?? dashboard.version
+    const incomingVersion = shared?.version ?? 0
     const otherDashboard = hydrated.current !== identity
     if (otherDashboard) {
       hydrated.current = identity
-      const planned = dashboardDrafts.get(space.homeKey, dashboard.id)
-      version.current = planned?.baseVersion ?? dashboard.version
-      setDraft(fromBoard(planned ? { ...dashboard, name: planned.name, description: planned.description, body: planned.body } : dashboard))
+      const planned = !readOnly ? dashboardDrafts.get(space.homeKey, dashboard.id) : null
+      version.current = planned?.baseVersion ?? incomingBase
+      draftVersion.current = planned?.draftVersion ?? (planned ? 0 : incomingVersion)
+      setDraft(fromBoard(planned ?? shared ?? dashboard))
       setDirty(planned !== null)
-      setEditingLayout(planned !== null)
-      setRemote(planned && planned.baseVersion !== dashboard.version ? dashboard.version : null)
+      setEditingLayout(planned !== null || unpublished && !embedded)
+      setRemote(version.current !== incomingBase || draftVersion.current !== incomingVersion)
       return
     }
-    // Another writer's save arrives as a notice, never as a replacement: this tab may be holding
-    // work that is not on the dashboard, and adopting silently is how it would be lost.
-    if (dashboard.version !== version.current) setRemote(dashboard.version)
-  }, [dashboard, identity, space.homeKey])
+    if (version.current === incomingBase && draftVersion.current === incomingVersion) return
+    if (dirty || editingSubform || writing.current) {
+      if (dirty) setRemote(true)
+      return
+    }
+    if (draftVersion.current && !shared) void queryClient.invalidateQueries({ queryKey: ['dashboard', space.homeKey, id] })
+    version.current = incomingBase
+    draftVersion.current = incomingVersion
+    setDraft(fromBoard(shared ?? dashboard))
+    setRemote(false)
+  }, [dashboard, shared, sharedReady, identity, space.homeKey, id, dirty, editingSubform, queryClient, readOnly, showDraft, unpublished, embedded])
 
-  const write = async (next: Draft) => {
-    if (readOnly || saving || !next.name.trim()) return
+  const write = async (next: Draft, publish = false) => {
+    if (readOnly || writing.current || !sharedReady || baseConflict || !next.name.trim()) return
     const revision = dashboardDrafts.get(space.homeKey, id)?.revision ?? 0
-    const requestedVersion = version.current
+    let currentVersion = draftVersion.current
     setSaveProblem('')
+    writing.current = true
     setSaving(true)
     try {
-      const result = await api.updateDashboard(id, {
-        name: next.name.trim(),
-        description: next.description,
-        body: bodyOf(next),
-        expectedVersion: requestedVersion,
-      })
-      result.dashboard = parseDashboard(result.dashboard)
-      const clean = dashboardDrafts.saved(space.homeKey, id, revision, result.dashboard.version)
-      queryClient.setQueryData(['dashboard', space.homeKey, id], result)
-      void queryClient.invalidateQueries({ queryKey: ['dashboards'] })
-      if (currentIdentity.current !== identity) return
-      version.current = result.dashboard.version
-      setConflict(false)
-      setDirty(!clean)
-      setRemote(null)
+      if (dirty) {
+        const { draft: saved } = await api.saveDashboardDraft(id, {
+          name: next.name.trim(), description: next.description, body: bodyOf(next),
+          expectedDraftVersion: currentVersion, baseVersion: version.current,
+        })
+        saved.body = parseDashboardBody(saved.body)
+        currentVersion = saved.version
+        const clean = dashboardDrafts.saved(space.homeKey, id, revision, saved.baseVersion, saved.version)
+        if (currentIdentity.current === identity) {
+          version.current = saved.baseVersion
+          draftVersion.current = saved.version
+          if (clean) setDraft(fromBoard(saved))
+          setDirty(!clean)
+          setRemote(false)
+          setConflict(false)
+        }
+        await queryClient.cancelQueries({ queryKey: dashboardDraftQueryKey(id) })
+        queryClient.setQueryData(dashboardDraftQueryKey(id), { draft: saved })
+        void queryClient.invalidateQueries({ queryKey: ['dashboards'] })
+      }
+      if (publish && currentVersion > 0) {
+        const result = await api.publishDashboardDraft(id, currentVersion)
+        result.dashboard = parseDashboard(result.dashboard)
+        const clean = dashboardDrafts.saved(space.homeKey, id, revision, result.dashboard.version, 0)
+        if (currentIdentity.current === identity) {
+          version.current = result.dashboard.version
+          draftVersion.current = 0
+          if (clean) {
+            setDraft(fromBoard(result.dashboard))
+            setEditingLayout(false)
+            setArranging(false)
+          }
+          setDirty(!clean)
+          setRemote(false)
+          setConflict(false)
+        }
+        await Promise.all([queryClient.cancelQueries({ queryKey: dashboardDraftQueryKey(id) }), queryClient.cancelQueries({ queryKey: dashboardKey })])
+        queryClient.setQueryData(dashboardKey, result)
+        queryClient.setQueryData(dashboardDraftQueryKey(id), { draft: null })
+        void queryClient.invalidateQueries({ queryKey: ['dashboards'] })
+      }
     } catch (error) {
-      // A layout somebody else changed is not a value to overwrite: the page says so and waits.
       if (currentIdentity.current !== identity) return
       if (error instanceof ApiError && error.status === 409) setConflict(true)
       const fields = Object.entries(fieldText(error))
       setSaveProblem(fields.length ? fields.map(([path, message]) => `${path} · ${message}`).join(' / ') : errorText(error))
     } finally {
+      writing.current = false
       setSaving(false)
     }
   }
@@ -244,7 +340,7 @@ export function DashboardPage() {
   // The board as one file. The page is read from what is on screen, so the export carries the
   // current draft even before it is saved.
   const exportBoard = async (format: 'png' | 'pdf' | 'html') => {
-    const element = document.querySelector<HTMLElement>('.wb-dashboard-flow')
+    const element = dashboardFlow.current
     if (!element) return
     setExporting(format)
     setExportProblem('')
@@ -252,14 +348,14 @@ export function DashboardPage() {
       // A board still reading its answers is not the board somebody asked to export: wait for the
       // panels to settle, but do not hold the export hostage to one that never answers.
       const deadline = Date.now() + 15_000
-      while (document.querySelector('[data-reading]') && Date.now() < deadline) {
+      while (element.querySelector('[data-reading]') && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 120))
       }
       // A chart is loaded on demand: the answer can be here while its canvas is still arriving.
       const drawDeadline = Date.now() + 5_000
       while (
         Date.now() < drawDeadline &&
-        [...document.querySelectorAll('.wb-chart-canvas')].some((host) => !host.querySelector('canvas') || !host.hasAttribute('data-drawn'))
+        [...element.querySelectorAll('.wb-chart-canvas')].some((host) => !host.querySelector('canvas') || !host.hasAttribute('data-drawn'))
       ) {
         await new Promise((resolve) => setTimeout(resolve, 80))
       }
@@ -380,7 +476,7 @@ export function DashboardPage() {
   const commit = (next: Draft) => {
     if (readOnly) return
     dashboardDrafts.set(space.homeKey, id, { name: next.name, description: next.description,
-      body: bodyOf(next), baseVersion: version.current })
+      body: bodyOf(next), baseVersion: version.current, draftVersion: draftVersion.current })
     setDraft(next)
     setDirty(true)
     setSaveProblem('')
@@ -388,13 +484,13 @@ export function DashboardPage() {
 
   const discard = () => {
     if (readOnly || !dashboard) return
-    // Discarding drops the plan as well, or the next visit would open on it again.
     dashboardDrafts.clear(space.homeKey, id)
-    version.current = dashboard.version
-    setDraft(fromBoard(dashboard))
+    version.current = shared?.baseVersion ?? dashboard.version
+    draftVersion.current = shared?.version ?? 0
+    setDraft(fromBoard(shared ?? dashboard))
     setDirty(false)
     setConflict(false)
-    setRemote(null)
+    setRemote(false)
     setSaveProblem('')
   }
 
@@ -521,19 +617,19 @@ export function DashboardPage() {
   }
 
   const moveDashboard = async (dashboardId: string, folderId: string | null) => {
-    if (readOnly) return
+    if (phone) return
     await api.moveDashboard(dashboardId, folderId)
     void queryClient.invalidateQueries({ queryKey: ['dashboards'] })
   }
 
   const createFolder = async (name: string, parentId: string | null) => {
-    if (readOnly) return
+    if (phone) return
     await api.createFolder({ name, parentId, groupId: space.homeKey || null })
     void queryClient.invalidateQueries({ queryKey: ['dashboard-folders'] })
   }
 
   const deleteFolder = async (folderId: string) => {
-    if (readOnly) return
+    if (phone) return
     await api.deleteFolder(folderId)
     void queryClient.invalidateQueries({ queryKey: ['dashboard-folders'] })
     // The dashboards inside did not move: the schema set their folder to null.
@@ -541,15 +637,17 @@ export function DashboardPage() {
   }
 
   const createDashboard = async (folderId: string | null) => {
-    if (readOnly) return
+    if (phone) return
     press('dashboard.create')
-    const created = await api.createDashboard({
+    const created = await api.createDashboardDraft({
       name: t('dashboards.untitled'),
       folderId,
       groupId: space.homeKey || null,
       description: '',
       body: { grid: GRID, panels: [] },
     })
+    queryClient.setQueryData(['dashboard', space.homeKey, created.dashboard.id], { dashboard: parseDashboard(created.dashboard) })
+    queryClient.setQueryData(dashboardDraftQueryKey(created.dashboard.id), { draft: created.draft })
     void queryClient.invalidateQueries({ queryKey: ['dashboards'] })
     navigate(space.href(`/dashboard/${created.dashboard.id}`))
   }
@@ -560,7 +658,7 @@ export function DashboardPage() {
     setDeleting(true)
     setDeleteProblem('')
     try {
-      await api.deleteDashboard(id, version.current)
+      await api.deleteDashboard(id, dashboard?.version ?? version.current)
       dashboardDrafts.clear(space.homeKey, id)
       setDirty(false)
       setConfirming(false)
@@ -569,7 +667,14 @@ export function DashboardPage() {
       hydrated.current = null
       acceptedNavigation.current = true
       setDraft(null)
-      navigate(space.href('/dashboard'))
+      if (embedded) {
+        setParams((current) => {
+          const next = new URLSearchParams(current)
+          for (const key of ['artifact', ...Object.values(dashboardEditorParams)]) next.delete(key)
+          for (const key of [...next.keys()]) if (key.startsWith(filterKey(''))) next.delete(key)
+          return next
+        }, { replace: true })
+      } else navigate(space.href('/dashboard'))
     } catch (error) {
       setDeleteProblem(error instanceof Error ? error.message : String(error))
       if (error instanceof ApiError && error.status === 409) setConflict(true)
@@ -578,18 +683,50 @@ export function DashboardPage() {
     }
   }
 
+  const removeSharedDraft = async () => {
+    if (!dashboard || discardVersion === null || readOnly || writing.current) return
+    setSaveProblem('')
+    writing.current = true
+    setSaving(true)
+    try {
+      await api.discardDashboardDraft(id, discardVersion)
+      await queryClient.cancelQueries({ queryKey: dashboardDraftQueryKey(id) })
+      queryClient.setQueryData(dashboardDraftQueryKey(id), { draft: null })
+      dashboardDrafts.clear(space.homeKey, id)
+      setDraft(fromBoard(dashboard))
+      version.current = dashboard.version
+      draftVersion.current = 0
+      setDirty(false)
+      setConflict(false)
+      setRemote(false)
+      setDiscardVersion(null)
+      setEditingLayout(false)
+    } catch (error) {
+      setDiscardVersion(null)
+      setSaveProblem(errorText(error))
+      if (error instanceof ApiError && error.status === 409) setConflict(true)
+    } finally {
+      writing.current = false
+      setSaving(false)
+    }
+  }
+
   const reload = async () => {
     if (readOnly || reloading) return
     setReloading(true)
     try {
-      const fresh = await dashboardQuery.refetch({ throwOnError: true })
+      const [fresh, persisted] = await Promise.all([
+        dashboardQuery.refetch({ throwOnError: true }), sharedQuery.refetch({ throwOnError: true }),
+      ])
       if (!fresh.data) return
-      version.current = fresh.data.dashboard.version
+      const saved = persisted.data?.draft
+      version.current = saved?.baseVersion ?? fresh.data.dashboard.version
+      draftVersion.current = saved?.version ?? 0
       dashboardDrafts.clear(space.homeKey, id)
-      setDraft(fromBoard(fresh.data.dashboard))
+      setDraft(fromBoard(saved ?? fresh.data.dashboard))
       setConflict(false)
       setDirty(false)
-      setRemote(null)
+      setRemote(false)
       setSaveProblem('')
       setReloadOpen(false)
     } catch (error) {
@@ -631,17 +768,20 @@ export function DashboardPage() {
     setDropped(null)
   }
 
-  const exploreHref = (panelId?: string, section?: DashboardSection) => {
+  const exploreHref = (kind: 'dataset' | 'prometheus', panelId?: string, section?: DashboardSection) => {
     const next = new URLSearchParams(params)
-    if (section) next.set('section', section.id)
-    return space.href(`/dashboard/${id}/explore${panelId ? `/${panelId}` : ''}${next.size ? `?${next}` : ''}`)
-  }
-  const openAdd = () => navigate(exploreHref())
-  const openPrometheus = (panelId?: string) => {
-    const next = new URLSearchParams(params)
+    if (embedded) {
+      next.set(panelEditorKey, kind)
+      if (panelId) next.set(panelKey, panelId)
+      if (section) next.set(sectionKey, section.id)
+      return `${location.pathname}?${next}`
+    }
     next.delete('section')
-    navigate(space.href(`/dashboard/${id}/explore/prometheus${panelId ? `/${panelId}` : ''}${next.size ? `?${next}` : ''}`))
+    if (section) next.set('section', section.id)
+    return space.href(`/dashboard/${id}/explore${kind === 'prometheus' ? '/prometheus' : ''}${panelId ? `/${panelId}` : ''}${next.size ? `?${next}` : ''}`)
   }
+  const openAdd = () => navigate(exploreHref('dataset'))
+  const openPrometheus = (panelId?: string) => navigate(exploreHref('prometheus', panelId))
   const openPanel = (panel: DashboardPanel) => {
     press('panel.edit')
     if (panel.prometheus) {
@@ -652,7 +792,7 @@ export function DashboardPage() {
       openText(panel)
       return
     }
-    navigate(exploreHref(panel.id))
+    navigate(exploreHref('dataset', panel.id))
   }
 
   const openText = (panel?: DashboardPanel) => {
@@ -705,15 +845,10 @@ export function DashboardPage() {
     setTextEditing(null)
   }
 
-  const [settings, setSettings] = useState<Pick<Draft, 'description' | 'theme'>>()
-
   // A text panel is written in place: no dataset, no query, just the author's words and their look.
-  const [textEditing, setTextEditing] = useState<DashboardPanel | 'new' | null>(null)
   const [textForm, setTextForm] = useState(emptyTextPanel)
   const textBaseline = useRef(emptyTextPanel)
   const [textSizeText, setTextSizeText] = useState('16')
-  const [sectionEditing, setSectionEditing] = useState<DashboardSection | 'new' | null>(null)
-  const [sectionDeleting, setSectionDeleting] = useState<DashboardSection | null>(null)
   const [sectionTitle, setSectionTitle] = useState('')
   const [sectionDataset, setSectionDataset] = useState('')
   const datasetsQuery = useDashboardDatasets(space.homeKey, sectionEditing === 'new')
@@ -729,7 +864,6 @@ export function DashboardPage() {
   const [panelNote, setPanelNote] = useState('')
   // The body as text, for editing somewhere else and pasting back. Held here rather than derived so
   // that a half-typed document survives re-renders.
-  const [jsonOpen, setJsonOpen] = useState(false)
   const [json, setJson] = useState('')
   const [jsonProblem, setJsonProblem] = useState('')
 
@@ -753,17 +887,19 @@ export function DashboardPage() {
     initialPageParam: 1,
     getNextPageParam: nextPage,
     staleTime: 30_000,
+    enabled: !embedded,
   })
   const boards = useLoaded(listQuery.data)
   const foldersQuery = useQuery({
     queryKey: ['dashboard-folders', space.homeKey],
     queryFn: () => api.listFolders({ group: space.homeKey }),
     staleTime: 30_000,
+    enabled: !embedded,
   })
 
   const panelNode = (
     <DashboardsPanel
-      readOnly={readOnly}
+      readOnly={phone}
       items={boards}
       search={search}
       onSearch={setSearch}
@@ -788,7 +924,7 @@ export function DashboardPage() {
       if (listQuery.isError) void listQuery.refetch()
       if (foldersQuery.isError) void foldersQuery.refetch()
     }}>{t('common.retry')}</Button> : null}
-    {!readOnly && !editingLayout ? <div ref={createSlot.ref} /> : null}
+    {!phone && !editingLayout ? <div ref={createSlot.ref} /> : null}
   </>
 
   const index = id === ''
@@ -802,16 +938,20 @@ export function DashboardPage() {
     panel: panelNode,
     listAction,
   }
-  if (index || !dashboard || !draft || !visibleBoard) {
-    return (
-      <WorkPane {...paneProps} head={<h1 className="wb-page-title">{t('dashboards.title')}</h1>}>
-        {index ? null : dashboardQuery.isPending ? <div className="panel-loading"><Spinner /></div> : <div className="content">
-          <p className="field-error">{dashboardQuery.error instanceof Error ? dashboardQuery.error.message : t('dashboards.notFound')}</p>
-          <Button onClick={() => void dashboardQuery.refetch()}>{t('common.retry')}</Button>
-          <Button variant="ghost" onClick={() => navigate(space.href('/dashboard'))}>{t('dashboards.back')}</Button>
-        </div>}
-      </WorkPane>
-    )
+  const boardPane = (head: ReactNode, action: ReactNode, children: ReactNode) => embedded ?
+    <section className="wb-main wb-dashboard wb-dashboard-content wb-dashboard-artifact">
+      <PageHead action={action}>{head}</PageHead>
+      {children}
+    </section> : <WorkPane {...paneProps} head={head} action={action}>{children}</WorkPane>
+
+  if (index || !dashboard || !draft || !visibleBoard || unpublished && !shared) {
+    return boardPane(<h1 className="wb-page-title">{t('dashboards.title')}</h1>, null,
+      index ? null : dashboardQuery.isPending || (dashboard && !draft && !sharedQuery.isError) ||
+        unpublished && sharedQuery.isPending ? <div className="panel-loading"><Spinner /></div> : <div className="content">
+        <p className="field-error">{errorText(dashboardQuery.error ?? sharedQuery.error) || t('dashboards.notFound')}</p>
+        <Button onClick={() => { void dashboardQuery.refetch(); if (canAccessDraft) void sharedQuery.refetch() }}>{t('common.retry')}</Button>
+        {!embedded ? <Button variant="ghost" onClick={() => navigate(space.href('/dashboard'))}>{t('dashboards.back')}</Button> : null}
+      </div>)
   }
 
   const exportItems = [
@@ -820,85 +960,95 @@ export function DashboardPage() {
     { label: t('dashboards.exportHtml'), disabled: exporting !== '', onSelect: () => void exportBoard('html') },
   ]
 
-  return (
-    <WorkPane
-      {...paneProps}
-      head={
-        <div className="wb-dashboard-heading">
-          {editingLayout ? <input
-            className="wb-resource-title wb-dashboard-name"
-            value={draft.name}
-            aria-label={t('dashboards.name')}
-            maxLength={120}
-            onChange={(event) => commit({ ...draft, name: event.target.value })}
-          /> : <h1 className="wb-resource-title" title={visibleBoard.name}>{visibleBoard.name}</h1>}
-        </div>
-      }
-      action={
-        <div className="wb-dashboard-actions">
-          {editingLayout ? (
-            <Menu
-              label={t('dashboards.addToBoard')}
-              trigger={<Button ref={addButton} size="sm" variant="secondary"
-                iconLabel={t('dashboards.addToBoard')} icon={<PlusIcon size={16} />} />}
-              items={[
-                { label: t('dashboards.addDataPanel'), disabled: panels.length >= 60, onSelect: openAdd },
-                { label: t('prometheus.addPanel'), disabled: panels.length >= 60, onSelect: () => openPrometheus() },
-                { label: t('dashboards.addTextPanel'), disabled: panels.length >= 60, onSelect: () => openText() },
-                { label: t('dashboards.newSection'), disabled: boardSections.length >= 20, onSelect: () => openSection() },
-                ...(panelClipboard ? [{ label: t('dashboards.pastePanel'), disabled: panels.length >= 60, onSelect: pastePanel }] : []),
-              ]}
-            />
-          ) : null}
-          {!readOnly ? <Button size="sm" variant={dirty || editingLayout ? 'ghost' : 'primary'} aria-pressed={editingLayout}
-            iconLabel={t(editingLayout ? 'dashboards.done' : 'common.edit')}
-            icon={editingLayout ? <CheckIcon size={16} /> : <PencilIcon size={16} />}
-            onClick={() => {
-              setEditingLayout(!editingLayout)
-              if (editingLayout) setArranging(false)
-            }} /> : null}
-          {!readOnly && dirty ? <div className="wb-dashboard-save">
-            <span role="status" title={t('dashboards.unsaved')} className="wb-dashboard-draft-label">{t('dashboards.boardDraftStatus')}</span>
-            <Button size="sm" variant="primary" loading={saving} disabled={saving || !draft.name.trim()}
-              onClick={() => void write(draft)}>{t('dashboards.save')}</Button>
-          </div> : null}
-          {!editingLayout ? <Menu
-            label={t(exporting ? 'dashboards.exporting' : 'dashboards.export')}
-            trigger={<Button size="sm" variant="ghost" loading={Boolean(exporting)}
-              iconLabel={t(exporting ? 'dashboards.exporting' : 'dashboards.export')} icon={<DownloadIcon size={16} />} />}
-            items={exportItems}
-          /> : null}
-          {readOnly ? <Button size="sm" variant="ghost" iconLabel={t('workbench.copyLink')} icon={<ShareIcon size={16} />}
-            onClick={async () => {
-              const copied = await copyText(window.location.href)
-              push(copied ? 'success' : 'error', t(copied ? 'workbench.copied' : 'workbench.copyLinkFailed'))
-            }} /> : <Menu
-            label={t('dashboards.more')}
-            panelWidth={190}
-            trigger={<Button size="sm" variant="ghost" iconLabel={t('dashboards.more')} icon={<MoreIcon size={16} />} />}
-            items={[
-              { label: t('dashboards.menuSettings'), onSelect: () => setSettings({ description: draft.description, theme: draft.theme }) },
-              ...(dirty ? [{ label: t('dashboards.discard'), disabled: saving, onSelect: discard }] : []),
-              { label: t('dashboards.menuJson'), onSelect: () => setJsonOpen(true) },
-              ...(editingLayout ? exportItems : []),
-              { label: t('dashboards.menuDelete'), tone: 'danger', onSelect: () => setConfirming(true) },
-            ]}
-          />}
-          </div>
-        }
-      >
+  const heading = (
+    <div className="wb-dashboard-heading">
+      {editingLayout ? <input
+        className="wb-resource-title wb-dashboard-name"
+        value={draft.name}
+        aria-label={t('dashboards.name')}
+        maxLength={120}
+        onChange={(event) => commit({ ...draft, name: event.target.value })}
+      /> : <h1 className="wb-resource-title" title={visibleBoard.name}>{visibleBoard.name}</h1>}
+      {!readOnly && shared && !showDraft ? <span className="wb-dashboard-draft-label">{t('dashboards.hasDraft')}</span> : null}
+    </div>
+  )
+  const actions = (
+    <div className="wb-dashboard-actions">
+      {editingLayout ? (
+        <Menu
+          label={t('dashboards.addToBoard')}
+          trigger={<Button ref={addButton} size="sm" variant="secondary"
+            iconLabel={t('dashboards.addToBoard')} icon={<PlusIcon size={16} />} />}
+          items={[
+            { label: t('dashboards.addDataPanel'), disabled: panels.length >= 60, onSelect: openAdd },
+            { label: t('prometheus.addPanel'), disabled: panels.length >= 60, onSelect: () => openPrometheus() },
+            { label: t('dashboards.addTextPanel'), disabled: panels.length >= 60, onSelect: () => openText() },
+            { label: t('dashboards.newSection'), disabled: boardSections.length >= 20, onSelect: () => openSection() },
+            ...(panelClipboard ? [{ label: t('dashboards.pastePanel'), disabled: panels.length >= 60, onSelect: pastePanel }] : []),
+          ]}
+        />
+      ) : null}
+      {!readOnly ? <Button size="sm" variant={dirty || editingLayout ? 'ghost' : 'primary'} aria-pressed={editingLayout}
+        disabled={!sharedReady}
+        iconLabel={t(editingLayout ? 'dashboards.done' : 'common.edit')}
+        icon={editingLayout ? <CheckIcon size={16} /> : <PencilIcon size={16} />}
+        onClick={() => {
+          setEditingLayout(!editingLayout)
+          if (editingLayout) setArranging(false)
+        }} /> : null}
+      {!readOnly && (editingLayout || embedded || unpublished || dirty) && (dirty || shared) ? <div className="wb-dashboard-save">
+        <span role="status" className="wb-dashboard-draft-label">{t(dirty ? 'dashboards.unsaved' : 'dashboards.boardDraftStatus')}</span>
+        {dirty ? <Button size="sm" variant="secondary" disabled={saving || !sharedReady || !draft.name.trim() || conflict || remote || baseConflict}
+          onClick={() => void write(draft)}>{t('dashboards.saveDraft')}</Button> : null}
+        <Button size="sm" variant="primary" disabled={saving || !sharedReady || !draft.name.trim() || conflict || remote || baseConflict}
+          onClick={() => void write(draft, true)}>{t('dashboards.publish')}</Button>
+      </div> : null}
+      {!editingLayout ? <Menu
+        label={t(exporting ? 'dashboards.exporting' : 'dashboards.export')}
+        trigger={<Button size="sm" variant="ghost" loading={Boolean(exporting)}
+          iconLabel={t(exporting ? 'dashboards.exporting' : 'dashboards.export')} icon={<DownloadIcon size={16} />} />}
+        items={exportItems}
+      /> : null}
+      {readOnly ? <Button size="sm" variant="ghost" iconLabel={t('workbench.copyLink')} icon={<ShareIcon size={16} />}
+        onClick={async () => {
+          const copied = await copyText(window.location.href)
+          push(copied ? 'success' : 'error', t(copied ? 'workbench.copied' : 'workbench.copyLinkFailed'))
+        }} /> : <Menu
+        label={t('dashboards.more')}
+        panelWidth={190}
+        trigger={<Button size="sm" variant="ghost" iconLabel={t('dashboards.more')} icon={<MoreIcon size={16} />} />}
+        items={[
+          { label: t('dashboards.menuSettings'), onSelect: () => setSettings({ description: draft.description, theme: draft.theme }) },
+          ...(dirty ? [{ label: t('dashboards.discard'), disabled: saving, onSelect: discard }] : []),
+          ...(shared && !unpublished ? [{ label: t('dashboards.discardDraft'), disabled: saving || ((remote || conflict) && !baseConflict),
+            onSelect: () => setDiscardVersion(shared.version) }] : []),
+          { label: t('dashboards.menuJson'), onSelect: () => setJsonOpen(true) },
+          ...(editingLayout ? exportItems : []),
+          { label: t('dashboards.menuDelete'), tone: 'danger', onSelect: () => setConfirming(true) },
+        ]}
+      />}
+    </div>
+  )
 
-      <div className="wb-dashboard-flow" data-editing={editingLayout || undefined}
+  return boardPane(heading, actions, <>
+      <div className="wb-dashboard-flow" ref={dashboardFlow} data-editing={editingLayout || undefined}
         data-arranging={editingLayout && arranging || undefined} data-reading-phone={readOnly || undefined}>
       {!readOnly && panelNote ? <div className="wb-dashboard-inline-status" role="status">{panelNote}</div> : null}
       {exportProblem ? <div className="wb-dashboard-inline-status" role="status">{exportProblem}</div> : null}
       {!readOnly && (conflict || saving) ? <div className="wb-dashboard-inline-status" role="status">
         {conflict ? <button type="button" className="wb-dashboard-reload" onClick={() => { if (dirty) setReloadOpen(true); else void reload() }}>{t('dashboards.conflict')}</button> : t('dashboards.saving')}
       </div> : null}
-      {!readOnly && remote !== null ? <div className="wb-dashboard-inline-status" role="status">
+      {!readOnly && remote ? <div className="wb-dashboard-inline-status" role="status">
         <span>{t('dashboards.remoteTitle')} · {t(dirty ? 'dashboards.remoteWithEdits' : 'dashboards.remoteClean')}</span>
         <Button size="sm" onClick={() => { if (dirty) setReloadOpen(true); else void reload() }}>{t('dashboards.refresh')}</Button>
-        <Button size="sm" variant="ghost" onClick={() => setRemote(null)}>{t('dashboards.later')}</Button>
+      </div> : null}
+      {!readOnly && showDraft && baseConflict && shared ? <div className="wb-dashboard-inline-status" role="status">
+        <span>{t('dashboards.draftOutdated')}</span>
+        <Button size="sm" disabled={saving} onClick={() => setDiscardVersion(shared.version)}>{t('dashboards.discardDraft')}</Button>
+      </div> : null}
+      {!readOnly && !sharedReady && sharedQuery.isError ? <div className="wb-dashboard-inline-status" role="alert">
+        <span>{errorText(sharedQuery.error)}</span>
+        <Button size="sm" onClick={() => void sharedQuery.refetch()}>{t('common.retry')}</Button>
       </div> : null}
       {!readOnly && saveProblem ? <p className="field-error" role="alert">{saveProblem}</p> : null}
       {visibleBoard.description ? <p className="wb-dashboard-description">{visibleBoard.description}</p> : null}
@@ -937,7 +1087,7 @@ export function DashboardPage() {
               )
 
               const collapsed = (editingLayout ? section.collapsed : readingSections[section.id] ?? section.collapsed) ?? false
-              const contentId = `dashboard-section-${section.id}`
+              const contentId = `${sectionIdPrefix}-${section.id}`
               return (
                 <section
                   key={block.key}
@@ -945,7 +1095,8 @@ export function DashboardPage() {
                   data-collapsed={collapsed || undefined}
                 >
                   <GroupFilters section={section} home={space.homeKey} editing={editingLayout} collapsed={collapsed}
-                    values={values} onValue={putValue} onChange={(next) => changeGroupFilters(section, next)}>
+                    values={values} onValue={putValue} onChange={(next) => changeGroupFilters(section, next)}
+                    onEditingChange={setGroupFilterEditing}>
                     {({ addFilter, filterBar }) => <>
                       <header className="wb-dashboard-section-head">
                         <div className="wb-dashboard-section-heading">
@@ -964,7 +1115,7 @@ export function DashboardPage() {
                             {addFilter}
                             {!collapsed ? <Button size="sm" variant="ghost" disabled={panels.length >= 60}
                               iconLabel={t('dashboards.addDataPanel')} icon={<PlusIcon size={16} />}
-                              onClick={() => navigate(exploreHref(undefined, section))} /> : null}
+                              onClick={() => navigate(exploreHref('dataset', undefined, section))} /> : null}
                             <Menu label={t('dashboards.more')} trigger={<Button size="sm" variant="ghost" iconLabel={t('dashboards.more')} icon={<MoreIcon size={16} />} />}
                               items={[
                                 { label: t('dashboards.sectionSettings'), onSelect: () => openSection(section) },
@@ -1017,6 +1168,10 @@ export function DashboardPage() {
       </div>
 
       {!readOnly ? <>
+      <Modal open={discardVersion !== null} busy={saving} onClose={() => { if (!saving) setDiscardVersion(null) }}
+        title={t('dashboards.discardDraft')} description={t('dashboards.discardDraftHint')} size="sm"
+        footer={<><Button onClick={() => setDiscardVersion(null)}>{t('common.cancel')}</Button>
+          <Button variant="danger" loading={saving} onClick={() => void removeSharedDraft()}>{t('dashboards.discardDraft')}</Button></>}><span /></Modal>
       <Modal open={reloadOpen} busy={reloading} onClose={() => { if (!reloading) setReloadOpen(false) }} title={t('dashboards.discardConfirm')} size="sm"
         footer={<><Button disabled={reloading} onClick={() => setReloadOpen(false)}>{t('dashboards.keepEditing')}</Button><Button variant="danger" loading={reloading} onClick={() => void reload()}>{t('common.retry')}</Button></>}>
         <p>{draft?.name}</p>{saveProblem ? <p className="field-error" role="alert">{saveProblem}</p> : null}
@@ -1293,6 +1448,6 @@ export function DashboardPage() {
         </div>
       </Modal>
       </> : null}
-    </WorkPane>
+    </>,
   )
 }

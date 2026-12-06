@@ -77,9 +77,10 @@ export interface ToolCallProps {
   onShowQuestion?: () => void
   onOpenPage?: (slug: string) => void
   onOpenDocument?: (id: string) => void
+  onOpenDashboard?: (id: string, groupId?: string | null) => void
 }
 
-export default function ToolCall({ message, tool, pendingCallId, paused = false, onShowQuestion, onOpenPage, onOpenDocument }: ToolCallProps) {
+export default function ToolCall({ message, tool, pendingCallId, paused = false, onShowQuestion, onOpenPage, onOpenDocument, onOpenDashboard }: ToolCallProps) {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const panelId = useId()
@@ -102,7 +103,9 @@ export default function ToolCall({ message, tool, pendingCallId, paused = false,
   const observabilityLabel = name === 'prometheus_query' ? textOf(result.name) ?? t('prometheus.query') :
     name === 'prometheus_list' ? t('prometheus.connections') :
       name === 'prometheus_metrics' ? t('prometheus.metrics') : undefined
-  const displayLabel = textOf(data.displayLabel) ?? observabilityLabel ?? (
+  const dashboardLabel = name === 'dashboard_list' || name === 'dashboard_read' || name === 'dashboard_create' || name === 'dashboard_update'
+    ? t(`agents.tool.${name}`) : undefined
+  const displayLabel = textOf(data.displayLabel) ?? observabilityLabel ?? dashboardLabel ?? (
     name === 'document_create' ? t('docs.new')
       : name === 'document_read' ? t('docs.title')
         : name === 'document_update' ? t('docs.modeEdit')
@@ -120,7 +123,7 @@ export default function ToolCall({ message, tool, pendingCallId, paused = false,
     <div className="wb-call" data-open={open || undefined} data-state={state}>
       <button type="button" className="wb-call-head" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen(!open)}>
         <ChevronRightIcon size={13} className="wb-call-chevron" />
-        <ToolGlyph name={textOf(data.icon) ?? call?.icon} />
+        <ToolGlyph name={textOf(data.icon) ?? call?.icon ?? (dashboardLabel ? 'dashboard' : undefined)} />
         <span className="wb-call-name" title={displayLabel}>{displayLabel}</span>
         {summaryParts.map((part) =>
           part ? (
@@ -148,11 +151,11 @@ export default function ToolCall({ message, tool, pendingCallId, paused = false,
               <ToolRequestView name={name} request={request} />
             </div>
             <div className="tool-section" data-label={t('workbench.result')}>
-              <ToolResultView name={name} result={result} onOpenPage={onOpenPage} />
+              <ToolResultView name={name} result={result} onOpenPage={onOpenPage} onOpenDashboard={onOpenDashboard} />
             </div>
           </> : <>
             <ToolRequestView name={name} request={request} />
-            <ToolResultView name={name} result={result} onOpenPage={onOpenPage} />
+            <ToolResultView name={name} result={result} onOpenPage={onOpenPage} onOpenDashboard={onOpenDashboard} />
           </>}
           {typeof result.nextPage === 'number' && result.nextPage > 0 ? <p className="tool-note">{t('tools.moreInChat')}</p> : null}
           {/* With a view, the payload is one folded line: the same statement and rows twice on screen

@@ -156,6 +156,68 @@ func (h *Handler) CreateDashboard(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusCreated, map[string]any{"dashboard": item})
 }
 
+func (h *Handler) CreateDraft(w http.ResponseWriter, r *http.Request) {
+	var body DashboardInput
+	if err := httpx.DecodeJSON(r, &body); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	board, draft, err := h.service.CreateDraft(r.Context(), httpx.Actor(r.Context()), body)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusCreated, map[string]any{"dashboard": board, "draft": draft})
+}
+
+func (h *Handler) GetDraft(w http.ResponseWriter, r *http.Request) {
+	draft, err := h.service.Draft(r.Context(), httpx.Actor(r.Context()), r.PathValue("id"))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"draft": draft})
+}
+
+func (h *Handler) SaveDraft(w http.ResponseWriter, r *http.Request) {
+	var body DashboardDraftInput
+	if err := httpx.DecodeJSON(r, &body); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	draft, err := h.service.SaveDraft(r.Context(), httpx.Actor(r.Context()), r.PathValue("id"), body)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"draft": draft})
+}
+
+func (h *Handler) PublishDraft(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ExpectedDraftVersion int64 `json:"expectedDraftVersion"`
+	}
+	if err := httpx.DecodeJSON(r, &body); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	board, err := h.service.PublishDraft(r.Context(), httpx.Actor(r.Context()), r.PathValue("id"), body.ExpectedDraftVersion)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"dashboard": board})
+}
+
+func (h *Handler) DiscardDraft(w http.ResponseWriter, r *http.Request) {
+	version, _ := strconv.ParseInt(r.URL.Query().Get("version"), 10, 64)
+	if err := h.service.DiscardDraft(r.Context(), httpx.Actor(r.Context()), r.PathValue("id"), version); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (h *Handler) GetDashboard(w http.ResponseWriter, r *http.Request) {
 	item, err := h.service.Get(r.Context(), httpx.Actor(r.Context()), r.PathValue("id"))
 	if err != nil {

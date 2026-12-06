@@ -4,7 +4,7 @@ import {
   type TextMessagePartProps, type ReasoningMessagePartProps, type ToolCallMessagePartProps,
 } from '@assistant-ui/react'
 import type { ChatMessage, ConversationTool } from '@console/types'
-import { BookOpenIcon, CopyIcon } from '@console/components/icons'
+import { BookOpenIcon, CopyIcon, DashboardIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { Link } from 'react-router-dom'
 import InlineMessage from './InlineMessage'
@@ -14,7 +14,10 @@ import Reasoning from './Reasoning'
 import ToolCall from './ToolCall'
 import MessageActions from './MessageActions'
 import CompactionSeam from './CompactionSeam'
-import { documentArtifactId, type ProjectedMessage, toolMessage } from '../state/conversationProjection'
+import { dashboardArtifact, documentArtifactId, type ProjectedMessage, toolMessage } from '../state/conversationProjection'
+import { messageDashboard, withoutMessageDashboard } from '../artifacts/artifactReference'
+
+type OpenDashboard = (id: string, groupId?: string | null) => void
 
 interface RenderContext {
   entry: ProjectedMessage
@@ -25,6 +28,7 @@ interface RenderContext {
   onShare?: (messageId: string, anchor: HTMLElement) => void
   onShowQuestion?: () => void
   onOpenPage: (reference: string) => void
+  onOpenDashboard?: OpenDashboard
 }
 const PartContext = createContext<RenderContext | null>(null)
 
@@ -63,14 +67,18 @@ function BackendTool({ toolCallId, toolName, argsText, result, isError }: ToolCa
     version: source?.version ?? 0, createdAt: source?.createdAt ?? '',
   } satisfies ConversationTool
   const reference = documentArtifactId(tool.result)
+  const dashboard = dashboardArtifact(tool)
   const props = {
     message: toolMessage(tool, source), tool,
     pendingCallId: context.pendingCallId, paused: context.paused,
     onShowQuestion: tool.id === context.pendingCallId ? context.onShowQuestion : undefined,
     onOpenPage: reference ? undefined : context.onOpenPage,
+    onOpenDashboard: dashboard ? undefined : context.onOpenDashboard,
   }
   return <div className="aui-tool"><ToolCall {...props} />
     {reference ? <button type="button" className="wb-call-open" onClick={() => context.onOpenPage(reference)}>{t('workbench.openInArtifacts')}</button> : null}
+    {dashboard && context.onOpenDashboard ? <button type="button" className="wb-call-open" onClick={() =>
+      context.onOpenDashboard?.(dashboard.artifact.id, dashboard.groupId)}>{t('workbench.openInArtifacts')}</button> : null}
   </div>
 }
 
@@ -90,6 +98,7 @@ const GroupContext = createContext<{
   onShare?: (messageId: string, anchor: HTMLElement) => void
   onShowQuestion?: () => void
   onOpenPage: (reference: string) => void
+  onOpenDashboard?: OpenDashboard
   onRate: (messageId: string, rating: number) => void
   onReuse?: () => void
   onQuote?: (message: ChatMessage) => void
@@ -105,8 +114,11 @@ function GroupMessage() {
   const projected = context.byId.get(id)
   if (!projected) return null
   const { entry, kind, compact } = projected
+  const userText = entry.role === 'user' && entry.source ? withoutMessageDashboard(entry.source.content) : ''
+  const dashboard = entry.role === 'user' && entry.source ? messageDashboard(entry.source.content) : null
   return <PartContext.Provider value={{ entry, tools: context.tools, pendingCallId: context.pendingCallId,
-    paused: context.paused, onShowQuestion: context.onShowQuestion, onOpenPage: context.onOpenPage }}>
+    paused: context.paused, onShowQuestion: context.onShowQuestion, onOpenPage: context.onOpenPage,
+    onOpenDashboard: context.onOpenDashboard }}>
     <MessagePrimitive.Root asChild>
       <article data-role={entry.role} data-kind={kind} data-state={entry.status?.type} data-compact={compact || undefined}
         aria-busy={entry.optimistic || entry.status?.type === 'running' || undefined}
@@ -116,16 +128,22 @@ function GroupMessage() {
           <div className="wb-turn">
             {/* A message that points at a picture is drawn by hand: the badge sits where its
                 reference sits, which is the whole reason the reference is in the text at all. */}
-            {entry.role === 'user' && inlineTags(entry.source?.content ?? '').some((one) => one.tag === PICTURE_TAG)
+            {inlineTags(userText).some((one) => one.tag === PICTURE_TAG)
               // The bubble is not the parts' business: a message drawn by hand still sits in one, or a
               // question with a picture in it stops looking like a question.
               ? <div className="wb-bubble">
-                  <InlineMessage content={entry.source!.content} />
+                  <InlineMessage content={userText} />
                 </div>
               : <MessagePrimitive.Parts components={context.components} unstable_showEmptyOnNonTextEnd={false} />}
           </div>
-          {entry.role === 'user' && entry.source?.briefs?.length ? <ul className="wb-handbook-references wb-message-briefs" aria-label={t('handbook.messageBriefs')}>
-            {entry.source.briefs.map((brief) => <li key={brief.id}>
+          {entry.role === 'user' && (dashboard && context.onOpenDashboard || entry.source?.briefs?.length) ?
+            <ul className="wb-handbook-references wb-message-briefs" aria-label={t(dashboard ? 'workbench.messageReferences' : 'handbook.messageBriefs')}>
+            {dashboard && context.onOpenDashboard ? <li>
+              <button type="button" className="wb-handbook-reference" onClick={() => context.onOpenDashboard?.(dashboard.id)}>
+                <DashboardIcon size={13} aria-hidden="true" /><span>{t('artifacts.dashboard')}</span>
+              </button>
+            </li> : null}
+            {entry.source?.briefs?.map((brief) => <li key={brief.id}>
               <Link className="wb-handbook-reference" to={brief.href} title={brief.title}>
                 <BookOpenIcon size={13} /><span>{brief.title}</span>
               </Link>
@@ -141,7 +159,7 @@ function GroupMessage() {
           /> : null}
           {entry.role === 'user' && entry.source ? <ActionBarPrimitive.Root className="wb-msg-actions wb-user-actions" autohide="never" data-pending={entry.optimistic || undefined}>
             <ActionBarPrimitive.Copy className="wb-msg-action" copiedDuration={1400} aria-label={t('workbench.copyInput')} title={t('workbench.copyInput')}><CopyIcon size={14} /></ActionBarPrimitive.Copy>
-            <ThreadPrimitive.Suggestion prompt={entry.source.content} send={false} clearComposer className="wb-reuse-input" onClick={context.onReuse}>{t('workbench.reuseInput')}</ThreadPrimitive.Suggestion>
+            <ThreadPrimitive.Suggestion prompt={userText} send={false} clearComposer className="wb-reuse-input" onClick={context.onReuse}>{t('workbench.reuseInput')}</ThreadPrimitive.Suggestion>
           </ActionBarPrimitive.Root> : null}
         </>}
       </article>
@@ -149,7 +167,7 @@ function GroupMessage() {
   </PartContext.Provider>
 }
 
-export function ConversationThread({ messages, tools, pendingCallId, paused = false, selection, onShare, onShowQuestion, onOpenPage, onRate, onReuse, onQuote }: {
+export function ConversationThread({ messages, tools, pendingCallId, paused = false, selection, onShare, onShowQuestion, onOpenPage, onOpenDashboard, onRate, onReuse, onQuote }: {
   messages: ProjectedMessage[]
   tools: ConversationTool[]
   pendingCallId?: string
@@ -163,6 +181,7 @@ export function ConversationThread({ messages, tools, pendingCallId, paused = fa
   onShare?: (messageId: string, anchor: HTMLElement) => void
   onShowQuestion?: () => void
   onOpenPage: (reference: string) => void
+  onOpenDashboard?: OpenDashboard
   onRate: (messageId: string, rating: number) => void
   onReuse?: () => void
   onQuote?: (message: ChatMessage) => void
@@ -218,8 +237,8 @@ export function ConversationThread({ messages, tools, pendingCallId, paused = fa
 
   const latest = [...messages].reverse().find((entry) => entry.actionable)?.id
   const context = useMemo(() => ({ byId, components, tools, pendingCallId, paused, latest,
-    onShare, onShowQuestion, onOpenPage, onRate, onReuse, onQuote }),
-  [byId, components, tools, pendingCallId, paused, latest, onShare, onShowQuestion, onOpenPage, onRate, onReuse, onQuote])
+    onShare, onShowQuestion, onOpenPage, onOpenDashboard, onRate, onReuse, onQuote }),
+  [byId, components, tools, pendingCallId, paused, latest, onShare, onShowQuestion, onOpenPage, onOpenDashboard, onRate, onReuse, onQuote])
   // The primitive is asked for one message at a time; a stable component is what keeps it from
   // remounting every row on every keystroke.
   const messageComponents = useMemo(() => ({ Message: GroupMessage }), [])

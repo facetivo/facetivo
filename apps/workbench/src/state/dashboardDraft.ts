@@ -6,12 +6,14 @@ export interface DashboardDraft {
   description: string
   body: DashboardBody
   baseVersion: number
+  draftVersion?: number
   revision: number
 }
 
 export interface PanelDraft {
   form: PanelForm
   baseVersion?: number
+  draftVersion?: number
 }
 
 const planned = new Map<string, DashboardDraft>()
@@ -48,10 +50,10 @@ export const dashboardDrafts = {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
     const draft = value as Record<string, unknown>
     if (typeof draft.name !== 'string' || typeof draft.description !== 'string' || !isDashboardBody(draft.body) ||
-      typeof draft.baseVersion !== 'number' || !Number.isInteger(draft.baseVersion) || draft.baseVersion < 1 ||
+      !isVersion(draft.baseVersion) || (draft.draftVersion !== undefined && !isVersion(draft.draftVersion)) ||
       typeof draft.revision !== 'number' || !Number.isInteger(draft.revision) || draft.revision < 1) return null
     const loaded = { name: draft.name, description: draft.description, body: parseDashboardBody(draft.body),
-      baseVersion: draft.baseVersion, revision: draft.revision }
+      baseVersion: draft.baseVersion, draftVersion: draft.draftVersion as number | undefined, revision: draft.revision }
     planned.set(key, loaded)
     return loaded
   },
@@ -65,13 +67,13 @@ export const dashboardDrafts = {
   },
 
   /** A successful save clears only the sent revision; edits made while saving remain drafts. */
-  saved(home: string, id: string, revision: number, version: number): boolean {
+  saved(home: string, id: string, revision: number, version: number, draftVersion?: number): boolean {
     const current = this.get(home, id)
     if (!current || current.revision === revision) {
       this.clear(home, id)
       return true
     }
-    const next = { ...current, baseVersion: version }
+    const next = { ...current, baseVersion: version, draftVersion }
     const key = keyOf(home, id)
     planned.set(key, next)
     persist(key, next)
@@ -92,12 +94,14 @@ export const dashboardDrafts = {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
     const draft = value as Record<string, unknown>
     if (!isPanelForm(draft.form)) return null
-    if (draft.baseVersion !== undefined && (typeof draft.baseVersion !== 'number' || !Number.isInteger(draft.baseVersion) || draft.baseVersion < 1)) return null
+    if (draft.baseVersion !== undefined && !isVersion(draft.baseVersion) ||
+        draft.draftVersion !== undefined && !isVersion(draft.draftVersion)) return null
     // Older drafts kept a translated title separately until the single title input was edited.
     const { storedTitle, ...form } = draft.form as PanelForm & { storedTitle?: unknown }
     if (form.title === '' && storedTitle && typeof storedTitle === 'object' && !Array.isArray(storedTitle) &&
       Object.values(storedTitle).every((title) => typeof title === 'string')) form.title = storedTitle as Record<string, string>
-    const loaded = { form, ...(typeof draft.baseVersion === 'number' ? { baseVersion: draft.baseVersion } : {}) }
+    const loaded = { form, ...(typeof draft.baseVersion === 'number' ? { baseVersion: draft.baseVersion } : {}),
+      ...(typeof draft.draftVersion === 'number' ? { draftVersion: draft.draftVersion } : {}) }
     panels.set(key, loaded)
     return loaded
   },
@@ -113,4 +117,8 @@ export const dashboardDrafts = {
     panels.delete(key)
     persist(key, null)
   },
+}
+
+function isVersion(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }

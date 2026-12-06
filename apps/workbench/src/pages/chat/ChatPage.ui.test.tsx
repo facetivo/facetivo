@@ -5,8 +5,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { workbenchApi as api } from '@console/lib/api'
 import * as images from '@console/lib/images'
-import type { Agent, BriefSummary, Connector, Conversation, ConversationSnapshot, ConversationTurn, Provider } from '@console/types'
+import type { Agent, BriefSummary, Connector, Conversation, ConversationSnapshot, ConversationTurn, Dashboard, Provider } from '@console/types'
 import { makeOptimistic, type ConversationState } from './state/conversationStore'
+import { shortenWorkspaceURL } from '../../routing/workspaceUrl'
 
 const fixture = vi.hoisted(() => ({
   states: new Map<string | null, ConversationState>(),
@@ -18,9 +19,10 @@ vi.mock('@console/i18n', () => ({ useI18n: () => ({
 }) }))
 vi.mock('@console/state/auth', () => ({ useAuth: () => ({ user: { id: 'u' } }) }))
 vi.mock('@console/state/toast', () => ({ useToast: () => ({ push: fixture.push }) }))
-vi.mock('../../state/space', async (original) => ({ ...await original<object>(),
-  useSpace: () => ({ key: 'me', personal: true, homeKey: '', href: (path = '') => `/s/me${path}` }),
-}))
+vi.mock('../../state/space', async (original) => {
+  const actual = await original<typeof import('../../state/space')>()
+  return { ...actual, useSpace: () => ({ key: 'me', personal: true, homeKey: '', href: (path = '') => actual.spaceHref('me', path) }) }
+})
 vi.mock('../shell/Shell', () => ({ useShell: () => ({
   phone: false, shellWidth: 1400, railWidth: 240, artifactsExpanded: false, setArtifactsExpanded: fixture.collapse,
 }) }))
@@ -33,6 +35,9 @@ vi.mock('./state/conversationStore', async (original) => {
 })
 vi.mock('./composer/ScratchpadDialog', () => ({ default: () => null }))
 vi.mock('../../components/artifacts/ArtifactBody', () => ({ default: () => null }))
+vi.mock('../dashboards/board/DashboardPage', () => ({ DashboardPage: ({ boardId, embedded }: { boardId: string; embedded: boolean }) =>
+  <div role="region" aria-label="Dashboard editor" data-embedded={embedded}>{boardId}</div>,
+}))
 import { ChatPage } from './ChatPage'
 import { ConversationHistoryPage } from './ConversationHistory'
 
@@ -360,6 +365,34 @@ it('tool evidence is grouped without duplicating message actions and stays inter
   expect(tool).toHaveAttribute('aria-expanded', 'true')
   await user.click(document.querySelector('.wb-chat-evidence summary') as HTMLElement)
   expect(checkboxes.map((box) => (box as HTMLInputElement).checked)).toEqual(selected)
+})
+
+it('opens a successful dashboard tool output in Artifacts and supplies that board on the next turn', async () => {
+  const user = userEvent.setup()
+  const state = fixture.states.get('c1')!
+  const boardId = '12345678-1234-4123-8123-123456789abc'
+  state.snapshot = { ...state.snapshot!, tools: [{
+    id: 'made-board', name: 'dashboard_create', turnId: 'prior', status: 'ok', arguments: '{"name":"Sales"}',
+    result: JSON.stringify({ dashboardId: boardId, groupId: null, draft: true, name: 'Sales', version: 1 }),
+    conversationId: 'c1', version: 1, createdAt: conversation.createdAt,
+  }] }
+  vi.spyOn(api, 'dashboard').mockResolvedValue({ dashboard: { id: boardId, name: 'Sales' } as Dashboard })
+  vi.spyOn(api, 'listDocuments').mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 100 })
+  vi.spyOn(api, 'listDashboards').mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 100 })
+  const submit = vi.spyOn(api, 'submitConversationTurn').mockResolvedValue({ turn: runningTurn,
+    message: makeOptimistic('c1', 'submitted', 'Rename it') })
+  setup('/s/me/c/c1')
+
+  await user.click(await screen.findByRole('button', { name: 'workbench.openInArtifacts' }))
+  expect(await screen.findByRole('region', { name: 'Dashboard editor' })).toHaveAttribute('data-embedded', 'true')
+  expect(await screen.findByRole('tab', { name: 'Sales' })).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('link', { name: 'workbench.openAsPage' })).toHaveAttribute('href', shortenWorkspaceURL(`/s/me/dashboard/${boardId}`))
+
+  await user.type(screen.getByRole('textbox', { name: 'workbench.placeholder' }), 'Rename it')
+  await user.click(screen.getByRole('button', { name: 'workbench.send' }))
+  await waitFor(() => expect(submit).toHaveBeenCalledWith('c1', expect.objectContaining({
+    content: `Rename it\n\n[[dashboard:${boardId}]]`,
+  })))
 })
 
 it('previews Agent defaults before the first turn and preserves the draft when overriding one', async () => {

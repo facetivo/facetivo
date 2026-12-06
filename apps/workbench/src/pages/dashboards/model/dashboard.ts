@@ -25,7 +25,8 @@ import type {
   QueryFilter,
 } from '@console/types'
 import { SLOTS, parseChartSpec } from '../../../chart-spec/model/spec'
-import { arrayParents, dimensionFieldOf, EXPANDED_COUNT, EXPANDED_COUNT_KEY, fieldExpression, fieldPathOf, isNestedField, isScalarField } from '../../../chart-spec/model/field'
+import { arrayParents, dimensionFieldOf, EXPANDED_COUNT, EXPANDED_COUNT_KEY, ROW_COUNT, ROW_COUNT_KEY,
+  fieldExpression, fieldPathOf, isNestedField, isScalarField } from '../../../chart-spec/model/field'
 import type { ChartKind, ChartPanel, PanelFormat } from '../../../chart-spec/model/spec'
 import type { Localized } from '../../../chart-spec/model/text'
 
@@ -33,6 +34,8 @@ import type { Localized } from '../../../chart-spec/model/text'
 export type FilterValues = Record<string, string[]>
 
 export const GRID = { columns: 12, rowHeight: 32, gap: 12 }
+export const dashboardDraftQueryKey = (id: string) => ['dashboard-draft', id] as const
+export const dashboardEditorParams = { editor: 'dashboardEditor', panel: 'dashboardPanel', section: 'dashboardSection' } as const
 
 const object = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -261,7 +264,9 @@ export function isPanelForm(value: unknown): value is PanelForm {
     value.filters.every(validPanelFilter) && validDefinitionFilters(value.definitionFilters) && validExpansions(value.expandArrays) && validFormat(value.format) &&
     (value.stack === undefined || ['grouped', 'stacked', 'percent'].includes(String(value.stack))) &&
     (value.order === undefined || object(value.order) && typeof value.order.by === 'string' && typeof value.order.desc === 'boolean') &&
-    (value.limit === undefined || integer(value.limit, 1, 1_000_000))
+    (value.limit === undefined || integer(value.limit, 1, 1_000_000)) &&
+    [value.dimensionAliases, value.measureAliases].every((aliases) => aliases === undefined || object(aliases) &&
+      Object.values(aliases).every((alias) => typeof alias === 'string' && alias.trim().length > 0))
 }
 
 export function filterKey(id: string): string {
@@ -609,7 +614,9 @@ function columnKey(path: string): string {
 }
 
 export function measureExpr(spec: string): { expr: DatasetQueryModel; key: string } {
-  if (spec === EXPANDED_COUNT) return { expr: { kind: 'call', fn: 'count', args: [] }, key: EXPANDED_COUNT_KEY }
+  if (spec === ROW_COUNT || spec === EXPANDED_COUNT) {
+    return { expr: { kind: 'call', fn: 'count', args: [] }, key: spec === ROW_COUNT ? ROW_COUNT_KEY : EXPANDED_COUNT_KEY }
+  }
   const reference = definitionSelection(spec)
   if (reference) {
     return { expr: { kind: 'definition', name: reference.name }, key: reference.key }
@@ -677,14 +684,14 @@ export function arrayGrainChange(form: PanelForm, path: string) {
       expandArrays: expanded.length ? expanded : undefined,
       measures: form.measures.filter((one) => !removeMeasure(one)),
       order: form.order?.by && removeMeasure(form.order.by) ? { ...form.order, by: '' } : form.order,
-      rightAxis: form.rightAxis.filter((key) => !removed.some((spec) => measureKey(spec) === key)),
+      rightAxis: form.rightAxis.filter((key) => !removed.some((spec) => measureKey(spec, form.measureAliases) === key)),
       rows, columns, filters,
     } satisfies Partial<PanelForm>,
   }
 }
 
-export function measureKey(spec: string): string {
-  return measureExpr(spec).key
+export function measureKey(spec: string, aliases?: PanelForm['measureAliases']): string {
+  return (aliases && Object.hasOwn(aliases, spec) ? aliases[spec] : undefined) ?? measureExpr(spec).key
 }
 
 /** Every level a question groups by, side first: what the rows name, then what the columns name. */
@@ -693,8 +700,9 @@ export function levelsOf(form: PanelForm): string[] {
 }
 
 /** The alias a dimension is written under: `ordered_at@month` is one name with a grain in it. */
-export function dimensionKey(spec: string): string {
-  return isNestedField(spec) ? columnKey(spec) : spec.replace('@', '_')
+export function dimensionKey(spec: string, aliases?: PanelForm['dimensionAliases']): string {
+  return (aliases && Object.hasOwn(aliases, spec) ? aliases[spec] : undefined) ??
+    (isNestedField(spec) ? columnKey(spec) : spec.replace('@', '_'))
 }
 
 function dimensionExpression(spec: string): DatasetQueryModel {
@@ -709,6 +717,8 @@ function dimensionExpression(spec: string): DatasetQueryModel {
 export interface PanelForm {
   dataset: string
   expandArrays?: string[]
+  dimensionAliases?: Record<string, string>
+  measureAliases?: Record<string, string>
   /**
    * The values down the side, outermost first.
    *
@@ -843,8 +853,8 @@ function orderOf(question: DatasetPanelQuestion | undefined): PanelForm['order']
   const order = question?.order?.[0]
   if (!order) return undefined
   const expr = order.expr
-  if (question?.expandArrays?.length && expr.kind === 'call' && expr.fn === 'count' && !expr.args?.length) {
-    return { by: EXPANDED_COUNT, desc: Boolean(order.desc) }
+  if (expr.kind === 'call' && expr.fn === 'count' && !expr.args?.length) {
+    return { by: question?.expandArrays?.length ? EXPANDED_COUNT : ROW_COUNT, desc: Boolean(order.desc) }
   }
   const select = question?.select ?? []
   const group = question?.group ?? []
@@ -912,35 +922,41 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
     const expr = select.find((one) => one.key === key)?.expr
     const field = dimensionFieldOf(expr)
     if (field?.grain) return `${field.path}@${field.grain}`
-    if (field && isNestedField(field.path)) return field.path
-    return key
+    return field?.path ?? key
   }
   // The split is what the top of the table is; everything else the drawing names down the side.
   const rows = keys.filter((key) => key !== panel.viz.split).map(specOf)
   const columns = panel.viz.split ? [specOf(panel.viz.split)] : []
   const axes = [...rows, ...columns]
+  const dimensionKeys = panel.viz.split && !keys.includes(panel.viz.split) ? [...keys, panel.viz.split] : keys
+  const dimensionAliases = Object.fromEntries(dimensionKeys.map((key) => [specOf(key), key])
+    .filter(([spec, key]) => dimensionKey(spec) !== key))
   // An axis is left out by its key, not by its spelling: a bucketed axis is `ordered_at@day` in the
   // form and `ordered_at` in the tree, and comparing the two read the bucket back as a number.
-  const measures = select
-    .filter((one) => !one.key || !keys.includes(one.key))
-    .map((one) => {
-      if (one.expr.kind === 'definition' && validDefinitionRef(one.expr)) return definitionMeasure(one.expr.name, one.key)
-      const call = one.expr?.fn
-      const column = fieldPathOf(one.expr.args?.[0])
-      if (panel.question?.expandArrays?.length && call === 'count' && !one.expr.args?.length) return EXPANDED_COUNT
-      if (call === 'count' && one.expr?.distinct && column) return `${DISTINCT_COUNT}:${column}`
-      if (call === 'percentile' && column && one.key?.startsWith('p90_')) return `percentile:${column}`
-      const field = fieldPathOf(one.expr)
-      if (field && (isNestedField(field) || panel.viz.kind === 'scatter' || panel.viz.kind === 'histogram')) return `col:${field}`
-      return call && column ? `${call}:${column}` : (field ?? '')
-    })
-    .filter((one) => one !== '' && !axes.includes(one))
+  const measureSpec = ({ expr, key }: DatasetQuerySelect) => {
+    if (expr.kind === 'definition' && validDefinitionRef(expr)) return definitionMeasure(expr.name, key)
+    const call = expr.fn
+    const column = fieldPathOf(expr.args?.[0])
+    if (call === 'count' && !expr.args?.length) return panel.question?.expandArrays?.length ? EXPANDED_COUNT : ROW_COUNT
+    if (call === 'count' && expr.distinct && column) return `${DISTINCT_COUNT}:${column}`
+    const field = fieldPathOf(expr)
+    if (field && (isNestedField(field) || panel.viz.kind === 'scatter' || panel.viz.kind === 'histogram')) return `col:${field}`
+    return call && column ? `${call}:${column}` : (field ?? '')
+  }
+  const measureEntries = select.filter((one) => !dimensionKeys.includes(one.key))
+    .map((one) => ({ spec: measureSpec(one), key: one.key }))
+    .filter(({ spec }) => spec !== '' && !axes.includes(spec))
+  const measures = measureEntries.map(({ spec }) => spec)
+  const measureAliases = Object.fromEntries(measureEntries.filter(({ spec, key }) => measureKey(spec) !== key)
+    .map(({ spec, key }) => [spec, key]))
   return {
     dataset: panel.dataset ?? '',
     expandArrays: panel.question?.expandArrays,
     measures: panel.viz.kind === 'boxplot' ? measures.slice(0, 1) : measures,
     rows,
     columns,
+    ...(Object.keys(dimensionAliases).length ? { dimensionAliases } : {}),
+    ...(Object.keys(measureAliases).length ? { measureAliases } : {}),
     stack: panel.viz.stack,
     // Read back so opening a panel keeps "biggest first": it was written into the question and
     // nowhere else, and a form that did not read it dropped it on the next apply.
@@ -1047,10 +1063,10 @@ export function buildQuestion(form: PanelForm): DatasetPanelQuestion {
   // A level may carry a grain — `ordered_at@month` — and then it is not the column but the bucket of
   // it. The grain is a field of the column, not a function around it: the tree has said `grain`
   // since the beginning, and every dialect already knows how to round a moment.
-  const select: DatasetQuerySelect[] = levels.map((key) => ({ expr: dimensionExpression(key), key: dimensionKey(key) }))
+  const select: DatasetQuerySelect[] = levels.map((key) => ({ expr: dimensionExpression(key), key: dimensionKey(key, form.dimensionAliases) }))
   // Taken: a key names one column, and the dataset writes it as an alias. Naming the same value
   // twice — once as an axis, once as a number — is a question the server refuses.
-  const taken = new Set(levels.map(dimensionKey))
+  const taken = new Set(select.map(({ key }) => key))
   // A box is five numbers read off one column, so the question asks for all five at once.
   if (form.kind === 'boxplot') {
     const column = measureBase(measures.find((spec) => spec.includes(':')) ?? measures[0] ?? '')
@@ -1072,9 +1088,10 @@ export function buildQuestion(form: PanelForm): DatasetPanelQuestion {
   // A histogram is the spread of one column's raw values: folding them first would leave one number
   // to cut into bins. The bins themselves are drawn from the rows, not asked for.
   if (form.kind === 'histogram') {
-    const column = measureBase(measures.find(Boolean) ?? '')
+    const measure = measures.find(Boolean) ?? ''
+    const column = measureBase(measure)
     const question: DatasetPanelQuestion = {
-      select: column ? [{ expr: fieldExpression(column), key: columnKey(column) }] : [],
+      select: column ? [{ expr: fieldExpression(column), key: measureKey(measure, form.measureAliases) }] : [],
       ...inputs,
     }
     if (form.limit) question.limit = form.limit
@@ -1083,9 +1100,10 @@ export function buildQuestion(form: PanelForm): DatasetPanelQuestion {
   for (const measure of measures) {
     if (!measure) continue
     const built = measureExpr(measure)
-    if (taken.has(built.key)) continue
-    taken.add(built.key)
-    select.push({ expr: built.expr, key: built.key })
+    const key = measureKey(measure, form.measureAliases)
+    if (taken.has(key)) continue
+    taken.add(key)
+    select.push({ expr: built.expr, key })
   }
 
   const question: DatasetPanelQuestion = { select, ...inputs }
@@ -1114,8 +1132,20 @@ export function buildQuestion(form: PanelForm): DatasetPanelQuestion {
  * A setting the kind cannot draw is left off rather than carried: a pie saved with a table's
  * stripes would bring them back as a surprise the day somebody turns it into a table again.
  */
-export function figure(form: PanelForm): ChartPanel['viz'] {
-  return { ...slotsOf(form), ...displayFor(form.kind, form.display) }
+export function figure(form: PanelForm, original?: DashboardPanel['viz']): ChartPanel['viz'] {
+  const slots = original ? { kind: original.kind, x: original.x, y: original.y, path: original.path,
+    split: original.split, series: original.series, stack: original.stack } : slotsOf(form)
+  return { ...slots, ...displayFor(form.kind, form.display) }
+}
+
+/** A title or style edit leaves an existing query and its chart slots intact. */
+export function panelSlotShape(form: PanelForm) {
+  return JSON.stringify([form.kind, form.rows, form.columns, form.measures, form.stack, form.rightAxis])
+}
+
+export function panelQueryShape(form: PanelForm) {
+  return JSON.stringify([form.dataset, form.kind, form.rows, form.columns, form.measures, form.expandArrays,
+    form.order, form.limit, form.definitionFilters])
 }
 
 /**
@@ -1125,9 +1155,11 @@ export function figure(form: PanelForm): ChartPanel['viz'] {
  * otherwise the drawing would show the first number and quietly leave the others out.
  */
 function slotsOf(form: PanelForm): ChartPanel['viz'] {
+  const dimension = (spec: string) => dimensionKey(spec, form.dimensionAliases)
+  const measure = (spec: string) => measureKey(spec, form.measureAliases)
   // A scatter names two of its numbers: the first is the x, the rest are the y.
   if (form.kind === 'scatter') {
-    const numbers = form.measures.filter(Boolean).map(measureKey)
+    const numbers = form.measures.filter(Boolean).map(measure)
     return { kind: 'scatter', x: numbers[0], y: numbers[1] }
   }
   if (form.kind === 'boxplot' || form.kind === 'gauge') {
@@ -1136,23 +1168,22 @@ function slotsOf(form: PanelForm): ChartPanel['viz'] {
   if (form.kind === 'number') return { kind: 'number' }
   // A histogram names the column whose values it bins: the raw column, never a fold of it.
   if (form.kind === 'histogram') {
-    const column = measureBase(form.measures.find(Boolean) ?? '')
-    return { kind: 'histogram', series: [{ key: columnKey(column), type: 'bar' }] }
+    return { kind: 'histogram', series: [{ key: measure(form.measures.find(Boolean) ?? ''), type: 'bar' }] }
   }
   // The side names the axis, the top cuts it: the first of each is what a drawing points at.
   const rawAxis = form.rows.filter(Boolean)[0]
   const rawCut = form.columns.filter(Boolean)[0]
   const rawBelow = [...form.rows.filter(Boolean).slice(1), ...form.columns.filter(Boolean).slice(1)]
-  const axis = rawAxis === undefined ? undefined : dimensionKey(rawAxis)
-  const cut = rawCut === undefined ? undefined : dimensionKey(rawCut)
-  const below = rawBelow.map(dimensionKey)
+  const axis = rawAxis === undefined ? undefined : dimension(rawAxis)
+  const cut = rawCut === undefined ? undefined : dimension(rawCut)
+  const below = rawBelow.map(dimension)
 
   // Pie, diverging bar and sunburst use one measure. A sunburst also records the remaining levels.
   if (form.kind === 'pie' || form.kind === 'divergingBar') {
     return {
       kind: form.kind,
       x: axis,
-      series: [{ key: measureKey(form.measures.find(Boolean) ?? ''), type: 'bar', axis: 'left' }],
+      series: [{ key: measure(form.measures.find(Boolean) ?? ''), type: 'bar', axis: 'left' }],
     }
   }
   if (form.kind === 'sunburst') {
@@ -1160,7 +1191,7 @@ function slotsOf(form: PanelForm): ChartPanel['viz'] {
       kind: 'sunburst',
       x: axis,
       path: below,
-      series: [{ key: measureKey(form.measures[0]), type: 'bar', axis: 'left' }],
+      series: [{ key: measure(form.measures[0]), type: 'bar', axis: 'left' }],
     }
   }
   const seriesType = form.kind === 'line' || form.kind === 'area' ? 'line' as const : 'bar' as const
@@ -1177,27 +1208,27 @@ function slotsOf(form: PanelForm): ChartPanel['viz'] {
       ...(below.length > 0 ? { path: below } : {}),
       stack: form.stack ?? 'grouped',
       series: form.measures.filter(Boolean).map((spec) => ({
-        key: measureKey(spec),
+        key: measure(spec),
         type: seriesType,
-        axis: form.rightAxis.includes(measureKey(spec)) ? ('right' as const) : ('left' as const),
+        axis: form.rightAxis.includes(measure(spec)) ? ('right' as const) : ('left' as const),
       })),
     }
   }
   const side = (spec: string) =>
-    form.rightAxis.includes(measureKey(spec)) ? ('right' as const) : ('left' as const)
+    form.rightAxis.includes(measure(spec)) ? ('right' as const) : ('left' as const)
   // A table of bare columns names no number at all, and asking it for one is what crashed the
   // editor the moment a table was allowed to have no measures.
   const first = form.measures.filter(Boolean)[0]
   const one: ChartPanel['viz'] = {
     kind: form.kind,
     x: axis,
-    ...(first === undefined ? {} : { y: measureKey(first) }),
+    ...(first === undefined ? {} : { y: measure(first) }),
   }
   if (form.measures.length < 2) return one
   return {
     ...one,
     series: form.measures.map((spec) => ({
-      key: measureKey(spec),
+      key: measure(spec),
       type: seriesType,
       axis: side(spec),
     })),

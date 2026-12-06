@@ -36,7 +36,7 @@ export default function ArtifactsPanel({
   onNewTab,
   onToggleExpanded,
   onClose,
-  documentHref,
+  artifactHref,
 }: {
   width: number
   expanded: boolean
@@ -48,7 +48,7 @@ export default function ArtifactsPanel({
   onNewTab: () => void
   onToggleExpanded: () => void
   onClose: () => void
-  documentHref?: string
+  artifactHref?: string
 }) {
   const { t } = useI18n()
   const panelId = useId()
@@ -132,8 +132,8 @@ export default function ArtifactsPanel({
           <PlusIcon size={14} />
         </button>
         <div className="wb-tabs-actions">
-          {documentHref ? (
-            <Link className="icon-btn" to={documentHref} aria-label={t('workbench.openAsPage')} title={t('workbench.openAsPage')}>
+          {artifactHref ? (
+            <Link className="icon-btn" to={artifactHref} aria-label={t('workbench.openAsPage')} title={t('workbench.openAsPage')}>
               <ArrowUpRightIcon size={15} />
             </Link>
           ) : null}

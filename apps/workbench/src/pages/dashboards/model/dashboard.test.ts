@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { DashboardBody, DashboardFilter, DashboardPanel } from '@console/types'
 import { dashboardDrafts } from '../../../state/dashboardDraft'
-import { mapKeySuffix } from '../../../chart-spec/model/field'
+import { mapKeySuffix, ROW_COUNT } from '../../../chart-spec/model/field'
 import { buildQuestion, datasetOf, DISTINCT_COUNT, emptyForm, figure, isDashboardBody, groupConditions, newDefinitionMeasure, parseDashboardBody, readPanelForm } from './dashboard'
 
 const panel: DashboardPanel = { id: 'one', x: 0, y: 0, w: 6, h: 7, dataset: 'orders',
@@ -45,6 +45,28 @@ describe('dashboard external input validation', () => {
 })
 
 describe('filter and chart editing semantics', () => {
+  it('round-trips aliased dimensions and row counts from a structured Agent-built chart', () => {
+    const region = { kind: 'column' as const, name: 'region' }
+    const count = { kind: 'call' as const, fn: 'count', args: [] }
+    const question = {
+      select: [{ key: 'market', expr: region }, { key: 'orders', expr: count }],
+      group: [1], order: [{ expr: count, desc: true }],
+    }
+    const stored: DashboardPanel = { ...panel, question, viz: { kind: 'bar', x: 'market', y: 'orders' } }
+    const form = readPanelForm(stored)
+    expect(form).toMatchObject({ rows: ['region'], measures: [ROW_COUNT], order: { by: ROW_COUNT, desc: true } })
+    expect(buildQuestion(form)).toEqual(question)
+    expect(figure(form)).toEqual(stored.viz)
+    expect(buildQuestion({ ...form, order: undefined }).select).toEqual(question.select)
+  })
+
+  it('opens a standalone number counting all rows', () => {
+    const form = { ...emptyForm('orders'), kind: 'number' as const, measures: [ROW_COUNT] }
+    const question = buildQuestion(form)
+    expect(question.select).toEqual([{ key: 'row_count', expr: { kind: 'call', fn: 'count', args: [] } }])
+    expect(readPanelForm({ ...panel, question, viz: figure(form) }).measures).toEqual([ROW_COUNT])
+  })
+
   it('round-trips typed map keys without interpreting key text as a field, aggregation or time grain', () => {
     const key = 'a:b@x.[]"雪'
     const root = 'delivery' + mapKeySuffix({ type: 'text', value: key })

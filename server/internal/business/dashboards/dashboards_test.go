@@ -185,7 +185,7 @@ func TestDashboardMoveKeepsTheOriginalSpace(t *testing.T) {
 	}
 }
 
-func TestDashboardProviderOffersThreeToolsUnderAHeading(t *testing.T) {
+func TestDashboardProviderOffersReadAndDraftTools(t *testing.T) {
 	provider := DashboardProvider(nil)
 	if got := provider.Name(); got != "dashboards" {
 		t.Fatalf("provider named %q", got)
@@ -193,13 +193,28 @@ func TestDashboardProviderOffersThreeToolsUnderAHeading(t *testing.T) {
 	if !strings.HasPrefix(provider.Instructions(), "## Dashboards") {
 		t.Fatalf("instructions do not start with a section heading: %q", provider.Instructions()[:40])
 	}
-	names := make([]string, 0, 3)
+	names := make([]string, 0, len(provider.Tools()))
 	for _, one := range provider.Tools() {
 		names = append(names, one.Name())
 	}
-	want := "dashboard_list,dashboard_read,dashboard_create"
+	want := "dashboard_list,dashboard_read,dashboard_create,dashboard_update"
 	if joined := strings.Join(names, ","); joined != want {
 		t.Fatalf("tools %s, want %s", joined, want)
+	}
+	for _, tool := range provider.Tools()[2:] {
+		properties := tool.Schema()["properties"].(map[string]any)
+		panel := properties["panels"].(map[string]any)["items"].(map[string]any)
+		required := panel["required"].([]string)
+		seen := make(map[string]bool, len(required))
+		for _, field := range required {
+			if seen[field] {
+				t.Fatalf("%s requires panel.%s more than once", tool.Name(), field)
+			}
+			seen[field] = true
+		}
+		if !seen["viz"] || !seen["id"] {
+			t.Fatalf("%s must require a panel ID and visualization", tool.Name())
+		}
 	}
 }
 

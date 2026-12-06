@@ -11,6 +11,7 @@ import { useI18n } from '@console/i18n'
 import type { Dashboard, DashboardPanel, DashboardPrometheusQuery, DashboardPrometheusSource, DashboardViz } from '@console/types'
 import { PrometheusMetricPager, usePrometheusMetricPages } from '../../../components/PrometheusMetricPages'
 import { dashboardDrafts } from '../../../state/dashboardDraft'
+import { useDashboardDraft, type EmbeddedPanelSource } from '../model/useDashboardDraft'
 import { useSpace } from '../../../state/space'
 import { workspaceRouteID } from '../../../routing/workspaceUrl'
 import { PageHead, PanelResize, PanelSearch, useContainerWidth, usePanelResize, useUnsavedNavigation } from '../../shell/Pane'
@@ -43,16 +44,17 @@ function nextQueryId(queries: DashboardPrometheusQuery[]) {
   return 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').find((id) => !queries.some((query) => query.id === id))!
 }
 
-export function PrometheusExplorePage() {
+export function PrometheusExplorePage({ source }: { source?: EmbeddedPanelSource } = {}) {
   const { t, errorText } = useI18n()
   const { homeKey, href } = useSpace()
   const navigate = useNavigate()
-  const { id: boardRef = '', panelId } = useParams()
-  const id = workspaceRouteID(boardRef)
+  const route = useParams()
+  const id = workspaceRouteID(source?.id ?? route.id ?? '')
+  const panelId = source ? source.panelId : route.panelId
   const [params] = useSearchParams()
   const boardParams = new URLSearchParams(params)
   boardParams.delete('section')
-  const target = href(`/dashboard/${id}${boardParams.size ? `?${boardParams}` : ''}`)
+  const target = source?.returnTo ?? href(`/dashboard/${id}${boardParams.size ? `?${boardParams}` : ''}`)
   const dashboardQuery = useQuery({
     queryKey: ['dashboard', homeKey, id],
     queryFn: async () => {
@@ -62,26 +64,32 @@ export function PrometheusExplorePage() {
     },
   })
   const dashboard = dashboardQuery.data?.dashboard
-  const body = dashboard ? dashboardDrafts.get(homeKey, id)?.body ?? dashboard.body : undefined
+  const sharedQuery = useDashboardDraft(id, dashboard?.canEdit === true)
+  const local = dashboard ? dashboardDrafts.get(homeKey, id) : null
+  const shared = dashboard?.canEdit ? sharedQuery.data?.draft : undefined
+  const body = local?.body ?? shared?.body ?? dashboard?.body
   const editing = body?.panels.find((panel) => panel.id === panelId)
-  if (!dashboard || panelId && !editing?.prometheus) return <main className="wb-main">
+  if (!dashboard || dashboard.canEdit === false || dashboard.canEdit === true && !sharedQuery.isSuccess ||
+    panelId && !editing?.prometheus) return <main className="wb-main">
     <PageHead toggle={<IconButton label={t('dashboards.back')} onClick={() => navigate(target)}><ChevronLeftIcon size={17} /></IconButton>}>
       <h1 className="wb-page-title">{t('prometheus.editPanel')}</h1>
     </PageHead>
-    <div className="content">{dashboardQuery.isPending ? <Spinner /> : <p role="alert" className="field-error">
-      {dashboardQuery.isError ? errorText(dashboardQuery.error) : t('dashboards.notFound')}</p>}</div>
+    <div className="content">{dashboardQuery.isPending || dashboard?.canEdit && sharedQuery.isPending ? <Spinner /> : <p role="alert" className="field-error">
+      {dashboardQuery.isError || sharedQuery.isError ? errorText(dashboardQuery.error ?? sharedQuery.error) : t('dashboards.notFound')}</p>}</div>
   </main>
-  return <PrometheusExploreEditor key={`${homeKey}:${id}:${panelId ?? 'new'}`} dashboard={dashboard}
-    editing={editing} target={target} />
+  return <PrometheusExploreEditor key={`${homeKey}:${id}:${panelId ?? 'new'}`}
+    dashboard={{ ...dashboard, ...(shared ? { name: shared.name, description: shared.description, body: shared.body, version: shared.baseVersion } : {}) }}
+    draftVersion={local ? local.draftVersion ?? 0 : shared?.version ?? 0} editing={editing} target={target} />
 }
 
-function PrometheusExploreEditor({ dashboard, editing, target }: {
-  dashboard: Dashboard; editing?: DashboardPanel; target: string
+function PrometheusExploreEditor({ dashboard, draftVersion, editing, target }: {
+  dashboard: Dashboard; draftVersion: number; editing?: DashboardPanel; target: string
 }) {
   const { t, errorText } = useI18n()
   const { homeKey } = useSpace()
   const navigate = useNavigate()
   const previous = editing?.prometheus
+  const [opened] = useState(() => ({ dashboard, draftVersion, editing }))
   const [connection, setConnection] = useState(previous?.connectionId ?? '')
   const [queries, setQueries] = useState<DashboardPrometheusQuery[]>(previous ? prometheusQueries(previous) : [{ id: 'A', expression: '' }])
   const [range, setRange] = useState(previous?.rangeSeconds ?? 900)
@@ -162,19 +170,21 @@ function PrometheusExploreEditor({ dashboard, editing, target }: {
   const apply = () => {
     if (!ready) return
     try {
-      const draft = dashboardDrafts.get(homeKey, dashboard.id)
-      const body = draft?.body ?? dashboard.body
-      const position = editing ?? panelPosition(body.panels.filter((panel) => !panel.section), 8, 8, body.grid.columns)
+      const draft = dashboardDrafts.get(homeKey, opened.dashboard.id)
+      const body = draft?.body ?? opened.dashboard.body
+      const previousPanel = opened.editing
+      const position = previousPanel ?? panelPosition(body.panels.filter((panel) => !panel.section), 8, 8, body.grid.columns)
       const fallback = source.queries!.length === 1 ? source.queries![0].legend || source.queries![0].expression.slice(0, 120) : 'Prometheus'
       const built: DashboardPanel = {
-        id: editing?.id ?? Math.random().toString(36).slice(2, 10),
+        id: previousPanel?.id ?? Math.random().toString(36).slice(2, 10),
         x: position.x, y: position.y, w: position.w, h: position.h,
         prometheus: source, viz, title: trimLocalizedValue(title) ?? fallback, ...(format ? { format } : {}),
       }
-      const panels = editing ? body.panels.map((panel) => panel.id === editing.id ? built : panel) : [...body.panels, built]
-      dashboardDrafts.set(homeKey, dashboard.id, {
-        name: draft?.name ?? dashboard.name, description: draft?.description ?? dashboard.description,
-        baseVersion: draft?.baseVersion ?? dashboard.version, body: parseDashboardBody({ ...body, panels }),
+      const panels = previousPanel ? body.panels.map((panel) => panel.id === previousPanel.id ? built : panel) : [...body.panels, built]
+      dashboardDrafts.set(homeKey, opened.dashboard.id, {
+        name: draft?.name ?? opened.dashboard.name, description: draft?.description ?? opened.dashboard.description,
+        baseVersion: draft?.baseVersion ?? opened.dashboard.version, draftVersion: opened.draftVersion,
+        body: parseDashboardBody({ ...body, panels }),
       })
       navigation.afterSave(target)
     } catch (error) {

@@ -10,7 +10,7 @@ function isUUID(value: string) {
   return value.length === 36 && UUID.test(value)
 }
 
-function shortUUID(value: string): string {
+export function shortWorkspaceID(value: string): string {
   if (!isUUID(value)) return value
   const hex = value.replaceAll('-', '')
   const bytes = Array.from({ length: 16 }, (_, index) => Number.parseInt(hex.slice(index * 2, index * 2 + 2), 16))
@@ -58,7 +58,7 @@ function mapWorkspaceIDs(href: string, map: (value: string) => string) {
 }
 
 export function shortenWorkspaceURL(href: string): string {
-  return mapWorkspaceIDs(href, shortUUID)
+  return mapWorkspaceIDs(href, shortWorkspaceID)
 }
 
 /** Analytics stores the same resource identities as storage and API requests. */

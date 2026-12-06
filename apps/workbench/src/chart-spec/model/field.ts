@@ -3,6 +3,8 @@ import type { DatasetColumnShape, DatasetQueryModel, DatasetShape } from '@conso
 const scalarTypes = ['text', 'number', 'boolean', 'date', 'datetime', 'instant', 'time']
 export const EXPANDED_COUNT = '$expanded_rows'
 export const EXPANDED_COUNT_KEY = 'expanded_row_count'
+export const ROW_COUNT = '$rows'
+export const ROW_COUNT_KEY = 'row_count'
 
 export function isScalarField(type: string): boolean {
   return scalarTypes.includes(type)

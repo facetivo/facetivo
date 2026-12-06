@@ -16,6 +16,7 @@ export interface ToolViewProps {
   name?: string
   result: Record<string, unknown>
   onOpenPage?: (reference: string) => void
+  onOpenDashboard?: (id: string, groupId?: string | null) => void
 }
 
 const isDatasetQuery = (name?: string) => name === 'dataset_ask' || name === 'dataset_preview'
@@ -40,6 +41,7 @@ export function hasToolView(name: string | undefined, result: Record<string, unk
     'document_list',
     'dashboard_read',
     'dashboard_create',
+    'dashboard_update',
     'dashboard_list',
     'preset_list',
     'preset_install',
@@ -97,7 +99,7 @@ function safe(value: string): unknown {
   }
 }
 
-export function ToolResultView({ name, result, onOpenPage }: ToolViewProps) {
+export function ToolResultView({ name, result, onOpenPage, onOpenDashboard }: ToolViewProps) {
   const { t } = useI18n()
   if (Object.keys(result).length === 0) return null
   const open = onOpenPage
@@ -127,8 +129,10 @@ export function ToolResultView({ name, result, onOpenPage }: ToolViewProps) {
     case 'document_list':
       return <DocumentListView result={result} onOpen={open} />
     case 'dashboard_read':
-    case 'dashboard_create':
     case 'dashboard_list':
+      return <DashboardView result={result} onOpen={onOpenDashboard} />
+    case 'dashboard_create':
+    case 'dashboard_update':
       return <DashboardView result={result} />
     case 'preset_list':
     case 'preset_install':

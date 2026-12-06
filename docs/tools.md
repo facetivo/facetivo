@@ -269,6 +269,7 @@ the rest:
 | `datasources` | `datasource_list`, `datasource_schema`, `datasource_query` |
 | `datasets` | `dataset_list`, `dataset_describe`, `dataset_ask` |
 | `documents` | `document_list`, `document_read`, `document_write`, `document_edit`, `document_insert` |
+| `dashboards` | `dashboard_list`, `dashboard_read`, `dashboard_create`, `dashboard_update` |
 | `context` (builtin) | `context` |
 
 Pages are the domain where a run changes something a person keeps rather than answers a question.
@@ -282,11 +283,15 @@ never overwrite each other silently, and a page a run creates is created with an
 content in the draft. For the pane, that arrival is an ordinary draft change, which is why an agent's
 edit is one Ctrl+Z. See `docs/document.md`.
 
+Dashboard tools create or revise the same shared draft that editors open in Artifacts and Dashboards.
+Read a board before updating it and use both returned versions. An editor explicitly publishes the
+draft from the dashboard. See `docs/dashboards.md`.
+
 A name claimed twice is refused where it is claimed: the registry panics at registration rather
 than letting the later provider win, because a collision means two providers wrote the same verb.
 
 The deferred catalogue therefore has members and is used the way it was designed: `context`,
-`memory_*`, `note_*`, `datasource_*`, `dataset_*` and `document_*` are named by the prompt, made
+`memory_*`, `note_*`, `datasource_*`, `dataset_*`, `document_*` and `dashboard_*` are named by the prompt, made
 callable by one `tool_schema` read, and stay resident for eight turns — a conversation doing data work keeps the
 data schemas and drops the note ones. Only the harness's two are offered with arguments from the
 first step.

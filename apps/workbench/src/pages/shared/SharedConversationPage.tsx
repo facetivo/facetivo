@@ -8,6 +8,7 @@ import { WorkbenchBrand } from '../../components/WorkbenchBrand'
 import Markdown from '../../components/content/Markdown'
 import InlineMessage from '../chat/thread/InlineMessage'
 import { inlineTags, PICTURE_TAG } from '@console/lib/inlineTags'
+import { withoutMessageDashboard } from '../chat/artifacts/artifactReference'
 
 // A share is read by whoever holds the link, so this page has no account behind it and nothing to
 // do: no composer, no sidebar, no ask. It draws what was published, in the order it happened, in the
@@ -47,9 +48,9 @@ export function SharedConversationPage() {
                     {/* A message that points at a picture draws it through this link's own copies:
                         the reader has no right to the conversation's objects. */}
                     {inlineTags(item.content).some((one) => one.tag === PICTURE_TAG)
-                      ? <InlineMessage content={item.content}
+                      ? <InlineMessage content={withoutMessageDashboard(item.content)}
                         objectUrl={(id) => `${WORKBENCH_API}/shared/${encodeURIComponent(token)}/objects/${encodeURIComponent(id)}`} />
-                      : item.content}
+                      : withoutMessageDashboard(item.content)}
                   </div>
                 </div>
               </article>

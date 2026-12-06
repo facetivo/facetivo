@@ -19,9 +19,23 @@ type Dashboard struct {
 	FolderID  *string       `json:"folderId,omitempty"`
 	Body      DashboardBody `json:"body"`
 	Version   int64         `json:"version"`
+	Published bool          `json:"published"`
+	CanEdit   bool          `json:"canEdit"`
 	CreatedBy string        `json:"createdBy"`
 	CreatedAt time.Time     `json:"createdAt"`
 	UpdatedAt time.Time     `json:"updatedAt"`
+}
+
+// DashboardDraft is the shared editable copy. BaseVersion identifies the dashboard it was based
+// on and Version identifies the exact draft that may be replaced or published.
+type DashboardDraft struct {
+	DashboardID string        `json:"dashboardId"`
+	Name        string        `json:"name"`
+	Description string        `json:"description"`
+	Body        DashboardBody `json:"body"`
+	Version     int64         `json:"version"`
+	BaseVersion int64         `json:"baseVersion"`
+	UpdatedAt   time.Time     `json:"updatedAt"`
 }
 
 // DashboardBody stores a board's layout and dataset-backed chart definitions.
@@ -169,6 +183,7 @@ type DashboardSummary struct {
 	GroupID     *string   `json:"groupId"`
 	PanelCount  int       `json:"panelCount"`
 	Version     int64     `json:"version"`
+	Published   bool      `json:"published"`
 	CreatedBy   string    `json:"createdBy"`
 	UpdatedAt   time.Time `json:"updatedAt"`
 	// FolderID is where in the tree it sits, or nothing for one at the top.

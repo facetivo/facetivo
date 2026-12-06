@@ -1,58 +1,58 @@
 import { useMemo, useState } from 'react'
-import { CodeIcon, NotePenIcon, SearchIcon } from '@console/components/icons'
+import type { UseQueryResult } from '@tanstack/react-query'
+import { CodeIcon, DashboardIcon, NotePenIcon, SearchIcon } from '@console/components/icons'
 import { PanelSearch } from '../../pages/shell/Pane'
 import { useI18n } from '@console/i18n'
-import type { DocumentNode } from '@console/types'
+import type { DashboardSummary, DocumentNode } from '@console/types'
+import type { ArtifactReference } from '../../pages/chat/artifacts/artifactReference'
 
-// The body of a tab that has not been given anything yet: the pages there are, to pick from.
-//
-// It is a list rather than a tree on purpose — the tree is on the left when somebody is looking at
-// pages, and here they are choosing one thing to work on beside a conversation. Two levels of
-// nesting in a 480px column would be an outline nobody can read, so a page says where it sits in
-// words instead.
-export default function PagePicker({
-  pages,
-  loading,
-  onPick, error, onRetry,
-}: {
-  pages: DocumentNode[]
-  error?: unknown
-  onRetry?: () => void
-  loading: boolean
-  onPick: (id: string) => void
+/** Pick a document or dashboard to work on beside the conversation. */
+export default function PagePicker({ documents, dashboards, onPick }: {
+  documents: UseQueryResult<DocumentNode[]>
+  dashboards: UseQueryResult<DashboardSummary[]>
+  onPick: (artifact: ArtifactReference) => void
 }) {
-  const { t, errorText } = useI18n()
+  const { t, errorText, locale } = useI18n()
   const [query, setQuery] = useState('')
-
   const shown = useMemo(() => {
-    const needle = query.trim().toLowerCase()
-    if (!needle) return pages
-    return pages.filter((page) => page.title.toLowerCase().includes(needle) || page.slug.toLowerCase().includes(needle))
-  }, [pages, query])
+    const needle = query.trim().toLocaleLowerCase(locale)
+    const matches = (title: string) => title.toLocaleLowerCase(locale).includes(needle)
+    return [
+      ...(documents.data ?? []).filter((page) => matches(page.title) || matches(page.slug)).map((page) => ({
+        kind: 'document' as const, id: page.id, title: page.title || t('docs.untitled'),
+        Icon: page.format === 'html' ? CodeIcon : NotePenIcon,
+      })),
+      ...(dashboards.data ?? []).filter((board) => matches(board.name)).map((board) => ({
+        kind: 'dashboard' as const, id: board.id, title: board.name || t('dashboards.untitled'), Icon: DashboardIcon,
+      })),
+    ].sort((left, right) => left.title.localeCompare(right.title, locale))
+  }, [documents.data, dashboards.data, locale, query, t])
+  const loading = documents.isPending || dashboards.isPending
 
   return (
     <div className="wb-pagepick">
-      <PanelSearch value={query} onChange={setQuery} placeholder={t('artifacts.searchPages')} icon={<SearchIcon size={15} />} />
+      <PanelSearch value={query} onChange={setQuery} placeholder={t('artifacts.search')} icon={<SearchIcon size={15} />} />
       {loading ? <p className="wb-pagepick-empty">{t('docs.loading')}</p> : null}
-      {error ? <div role="alert">{errorText(error)}{onRetry ? <button type="button" onClick={onRetry}>{t('workbench.loadRetry')}</button> : null}</div> : null}
-      {!loading && !error && pages.length === 0 ? (
-        <p className="wb-pagepick-empty">{t('docs.empty')}</p>
-      ) : null}
-      {!loading && pages.length > 0 ? (
+      {[documents, dashboards].map((source, index) => source.isError
+        ? <div key={index} role="alert">{errorText(source.error)}
+          <button type="button" onClick={() => void source.refetch()}>{t('workbench.loadRetry')}</button></div> : null)}
+      {!loading && !documents.isError && !dashboards.isError && !shown.length
+        ? <p className="wb-pagepick-empty">{t(query.trim() ? 'artifacts.noMatch' : 'artifacts.empty')}</p> : null}
+      {shown.length > 0 ? (
         <div className="wb-pagepick-list">
-          {shown.map((page) => (
+          {shown.map(({ id, kind, title, Icon }) => (
             <button
-              key={page.id}
+              key={`${kind}:${id}`}
               type="button"
               className="wb-pagepick-row"
-              title={page.title || t('docs.untitled')}
-              onClick={() => onPick(page.id)}
+              title={title}
+              aria-label={`${title} · ${t(kind === 'dashboard' ? 'artifacts.dashboard' : 'artifacts.document')}`}
+              onClick={() => onPick({ id, kind })}
             >
-              {page.format === 'html' ? <CodeIcon size={14} /> : <NotePenIcon size={14} />}
-              <span className="wb-pagepick-title">{page.title || t('docs.untitled')}</span>
+              <Icon size={14} aria-hidden="true" />
+              <span className="wb-pagepick-title">{title}</span>
             </button>
           ))}
-          {shown.length === 0 ? <p className="wb-pagepick-empty">{t('artifacts.noMatch')}</p> : null}
         </div>
       ) : null}
     </div>

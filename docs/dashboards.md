@@ -1,8 +1,22 @@
 # Dashboards
 
-A dashboard arranges charts and text panels in a workspace. Authors edit a draft, apply chart changes
-to it, and publish the whole board with Save. The server uses the board's version for optimistic
-locking.
+A dashboard arranges charts and text panels in a workspace. Editing opens a shared draft. An editor
+can save it, continue in another tab or in a conversation's Artifacts, and explicitly publish it.
+Until publishing, ordinary readers see the last published version. A new board is visible only to
+its editors until its first publish. The server checks both the draft revision and the published
+version it is based on to prevent one collaborator from overwriting another.
+
+## Working with an Agent
+
+Ask the Agent to build a dashboard, then open its tool result in Artifacts. The editor there uses the
+same dashboard and draft as the Dashboards page. Save human changes to the draft before asking the
+Agent to build on them. With a dashboard open, a message identifies the active dashboard so you can
+ask for changes to it directly. Review the result and publish it from the editor when ready.
+
+`dashboard_create` can populate a new draft with charts, text, panel groups and filters.
+`dashboard_read` returns the current draft when available to the editor. `dashboard_update` uses the
+read revisions and applies changes to specific panel or group IDs, preserving unrelated work. Chart
+definitions still use the structured single-dataset query or a configured Prometheus connection.
 
 ## Panels and groups
 

@@ -1,6 +1,7 @@
 import type { SVGProps } from 'react'
 import {
   ClockIcon,
+  DashboardIcon,
   DatabaseIcon,
   MemoryIcon,
   NotePenIcon,
@@ -23,6 +24,7 @@ const GLYPHS: Record<string, Glyph> = {
   database: DatabaseIcon,
   clock: ClockIcon,
   chart: PulseIcon,
+  dashboard: DashboardIcon,
   tool: ToolIcon,
 }
 

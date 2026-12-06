@@ -48,15 +48,19 @@ type DashboardWrite struct {
 // A null column is a personal dashboard and reads as null rather than as an empty string: the two
 // spaces are told apart by whether there is a group, and "" is not a group.
 const dashboardColumns = `d.id, d.name, d.description, d.group_id::text,
-	d.folder_id::text, d.body, d.version, d.created_by, d.created_at, d.updated_at`
+	d.folder_id::text, d.body, d.version, d.published, d.created_by, d.created_at, d.updated_at`
 
 // visibleToDashboards is the one rule: somebody's own dashboard, or a group's dashboard they are in. Written
 // once because a list and a read that disagreed would be a dashboard somebody can see but not open.
-// visibleToDashboards is "mine, or in a space I can see". The groups are a list the caller resolved
-// once, so this query never joins the group tables.
+// Unpublished dashboards are visible to editors, including members of an open workspace.
 func visibleToDashboards(actor, groups string) string {
 	return `((d.group_id IS NULL AND d.created_by = ` + actor + `)
-		OR (d.group_id = ANY(` + groups + `::uuid[])))`
+		OR (d.group_id = ANY(` + groups + `::uuid[]) AND (d.published OR ` + editableToDashboard(actor) + `)))`
+}
+
+func editableToDashboard(actor string) string {
+	return `((d.group_id IS NULL AND d.created_by = ` + actor + `)
+		OR EXISTS (SELECT 1 FROM group_members m WHERE m.group_id = d.group_id AND m.user_id = ` + actor + `))`
 }
 
 // DashboardListParams is one page of the dashboards the reader may open.
@@ -81,23 +85,27 @@ type DashboardListResult struct {
 // counts is a bug waiting for the first drag. The order ends in the id so two dashboards sharing a
 // name cannot land on two pages at once.
 func (r *Repo) ListDashboards(ctx context.Context, p DashboardListParams) (DashboardListResult, error) {
+	// An unpublished shell only has an address. Editors discover it by the current draft metadata.
+	// Once published, the directory reflects the published copy until the next publication.
+	const from = ` FROM dashboards d LEFT JOIN dashboard_drafts draft
+		ON draft.dashboard_id = d.id AND NOT d.published WHERE `
+	const name = `COALESCE(draft.name, d.name)`
+	const description = `COALESCE(draft.description, d.description)`
 	where := visibleToDashboards("$1", "$2") + homeClause("d", "$3") +
-		` AND ($4 = '' OR strpos(lower(d.name), lower($4)) > 0 OR strpos(lower(d.description), lower($4)) > 0)`
+		` AND ($4 = '' OR strpos(lower(` + name + `), lower($4)) > 0 OR strpos(lower(` + description + `), lower($4)) > 0)`
 	var total int
 	if err := r.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM dashboards d WHERE `+where,
+		`SELECT COUNT(*)`+from+where,
 		p.UserID, platformdb.UUIDArray(p.VisibleGroups), p.GroupID, p.Query).Scan(&total); err != nil {
 		return DashboardListResult{}, fmt.Errorf("count dashboards: %w", err)
 	}
 
 	page, pageSize := platformdb.ClampPage(p.Page, p.PageSize)
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT d.id, d.name, d.description, d.group_id::text, d.folder_id::text,
-			jsonb_array_length(coalesce(d.body -> 'panels', '[]'::jsonb)),
-			d.version, d.created_by, d.updated_at
-		FROM dashboards d
-		WHERE `+where+`
-		ORDER BY d.group_id NULLS FIRST, lower(d.name), d.id
+		SELECT d.id, `+name+`, `+description+`, d.group_id::text, d.folder_id::text,
+			jsonb_array_length(COALESCE(draft.body -> 'panels', d.body -> 'panels', '[]'::jsonb)),
+			d.version, d.published, d.created_by, COALESCE(draft.updated_at, d.updated_at)`+from+where+`
+		ORDER BY d.group_id NULLS FIRST, lower(`+name+`), d.id
 		LIMIT $5 OFFSET $6`, p.UserID, platformdb.UUIDArray(p.VisibleGroups), p.GroupID, p.Query,
 		pageSize, (page-1)*pageSize)
 	if err != nil {
@@ -109,7 +117,7 @@ func (r *Repo) ListDashboards(ctx context.Context, p DashboardListParams) (Dashb
 	for rows.Next() {
 		var item domain.DashboardSummary
 		if err := rows.Scan(&item.ID, &item.Name, &item.Description, &item.GroupID, &item.FolderID,
-			&item.PanelCount, &item.Version, &item.CreatedBy, &item.UpdatedAt); err != nil {
+			&item.PanelCount, &item.Version, &item.Published, &item.CreatedBy, &item.UpdatedAt); err != nil {
 			return DashboardListResult{}, fmt.Errorf("scan dashboard: %w", err)
 		}
 		item.UpdatedAt = item.UpdatedAt.UTC()
@@ -125,7 +133,8 @@ func (r *Repo) ListDashboards(ctx context.Context, p DashboardListParams) (Dashb
 // than forbidden: whether it exists is theirs to know.
 func (r *Repo) GetDashboard(ctx context.Context, id, userID string, visibleGroups []string) (*domain.Dashboard, error) {
 	row := r.db.QueryRowContext(ctx,
-		`SELECT `+dashboardColumns+` FROM dashboards d WHERE d.id = $2 AND `+visibleToDashboards("$1", "$3"),
+		`SELECT `+dashboardColumns+`, `+editableToDashboard("$1")+`
+		FROM dashboards d WHERE d.id = $2 AND `+visibleToDashboards("$1", "$3"),
 		userID, id, platformdb.UUIDArray(visibleGroups))
 	return scanDashboard(row)
 }
@@ -142,27 +151,8 @@ func (r *Repo) CreateDashboard(ctx context.Context, in DashboardWrite) (*domain.
 	if err != nil {
 		return nil, err
 	}
-	body := in.Body
-	if platformLocale != "" {
-		body.Panels = slices.Clone(body.Panels)
-		for i := range body.Panels {
-			if panel := &body.Panels[i]; len(panel.Title) != 0 || len(panel.Labels) != 0 || panel.DefaultLocale != "" {
-				panel.DefaultLocale = platformLocale
-			}
-		}
-	}
-	body.Normalize()
-	payload, err := json.Marshal(body)
-	if err != nil {
+	if err := insertDashboard(ctx, tx, id, in, platformLocale, true, now); err != nil {
 		return nil, err
-	}
-	_, err = tx.ExecContext(ctx, `
-		INSERT INTO dashboards (id, name, description, group_id, folder_id, body, version, created_by,
-			created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, 1, $7, $8, $8)`,
-		id, in.Name, in.Description, nullIfEmpty(in.GroupID), in.FolderID, payload, in.OwnerID, now)
-	if err != nil {
-		return nil, fmt.Errorf("create dashboard: %w", err)
 	}
 	if err := contentlanguage.Validate(ctx, tx, platformLocale, "dashboard", id); err != nil {
 		return nil, err
@@ -171,6 +161,23 @@ func (r *Repo) CreateDashboard(ctx context.Context, in DashboardWrite) (*domain.
 		return nil, err
 	}
 	return r.dashboardByID(ctx, id)
+}
+
+func insertDashboard(ctx context.Context, tx *sql.Tx, id string, in DashboardWrite, locale string,
+	published bool, now time.Time) error {
+	payload, err := marshalDashboardBody(in.Body, locale)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO dashboards (id, name, description, group_id, folder_id, body, version, created_by,
+			created_at, updated_at, published)
+		VALUES ($1, $2, $3, $4, $5, $6, 1, $7, $8, $8, $9)`,
+		id, in.Name, in.Description, nullIfEmpty(in.GroupID), in.FolderID, payload, in.OwnerID, now, published)
+	if err != nil {
+		return fmt.Errorf("create dashboard: %w", err)
+	}
+	return nil
 }
 
 func (r *Repo) UpdateDashboard(ctx context.Context, id string, in DashboardWrite,
@@ -184,19 +191,33 @@ func (r *Repo) UpdateDashboard(ctx context.Context, id string, in DashboardWrite
 	if err != nil {
 		return nil, err
 	}
-	body := in.Body
-	if platformLocale != "" {
+	if err := updatePublishedDashboard(ctx, tx, id, in, expectedVersion, platformLocale, false); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return r.dashboardByID(ctx, id)
+}
+
+func marshalDashboardBody(body domain.DashboardBody, locale string) ([]byte, error) {
+	if locale != "" {
 		body.Panels = slices.Clone(body.Panels)
 		for i := range body.Panels {
 			if panel := &body.Panels[i]; len(panel.Title) != 0 || len(panel.Labels) != 0 || panel.DefaultLocale != "" {
-				panel.DefaultLocale = platformLocale
+				panel.DefaultLocale = locale
 			}
 		}
 	}
 	body.Normalize()
-	payload, err := json.Marshal(body)
+	return json.Marshal(body)
+}
+
+func updatePublishedDashboard(ctx context.Context, tx *sql.Tx, id string, in DashboardWrite,
+	expectedVersion int64, locale string, firstPublishAllowed bool) error {
+	payload, err := marshalDashboardBody(in.Body, locale)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	result, err := tx.ExecContext(ctx, `
 		UPDATE dashboards SET
@@ -204,27 +225,22 @@ func (r *Repo) UpdateDashboard(ctx context.Context, id string, in DashboardWrite
 			description = $3,
 			body        = $4,
 			version     = version + 1,
-			updated_at  = $5
-		WHERE id = $1 AND version = $6`,
+			updated_at  = $5,
+			published   = true
+		WHERE id = $1 AND version = $6 AND (published OR $7)`,
 		id, in.Name, in.Description, payload, time.Now().UTC().Truncate(time.Second),
-		expectedVersion)
+		expectedVersion, firstPublishAllowed)
 	if err != nil {
-		return nil, fmt.Errorf("update dashboard: %w", err)
+		return fmt.Errorf("update dashboard: %w", err)
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if affected == 0 {
-		return nil, httpx.ErrConflict
+		return httpx.ErrConflict
 	}
-	if err := contentlanguage.Validate(ctx, tx, platformLocale, "dashboard", id); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return r.dashboardByID(ctx, id)
+	return contentlanguage.Validate(ctx, tx, locale, "dashboard", id)
 }
 
 func (r *Repo) DeleteDashboard(ctx context.Context, id string, expectedVersion int64) error {
@@ -244,7 +260,7 @@ func (r *Repo) DeleteDashboard(ctx context.Context, id string, expectedVersion i
 }
 
 func (r *Repo) dashboardByID(ctx context.Context, id string) (*domain.Dashboard, error) {
-	row := r.db.QueryRowContext(ctx, `SELECT `+dashboardColumns+` FROM dashboards d WHERE d.id = $1`, id)
+	row := r.db.QueryRowContext(ctx, `SELECT `+dashboardColumns+`, true FROM dashboards d WHERE d.id = $1`, id)
 	return scanDashboard(row)
 }
 
@@ -254,7 +270,7 @@ func scanDashboard(row scanner) (*domain.Dashboard, error) {
 		body []byte
 	)
 	err := row.Scan(&item.ID, &item.Name, &item.Description, &item.GroupID, &item.FolderID, &body,
-		&item.Version, &item.CreatedBy, &item.CreatedAt, &item.UpdatedAt)
+		&item.Version, &item.Published, &item.CreatedBy, &item.CreatedAt, &item.UpdatedAt, &item.CanEdit)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, httpx.ErrNotFound
 	}

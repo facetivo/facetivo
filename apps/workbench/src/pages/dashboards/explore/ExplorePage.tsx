@@ -10,6 +10,7 @@ import { SLOTS, type PanelUnit } from '../../../chart-spec/model/spec'
 import { useSpace } from '../../../state/space'
 import { workspaceRouteID } from '../../../routing/workspaceUrl'
 import { dashboardDrafts } from '../../../state/dashboardDraft'
+import { useDashboardDraft, type EmbeddedPanelSource } from '../model/useDashboardDraft'
 import { PageHead, useUnsavedNavigation, usePaneOpen, useContainerWidth, usePanelResize, PanelResize, PanelSearch, PANEL_HANDLE_WIDTH } from '../../shell/Pane'
 import { ConfigurationDrawer } from '../../../components/ConfigurationDrawer'
 import { Button, Combobox, Field, IconButton, InfoTip, Input, Menu, Modal, Select, Spinner, type MenuItem } from '@console/components/ui'
@@ -38,12 +39,11 @@ import { fieldDescription, fieldDisplayName, fieldTooltip, fieldUsageLabels, mea
 import { DatasetFieldDrawer, DatasetFieldTree, fieldNodeMatches } from '@console/components/dataset/fields/DatasetFieldTree'
 import ChartCard from '../../../chart-spec/render/ChartCard'
 import { fieldLabelsOf, outputLabel, pickText, structuredChartTitle, type Localized } from '../../../chart-spec/model/text'
-import { arrayParents, EXPANDED_COUNT, fieldParents, fieldPathLabel, fieldPathOf, isScalarField, mapKeySuffix, mapKeysOf } from '../../../chart-spec/model/field'
+import { arrayParents, EXPANDED_COUNT, ROW_COUNT, fieldParents, fieldPathLabel, fieldPathOf, isScalarField, mapKeySuffix, mapKeysOf } from '../../../chart-spec/model/field'
 import { useDashboardDatasets } from '../model/datasets'
 import { useColumnValues } from '../model/useColumnValues'
 import '../board/dashboard-content.css'
 import {
-  answerKeys,
   arrayGrainChange,
   asChartPanel,
   parseDashboardBody,
@@ -63,6 +63,8 @@ import {
   measureKey,
   newDefinitionMeasure,
   panelPosition,
+  panelQueryShape,
+  panelSlotShape,
   groupConditions,
   readFilters,
   readPanelForm,
@@ -350,14 +352,15 @@ function FieldSection({ kind, label, expanded, onToggle, children }: {
  * is being asked in the middle, and how it is drawn on the right. A form that asked all three in one
  * stack of dropdowns made a person scroll to compare a field with the picture it produced.
  */
-export function ExplorePage() {
+export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource } = {}) {
   const columnsSlotId = useId()
   const renameId = useId()
   const renameInput = useRef<HTMLInputElement>(null)
   const [renaming, setRenaming] = useState<{ key: string; trigger: string; original: string; name?: Localized }>()
   const { homeKey } = useSpace()
-  const { id: boardRef = '', panelId } = useParams()
-  const id = workspaceRouteID(boardRef)
+  const route = useParams()
+  const id = workspaceRouteID(embedded?.id ?? route.id ?? '')
+  const panelId = embedded ? embedded.panelId : route.panelId
   const { t, locale, errorText } = useI18n()
   const space = useSpace()
   const navigate = useNavigate()
@@ -368,21 +371,25 @@ export function ExplorePage() {
     return { dashboard: parseDashboard(result.dashboard) }
   } })
   const dashboard = dashboardQuery.data?.dashboard
+  const sharedQuery = useDashboardDraft(id, dashboard?.canEdit === true)
+  const shared = dashboard?.canEdit ? sharedQuery.data?.draft : undefined
   // A panel is applied to a plan, not to the store, and the plan outlives this page. Reading the
   // stored body instead made a panel added a minute ago look like a panel that does not exist — so
   // editing it started over and asked for its dataset again.
-  const boardDraft = dashboard ? dashboardDrafts.get(homeKey, dashboard.id) : null
+  const local = dashboard ? dashboardDrafts.get(homeKey, dashboard.id) : null
+  const boardDraft = local ?? shared
   const body = boardDraft?.body ?? dashboard?.body ?? null
   const editing = body?.panels.find((one) => one.id === panelId)
+  const originalForm = useMemo(() => editing ? readPanelForm(editing) : undefined, [editing])
 
   const [params] = useSearchParams()
-  const sectionId = editing?.section ?? (!panelId ? params.get('section') ?? '' : '')
+  const sectionId = editing?.section ?? (!panelId ? embedded?.sectionId ?? params.get('section') ?? '' : '')
   const section = body?.sections?.find((one) => one.id === sectionId)
   const draftKey = panelId ?? (sectionId ? `new:${sectionId}` : 'new')
   const address = `${homeKey}:${id}:${draftKey}`
   const boardParams = new URLSearchParams(params)
   boardParams.delete('section')
-  const returnToBoard = space.href(`/dashboard/${id}${boardParams.size ? `?${boardParams}` : ''}`)
+  const returnToBoard = embedded?.returnTo ?? space.href(`/dashboard/${id}${boardParams.size ? `?${boardParams}` : ''}`)
 
   const [form, setForm] = useState<PanelForm | null>(null)
   const [columnsOpenFor, setColumnsOpenFor] = useState('')
@@ -424,29 +431,32 @@ export function ExplorePage() {
   const openedAddress = useRef('')
   const baseline = useRef('')
   const openedVersion = useRef(0)
+  const openedDraftVersion = useRef(0)
   const dirty = form !== null && baseline.current !== '' && JSON.stringify(form) !== baseline.current
   const navigation = useUnsavedNavigation(dirty)
   useBeforeUnload((event) => {
-    if (!boardDraft) return
+    if (!local) return
     event.preventDefault()
     event.returnValue = ''
   })
 
   useEffect(() => {
     if (!form || openedAddress.current !== address) return
-    if (dirty) dashboardDrafts.setPanel(homeKey, id, draftKey, { form, baseVersion: openedVersion.current })
+    if (dirty) dashboardDrafts.setPanel(homeKey, id, draftKey, { form, baseVersion: openedVersion.current, draftVersion: openedDraftVersion.current })
     else dashboardDrafts.clearPanel(homeKey, id, draftKey)
   }, [form, homeKey, id, draftKey, address, dirty])
 
   useEffect(() => {
-    if (!dashboard || !body || (panelId && !editing) || (sectionId && !section)) return
+    if (!dashboard || !body || dashboard.canEdit === false || dashboard.canEdit === true && !sharedQuery.isSuccess ||
+      (panelId && !editing) || (sectionId && !section)) return
     if (openedAddress.current === address) return
     openedAddress.current = address
-    const original = editing ? readPanelForm(editing) : emptyForm()
+    const original = originalForm ? { ...originalForm } : emptyForm()
     if (section) original.dataset = section.dataset
     baseline.current = JSON.stringify(original)
     const restored = dashboardDrafts.getPanel(homeKey, id, draftKey)
     openedVersion.current = restored?.baseVersion ?? boardDraft?.baseVersion ?? dashboard.version
+    openedDraftVersion.current = restored?.draftVersion ?? (local ? local.draftVersion ?? 0 : shared?.version ?? 0)
     const opened = restored?.form ?? original
     const resolved = section ? { ...opened, dataset: section.dataset, timezone: '' } : opened
     setForm(resolved)
@@ -456,7 +466,8 @@ export function ExplorePage() {
     setSourceDraft(resolved.dataset)
     setSourceOpen(!section && !resolved.dataset)
     setProblem('')
-  }, [dashboard, body, editing, section, sectionId, homeKey, id, panelId, draftKey, address, boardDraft?.baseVersion])
+  }, [dashboard, body, editing, section, sectionId, homeKey, id, panelId, draftKey, address, boardDraft?.baseVersion,
+    shared?.version, sharedQuery.isSuccess, local, originalForm])
 
   const datasetsQuery = useDashboardDatasets(homeKey, sourceOpen)
   const datasets = datasetsQuery.data ?? []
@@ -643,7 +654,7 @@ export function ExplorePage() {
     //
     // A declared measure is already a fold under a name: `impressions` is not a column to count, it is
     // `sum(impressions)` written down, and wrapping it again asks for a column nobody has.
-    if (definitionMeasureName(spec)) return addMeasure(spec)
+    if (definitionMeasureName(spec) || spec === ROW_COUNT || spec === EXPANDED_COUNT) return addMeasure(spec)
     const declared = measures.some((one) => one.name === spec)
     const field = fieldOf(measureBase(spec))
     if (rawChart && (!field?.show || field.type !== 'number')) return
@@ -674,7 +685,7 @@ export function ExplorePage() {
       const keep = isRaw(current.kind) === isRaw(kind)
       const single = kind === 'number' || kind === 'histogram' || SLOTS[kind].series === 1
       const compatible = keep ? current.measures.filter((spec) => kind !== 'boxplot' ||
-        !definitionMeasureName(spec) && (!current.expandArrays?.length || arrayParents(measureBase(spec)).length)) : []
+        spec !== ROW_COUNT && !definitionMeasureName(spec) && (!current.expandArrays?.length || arrayParents(measureBase(spec)).length)) : []
       const measures = single ? compatible.slice(0, 1) : compatible
       return { ...current, kind, measures, rightAxis: keep && !single ? current.rightAxis : [] }
     })
@@ -699,8 +710,10 @@ export function ExplorePage() {
   }
 
   const expandedCountLabel = t((expandArrays?.length ?? 0) > 1 ? 'dashboards.expandedRowCount' : 'dashboards.elementCount')
+  const rowCountLabel = t('dashboards.rowCount')
   const measureLabel = (spec: string) => {
     if (spec === EXPANDED_COUNT) return expandedCountLabel
+    if (spec === ROW_COUNT) return rowCountLabel
     const definition = definitionMeasureName(spec)
     if (definition) return label(dataDefinitions.find((one) => one.name === definition)) || definition
     const name = measureBase(spec)
@@ -716,11 +729,11 @@ export function ExplorePage() {
   }
 
   const onRight = (value: PanelForm, at: number) =>
-    value.rightAxis.includes(measureKey(value.measures[at]))
+    value.rightAxis.includes(measureKey(value.measures[at], value.measureAliases))
 
   const toggleAxis = (at: number) => {
     if (!form) return
-    const key = measureKey(form.measures[at])
+    const key = measureKey(form.measures[at], form.measureAliases)
     patch({
       rightAxis: form.rightAxis.includes(key)
         ? form.rightAxis.filter((one) => one !== key)
@@ -728,11 +741,17 @@ export function ExplorePage() {
     })
   }
 
-  const question = useMemo(() => form ? buildQuestion(form) : undefined, [form])
+  const question = useMemo(() => {
+    if (!form) return undefined
+    const comparable = originalForm && { ...originalForm, dataset: section?.dataset ?? originalForm.dataset }
+    return comparable && editing?.question && panelQueryShape(form) === panelQueryShape(comparable) ? editing.question : buildQuestion(form)
+  }, [form, originalForm, editing?.question, section?.dataset])
+  const viz = useMemo(() => form ? figure(form, originalForm && panelSlotShape(form) === panelSlotShape(originalForm) ? editing?.viz : undefined) : undefined,
+    [form, originalForm, editing?.viz])
   const ready = form !== null && formReady(form)
   const styled = form !== null && hasStyle(form.kind)
   const shownTab = tab === 'style' && !styled ? 'chart' : tab
-  const keysOfAnswer = useMemo(() => form ? answerKeys(form) : [], [form])
+  const keysOfAnswer = useMemo(() => question?.select.map(({ key }) => key) ?? [], [question])
   const declaredLabels = useMemo(() => fieldLabelsOf(shape, question), [shape, question])
   const displayLabels = useMemo(() => fieldLabelsOf(shape, question, { semantic: true }), [shape, question])
   const shownName = (key: string, fallback = key) =>
@@ -744,7 +763,7 @@ export function ExplorePage() {
   // One boxplot slot produces several percentiles. The median carries its label.
   const boxplotLabelKey = form?.kind === 'boxplot'
     ? question?.select.find(({ expr }) => expr.fn === 'percentile' && expr.args?.[1]?.value === '0.5')?.key : undefined
-  const selectedMeasureKey = (spec: string) => boxplotLabelKey ?? measureKey(spec)
+  const selectedMeasureKey = (spec: string) => boxplotLabelKey ?? measureKey(spec, form?.measureAliases)
   const chipID = (slot: 'rows' | 'columns' | 'measures', spec: string) => `${renameId}-${slot}-${encodeURIComponent(spec)}`
   const renameOption = (key: string, trigger: string, fallback: string): MenuItem => ({
     label: t('dashboards.renameField'), icon: <PencilIcon size={13} />,
@@ -792,7 +811,7 @@ export function ExplorePage() {
   // which on a warehouse is a query nobody typed.
   const preview: DashboardPanel | null = useMemo(
     () =>
-      form && ready
+      form && ready && viz
       ? {
           id: 'preview',
           x: 0,
@@ -801,7 +820,7 @@ export function ExplorePage() {
           h: 8,
           dataset: form.dataset,
           question,
-          viz: figure(form),
+          viz,
           title: trimLocalizedValue(form.title),
           filters: form.filters,
           ...(form.timezone ? { timezone: form.timezone } : {}),
@@ -810,7 +829,7 @@ export function ExplorePage() {
           ...(form.defaultLocale ? { defaultLocale: form.defaultLocale } : {}),
         }
       : null,
-    [form, ready, question],
+    [form, ready, question, viz],
   )
 
   const previewFilters = useMemo(() => {
@@ -821,7 +840,7 @@ export function ExplorePage() {
   // Nothing is awaited here: applying a panel is a write to memory and a route change, so there is no
   // moment in between for the button to say it is working on it.
   const apply = () => {
-    if (!dashboard || !body || !form || !ready || (sectionId && !section)) return
+    if (!dashboard || !body || !form || !ready || !viz || (sectionId && !section)) return
     setProblem('')
     try {
       // The panel's own id, not the dashboard's: the two are both called `id` in this page's scope,
@@ -835,8 +854,8 @@ export function ExplorePage() {
         id: panelID,
         x: position.x, y: position.y, w: position.w, h: position.h,
         ...(section ? { section: section.id } : { dataset: form.dataset }),
-        question: buildQuestion(form),
-        viz: figure(form),
+        question,
+        viz,
         // The display can derive a title in the reader's language when the author leaves it blank.
         title: trimLocalizedValue(form.title),
         ...(form.filters.length ? { filters: form.filters } : {}),
@@ -854,7 +873,8 @@ export function ExplorePage() {
         name: boardDraft?.name ?? dashboard.name,
         description: boardDraft?.description ?? dashboard.description,
         body: updatedBody,
-        baseVersion: boardDraft?.baseVersion ?? openedVersion.current,
+        baseVersion: openedVersion.current,
+        draftVersion: openedDraftVersion.current,
       })
       dashboardDrafts.clearPanel(homeKey, id, draftKey)
       navigation.afterSave(returnToBoard)
@@ -863,11 +883,12 @@ export function ExplorePage() {
     }
   }
 
-  if (dashboardQuery.isError || dashboard && ((panelId && !editing) || (sectionId && !section))) {
+  if (dashboardQuery.isError || sharedQuery.isError || dashboard?.canEdit === false ||
+      dashboard && (dashboard.canEdit !== true || sharedQuery.isSuccess) && ((panelId && !editing) || (sectionId && !section))) {
     return <main className="wb-main">
       <PageHead><h1 className="wb-page-title">{t('dashboards.exploreEdit')}</h1></PageHead>
-      <div className="content"><p className="field-error">{dashboardQuery.error instanceof Error ? dashboardQuery.error.message : t('dashboards.notFound')}</p>
-        <Button onClick={() => void dashboardQuery.refetch()}>{t('common.retry')}</Button>
+      <div className="content"><p className="field-error">{dashboardQuery.error?.message ?? sharedQuery.error?.message ?? t('dashboards.notFound')}</p>
+        <Button onClick={() => { void dashboardQuery.refetch(); if (dashboard?.canEdit) void sharedQuery.refetch() }}>{t('common.retry')}</Button>
         <Button variant="ghost" onClick={() => navigate(returnToBoard)}>{t('dashboards.back')}</Button>
       </div>
     </main>
@@ -899,7 +920,9 @@ export function ExplorePage() {
   const needleLower = needle.trim().toLocaleLowerCase(locale)
   const localeOfFields = shape?.defaultLocale ?? 'en'
   const matches = (...values: string[]) => values.some((value) => value.toLocaleLowerCase(locale).includes(needleLower))
-  const showExpandedCount = elementGrain && !rawChart && form.kind !== 'boxplot' && matches(expandedCountLabel)
+  const countSpec = elementGrain ? EXPANDED_COUNT : ROW_COUNT
+  const countLabel = elementGrain ? expandedCountLabel : rowCountLabel
+  const showCount = Boolean(shape) && !rawChart && form.kind !== 'boxplot'
   const columnsFor = (role: ColumnRole) => fieldsForRole(catalog, role, (field) => field.key ? matches(field.key.value, field.path)
     : fieldNodeMatches(field.node, needle, localeOfFields, locale, t))
   const columnGroups = { dimension: columnsFor('dimension'), aggregatable: columnsFor('aggregatable'), filterable: columnsFor('filterable') }
@@ -908,7 +931,7 @@ export function ExplorePage() {
   const matchingDefinitions = dataDefinitions.filter((one) => matches(one.name, label(one), one.description, one.expression))
   const fieldSections: { kind: FieldGroup; label: MessageKey; hasFields: boolean }[] = [
     { kind: 'dimension', label: fieldUsageLabels.dimension, hasFields: columnGroups.dimension.length > 0 },
-    { kind: 'aggregatable', label: fieldUsageLabels.aggregatable, hasFields: columnGroups.aggregatable.length > 0 || showExpandedCount },
+    { kind: 'aggregatable', label: fieldUsageLabels.aggregatable, hasFields: columnGroups.aggregatable.length > 0 || showCount && matches(countLabel) },
     { kind: 'measure', label: 'datasets.tabMeasures', hasFields: matchingMeasures.length > 0 },
     { kind: 'definitions', label: 'dashboards.fieldGroupDefinitions', hasFields: matchingDefinitions.length > 0 },
     { kind: 'filterable', label: 'dashboards.fieldGroupFilters', hasFields: columnGroups.filterable.length > 0 },
@@ -1069,15 +1092,15 @@ export function ExplorePage() {
       </div>
     })
     return <>
-      {kind === 'aggregatable' && showExpandedCount ?
-        <div className="wb-explore-field-row" role="group" aria-label={expandedCountLabel}
-          draggable={canAddMeasure && !form.measures.includes(EXPANDED_COUNT)}
-          onDragStart={() => setDragging({ name: EXPANDED_COUNT, kind: 'measure' })} onDragEnd={() => setDragging(null)}>
+      {kind === 'aggregatable' && showCount && matches(countLabel) ?
+        <div className="wb-explore-field-row" role="group" aria-label={countLabel}
+          draggable={canAddMeasure && !form.measures.includes(countSpec)}
+          onDragStart={() => setDragging({ name: countSpec, kind: 'measure' })} onDragEnd={() => setDragging(null)}>
           <span className="wb-explore-field wb-explore-catalog-label">
-            <span className="wb-explore-field-name">{expandedCountLabel}</span>
+            <span className="wb-explore-field-name">{countLabel}</span>
           </span>
-          {addFieldAction(expandedCountLabel, canAddMeasure && !form.measures.includes(EXPANDED_COUNT)
-            ? () => addMeasure(EXPANDED_COUNT) : undefined, form.measures.includes(EXPANDED_COUNT))}
+          {addFieldAction(countLabel, canAddMeasure && !form.measures.includes(countSpec)
+            ? () => addMeasure(countSpec) : undefined, form.measures.includes(countSpec))}
         </div> : null}
       {columnGroups[kind].map((field) => renderColumn(field, kind))}
     </>
@@ -1106,8 +1129,7 @@ export function ExplorePage() {
     }
     const taken = new Set(form.measures.filter(Boolean))
     return [
-      ...(elementGrain && form.kind !== 'boxplot' && !taken.has(EXPANDED_COUNT)
-        ? [{ label: expandedCountLabel, onSelect: () => addMeasure(EXPANDED_COUNT) }] : []),
+      ...(showCount && !taken.has(countSpec) ? [{ label: countLabel, onSelect: () => addMeasure(countSpec) }] : []),
       ...kept(elementGrain ? [] : measures).filter((one) => !taken.has(one.name))
         .map((one) => ({ label: label(one), onSelect: () => addMeasure(one.name) })),
       ...matchingDefinitions.filter((one) => acceptsMetricDefinition && one.kind === 'metric' && !hasDefinition(one))
@@ -1210,7 +1232,7 @@ export function ExplorePage() {
         {form[where].map((name, at) => {
           const [column, grain] = name.split('@')
           const field = fieldOf(column)
-          const key = dimensionKey(name)
+          const key = dimensionKey(name, form.dimensionAliases)
           const trigger = chipID(where, name)
           const original = fieldLabel(column)
           const nameOf = shownName(key, original)

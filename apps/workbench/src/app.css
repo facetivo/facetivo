@@ -2309,7 +2309,7 @@
 
 /* Expanded, the panel is the chat column: the thread steps aside instead of being
  * squeezed to a sliver, which is what a share-of-the-split could never avoid. */
-.wb-artifacts-expanded .wb-main:not(.wb-chat-pane) {
+.wb-artifacts-expanded .wb-page-host > .wb-main:not(.wb-chat-pane) {
   display: none;
 }
 

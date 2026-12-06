@@ -27,6 +27,7 @@ import type {
   EffectiveHandbookDefaults,
   Dashboard,
   DashboardBody,
+  DashboardDraft,
   DashboardFolder,
   DashboardSummary,
   CreateDataSourcePayload,
@@ -1362,6 +1363,31 @@ export const workbenchApi = {
 
   dashboard: (id: string) =>
     workbenchRequest<{ dashboard: Dashboard }>(`/dashboards/${encodeURIComponent(id)}`),
+
+  dashboardDraft: (id: string) =>
+    workbenchRequest<{ draft: DashboardDraft | null }>(`/dashboards/${encodeURIComponent(id)}/draft`),
+
+  createDashboardDraft: (payload: DashboardInput) =>
+    workbenchRequest<{ dashboard: Dashboard; draft: DashboardDraft }>('/dashboards/drafts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  saveDashboardDraft: (id: string, payload: Pick<DashboardInput, 'name' | 'description' | 'body'> & {
+    expectedDraftVersion: number; baseVersion: number
+  }) => workbenchRequest<{ draft: DashboardDraft }>(`/dashboards/${encodeURIComponent(id)}/draft`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  }),
+
+  publishDashboardDraft: (id: string, expectedDraftVersion: number) =>
+    workbenchRequest<{ dashboard: Dashboard }>(`/dashboards/${encodeURIComponent(id)}/draft/publish`, {
+      method: 'POST',
+      body: JSON.stringify({ expectedDraftVersion }),
+    }),
+
+  discardDashboardDraft: (id: string, version: number) =>
+    workbenchRequest<void>(`/dashboards/${encodeURIComponent(id)}/draft${toQuery({ version })}`, { method: 'DELETE' }),
 
   // Where dashboards can be put. The page builds one tree from this and the list above. `total` is
   // what the tree would hold if it were not cut at the ceiling.

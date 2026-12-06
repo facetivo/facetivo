@@ -24,24 +24,51 @@ func (s *DatasetService) QueryStructuredDataset(ctx context.Context, actor *doma
 	if err != nil {
 		return nil, err
 	}
-	decl, err := s.loadDataset(ctx, actor, slug, groupID)
+	question, declared, err := s.bindStructuredDataset(ctx, actor, groupID, slug, build)
 	if err != nil {
 		return nil, err
 	}
+	return s.runDatasetQuery(ctx, actor, question, declared, domainID, false)
+}
+
+// ValidateStructuredDataset checks a panel against the same permissions, expressions and dialect
+// as execution. It prepares the query without opening the datasource or reading the answer cache.
+func (s *DatasetService) ValidateStructuredDataset(ctx context.Context, actor *domain.User, groupID, slug string,
+	build func(*domain.Dataset) (domain.Question, error)) error {
+	if err := s.RequireQueryGroup(ctx, actor, groupID); err != nil {
+		return err
+	}
+	question, declared, err := s.bindStructuredDataset(ctx, actor, groupID, slug, build)
+	if err != nil {
+		return err
+	}
+	asked, err := s.prepareBound(ctx, actor, question, declared, "")
+	if err == nil && !asked.local {
+		_, err = asked.statement()
+	}
+	return err
+}
+
+func (s *DatasetService) bindStructuredDataset(ctx context.Context, actor *domain.User, groupID, slug string,
+	build func(*domain.Dataset) (domain.Question, error)) (domain.Question, map[string]*domain.Dataset, error) {
+	decl, err := s.loadDataset(ctx, actor, slug, groupID)
+	if err != nil {
+		return domain.Question{}, nil, err
+	}
 	question, err := build(decl)
 	if err != nil {
-		return nil, err
+		return domain.Question{}, nil, err
 	}
 	validBase := question.From == (domain.Source{Dataset: question.From.Dataset, As: question.From.As}) &&
 		(question.From.Dataset == "" || question.From.Dataset == decl.Slug)
 	if !validBase || len(question.With)+len(question.UnionAll) != 0 || !onlyArrayExpansions(question.Joins) {
-		return nil, httpx.ValidationError(map[string]string{"from.dataset": "A structured panel reads its selected dataset. Use Dataset SQL for multiple sources."})
+		return domain.Question{}, nil, httpx.ValidationError(map[string]string{"from.dataset": "A structured panel reads its selected dataset. Use Dataset SQL for multiple sources."})
 	}
 	if err := s.bindStructuredDefinitions(WithDataDefinitionSnapshot(ctx), definitions.ForWorkspace(actor, groupID), decl, &question); err != nil {
-		return nil, err
+		return domain.Question{}, nil, err
 	}
 	question.From.Dataset = decl.Slug
-	return s.runDatasetQuery(ctx, actor, question, map[string]*domain.Dataset{decl.Slug: decl}, domainID, false)
+	return question, map[string]*domain.Dataset{decl.Slug: decl}, nil
 }
 
 func onlyArrayExpansions(joins []domain.Join) bool {

@@ -1,7 +1,7 @@
 import './chat-content.css'
 import { newID } from '@console/lib/id'
 import { collectPages } from '@console/lib/pages'
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { AssistantRuntimeProvider, SelectionToolbarPrimitive, SuggestionPrimitive, ThreadPrimitive, useExternalStoreRuntime } from '@assistant-ui/react'
@@ -36,9 +36,11 @@ import { ConversationThread } from './thread/ConversationThread'
 import { QuestionPanel, questionDraftKey, type ModelChoice } from './composer/ChatControls'
 import ChatComposer, { type StagedPreset } from './composer/ChatComposer'
 import { MAX_BRIEFS_PER_MESSAGE } from './composer/HandbookPicker'
-import { useArtifactWorkspace } from './artifacts/useArtifactWorkspace'
+import { artifactDashboardKey, useArtifactWorkspace } from './artifacts/useArtifactWorkspace'
+import { artifactAt, withMessageDashboard, withoutMessageDashboard } from './artifacts/artifactReference'
+import { dashboardDraftQueryKey } from '../dashboards/model/dashboard'
 import { ConversationChartScope } from '../../chart-spec/render/ConversationChartScope'
-import { convertProjectedMessage, projectConversation, submissionText } from './state/conversationProjection'
+import { convertProjectedMessage, dashboardArtifact, projectConversation, submissionText } from './state/conversationProjection'
 import type { RichComposerHandle } from './composer/RichComposer'
 import {
   conversationSpaceKey, getConversationStore, answerBlock, interactionMatchesQuestion, isVersionedQuestion, makeOptimistic, turnIsActive, useConversationStore,
@@ -46,6 +48,7 @@ import {
 } from './state/conversationStore'
 
 type DraftBrief = Pick<BriefSummary, 'id' | 'title' | 'version'>
+const ArtifactDashboard = lazy(() => import('../dashboards/board/DashboardPage').then(({ DashboardPage }) => ({ default: DashboardPage })))
 
 // A fenced block that says it is SQL, counted rather than interpreted: the point is to tell somebody
 // "this answer contains queries" before they hand it to a reader, not to rewrite their answer.
@@ -95,6 +98,12 @@ function ConversationPage({ scope, activeId, store, state }: {
   const [historyOpen, setHistoryOpen] = usePaneOpen('chat', false)
   const [search, setSearch] = useSearchParams()
   const artifactRoute = search.get('artifact')
+  const conversationHref = (id: string, settings = false) => {
+    const next = new URLSearchParams(search)
+    if (settings) next.set('settings', 'outbound')
+    else next.delete('settings')
+    return space.href(`/c/${encodeURIComponent(id)}${next.size ? `?${next}` : ''}`)
+  }
   const linkedOutbound = search.get('settings') === 'outbound'
   const [outboundOpen, setOutboundOpen] = useState(false)
   const closeOutbound = () => {
@@ -266,8 +275,9 @@ function ConversationPage({ scope, activeId, store, state }: {
         target.dispatch({ type: 'submission', submission: null })
         target.dispatch({ type: 'optimistic', message: null })
         const key = `facetivo.chat.draft:${scope}:${id}`
-        if (mounted.current && !draftRef.current) setDraft(submission.content)
-        if (!readStorage(sessionStorage, key)) writeStorage(sessionStorage, key, mounted.current ? draftRef.current || submission.content : submission.content)
+        const text = withoutMessageDashboard(submission.content)
+        if (mounted.current && !draftRef.current) setDraft(text)
+        if (!readStorage(sessionStorage, key)) writeStorage(sessionStorage, key, mounted.current ? draftRef.current || text : text)
         if (submission.briefs?.length) {
           writeBriefDraft(`${key}:briefs`, submission.briefs)
           if (activeId && mounted.current) setBriefs(submission.briefs)
@@ -280,7 +290,7 @@ function ConversationPage({ scope, activeId, store, state }: {
       if (!activeId) {
         if (store.getState().submission?.clientMessageId === submission.clientMessageId) store.dispatch({ type: 'submission', submission: null })
         if (store.getState().optimistic?.id === submission.clientMessageId) store.dispatch({ type: 'optimistic', message: null })
-        if (mounted.current) navigate(space.href(`/c/${id}`))
+        if (mounted.current) navigate(conversationHref(id))
       }
       void queryClient.invalidateQueries({ queryKey: ['conversations'] })
     }
@@ -355,7 +365,7 @@ function ConversationPage({ scope, activeId, store, state }: {
     setDraft('')
     writeBriefDraft(briefKey, [])
     writeStorage(sessionStorage, stagedKey, '')
-    navigate(space.href(`/c/${id}${settings ? '?settings=outbound' : ''}`))
+    navigate(conversationHref(id, settings))
   }
 
   const send = async (content: string) => {
@@ -380,7 +390,8 @@ function ConversationPage({ scope, activeId, store, state }: {
       if (!activeId && !current && !pickedAgent) throw new Error(t('workbench.noModels'))
       const clientMessageId = newID()
       const references = briefs.map((one) => ({ ...one, href: space.href(`/handbook/${encodeURIComponent(one.id)}?tab=briefs`) }))
-      store.dispatch({ type: 'optimistic', message: makeOptimistic(id ?? '', clientMessageId, text, references) })
+      const content = withMessageDashboard(text, artifactAt(artifactRoute))
+      store.dispatch({ type: 'optimistic', message: makeOptimistic(id ?? '', clientMessageId, content, references) })
       if (!id) {
         const created = materialized.current ?? await createFromComposer()
         if (mounted.current) setPickedAgent(null)
@@ -394,7 +405,7 @@ function ConversationPage({ scope, activeId, store, state }: {
       }
       if (mounted.current) setStaged([])
       void queryClient.invalidateQueries({ queryKey: ['presets', 'installed', id] })
-      const submission = { clientMessageId, content: text, conversationId: id, briefs: references }
+      const submission = { clientMessageId, content, conversationId: id, briefs: references }
       store.dispatch({ type: 'submission', submission })
       if (references.length) {
         writeBriefDraft(briefKey, [])
@@ -408,7 +419,7 @@ function ConversationPage({ scope, activeId, store, state }: {
         if (!activeId && id) {
           writeStorage(sessionStorage, `facetivo.chat.draft:${scope}:${id}`, draftRef.current)
           writeBriefDraft(`facetivo.chat.draft:${scope}:${id}:briefs`, briefs)
-          navigate(space.href(`/c/${id}`))
+          navigate(conversationHref(id))
         }
       }
       notifyError(error)
@@ -556,7 +567,24 @@ function ConversationPage({ scope, activeId, store, state }: {
     setSearch, shellWidth, railWidth,
     historyWidth: activeId && historyOpen ? 20 * parseFloat(getComputedStyle(document.documentElement).fontSize) : 0,
     collapse: () => setArtifactsExpanded(false) })
-  const { documents, pages, openTab, strip, openArtifact, newTab, closeTab } = artifacts
+  const { documents, dashboards, openTab, strip, openArtifact, newTab, closeTab } = artifacts
+  const seenDashboardTools = useRef(new Set<string>())
+  useEffect(() => {
+    const updated = new Set<string>()
+    for (const { tool } of projected) {
+      if (!tool || seenDashboardTools.current.has(tool.id)) continue
+      const result = dashboardArtifact(tool)
+      if (!result) continue
+      seenDashboardTools.current.add(tool.id)
+      if (result.groupId === undefined || (result.groupId ?? '') === homeKey) updated.add(result.artifact.id)
+    }
+    if (updated.size > 0) void queryClient.invalidateQueries({ queryKey: ['dashboards'] })
+    for (const id of updated) {
+      void queryClient.invalidateQueries({ queryKey: ['dashboard', homeKey, id] })
+      void queryClient.invalidateQueries({ queryKey: dashboardDraftQueryKey(id) })
+      void queryClient.invalidateQueries({ queryKey: artifactDashboardKey(scope, id) })
+    }
+  }, [projected, queryClient, homeKey, scope])
   useEffect(() => {
     if (narrow || !artifacts.open) setArtifactsExpanded(false)
   }, [narrow, artifacts.open, setArtifactsExpanded])
@@ -566,7 +594,7 @@ function ConversationPage({ scope, activeId, store, state }: {
       if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(reference)) {
         const { document } = await api.getDocument(reference)
         if (!mounted.current) return
-        if ((document.groupId ?? '') === homeKey) openArtifact(document.id)
+        if ((document.groupId ?? '') === homeKey) openArtifact({ kind: 'document', id: document.id })
         else push('error', t('workbench.artifactNotFound'))
         return
       }
@@ -581,12 +609,27 @@ function ConversationPage({ scope, activeId, store, state }: {
       }
       if (!mounted.current) return
       const page = items.find((one) => one.id === reference) ?? items.find((one) => one.slug === reference)
-      if (page) openArtifact(page.id)
+      if (page) openArtifact({ kind: 'document', id: page.id })
       else push('error', t('workbench.artifactNotFound'))
     } catch (error) { if (mounted.current) notifyError(error) }
   }
-  const emptyTurn = inFlight && !snapshot?.items.some((message) => message.turnId === turn?.id && message.role !== 'user' && (message.content || message.reasoning)) && !snapshot?.tools.some((tool) => tool.turnId === turn?.id)
+  const openDashboardReference = (id: string, groupId?: string | null) => {
+    const artifact = artifactAt(`dashboard:${id}`)
+    if (!artifact) return
+    if (groupId !== undefined && (groupId ?? '') !== homeKey) {
+      navigate(spaceHref(groupId ?? '', `/dashboard/${encodeURIComponent(artifact.id)}`))
+      return
+    }
+    openArtifact(artifact)
+  }
   const artifactOnly = narrow && artifactRoute !== null
+  const visibleArtifact = artifactRoute !== null ? artifactAt(artifactRoute) : openTab?.artifact
+  const artifactHref = visibleArtifact ? space.href(`/${visibleArtifact.kind === 'dashboard' ? 'dashboard' : 'doc'}/${encodeURIComponent(visibleArtifact.id)}`) : undefined
+  const artifactContent = visibleArtifact?.kind === 'dashboard' ? <Suspense fallback={<Spinner />}>
+    <ArtifactDashboard key={`${scope}:${visibleArtifact.id}`} boardId={visibleArtifact.id} embedded />
+  </Suspense> : visibleArtifact?.kind === 'document' ? <ArtifactBody documentId={visibleArtifact.id} scope={scope} homeKey={homeKey}
+    readOnly={phone} showOpenDocument={artifactOnly} /> : <PagePicker documents={documents} dashboards={dashboards} onPick={openArtifact} />
+  const emptyTurn = inFlight && !snapshot?.items.some((message) => message.turnId === turn?.id && message.role !== 'user' && (message.content || message.reasoning)) && !snapshot?.tools.some((tool) => tool.turnId === turn?.id)
   const artifactHeading = useRef<HTMLHeadingElement>(null)
   const artifactTrigger = useRef<HTMLButtonElement>(null)
   const previousArtifactOnly = useRef(artifactOnly)
@@ -619,10 +662,8 @@ function ConversationPage({ scope, activeId, store, state }: {
           if (!artifactsExpanded) press('chat.artifact.open')
           setArtifactsExpanded(!artifactsExpanded)
         }} onClose={artifacts.close}
-        documentHref={openTab?.docId ? space.href(`/doc/${encodeURIComponent(openTab.docId)}`) : undefined}>
-        {openTab?.docId ? <ArtifactBody documentId={openTab.docId} scope={scope} homeKey={homeKey} readOnly={phone} showOpenDocument={false} />
-          : <PagePicker pages={pages} loading={documents.isPending} error={documents.error}
-            onRetry={() => void documents.refetch()} onPick={openArtifact} />}
+        artifactHref={artifactHref}>
+        {artifactContent}
       </ArtifactsPanel>
     </> : null}
       expanded={artifactsExpanded && !narrow}
@@ -650,8 +691,7 @@ function ConversationPage({ scope, activeId, store, state }: {
           aria-pressed={narrow ? undefined : artifacts.open}
           onClick={() => {
             if (narrow) {
-              if (openTab?.docId) openArtifact(openTab.docId)
-              else setSearch((previous) => { const next = new URLSearchParams(previous); next.set('artifact', ''); return next })
+              artifacts.setOpen(true)
               return
             }
             artifacts.setOpen(!artifacts.open)
@@ -702,7 +742,8 @@ function ConversationPage({ scope, activeId, store, state }: {
                   return next
                 }) } : undefined}
                 onShowQuestion={() => setQuestionReveal((value) => value + 1)}
-                onOpenPage={(reference) => void openPageReference(reference)} onRate={(id, value) => void rate(id, value)}
+                onOpenPage={(reference) => void openPageReference(reference)} onOpenDashboard={openDashboardReference}
+                onRate={(id, value) => void rate(id, value)}
                 onReuse={() => composerRef.current?.focus()} onQuote={inFlight || state.busy ? undefined : (message) => {
                   runtime.thread.composer.setQuote({ messageId: message.id, text: message.content })
                   composerRef.current?.focus()
@@ -757,11 +798,7 @@ function ConversationPage({ scope, activeId, store, state }: {
           onNext={() => setShareOpen(true)} /></div>
           : showThread ? <div className="wb-composer-band" hidden={Boolean(pending)}>{composer}</div> : null}
       </ThreadPrimitive.Root>
-      {artifactOnly ? <section className="aui-artifact-route">
-        {artifactRoute ? <ArtifactBody documentId={artifactRoute} scope={scope} homeKey={homeKey} readOnly={phone} />
-          : <PagePicker pages={pages} loading={documents.isPending} error={documents.error}
-            onRetry={() => void documents.refetch()} onPick={openArtifact} />}
-      </section> : null}
+      {artifactOnly ? <section className="aui-artifact-route">{artifactContent}</section> : null}
     </WorkPane>
     {shareOpen && activeId ? <ShareDialog conversationId={activeId} scope={scope}
       // What the text itself carries. The toggle below governs tool payloads; a SQL block written

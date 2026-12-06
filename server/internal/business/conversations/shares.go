@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -24,6 +25,8 @@ const (
 	ShareTitleLimit   = 120
 	shareMessageLimit = 200
 )
+
+var dashboardArtifactRef = regexp.MustCompile(`(?i)(?:^|\n)\[\[dashboard:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\]\]\s*$`)
 
 // A link is a loan, not a gift. Two terms, both short: a week for "look at this now", a month for
 // "keep it for the review". There is no open-ended option — a link that never ends is a link nobody
@@ -148,13 +151,22 @@ func (s *Service) publishItems(ctx context.Context, conversationID string,
 		}
 		position := len(items)
 		item := domain.ShareItem{Position: position, Role: string(message.Role), Content: message.Content}
+		if message.Role == domain.RoleUser && dashboardArtifactRef.MatchString(item.Content) {
+			item.Content = strings.TrimRight(dashboardArtifactRef.ReplaceAllString(item.Content, ""), "\n\r \t")
+		}
 		if includeTools && message.Role == domain.RoleToolResult && message.ToolCallID != "" {
 			calls, err := s.repo.ToolCallsByIDs(ctx, conversationID, []string{message.ToolCallID})
 			if err != nil {
 				return nil, err
 			}
-			// Published briefs remain workspace material, including the raw results of their tools.
-			if slices.ContainsFunc(calls, func(call domain.ToolCall) bool { return call.Name == briefReadTool || call.Name == briefSearchTool }) {
+			// Briefs and dashboard definitions remain workspace material, including raw tool results.
+			if slices.ContainsFunc(calls, func(call domain.ToolCall) bool {
+				switch call.Name {
+				case briefReadTool, briefSearchTool, "dashboard_list", "dashboard_read", "dashboard_create", "dashboard_update":
+					return true
+				}
+				return false
+			}) {
 				continue
 			}
 			for _, call := range calls {

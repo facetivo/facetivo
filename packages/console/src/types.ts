@@ -2065,6 +2065,7 @@ export interface DashboardSummary {
   version: number
   createdBy: string
   updatedAt: string
+  published?: boolean
 }
 
 export interface Dashboard {
@@ -2077,6 +2078,18 @@ export interface Dashboard {
   version: number
   createdBy: string
   createdAt: string
+  updatedAt: string
+  published?: boolean
+  canEdit?: boolean
+}
+
+export interface DashboardDraft {
+  dashboardId: string
+  name: string
+  description: string
+  body: DashboardBody
+  version: number
+  baseVersion: number
   updatedAt: string
 }
 

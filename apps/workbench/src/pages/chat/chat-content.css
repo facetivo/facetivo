@@ -363,7 +363,7 @@
   justify-content: flex-end;
 }
 
-a.wb-handbook-reference:hover {
+:is(a, button).wb-handbook-reference:hover {
   color: rgb(var(--link));
 }
 

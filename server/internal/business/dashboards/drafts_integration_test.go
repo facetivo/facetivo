@@ -1,0 +1,218 @@
+package dashboards
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/facetivo/facetivo/server/internal/business/groups"
+	"github.com/facetivo/facetivo/server/internal/domain"
+	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
+	"github.com/facetivo/facetivo/server/internal/platform/httpx"
+	"github.com/facetivo/facetivo/server/internal/platform/tooling"
+)
+
+func TestDashboardDraftCollaboration(t *testing.T) {
+	dsn := os.Getenv("DASHBOARDS_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("Set DASHBOARDS_TEST_DATABASE_URL to an empty PostgreSQL test database")
+	}
+	ctx := context.Background()
+	if err := platformdb.Migrate(ctx, dsn); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := platformdb.Open(ctx, dsn, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := pool.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	owner := &domain.User{ID: platformdb.NewID(), Role: domain.RoleOwner}
+	member := &domain.User{ID: platformdb.NewID(), Role: domain.RoleMember}
+	reader := &domain.User{ID: platformdb.NewID(), Role: domain.RoleMember}
+	home := platformdb.NewID()
+	exec(`INSERT INTO users (id, username, name, role_key, status) VALUES
+		($1,'draft-owner','Owner','owner','active'), ($2,'draft-member','Member','member','active'),
+		($3,'draft-reader','Reader','member','active')`, owner.ID, member.ID, reader.ID)
+	exec(`INSERT INTO groups (id, name, everyone, created_by) VALUES ($1, 'Public charts', true, $2)`, home, owner.ID)
+	exec(`INSERT INTO group_members (group_id, user_id) VALUES ($1,$2), ($1,$3)`, home, owner.ID, member.ID)
+	service := New(NewRepo(pool), groups.New(groups.NewRepo(pool), nil, nil), nil, nil)
+	body := domain.DashboardBody{Panels: []domain.DashboardPanel{{
+		ID: "summary", W: 6, H: 8, Viz: json.RawMessage(`{"kind":"text","text":"Team notes"}`),
+	}}}
+	input := DashboardInput{Name: "Initial draft", GroupID: &home, Description: "Draft detail", Body: body}
+	if _, _, err := service.CreateDraft(ctx, reader, input); !errors.Is(err, httpx.ErrNotFound) {
+		t.Fatalf("a non-member created a draft: %v", err)
+	}
+	board, draft, err := service.CreateDraft(ctx, owner, input)
+	if err != nil || board.Published || !board.CanEdit || board.Description != "" || len(board.Body.Panels) != 0 ||
+		draft.Version <= 0 || draft.BaseVersion != board.Version || len(draft.Body.Panels) != 1 {
+		t.Fatalf("draft is not separate from the canonical dashboard: board=%+v draft=%+v error=%v", board, draft, err)
+	}
+	if _, err := service.Get(ctx, reader, board.ID); !errors.Is(err, httpx.ErrNotFound) {
+		t.Fatalf("an open workspace reader saw the unpublished dashboard: %v", err)
+	}
+	readList, err := service.List(ctx, reader, &home, "", 1, 10)
+	if err != nil || readList.Total != 0 {
+		t.Fatalf("unpublished dashboard listed to a reader: %+v %v", readList, err)
+	}
+	editList, err := service.List(ctx, member, &home, "", 1, 10)
+	if err != nil || editList.Total != 1 || editList.Items[0].Published {
+		t.Fatalf("collaborator cannot discover the unpublished dashboard: %+v %v", editList, err)
+	}
+	if _, err := service.Update(ctx, owner, board.ID, DashboardInput{Name: "Bypassed publish", Body: body}); err == nil {
+		t.Fatal("direct PUT published a draft")
+	}
+	if shared, err := service.Draft(ctx, member, board.ID); err != nil || shared == nil || shared.Version != draft.Version {
+		t.Fatalf("the other workspace member did not see the same draft: %+v %v", shared, err)
+	}
+	save := DashboardDraftInput{
+		DashboardInput:       DashboardInput{Name: "Editor changes", Description: "Prepared for review", Body: body},
+		ExpectedDraftVersion: draft.Version,
+		BaseVersion:          board.Version,
+	}
+	next, err := service.SaveDraft(ctx, member, board.ID, save)
+	if err != nil || next.Version <= draft.Version || next.Name != "Editor changes" {
+		t.Fatalf("workspace member could not revise the shared draft: %+v %v", next, err)
+	}
+	for _, term := range []string{"Editor changes", "for review"} {
+		found, err := service.List(ctx, member, &home, term, 1, 10)
+		if err != nil || found.Total != 1 || found.Items[0].Name != next.Name || found.Items[0].Description != next.Description ||
+			found.Items[0].PanelCount != 1 || !found.Items[0].UpdatedAt.Equal(next.UpdatedAt) || found.Items[0].Published {
+			t.Fatalf("directory did not find the renamed draft by %q: %+v %v", term, found, err)
+		}
+	}
+	if found, err := service.List(ctx, member, &home, "Initial draft", 1, 10); err != nil || found.Total != 0 {
+		t.Fatalf("directory matched the unpublished shell name: %+v %v", found, err)
+	}
+	if found, err := service.List(ctx, reader, &home, next.Name, 1, 10); err != nil || found.Total != 0 {
+		t.Fatalf("draft metadata listed to a reader: %+v %v", found, err)
+	}
+	if _, err := service.SaveDraft(ctx, owner, board.ID, save); !errors.Is(err, httpx.ErrConflict) {
+		t.Fatalf("a stale edit overwrote the draft: %v", err)
+	}
+	if _, err := service.PublishDraft(ctx, owner, board.ID, draft.Version); !errors.Is(err, httpx.ErrConflict) {
+		t.Fatalf("a stale editor published a newer draft: %v", err)
+	}
+	published, err := service.PublishDraft(ctx, member, board.ID, next.Version)
+	if err != nil || !published.Published || published.Name != next.Name || len(published.Body.Panels) != 1 || published.Version != board.Version+1 {
+		t.Fatalf("publish did not apply the exact draft: %+v %v", published, err)
+	}
+	if old, err := service.Draft(ctx, owner, board.ID); err != nil || old != nil {
+		t.Fatalf("published draft was not cleared: %+v %v", old, err)
+	}
+	if read, err := service.Get(ctx, reader, board.ID); err != nil || read.Name != next.Name || read.CanEdit || !read.Published {
+		t.Fatalf("published dashboard inaccessible or editable by non-member: %+v %v", read, err)
+	}
+	if _, err := service.Draft(ctx, reader, board.ID); !errors.Is(err, httpx.ErrForbidden) {
+		t.Fatalf("open workspace reader entered draft editor: %v", err)
+	}
+	if _, err := service.Update(ctx, reader, board.ID, DashboardInput{Name: "Unauthorized", Body: body}); !errors.Is(err, httpx.ErrForbidden) {
+		t.Fatalf("open workspace reader wrote canonical content: %v", err)
+	}
+
+	save.ExpectedDraftVersion = 0
+	save.BaseVersion = published.Version
+	save.Name = "Next draft"
+	staged, err := service.SaveDraft(ctx, owner, board.ID, save)
+	if err != nil || staged.Version <= next.Version {
+		t.Fatalf("draft revision was reused after publication: %+v %v", staged, err)
+	}
+	if read, err := service.Get(ctx, reader, board.ID); err != nil || read.Name != next.Name || read.Version != published.Version {
+		t.Fatalf("staging changed the published dashboard: %+v %v", read, err)
+	}
+	if found, err := service.List(ctx, member, &home, next.Name, 1, 10); err != nil || found.Total != 1 ||
+		found.Items[0].Name != next.Name || !found.Items[0].Published || !found.Items[0].UpdatedAt.Equal(published.UpdatedAt) {
+		t.Fatalf("directory showed staged changes as published: %+v %v", found, err)
+	}
+	if found, err := service.List(ctx, member, &home, staged.Name, 1, 10); err != nil || found.Total != 0 {
+		t.Fatalf("directory search exposed a new draft title for a published dashboard: %+v %v", found, err)
+	}
+	updated, err := service.Update(ctx, owner, board.ID, DashboardInput{Name: "Legacy update", Body: body, ExpectedVersion: published.Version})
+	if err != nil || updated.Version != published.Version+1 {
+		t.Fatalf("compatible direct update failed: %+v %v", updated, err)
+	}
+	if _, err := service.PublishDraft(ctx, owner, board.ID, staged.Version); !errors.Is(err, httpx.ErrConflict) {
+		t.Fatalf("draft overwrote the changed canonical dashboard: %v", err)
+	}
+	if err := service.DiscardDraft(ctx, member, board.ID, staged.Version); err != nil {
+		t.Fatal(err)
+	}
+
+	save.BaseVersion = updated.Version
+	save.Body.Panels[0].Title = json.RawMessage(`{"en":"Draft title"}`)
+	recreated, err := service.SaveDraft(ctx, owner, board.ID, save)
+	if err != nil || recreated.Version <= staged.Version {
+		t.Fatalf("draft revision was reused after discard: %+v %v", recreated, err)
+	}
+	if err := service.DiscardDraft(ctx, owner, board.ID, staged.Version); !errors.Is(err, httpx.ErrConflict) {
+		t.Fatalf("stale discard removed newly created draft: %v", err)
+	}
+	exec(`UPDATE settings SET value = '{"locale":"zh"}' WHERE key='content.language'`)
+	if _, err := service.PublishDraft(ctx, owner, board.ID, recreated.Version); err == nil {
+		t.Fatal("published a draft missing the required translation")
+	}
+	if remaining, err := service.Draft(ctx, owner, board.ID); err != nil || remaining == nil || remaining.Version != recreated.Version {
+		t.Fatalf("failed publication did not preserve the draft: %+v %v", remaining, err)
+	}
+	if read, err := service.Get(ctx, reader, board.ID); err != nil || read.Version != updated.Version || read.Name != updated.Name {
+		t.Fatalf("failed publication changed the published dashboard: %+v %v", read, err)
+	}
+
+	t.Run("Agent editing uses the same draft and workspace", func(t *testing.T) {
+		run := func(actor *domain.User, workspace string) context.Context {
+			return tooling.WithRuntime(ctx, tooling.Runtime{Actor: actor, GroupID: workspace})
+		}
+		created, err := NewDashboardCreateTool(service).Invoke(run(owner, home), json.RawMessage(`{
+			"name":"Agent draft", "panels":[
+				{"id":"keep","x":0,"y":0,"w":6,"h":3,"viz":{"kind":"text","text":"Keep this"}},
+				{"id":"update","x":6,"y":0,"w":6,"h":3,"viz":{"kind":"text","text":"Old"}}
+			]
+		}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		made := created.(dashboardToolResult)
+		if !made.Draft || made.Artifact == nil || made.Artifact.DashboardID != made.DashboardID {
+			t.Fatalf("no draft artifact was returned: %+v", made)
+		}
+		read := json.RawMessage(fmt.Sprintf(`{"dashboardId":%q}`, made.DashboardID))
+		if _, err := NewDashboardReadTool(service).Invoke(run(owner, ""), read); !errors.Is(err, httpx.ErrNotFound) {
+			t.Fatalf("an Agent read a draft outside its workspace: %v", err)
+		}
+		visible, err := NewDashboardReadTool(service).Invoke(run(member, home), read)
+		if err != nil || len(visible.(dashboardReadOut).Panels) != 2 {
+			t.Fatalf("another member could not read the draft: %+v, %v", visible, err)
+		}
+		change := json.RawMessage(fmt.Sprintf(`{
+			"dashboardId":%q,"expectedVersion":%d,"baseVersion":%d,
+			"panels":[{"id":"update","x":6,"y":0,"w":6,"h":3,"viz":{"kind":"text","text":"Agent change"}}]
+		}`, made.DashboardID, made.Version, made.BaseVersion))
+		if _, err := NewDashboardUpdateTool(service).Invoke(run(owner, ""), change); !errors.Is(err, httpx.ErrNotFound) {
+			t.Fatalf("an Agent edited a draft outside its workspace: %v", err)
+		}
+		if _, err := NewDashboardUpdateTool(service).Invoke(run(member, home), change); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := NewDashboardUpdateTool(service).Invoke(run(member, home), change); !errors.Is(err, httpx.ErrConflict) {
+			t.Fatalf("replaying an Agent write replaced the draft: %v", err)
+		}
+		shared, err := service.Draft(ctx, owner, made.DashboardID)
+		if err != nil || len(shared.Body.Panels) != 2 || shared.Body.Panels[0].ID != "keep" ||
+			shared.Body.Panels[1].ID != "update" || !strings.Contains(string(shared.Body.Panels[1].Viz), "Agent change") {
+			t.Fatalf("Agent patch differed from the shared editor draft: %+v, %v", shared, err)
+		}
+		if _, err = service.Get(ctx, reader, made.DashboardID); !errors.Is(err, httpx.ErrNotFound) {
+			t.Fatalf("an Agent edited the published dashboard: %v", err)
+		}
+	})
+}

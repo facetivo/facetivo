@@ -2,6 +2,7 @@ import type { AppendMessage, ThreadMessageLike } from '@assistant-ui/react'
 import type { ChatMessage, ConversationTool } from '@console/types'
 import type { ConversationState } from './conversationStore'
 import { turnIsActive } from './conversationStore'
+import { artifactAt, withoutMessageDashboard } from '../artifacts/artifactReference'
 
 type Part = Exclude<ThreadMessageLike['content'], string>[number]
 export interface ProjectedMessage extends ThreadMessageLike {
@@ -173,7 +174,7 @@ export function projectConversation(state: Pick<ConversationState, 'snapshot' | 
 
 function projectUser(source: ChatMessage, optimistic = false, id = source.id): ProjectedMessage {
   return {
-    id, role: 'user', content: [{ type: 'text', id: `${id}:text`, text: source.content }],
+    id, role: 'user', content: [{ type: 'text', id: `${id}:text`, text: withoutMessageDashboard(source.content) }],
     createdAt: new Date(source.createdAt), source, actionable: false, optimistic,
     metadata: { ...metadata(source), isOptimistic: optimistic },
   }
@@ -201,5 +202,15 @@ export function documentArtifactId(result?: string): string | null {
     const id = [payload.documentId, artifact?.documentId, nested?.documentId, nested?.id, ref, artifact?.id]
       .find((value) => typeof value === 'string' && value.trim())
     return typeof id === 'string' ? id : null
+  } catch { return null }
+}
+
+export function dashboardArtifact(tool?: Pick<ConversationTool, 'name' | 'status' | 'result'>) {
+  if (tool?.status !== 'ok' || !['dashboard_create', 'dashboard_update'].includes(tool.name) || !tool.result) return null
+  try {
+    const payload = JSON.parse(tool.result) as { dashboardId?: unknown; groupId?: unknown }
+    const artifact = typeof payload.dashboardId === 'string' ? artifactAt(`dashboard:${payload.dashboardId}`) : null
+    const groupId = payload.groupId === null || typeof payload.groupId === 'string' ? payload.groupId : undefined
+    return artifact ? { artifact, groupId } : null
   } catch { return null }
 }

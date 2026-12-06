@@ -103,6 +103,26 @@ it('changes the preview shape without dropping compatible fields and filters', a
   })
 })
 
+it('edits text and style on an Agent-built table without rewriting its query or drawing bindings', async () => {
+  const question = {
+    select: [{ key: 'market', expr: { kind: 'column' as const, name: 'region' } },
+      { key: 'revenue', expr: { kind: 'column' as const, name: 'amount' } }],
+    order: [{ expr: { kind: 'column' as const, name: 'region' } },
+      { expr: { kind: 'column' as const, name: 'amount' }, desc: true }],
+  }
+  const viz = { kind: 'table' as const }
+  const nativePanel = { ...board.body.panels[0], question, viz }
+  mocks.dashboard.mockResolvedValue({ dashboard: { ...board, body: { ...board.body, panels: [nativePanel] } } })
+  const user = userEvent.setup()
+  mount()
+  const tabs = await screen.findByRole('tablist', { name: 'dashboards.mobileConfig' })
+  await user.click(within(tabs).getByRole('tab', { name: 'dashboards.tabContent' }))
+  await user.clear(panelTitle())
+  await user.type(panelTitle(), 'Recent sales')
+  await user.click(screen.getByRole('button', { name: 'dashboards.savePanel' }))
+  expect(dashboardDrafts.get('', board.id)?.body.panels[0]).toMatchObject({ question, viz, title: { en: 'Recent sales' } })
+})
+
 it('opens the complete chart picker without changing the preview until applied', async () => {
   const user = userEvent.setup()
   mount()

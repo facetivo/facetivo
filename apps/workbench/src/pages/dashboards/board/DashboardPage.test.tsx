@@ -4,18 +4,20 @@ import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { Dashboard, DashboardPanel } from '@console/types'
+import type { Dashboard, DashboardDraft, DashboardPanel } from '@console/types'
 import type { ChartChrome, ChartDisplayData } from '../../../chart-spec/render/ChartCard'
 import { DashboardGrid } from './DashboardGrid'
 import { ApiError } from '@console/lib/api'
 import { DashboardPage } from './DashboardPage'
 import { dashboardDrafts } from '../../../state/dashboardDraft'
+import { dashboardDraftQueryKey } from '../model/dashboard'
 
-const mocks = vi.hoisted(() => ({ dashboard: vi.fn(), update: vi.fn(), list: vi.fn(), folders: vi.fn(), shape: vi.fn(), values: vi.fn(),
+const mocks = vi.hoisted(() => ({ dashboard: vi.fn(), draft: vi.fn(), save: vi.fn(), publish: vi.fn(), list: vi.fn(), folders: vi.fn(), shape: vi.fn(), values: vi.fn(),
   datasets: vi.fn(), chart: vi.fn(), displayData: new Map<string, ChartDisplayData>(), phone: false }))
 vi.mock('@console/lib/analytics', () => ({ press: () => {} }))
 vi.mock('@console/lib/api', async (original) => ({ ...(await original<typeof import('@console/lib/api')>()), workbenchApi: {
-  dashboard: mocks.dashboard, updateDashboard: mocks.update, listDashboards: mocks.list, listFolders: mocks.folders,
+  dashboard: mocks.dashboard, dashboardDraft: mocks.draft, saveDashboardDraft: mocks.save,
+  publishDashboardDraft: mocks.publish, listDashboards: mocks.list, listFolders: mocks.folders,
   datasetShape: mocks.shape, listColumnValues: mocks.values, listDatasets: mocks.datasets,
 } }))
 vi.mock('../../../state/space', () => ({ useSpace: () => ({ homeKey: '', href: (path: string) => `/s/me${path}` }) }))
@@ -31,7 +33,7 @@ vi.mock('@console/i18n', async (original) => ({ ...(await original<typeof import
 vi.mock('../../shell/Pane', async (original) => ({
   ...(await original<typeof import('../../shell/Pane')>()),
   WorkPane: ({ head, action, listAction, panel, children }: Record<string, React.ReactNode>) => <main>{head}{action}{listAction}{panel}{children}</main>,
-  PageHead: ({ children }: { children: React.ReactNode }) => <header>{children}</header>,
+  PageHead: ({ children, action }: { children: React.ReactNode; action?: React.ReactNode }) => <header>{children}{action}</header>,
 }))
 vi.mock('@console/state/toast', () => ({ useToast: () => ({ push: vi.fn() }) }))
 vi.mock('../../../chart-spec/render/ChartCard', () => ({ default: function ChartCardMock(props: {
@@ -56,13 +58,14 @@ function ExploreProbe() {
   const navigate = useNavigate()
   return <><span>{dashboardDrafts.get('', 'test')?.name}</span><button onClick={() => navigate('/s/me/dashboard/test')}>Return</button></>
 }
-function mount(path = '/s/me/dashboard/test') {
+function mount(path = '/s/me/dashboard/test', options: { embedded?: boolean; client?: QueryClient } = {}) {
   const router = createMemoryRouter([
     { path: '/s/me/dashboard', element: <DashboardPage /> },
     { path: '/s/me/dashboard/:id', element: <DashboardPage /> },
     { path: '/s/me/dashboard/:id/explore', element: <ExploreProbe /> },
+    { path: '/s/me/c/chat', element: options.embedded ? <DashboardPage boardId={board.id} embedded /> : null },
   ], { initialEntries: [path] })
-  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><RouterProvider router={router} /></QueryClientProvider>)
+  render(<QueryClientProvider client={options.client ?? new QueryClient({ defaultOptions: { queries: { retry: false } } })}><RouterProvider router={router} /></QueryClientProvider>)
   return router
 }
 
@@ -85,7 +88,11 @@ beforeEach(() => {
   mocks.dashboard.mockResolvedValue({ dashboard: board })
   mocks.list.mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
   mocks.folders.mockResolvedValue({ items: [], total: 0 })
-  mocks.update.mockResolvedValue({ dashboard: { ...board, version: 4 } })
+  mocks.draft.mockResolvedValue({ draft: null })
+  mocks.save.mockImplementation(async (dashboardId, payload) => ({
+    draft: { ...payload, dashboardId, version: payload.expectedDraftVersion + 1, updatedAt: board.updatedAt },
+  }))
+  mocks.publish.mockResolvedValue({ dashboard: { ...board, version: 4 } })
   mocks.shape.mockResolvedValue({ dataset: { slug: 'orders', columns: [{ name: 'region', filter: true, show: true }] } })
   mocks.datasets.mockResolvedValue({ items: [{ slug: 'orders', name: 'Orders' }], total: 1 })
   mocks.values.mockResolvedValue({ rows: [['east'], ['west']] })
@@ -115,7 +122,7 @@ it('renames an untitled dashboard from its heading and saves changes to descript
   expect(await screen.findByRole('heading', { name: 'Untitled dashboard' })).toBeVisible()
   const name = await nameEditor(user)
   await user.clear(name)
-  expect(screen.getByRole('button', { name: 'dashboards.save' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'dashboards.saveDraft' })).toBeDisabled()
   await user.type(name, 'Regional orders')
   await user.click(screen.getByRole('button', { name: 'dashboards.more' }))
   await user.click(await screen.findByRole('menuitem', { name: 'dashboards.menuSettings' }))
@@ -131,52 +138,107 @@ it('renames an untitled dashboard from its heading and saves changes to descript
   await user.click(discard.getByRole('button', { name: 'common.keepEditing' }))
   expect(description).toHaveValue('Daily regional totals')
   await user.click(settings.getByRole('button', { name: 'dashboards.apply' }))
-  expect(mocks.update).not.toHaveBeenCalled()
-  await user.click(screen.getByRole('button', { name: 'dashboards.save' }))
-  await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('test', expect.objectContaining({
+  expect(mocks.save).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('button', { name: 'dashboards.saveDraft' }))
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledWith('test', expect.objectContaining({
     name: 'Regional orders', description: 'Daily regional totals', body: expect.objectContaining({ theme: { palette: 'cool' } }),
   })))
 })
 
 it('saves only the snapshot at click time and keeps edits made while awaiting the response dirty', async () => {
-  let resolve!: (value: { dashboard: Dashboard }) => void
-  mocks.update.mockImplementation(() => new Promise<{ dashboard: Dashboard }>((done) => { resolve = done }))
+  let resolve!: (value: { draft: DashboardDraft }) => void
+  mocks.save.mockImplementation(() => new Promise<{ draft: DashboardDraft }>((done) => { resolve = done }))
   const user = userEvent.setup()
   mount()
   const name = await nameEditor(user)
   await user.clear(name)
   await user.type(name, 'Snapshot')
-  await user.click(screen.getByRole('button', { name: 'dashboards.save' }))
-  await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1))
-  expect(mocks.update.mock.calls[0][1]).toMatchObject({ name: 'Snapshot', expectedVersion: 3 })
+  await user.click(screen.getByRole('button', { name: 'dashboards.saveDraft' }))
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1))
+  expect(mocks.save.mock.calls[0][1]).toMatchObject({ name: 'Snapshot', baseVersion: 3, expectedDraftVersion: 0 })
   await user.type(name, ' newer')
-  await act(async () => resolve({ dashboard: { ...board, name: 'Snapshot', version: 4 } }))
-  await waitFor(() => expect(dashboardDrafts.get('', 'test')?.baseVersion).toBe(4))
+  await act(async () => resolve({ draft: { ...board, dashboardId: board.id, name: 'Snapshot', baseVersion: 3, version: 4 } }))
+  await waitFor(() => expect(dashboardDrafts.get('', 'test')?.draftVersion).toBe(4))
   expect(dashboardDrafts.get('', 'test')?.name).toBe('Snapshot newer')
-  expect((screen.getByRole('button', { name: 'dashboards.save' }) as HTMLButtonElement).disabled).toBe(false)
+  expect((screen.getByRole('button', { name: 'dashboards.saveDraft' }) as HTMLButtonElement).disabled).toBe(false)
 })
 
 it('failed saves display errors and preserve the complete draft instead of marking it clean', async () => {
-  mocks.update.mockRejectedValue(new Error('Save was refused'))
+  mocks.save.mockRejectedValue(new Error('Save was refused'))
   const user = userEvent.setup()
   mount()
   const name = await nameEditor(user)
   await user.type(name, ' changed')
-  await user.click(screen.getByRole('button', { name: 'dashboards.save' }))
+  await user.click(screen.getByRole('button', { name: 'dashboards.saveDraft' }))
   expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'Save was refused')
   expect(dashboardDrafts.get('', 'test')).toMatchObject({ name: 'Original changed', baseVersion: 3 })
 })
 
 it('version conflicts show the conflict and failure reason while preserving the original baseVersion', async () => {
-  mocks.update.mockRejectedValue(new ApiError(409, { code: 'conflict', message: 'Version changed' }))
+  mocks.save.mockRejectedValue(new ApiError(409, { code: 'conflict', message: 'Version changed' }))
   const user = userEvent.setup()
   mount()
   const name = await nameEditor(user)
   await user.type(name, ' changed')
-  await user.click(screen.getByRole('button', { name: 'dashboards.save' }))
+  await user.click(screen.getByRole('button', { name: 'dashboards.saveDraft' }))
   expect(await screen.findByRole('button', { name: 'dashboards.conflict' })).toBeTruthy()
   expect(screen.getByRole('alert').textContent).toBe('Version changed')
   expect(dashboardDrafts.get('', 'test')?.baseVersion).toBe(3)
+})
+
+it('edits a dashboard in an artifact, saves the shared draft, and publishes its saved version explicitly', async () => {
+  mocks.dashboard.mockResolvedValue({ dashboard: { ...board, published: true, canEdit: true } })
+  mocks.draft.mockResolvedValue({ draft: {
+    dashboardId: board.id, name: 'Agent draft', description: '', body: board.body,
+    baseVersion: board.version, version: 6, updatedAt: board.updatedAt,
+  } })
+  mocks.publish.mockResolvedValue({ dashboard: { ...board, name: 'Human revision', version: 4 } })
+  const user = userEvent.setup()
+  const router = mount('/s/me/c/chat?artifact=dashboard:test', { embedded: true })
+  expect(await screen.findByRole('heading', { name: 'Agent draft' })).toBeVisible()
+  expect(mocks.list).not.toHaveBeenCalled()
+  const name = await nameEditor(user)
+  await user.clear(name)
+  await user.type(name, 'Human revision')
+  await user.click(screen.getByRole('button', { name: 'dashboards.saveDraft' }))
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'dashboards.saveDraft' })).not.toBeInTheDocument())
+  expect(mocks.save).toHaveBeenCalledWith(board.id, expect.objectContaining({ name: 'Human revision', baseVersion: 3, expectedDraftVersion: 6 }))
+  expect(mocks.publish).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('button', { name: 'dashboards.publish' }))
+  expect(await screen.findByRole('heading', { name: 'Human revision' })).toBeVisible()
+  expect(mocks.publish).toHaveBeenCalledWith(board.id, 7)
+  expect(router.state.location.pathname).toBe('/s/me/c/chat')
+  expect(router.state.location.search).toBe('?artifact=dashboard:test')
+})
+
+it('adopts Agent revisions while clean and keeps local work isolated when an Agent edits concurrently', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const serverDraft = (name: string, version: number) => ({
+    dashboardId: board.id, name, description: '', body: board.body,
+    baseVersion: board.version, version, updatedAt: board.updatedAt,
+  })
+  mocks.draft.mockResolvedValue({ draft: serverDraft('Agent draft', 6) })
+  const user = userEvent.setup()
+  mount('/s/me/c/chat?artifact=dashboard:test', { embedded: true, client })
+  expect(await screen.findByRole('heading', { name: 'Agent draft' })).toBeVisible()
+  act(() => client.setQueryData(dashboardDraftQueryKey(board.id), { draft: serverDraft('Agent revision', 7) }))
+  expect(await screen.findByRole('heading', { name: 'Agent revision' })).toBeVisible()
+  const name = await nameEditor(user)
+  await user.type(name, ' local')
+  act(() => client.setQueryData(dashboardDraftQueryKey(board.id), { draft: serverDraft('Another revision', 8) }))
+  expect(await screen.findByRole('button', { name: 'dashboards.refresh' })).toBeVisible()
+  expect(name).toHaveValue('Agent revision local')
+  expect(screen.getByRole('button', { name: 'dashboards.publish' })).toBeDisabled()
+  expect(mocks.save).not.toHaveBeenCalled()
+})
+
+it('uses only the published dashboard in Artifacts when the viewer cannot edit it', async () => {
+  mocks.dashboard.mockResolvedValue({ dashboard: { ...board, published: true, canEdit: false } })
+  mount('/s/me/c/chat?artifact=dashboard:test', { embedded: true })
+  expect(await screen.findByRole('heading', { name: board.name })).toBeVisible()
+  expect(mocks.draft).not.toHaveBeenCalled()
+  expect(screen.queryByRole('button', { name: 'dashboards.publish' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'common.edit' })).not.toBeInTheDocument()
 })
 
 it('failed loading preserves PageHead and provides retry instead of remaining pending forever', async () => {
@@ -193,7 +255,7 @@ it('reads the saved dashboard on a phone without applying or clearing an existin
   expect(await screen.findByRole('heading', { name: board.name })).toBeVisible()
   expect(screen.queryByText('Draft description')).toBeNull()
   expect(screen.queryByRole('button', { name: 'common.edit' })).toBeNull()
-  expect(screen.queryByRole('button', { name: 'dashboards.save' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'dashboards.saveDraft' })).toBeNull()
   expect(screen.getByRole('button', { name: 'dashboards.export' })).toBeVisible()
   expect(screen.getByRole('button', { name: 'workbench.copyLink' })).toBeVisible()
   expect(dashboardDrafts.get('', board.id)?.name).toBe('Draft name')
@@ -295,7 +357,6 @@ it('shows empty sections and keeps reading-mode collapse out of the saved layout
   const section = { id: 'quarterly', title: 'Quarterly planning', dataset: 'orders', y: 0 }
   const withSection: Dashboard = { ...board, body: { ...board.body, sections: [section] } }
   mocks.dashboard.mockResolvedValue({ dashboard: withSection })
-  mocks.update.mockImplementation(async (_, payload) => ({ dashboard: { ...withSection, body: payload.body, version: 4 } }))
   const user = userEvent.setup()
   mount()
   const toggle = await screen.findByRole('button', { name: section.title })
@@ -303,16 +364,16 @@ it('shows empty sections and keeps reading-mode collapse out of the saved layout
   await user.click(toggle)
   expect(toggle).toHaveAttribute('aria-expanded', 'false')
   expect(screen.queryByText('dashboards.emptySection')).toBeNull()
-  expect(screen.queryByRole('button', { name: 'dashboards.save' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'dashboards.saveDraft' })).toBeNull()
   expect(dashboardDrafts.get('', board.id)).toBeNull()
 
   await user.click(screen.getByRole('button', { name: 'common.edit' }))
   expect(toggle).toHaveAttribute('aria-expanded', 'true')
   await user.click(toggle)
   expect(dashboardDrafts.get('', board.id)?.body.sections).toEqual([{ ...section, collapsed: true }])
-  await user.click(screen.getByRole('button', { name: 'dashboards.save' }))
+  await user.click(screen.getByRole('button', { name: 'dashboards.saveDraft' }))
   await waitFor(() => expect(dashboardDrafts.get('', board.id)).toBeNull())
-  expect(mocks.update).toHaveBeenCalledWith(board.id, expect.objectContaining({
+  expect(mocks.save).toHaveBeenCalledWith(board.id, expect.objectContaining({
     body: expect.objectContaining({ sections: [{ ...section, collapsed: true }] }),
   }))
 })
@@ -423,7 +484,7 @@ it('keeps each panel’s visible rows independent of the group and fixed query c
   await user.click(drawer.getByRole('button', { name: 'dashboards.panelClearDimensions' }))
   await user.click(drawer.getByRole('button', { name: 'dashboards.apply' }))
   expect(button).not.toHaveAttribute('data-filtered')
-  expect(mocks.update).not.toHaveBeenCalled()
+  expect(mocks.save).not.toHaveBeenCalled()
 })
 
 it('keeps values picked from returned rows across dimension switches', async () => {

@@ -11,7 +11,7 @@
 import type { DatasetPanelQuestion, DatasetQueryModel, DatasetShape } from '@console/types'
 import { fieldDisplayName } from '@console/components/dataset/fields/fieldMetadata'
 import { catalogs, locales, type Locale, type MessageKey } from '@console/i18n/locales'
-import { describeField, dimensionFieldOf, EXPANDED_COUNT_KEY, fieldPathLabel, fieldPathOf, isNestedField } from './field'
+import { describeField, dimensionFieldOf, fieldPathLabel, fieldPathOf, isNestedField } from './field'
 import type { ChartPanel } from './spec'
 
 /** A string or a map of text by language tag. */
@@ -126,8 +126,9 @@ export function fieldLabelsOf(
       labels[entry.key] = declared && Object.keys(declared).length > 0 ? declared : entry.expr.name
       continue
     }
-    if (question?.expandArrays?.length && entry.key === EXPANDED_COUNT_KEY && entry.expr.fn === 'count' && !entry.expr.args?.length) {
-      const key = question.expandArrays.length === 1 ? 'dashboards.elementCount' : 'dashboards.expandedRowCount'
+    if (entry.expr.fn === 'count' && !entry.expr.args?.length) {
+      const expansions = question?.expandArrays?.length ?? 0
+      const key = expansions === 0 ? 'dashboards.rowCount' : expansions === 1 ? 'dashboards.elementCount' : 'dashboards.expandedRowCount'
       labels[entry.key] = Object.fromEntries(locales.map((locale) => [locale, catalogs[locale].messages[key]]))
       continue
     }

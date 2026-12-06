@@ -63,7 +63,7 @@ type Service struct {
 // GroupSpaces is the one question a dashboard asks about a space: is this person in it. A dashboard lives in
 // somebody's own list or in a group's, and which one is decided once, when it is created.
 type GroupSpaces interface {
-	CanSee(ctx context.Context, groupID, userID string) (bool, error)
+	IsMember(ctx context.Context, groupID, userID string) (bool, error)
 	IsManager(ctx context.Context, groupID, userID string) (bool, error)
 	VisibleTo(ctx context.Context, actor *domain.User) ([]string, error)
 }
@@ -97,6 +97,15 @@ func (s *Service) Get(ctx context.Context, actor *domain.User,
 
 func (s *Service) Create(ctx context.Context, actor *domain.User,
 	in DashboardInput) (*domain.Dashboard, error) {
+	write, err := s.prepareDashboardCreate(ctx, actor, in)
+	if err != nil {
+		return nil, err
+	}
+	return s.repo.CreateDashboard(ctx, write)
+}
+
+func (s *Service) prepareDashboardCreate(ctx context.Context, actor *domain.User,
+	in DashboardInput) (DashboardWrite, error) {
 	name := strings.TrimSpace(in.Name)
 	description := strings.TrimSpace(in.Description)
 	fields := map[string]string{}
@@ -104,13 +113,13 @@ func (s *Service) Create(ctx context.Context, actor *domain.User,
 
 	home, err := homeOf(ctx, s.spaces, actor, in.GroupID)
 	if err != nil {
-		return nil, err
+		return DashboardWrite{}, err
 	}
 	if len(fields) > 0 {
-		return nil, httpx.ValidationError(fields)
+		return DashboardWrite{}, httpx.ValidationError(fields)
 	}
 	if err := s.checkDashboardSources(ctx, actor, home, &in.Body, &domain.DashboardBody{}); err != nil {
-		return nil, err
+		return DashboardWrite{}, err
 	}
 
 	// The id is the address: a dashboard nobody has to name twice, and a name that can change
@@ -121,37 +130,32 @@ func (s *Service) Create(ctx context.Context, actor *domain.User,
 	if folderID != nil {
 		parent, err := s.repo.FolderFor(ctx, *folderID, actor.ID)
 		if err != nil {
-			return nil, err
+			return DashboardWrite{}, err
 		}
 		parentHome := ""
 		if parent.GroupID != nil {
 			parentHome = *parent.GroupID
 		}
 		if parentHome != home {
-			return nil, httpx.ValidationError(map[string]string{
+			return DashboardWrite{}, httpx.ValidationError(map[string]string{
 				"folderId": "A dashboard cannot go into a folder from another space.",
 			})
 		}
 	}
-	created, err := s.repo.CreateDashboard(ctx, DashboardWrite{
+	return DashboardWrite{
 		OwnerID: actor.ID, GroupID: home, FolderID: folderID,
 		Name: name, Description: description, Body: in.Body,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return created, nil
+	}, nil
 }
 
 func (s *Service) Update(ctx context.Context, actor *domain.User, id string,
 	in DashboardInput) (*domain.Dashboard, error) {
-	visible, err := s.spaces.VisibleTo(ctx, actor)
+	current, err := s.editableDashboard(ctx, actor, id)
 	if err != nil {
 		return nil, err
 	}
-	current, err := s.repo.GetDashboard(ctx, id, actor.ID, visible)
-	if err != nil {
-		return nil, dashboardFailure(err)
+	if !current.Published {
+		return nil, httpx.NewError(http.StatusConflict, "dashboard_unpublished", "Publish this dashboard from its draft.")
 	}
 	name := strings.TrimSpace(in.Name)
 	description := strings.TrimSpace(in.Description)
@@ -517,11 +521,14 @@ func dashboardFailure(err error) error {
 // whether it exists is not theirs to know.
 func homeOf(ctx context.Context, spaces GroupSpaces, actor *domain.User,
 	groupID *string) (string, error) {
+	if actor == nil {
+		return "", httpx.ErrForbidden
+	}
 	if groupID == nil || strings.TrimSpace(*groupID) == "" {
 		return "", nil
 	}
 	home := strings.TrimSpace(*groupID)
-	seen, err := spaces.CanSee(ctx, home, actor.ID)
+	seen, err := spaces.IsMember(ctx, home, actor.ID)
 	if err != nil {
 		return "", err
 	}
@@ -601,11 +608,7 @@ func (s *Service) DeleteFolder(ctx context.Context, actor *domain.User, id strin
 // untouched: where a thing sits is not part of what it is.
 func (s *Service) Move(ctx context.Context, actor *domain.User, id string,
 	folderID *string) (*domain.Dashboard, error) {
-	visible, err := s.spaces.VisibleTo(ctx, actor)
-	if err != nil {
-		return nil, err
-	}
-	current, err := s.repo.GetDashboard(ctx, id, actor.ID, visible)
+	current, err := s.editableDashboard(ctx, actor, id)
 	if err != nil {
 		return nil, err
 	}
@@ -624,7 +627,7 @@ func (s *Service) Move(ctx context.Context, actor *domain.User, id string,
 	if err := s.repo.MoveDashboard(ctx, id, trimID(folderID)); err != nil {
 		return nil, err
 	}
-	return s.repo.GetDashboard(ctx, id, actor.ID, visible)
+	return s.Get(ctx, actor, id)
 }
 
 func sameHome(a, b *string) bool {
