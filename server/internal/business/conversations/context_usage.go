@@ -49,13 +49,26 @@ func (s *Service) ContextUsage(ctx context.Context, actor *domain.User,
 	// a constant; the tools are not, and a resident schema is a real share of the window — a ring
 	// drawn without it under-reports. The registry is the run's own: an agent that narrowed its
 	// tools does not pay for the ones it left out, and the ring must say so.
-	tools := s.tools.For(conversation.Tools, conversation.Asks)
+	var source *domain.TurnSource
+	if len(conversation.ExternalTools) > 0 {
+		latest, err := s.repo.LatestTurn(ctx, id)
+		if err != nil {
+			return usage, err
+		}
+		if latest != nil {
+			source = latest.Source
+		}
+	}
+	tools, err := s.turnRegistry(ctx, actor, conversation, source, nil)
+	if err != nil {
+		return usage, err
+	}
 	resident, _, err := s.repo.ResidentTools(ctx, id, toolResidencyTurns)
 	if err != nil {
 		return usage, err
 	}
 	systemChars := len([]rune(harness.Prompt(s.withInstalled(ctx, actor, conversation), tools.Catalogue(),
-		tools.Instructions(), conversation.Asks)))
+		tools.Instructions(), conversation.Asks && source == nil)))
 	toolsChars := 0
 	for _, spec := range tools.Specs(resident) {
 		toolsChars += len([]rune(spec.Name)) + len([]rune(spec.Description)) +

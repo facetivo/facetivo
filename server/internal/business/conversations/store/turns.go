@@ -440,7 +440,7 @@ func settleOpen(ctx context.Context, tx *sql.Tx, tid, status, code string) error
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE tool_calls SET status=$2,result='',error_code=$3,finished_at=now(),version=version+1 WHERE turn_id=$1 AND status IN ('pending','awaiting_input')`, tid, toolStatus, code)
+	_, err = tx.ExecContext(ctx, `UPDATE tool_calls SET status=$2,result='',resume_oauth='',error_code=$3,finished_at=now(),version=version+1 WHERE turn_id=$1 AND status IN ('pending','awaiting_input')`, tid, toolStatus, code)
 	return err
 }
 func (r *Repo) CancelTurn(ctx context.Context, turn *domain.Turn) (*domain.Turn, error) {

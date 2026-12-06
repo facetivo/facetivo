@@ -210,6 +210,7 @@ export function BindingEditor({ owner, binding, connectors, endpoints, kinds = a
           <div><span id={targetLabel}>{t(`integrations.target.${owner.ownerType}`)}</span><strong title={owner.name}>{owner.name}</strong></div>
           {onChangeTarget && <Button type="button" variant="ghost" size="sm" onClick={onChangeTarget}>{t('integrations.changeTarget')}</Button>}
         </div>}
+        {!outboundOnly ? <p className="field-hint integration-authorization-note">{t('externalTools.triggerNotice')}</p> : null}
         <div className="integration-form-grid" data-outbound-only={outboundOnly || undefined}>
           <Field label={t(outboundOnly ? 'integrations.name' : 'integrations.triggerNameLabel')} error={fields.name} validation={tooLong(draft.name.trim(), 240)}>
             <Input ref={nameInput} value={draft.name} onChange={(e) => update('name', e.target.value)} maxLength={120} required />

@@ -102,11 +102,16 @@ function latestTurn(previous: ConversationTurn | null, incoming: ConversationTur
 }
 
 function questionOf(tool: ConversationTool): PendingQuestion | null {
-  if (tool.name !== 'ask_user' || tool.status !== 'awaiting_input') return null
+  if (tool.status !== 'awaiting_input' || !tool.turnId) return null
   try {
-    const input = JSON.parse(tool.arguments) as Omit<PendingQuestion, 'id' | 'version' | 'turnId'>
-    if (typeof input.question !== 'string' || !tool.turnId) return null
-    return { ...input, id: tool.id, version: tool.version, turnId: tool.turnId }
+    const identity = { id: tool.id, version: tool.version, turnId: tool.turnId }
+    if (tool.name === 'ask_user') {
+      const input = JSON.parse(tool.arguments) as Omit<PendingQuestion, 'id' | 'version' | 'turnId'>
+      return typeof input.question === 'string' ? { ...input, ...identity } : null
+    }
+    const result = JSON.parse(tool.result ?? 'null') as { kind?: unknown; connectionName?: unknown } | null
+    return result?.kind === 'oauth' && typeof result.connectionName === 'string'
+      ? { ...identity, kind: 'oauth', question: '', connectionName: result.connectionName } : null
   } catch { return null }
 }
 

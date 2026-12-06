@@ -70,6 +70,10 @@ type Config struct {
 	// verifies tokens must not make every stored secret unreadable.
 	EncryptionKey string `env:"APP_ENCRYPTION_KEY,required"`
 
+	ExternalToolsPrivateHosts       []string `env:"APP_EXTERNAL_TOOLS_PRIVATE_HOSTS" envSeparator:","`
+	ExternalToolsWorkloadIdentities string   `env:"APP_EXTERNAL_TOOLS_WORKLOAD_IDENTITIES"`
+	ExternalToolsOAuthCallback      string   `env:"APP_EXTERNAL_TOOLS_OAUTH_CALLBACK"`
+
 	// The first account. It is seeded with whichever way in this deployment uses:
 	// a password in standalone, a subject in external. Either way there is no
 	// separate "initial credential" to rotate afterwards.

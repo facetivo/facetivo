@@ -19,6 +19,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/business/connectors"
 	"github.com/facetivo/facetivo/server/internal/business/contentlanguage"
 	"github.com/facetivo/facetivo/server/internal/business/conversations"
+	"github.com/facetivo/facetivo/server/internal/business/externals"
 	"github.com/facetivo/facetivo/server/internal/business/integrations"
 	"github.com/facetivo/facetivo/server/internal/business/presets"
 	"github.com/facetivo/facetivo/server/internal/business/promquery"
@@ -65,6 +66,7 @@ type API struct {
 	conversationHTTP *transport.Handler
 	connectors       *connectors.ConnectorService
 	integrations     *integrations.Handler
+	externalTools    *externals.Handler
 	contentLanguage  *contentlanguage.Service
 	briefs           *briefs.Handler
 	handbook         *handbook.Handler
@@ -110,6 +112,11 @@ func (a *API) WithConnectors(connectors *connectors.ConnectorService) *API {
 
 func (a *API) WithIntegrations(service *integrations.Service) *API {
 	a.integrations = integrations.NewHandler(service, actorFrom)
+	return a
+}
+
+func (a *API) WithExternalTools(service *externals.Service) *API {
+	a.externalTools = externals.NewHandler(service, a.conversations)
 	return a
 }
 

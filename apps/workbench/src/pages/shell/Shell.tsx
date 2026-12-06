@@ -6,6 +6,7 @@ import { useAuth } from '@console/state/auth'
 import {
   BookOpenIcon, ConnectorIcon, DashboardIcon, NotePenIcon, PanelLeftIcon,
   SchemaIcon, RobotIcon, SettingsIcon, WorkbenchIcon, UsersIcon, MenuIcon, CloseIcon,
+  ToolIcon,
 } from '@console/components/icons'
 import { installPageTracking, pageChanged } from '@console/lib/analytics'
 import { rememberedSpace, spaceHref, useSpace } from '../../state/space'
@@ -33,7 +34,7 @@ interface ShellValue {
 }
 
 const ShellContext = createContext<ShellValue | null>(null)
-type Section = 'chat' | 'history' | 'docs' | 'dashboards' | 'handbook' | 'datasets' | 'agents' | 'settings' | 'members' | 'integrations'
+type Section = 'chat' | 'history' | 'docs' | 'dashboards' | 'handbook' | 'datasets' | 'external-tools' | 'agents' | 'settings' | 'members' | 'integrations'
 
 interface NavItem {
   path: string
@@ -50,6 +51,7 @@ const navGroups: { label?: MessageKey; items: NavItem[] }[] = [
   { label: 'nav.resources', items: [
     { path: '/datasets', section: 'datasets', label: 'nav.datasets', icon: <SchemaIcon size={17} /> },
     { path: '/handbook', section: 'handbook', label: 'handbook.title', icon: <BookOpenIcon size={17} /> },
+    { path: '/external-tools', section: 'external-tools', label: 'externalTools.title', icon: <ToolIcon size={17} /> },
   ] },
   { label: 'nav.artifacts', items: [
     { path: '/dashboard', section: 'dashboards', label: 'dashboards.title', icon: <DashboardIcon size={17} /> },

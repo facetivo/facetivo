@@ -92,7 +92,8 @@ type Agent struct {
 	// Tools is an allowlist over the registry. Nil means every tool the run could reach anyway,
 	// which is the default; an empty list means none. The two are different answers — "I did not
 	// narrow anything" and "I narrowed it to nothing" — so the field is not `omitempty`.
-	Tools []string `json:"tools"`
+	Tools         []string `json:"tools"`
+	ExternalTools []string `json:"externalTools"`
 	// Asks is whether a run may stop and ask a person. An interactive conversation honours it; an
 	// unattended one removes the tool regardless, because nobody is there to answer.
 	Asks bool `json:"asks"`

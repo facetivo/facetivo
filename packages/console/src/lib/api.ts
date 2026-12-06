@@ -95,6 +95,10 @@ import type {
   Connector,
   ConnectorInput,
   ConnectorDestination,
+  ExternalToolConnection,
+  ExternalToolConnectionInput,
+  ExternalToolCatalogItem,
+  ExternalToolAuthorization,
   WeComDebugSession,
   ChannelBinding,
   ChannelBindingInput,
@@ -1135,6 +1139,34 @@ export const workbenchApi = {
   updateConnector: (group: string, id: string, payload: ConnectorInput) =>
     workbenchRequest<{ connector: Connector }>(`/connectors/${id}${toQuery({ group })}`, { method: 'PUT', body: JSON.stringify(payload) }),
   deleteConnector: (group: string, id: string) => workbenchRequest<void>(`/connectors/${id}${toQuery({ group })}`, { method: 'DELETE' }),
+
+  externalToolConnections: (groupId: string) => workbenchRequest<{ items: ExternalToolConnection[] }>(`/external-tools/connections${toQuery({ groupId })}`),
+  saveExternalToolConnection: (groupId: string, input: ExternalToolConnectionInput, id?: string) =>
+    workbenchRequest<{ connection: ExternalToolConnection }>(`/external-tools/connections${id ? '/' + encodeURIComponent(id) : ''}${toQuery({ groupId })}`, {
+      method: id ? 'PUT' : 'POST', body: JSON.stringify(input),
+    }),
+  deleteExternalToolConnection: (groupId: string, id: string, version: number) =>
+    workbenchRequest<void>(`/external-tools/connections/${encodeURIComponent(id)}${toQuery({ groupId, version })}`, { method: 'DELETE' }),
+  discoverExternalTools: (groupId: string, id: string, version: number) =>
+    workbenchRequest<{ connection: ExternalToolConnection }>(`/external-tools/connections/${encodeURIComponent(id)}/discover${toQuery({ groupId })}`, {
+      method: 'POST', body: JSON.stringify({ version }),
+    }),
+  publishExternalTools: (groupId: string, id: string, version: number, enabled: string[]) =>
+    workbenchRequest<{ connection: ExternalToolConnection }>(`/external-tools/connections/${encodeURIComponent(id)}/operations${toQuery({ groupId })}`, {
+      method: 'PUT', body: JSON.stringify({ version, enabled }),
+    }),
+  externalToolIdentities: (groupId: string) =>
+    workbenchRequest<{ items: { id: string; name: string }[]; oauthAvailable: boolean; oauthCallbackBaseUrl?: string }>(`/external-tools/identities${toQuery({ groupId })}`),
+  startExternalToolConnectionAuthorization: (groupId: string, id: string, version: number) =>
+    workbenchRequest<{ url: string }>(`/external-tools/connections/${encodeURIComponent(id)}/authorizations/start${toQuery({ groupId })}`, {
+      method: 'POST', body: JSON.stringify({ version }),
+    }),
+  externalToolCatalog: (groupId: string) => workbenchRequest<{ items: ExternalToolCatalogItem[] }>(`/external-tools/catalog${toQuery({ groupId })}`),
+  startExternalToolAuthorization: (callId: string, expectedVersion: number) =>
+    workbenchRequest<{ url: string }>('/external-tools/authorizations/start', { method: 'POST', body: JSON.stringify({ callId, expectedVersion }) }),
+  externalToolAuthorizations: () => workbenchRequest<{ items: ExternalToolAuthorization[] }>('/external-tools/authorizations'),
+  revokeExternalToolAuthorization: (id: string) =>
+    workbenchRequest<void>(`/external-tools/authorizations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   integrations: (group: string) => workbenchRequest<IntegrationIndex>(`/integrations${toQuery({ group, includeRuns: false })}`),
   draftOutboundChannels: (group: string, agentId?: string) =>

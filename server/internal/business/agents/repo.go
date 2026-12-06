@@ -29,7 +29,7 @@ func NewRepo(pool *sql.DB) *Repo { return &Repo{db: platformdb.Fenced(pool)} }
 const agentColumns = `a.id, a.owner_id, COALESCE(a.group_id::text, ''), u.name, a.name, a.description,
 	a.system_prompt,
 	a.default_locale, a.icon, a.provider_id, a.model_id, a.context_window, a.reasoning_effort,
-	a.tools, a.asks, a.starters, a.visibility, a.version, a.created_at, a.updated_at, a.data_scope IS NOT NULL`
+	a.tools, a.asks, a.starters, a.visibility, a.version, a.created_at, a.updated_at, a.data_scope IS NOT NULL, a.external_tools`
 
 // Write is what a form sends. It carries the whole configuration because an agent has no
 // partial state worth saving: a half-updated prompt is a run waiting to behave differently from
@@ -45,6 +45,7 @@ type Write struct {
 	ContextWindow   int
 	ReasoningEffort domain.ReasoningEffort
 	Tools           []string
+	ExternalTools   []string
 	Asks            bool
 	Starters        map[string][]string
 	Visibility      domain.AgentVisibility
@@ -183,13 +184,13 @@ func (r *Repo) CreateAgent(ctx context.Context, ownerID string, in Write) (*doma
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO agents (id, owner_id, group_id, name, name_key, description, system_prompt,
 			default_locale, icon, provider_id, model_id, context_window, reasoning_effort,
-			tools, asks, starters, visibility, version, created_at, updated_at)
+			tools, asks, starters, visibility, version, created_at, updated_at, external_tools)
 		VALUES ($1, $2, NULLIF($3, '')::uuid, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
-			$16, $17, 1, $18, $18)`,
+			$16, $17, 1, $18, $18, $19)`,
 		id, ownerID, in.GroupID, textMap(in.Name), nameKey(in), textMap(in.Description),
 		in.SystemPrompt, in.DefaultLocale, in.Icon, in.ProviderID, in.ModelID,
 		in.ContextWindow, string(in.ReasoningEffort), toolList(in.Tools), in.Asks,
-		starterSets(in.Starters), string(visibility), now)
+		starterSets(in.Starters), string(visibility), now, toolList(append([]string{}, in.ExternalTools...)))
 	if err != nil {
 		switch {
 		case platformdb.IsUniqueViolation(err):
@@ -246,12 +247,13 @@ func (r *Repo) UpdateAgent(ctx context.Context, id string, in Write,
 			starters         = $13,
 			visibility       = $14,
 			version          = version + 1,
-			updated_at       = $15
+			updated_at       = $15,
+			external_tools   = $18
 	WHERE id = $16 AND version = $17`,
 		textMap(in.Name), nameKey(in), textMap(in.Description), in.SystemPrompt,
 		in.DefaultLocale, in.Icon, in.ProviderID, in.ModelID, in.ContextWindow,
 		string(in.ReasoningEffort), toolList(in.Tools), in.Asks, starterSets(in.Starters),
-		string(visibility), time.Now().UTC(), id, expectedVersion)
+		string(visibility), time.Now().UTC(), id, expectedVersion, toolList(append([]string{}, in.ExternalTools...)))
 	if err != nil {
 		switch {
 		case platformdb.IsUniqueViolation(err):
@@ -313,19 +315,20 @@ func scanAgentWithAccess(row scanner) (*domain.Agent, error) {
 
 func scanAgentRow(row scanner, withAccess bool) (*domain.Agent, error) {
 	var (
-		item        domain.Agent
-		effort      string
-		visibility  string
-		access      string
-		name        []byte
-		description []byte
-		tools       []byte
-		starters    []byte
+		item          domain.Agent
+		effort        string
+		visibility    string
+		access        string
+		name          []byte
+		description   []byte
+		tools         []byte
+		externalTools []byte
+		starters      []byte
 	)
 	dest := []any{&item.ID, &item.OwnerID, &item.GroupID, &item.OwnerName, &name, &description,
 		&item.SystemPrompt, &item.DefaultLocale, &item.Icon, &item.Provider, &item.ModelID,
 		&item.ContextWindow, &effort, &tools, &item.Asks, &starters, &visibility,
-		&item.Version, &item.CreatedAt, &item.UpdatedAt, &item.CustomDataScope}
+		&item.Version, &item.CreatedAt, &item.UpdatedAt, &item.CustomDataScope, &externalTools}
 	if withAccess {
 		dest = append(dest, &access)
 	}
@@ -342,6 +345,7 @@ func scanAgentRow(row scanner, withAccess bool) (*domain.Agent, error) {
 	item.Name = decodeTextMap(name)
 	item.Description = decodeTextMap(description)
 	item.Tools = decodeToolList(tools)
+	item.ExternalTools = append([]string{}, decodeToolList(externalTools)...)
 	item.Starters = decodeStarterSets(starters)
 	item.CreatedAt = item.CreatedAt.UTC()
 	item.UpdatedAt = item.UpdatedAt.UTC()

@@ -712,3 +712,6 @@
 }
 
 .wb-chat-pane[data-pane='open'] .wb-chat-recent { display: none; }
+.wb-tool-authorization .wb-option-head { display: flex; align-items: center; gap: 0.375rem; }
+.wb-tool-authorization .wb-option-head > svg { flex: none; }
+.wb-tool-authorization-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 0.375rem; }

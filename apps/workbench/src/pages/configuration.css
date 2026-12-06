@@ -6,6 +6,53 @@
   container-type: inline-size;
 }
 
+.configuration-drawer {
+  width: min(36rem, 100%);
+  container-type: inline-size;
+}
+
+.configuration-drawer > .drawer-header {
+  align-items: center;
+  gap: 0.375rem;
+  padding-block: 0.625rem;
+}
+
+.configuration-drawer > .drawer-header > :first-child {
+  flex: 1;
+}
+
+.configuration-drawer .drawer-title {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.configuration-drawer .drawer-header-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.configuration-drawer .drawer-header-actions:empty {
+  display: none;
+}
+
+.configuration-drawer > .drawer-body {
+  padding-block: 1rem 1.25rem;
+}
+
+.configuration-drawer > .drawer-footer {
+  justify-content: flex-end;
+}
+
+@media (max-width: 540px) {
+  .configuration-drawer > :is(.drawer-header, .drawer-body, .drawer-footer) {
+    padding-inline: 1rem;
+  }
+}
+
 .configuration-inline-meta,
 .configuration-dirty {
   color: rgb(var(--text-tertiary));

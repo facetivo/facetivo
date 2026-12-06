@@ -50,13 +50,19 @@ type Service struct {
 	groups Spaces
 	// authz answers whether this person administers groups at all, which decides whether the sharing
 	// dialog offers every group or only their own.
-	authz authorization.Overrides
+	authz                 authorization.Overrides
+	validateExternalTools func(context.Context, *domain.User, string, []string) error
 }
 
 func New(repo *Repo, providers *providers.Service, tools *tooling.ToolRegistry,
 	users *accounts.UserService, spaces Spaces, authz authorization.Overrides) *Service {
 	return &Service{repo: repo, providers: providers, tools: tools, users: users, groups: spaces,
 		authz: authz}
+}
+
+func (s *Service) WithExternalTools(validate func(context.Context, *domain.User, string, []string) error) *Service {
+	s.validateExternalTools = validate
+	return s
 }
 
 // Spaces is what an agent asks groups: membership, the principals a grant names, and the group
@@ -91,8 +97,9 @@ type AgentInput struct {
 	ReasoningEffort domain.ReasoningEffort `json:"reasoningEffort"`
 	// Tools is an allowlist. Null means every tool; an empty array means none. A form with
 	// switches has to distinguish the two, so the wire does too.
-	Tools []string `json:"tools"`
-	Asks  *bool    `json:"asks"`
+	Tools         []string  `json:"tools"`
+	ExternalTools *[]string `json:"externalTools,omitempty"`
+	Asks          *bool     `json:"asks"`
 	// Starters is a map from content language to up to four questions; the default locale is the
 	// fallback. There is no "*" bucket.
 	Starters map[string][]string `json:"starters"`
@@ -186,6 +193,9 @@ func (s *Service) Create(ctx context.Context, actor *domain.User, in AgentInput)
 		}
 		write.GroupID = home
 	}
+	if err := s.setExternalSelection(ctx, actor, write.GroupID, in.ExternalTools, nil, &write); err != nil {
+		return nil, err
+	}
 	item, err := s.repo.CreateAgent(ctx, actor.ID, write)
 	if err != nil {
 		return nil, translateAgent(err)
@@ -214,12 +224,39 @@ func (s *Service) Update(ctx context.Context, actor *domain.User, id string,
 	if err != nil {
 		return nil, err
 	}
+	if err := s.setExternalSelection(ctx, actor, current.GroupID, in.ExternalTools, current.ExternalTools, &write); err != nil {
+		return nil, err
+	}
 	item, err := s.repo.UpdateAgent(ctx, current.ID, write, in.ExpectedVersion)
 	if err != nil {
 		return nil, translateAgent(err)
 	}
 	item.Access = domain.AgentAccessOwner
 	return item, nil
+}
+
+func (s *Service) setExternalSelection(ctx context.Context, actor *domain.User, group string, input *[]string, existing []string, write *Write) error {
+	write.ExternalTools = append([]string{}, existing...)
+	if input == nil {
+		return nil
+	}
+	write.ExternalTools = slices.Compact(slices.Sorted(slices.Values(*input)))
+	added := make([]string, 0, len(write.ExternalTools))
+	for _, name := range write.ExternalTools {
+		if !slices.Contains(existing, name) {
+			added = append(added, name)
+		}
+	}
+	if len(write.ExternalTools) > maxAgentTools {
+		return httpx.ValidationError(map[string]string{"externalTools": "Select at most 64 external tools."})
+	}
+	if len(added) == 0 {
+		return nil
+	}
+	if s.validateExternalTools == nil {
+		return httpx.ErrForbidden
+	}
+	return s.validateExternalTools(ctx, actor, group, added)
 }
 
 func (s *Service) Delete(ctx context.Context, actor *domain.User, id string,

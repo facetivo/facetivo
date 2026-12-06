@@ -857,13 +857,13 @@ select:focus-visible {
 }
 
 .code-field-editor,
-.code-field > textarea {
+:is(.code-field, .code-field-viewport) > textarea {
   display: block;
   width: 100%;
   height: 100%;
 }
 
-.code-field > textarea {
+:is(.code-field, .code-field-viewport) > textarea {
   padding: 6px 12px;
   border: 0;
   outline: none;
@@ -871,6 +871,41 @@ select:focus-visible {
   background: var(--cui-color-background-default);
   font: 13px / 21px ui-monospace, SFMono-Regular, Menlo, monospace;
   resize: none;
+}
+
+.code-field-viewport {
+  overflow: hidden;
+}
+
+.code-field-resize {
+  display: grid;
+  min-height: 1.5rem;
+  place-items: center;
+  border-top: 1px solid var(--cui-color-stroke-default);
+  background: var(--cui-color-background-default);
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.code-field-resize::before {
+  width: 2.25rem;
+  height: 3px;
+  border-radius: var(--cui-radii-sm);
+  background: var(--cui-color-text-muted);
+  content: '';
+}
+
+.code-field-resize:is(:hover, :active, :focus-visible)::before {
+  background: var(--cui-color-text-default);
+}
+
+.code-field-resize:focus-visible {
+  outline: 2px solid var(--cui-color-outline);
+  outline-offset: -2px;
+}
+
+@media (any-pointer: coarse) {
+  .code-field-resize { min-height: 2rem; }
 }
 
 .input::placeholder {

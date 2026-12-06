@@ -96,8 +96,9 @@ func (r *ToolRegistry) For(names []string, asks bool) *ToolRegistry {
 }
 
 // ForTurn adds server-authorized, run-local tools to the narrowed catalogue. A run-local tool is
-// available immediately and never enters the shared registry or an agent's authoring catalogue.
-func (r *ToolRegistry) ForTurn(names []string, asks bool, turnTools []Tool) *ToolRegistry {
+// available immediately. Deferred tools use the same disclosure as built-in domain tools.
+// Both are resolved for the current conversation and never enter the shared registry.
+func (r *ToolRegistry) ForTurn(names []string, asks bool, turnTools []Tool, deferred ...Tool) *ToolRegistry {
 	all := names == nil
 	wanted := make(map[string]bool, len(names))
 	for _, name := range names {
@@ -146,6 +147,9 @@ func (r *ToolRegistry) ForTurn(names []string, asks bool, turnTools []Tool) *Too
 	for _, tool := range turnTools {
 		narrow.add("turn", tool)
 		narrow.always[tool.Name()] = true
+	}
+	for _, tool := range deferred {
+		narrow.add("external", tool)
 	}
 	sort.Strings(narrow.names)
 	return narrow

@@ -43,6 +43,7 @@ function mount(path = '/s/me') {
       <Route path="/s/:space" element={<SpaceProvider><Shell /></SpaceProvider>}>
         <Route index element={<Page />} /><Route path="doc" element={<Page />} />
         <Route path="members" element={<Page />} /><Route path="integrations/*" element={<Page />} />
+        <Route path="external-tools/*" element={<Page />} />
       </Route>
     </Routes></MemoryRouter></ToastProvider></I18nProvider>
   </QueryClientProvider>)
@@ -64,7 +65,8 @@ it('keeps the single account entry at the top right and desktop resources in the
     .toEqual(['Resources', 'Artifacts', 'Workspace tools'])
   const resources = within(primary).getByRole('group', { name: 'Resources' })
   const artifacts = within(primary).getByRole('group', { name: 'Artifacts' })
-  expect(within(resources).getAllByRole('link').map((link) => link.textContent)).toEqual(['Datasets', 'Handbook'])
+  expect(within(resources).getAllByRole('link').map((link) => link.textContent)).toEqual(['Datasets', 'Handbook', 'External tools'])
+  expect(within(resources).getByRole('link', { name: 'External tools' })).toHaveAttribute('href', '/s/me/external-tools')
   expect(within(artifacts).getAllByRole('link').map((link) => link.textContent)).toEqual(['Dashboards', 'Documents'])
   expect(within(artifacts).getByRole('link', { name: 'Documents' })).toHaveAttribute('href', '/s/me/doc')
   expect(within(rail).getByRole('link', { name: 'Conversations' })).toHaveAttribute('href', '/s/me')
@@ -97,11 +99,15 @@ it('gives phones the full content width and opens navigation only from the globa
   expect(screen.getAllByRole('button', { name: 'Account menu' })).toHaveLength(1)
 })
 
-it('keeps integrations in the active team from both the rail and account menu', async () => {
+it('keeps external tools and integrations in the active team', async () => {
   mount('/s/team/doc')
   await screen.findByRole('button', { name: 'Design team' })
   const rail = screen.getByRole('complementary', { name: 'Navigation' })
   expect(within(rail).getByRole('link', { name: 'Documents' })).toHaveAttribute('href', '/s/team/doc')
+  const external = within(rail).getByRole('link', { name: 'External tools' })
+  expect(external).toHaveAttribute('href', '/s/team/external-tools')
+  fireEvent.click(external)
+  expect(external).toHaveAttribute('aria-current', 'page')
   expect(within(rail).getByRole('link', { name: 'Integrations' })).toHaveAttribute('href', '/s/team/integrations')
   fireEvent.click(screen.getByRole('button', { name: 'Account menu' }))
   fireEvent.click(screen.getByRole('menuitem', { name: 'Connectors' }))
@@ -179,9 +185,11 @@ it('keeps personal resources available when the space directory fails', async ()
 it('resolves space-compatible resource routes and rejects unsafe login return paths', () => {
   expect(sectionFor('/doc/')).toBe('docs')
   expect(sectionFor('/integrations/runs/test')).toBe('integrations')
+  expect(sectionFor('/external-tools/example')).toBe('external-tools')
   expect(sectionFor('/connectors/new')).toBe('integrations')
   expect(spaceSectionPath(sectionFor('/history'), true)).toBe('/history')
   expect(spaceSectionPath('integrations', false)).toBe('/integrations')
+  expect(spaceSectionPath('external-tools', false)).toBe('/external-tools')
   expect(spaceSectionPath('members', true)).toBe('')
   expect(safeReturnTo('?returnTo=%2F%2Fevil.example', '/s/me')).toBe('/s/me')
   expect(safeReturnTo('?returnTo=%2Fs%2Fteam%2Fdoc%2Fid', '/s/me')).toBe('/s/team/doc/id')

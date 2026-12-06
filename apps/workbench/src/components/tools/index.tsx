@@ -26,6 +26,7 @@ const isDatasetDescription = (name: string | undefined, result: Record<string, u
 /** Whether a domain view exists for this result — the caller uses it to decide what else to show. */
 export function hasToolView(name: string | undefined, result: Record<string, unknown>): boolean {
   if (Object.keys(result).length === 0) return false
+  if (name?.startsWith('external_')) return false
   // A payload with a shape is drawn by the generic view, so its JSON is folded like any other.
   if (name === 'prometheus_query' && isPrometheusResult(result)) return true
   if ((name === 'prometheus_list' && Array.isArray(result.connections)) ||
@@ -61,6 +62,7 @@ export function hasToolView(name: string | undefined, result: Record<string, unk
  */
 export function ToolRequestView({ name, request }: { name?: string; request: unknown }) {
   const { t } = useI18n()
+  if (name?.startsWith('external_')) return null
   const input = object(typeof request === 'string' ? safe(request) : request)
 
   if (isDatasetQuery(name) && queryStatement(input)) return <QueryRequest input={input} />
@@ -83,6 +85,7 @@ export function ToolRequestView({ name, request }: { name?: string; request: unk
 
 /** Whether a request has a view of its own; the caller uses it to decide about the raw payload. */
 export function hasRequestView(name: string | undefined, request: unknown): boolean {
+  if (name?.startsWith('external_')) return false
   const input = object(typeof request === 'string' ? safe(request) : request)
   if (isDatasetQuery(name) && queryStatement(input)) return true
   if (name?.startsWith('prometheus_')) return Boolean(text(name === 'prometheus_metrics' ? input.search : input.expression))
@@ -101,7 +104,7 @@ function safe(value: string): unknown {
 
 export function ToolResultView({ name, result, onOpenPage, onOpenDashboard }: ToolViewProps) {
   const { t } = useI18n()
-  if (Object.keys(result).length === 0) return null
+  if (Object.keys(result).length === 0 || name?.startsWith('external_')) return null
   const open = onOpenPage
 
   if (name === 'prometheus_query' && isPrometheusResult(result)) {

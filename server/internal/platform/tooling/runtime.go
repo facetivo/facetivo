@@ -24,7 +24,9 @@ type Runtime struct {
 	Turn int64
 	// Actor is who is running: a domain tool answers for itself — permissions, ownership — and that
 	// is the difference between a domain tool and a harness one.
-	Actor *domain.User
+	Actor                *domain.User
+	Unattended           bool
+	ResumedAuthorization bool
 	// Locale is the interface language the request asked for, empty when it did not say.
 	Locale string
 	// Disclosed is each callable tool and its two turns: when it was first disclosed, and when it

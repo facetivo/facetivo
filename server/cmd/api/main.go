@@ -41,6 +41,7 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/business/dashboards"
 	"github.com/facetivo/facetivo/server/internal/business/documents"
+	"github.com/facetivo/facetivo/server/internal/business/externals"
 
 	"github.com/facetivo/facetivo/server/internal/business/groups"
 	"github.com/facetivo/facetivo/server/internal/business/handbook"
@@ -141,6 +142,12 @@ func main() {
 	}
 	providerRepo := providers.NewRepo(conn)
 	providersService := providers.NewService(providerRepo, accountsRepo, cipher)
+	externalTools, err := externals.New(conn, groupsService, cipher, cfg.ExternalToolsPrivateHosts,
+		cfg.ExternalToolsWorkloadIdentities, cfg.ExternalToolsOAuthCallback)
+	if err != nil {
+		logger.Error("external tools are misconfigured", "error", err)
+		os.Exit(1)
+	}
 
 	// One pool for every data source the platform talks to. Connections are
 	// opened server-side and reused while the row is unchanged; the sweep keeps a
@@ -235,11 +242,12 @@ func main() {
 	titlesService := titles.New(titleRepo, accountsRepo, providersService)
 	threads.WithTitles(titlesService)
 	agentRepo := agents.NewRepo(conn)
-	agentsService := agents.New(agentRepo, providersService, toolset, users, groupsService, accountsRepo)
+	agentsService := agents.New(agentRepo, providersService, toolset, users, groupsService, accountsRepo).
+		WithExternalTools(externalTools.ValidateSelection)
 	handbookService := handbook.New(handbook.NewRepo(conn), groupsService, agentsService)
 	// A thread started from an agent inherits that agent's configuration, so the conversation asks
 	// the agent module — after both exist.
-	threads.WithAgents(agentsService).WithHandbookDefaults(handbookService)
+	threads.WithAgents(agentsService).WithHandbookDefaults(handbookService).WithExternalTools(externalTools.Tools)
 	connectorRepo := connectors.NewRepo(conn)
 	connectorsService := connectors.New(ctx, connectorRepo, cipher)
 	integrationService := integrations.New(conn, threads, func(ctx context.Context, actorID, id string) (*domain.Connector, error) {
@@ -325,7 +333,8 @@ func main() {
 			memories.NewHandler(memory), notes.NewHandler(notesService),
 			objects.NewHandler(objectsService),
 			signIn, session).WithConnectors(connectorsService).WithIntegrations(integrationService).WithContentLanguage(contentlanguage.New(conn, accountsRepo)).
-			WithBriefs(briefs.NewHandler(briefsService)).WithHandbook(handbook.NewHandler(handbookService)).WithPrometheus(prometheus).Router(),
+			WithBriefs(briefs.NewHandler(briefsService)).WithHandbook(handbook.NewHandler(handbookService)).WithPrometheus(prometheus).
+			WithExternalTools(externalTools).Router(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		// A turn is a stream, and a stream is as long as the work: a write deadline here would

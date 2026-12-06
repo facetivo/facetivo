@@ -32,8 +32,9 @@ describe('Workbench UUID links', () => {
     expect(workspaceRouteID('ZSNFZ4mrze8BI0VniavN7B')).toBe('ZSNFZ4mrze8BI0VniavN7B')
   })
 
-  it.each(['c', 'doc', 'datasets', 'dashboard', 'handbook', 'agents', 'a', 'connectors'])('shortens the UUID in %s links', (section) => {
+  it.each(['c', 'doc', 'datasets', 'dashboard', 'handbook', 'agents', 'a', 'connectors', 'external-tools'])('shortens the UUID in %s links', (section) => {
     expect(shortenWorkspaceURL(`/s/me/${section}/${groupID}`)).toBe(`/s/me/${section}/${groupRef}`)
+    expect(workspaceURLWithUUIDs(`/s/me/${section}/${groupRef}`)).toBe(`/s/me/${section}/${groupID}`)
   })
 
   it.each(['agents', 'conversations', 'connections', 'runs'])('keeps the integration tab when resolving a %s deep link', (tab) => {

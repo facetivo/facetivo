@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Drawer, Field, IconButton, Menu, Modal, Select, Spinner, Textarea } from '@console/components/ui'
+import { Button, Drawer, Field, IconButton, InfoTip, Menu, Modal, Select, Spinner, Textarea } from '@console/components/ui'
 import { ArrowUpRightIcon, ChevronDownIcon, ChevronRightIcon, ClockIcon, PencilIcon, PlayIcon, RobotIcon, TrashIcon, WebhookIcon, WeComIcon } from '@console/components/icons'
 import { CodeField } from '@console/components/editor/CodeField'
 import { workbenchApi as api } from '@console/lib/api'
@@ -104,7 +104,8 @@ export function TriggerReader({ owner, ownerHref, binding, connectors, endpoints
         </Readout></dl>}
       </section>
       <section className="trigger-read-section">
-        <h2>{t(agentTrigger ? 'integrations.target.agent' : 'integrations.target')}</h2>
+        <div className="heading-with-info"><h2>{t(agentTrigger ? 'integrations.target.agent' : 'integrations.target')}</h2>
+          <InfoTip label={t('externalTools.agentTitle')}>{t('externalTools.triggerNotice')}</InfoTip></div>
         {ownerHref ? <Link className="trigger-resource" title={owner.name} to={ownerHref}>{targetName}<ChevronRightIcon size={14} aria-hidden="true" /></Link>
           : <span className="trigger-resource" title={owner.name}>{targetName}</span>}
         {!agentTrigger ? <p className="trigger-timezone">{t('integrations.agentRequired')}</p> : binding.kind === 'wecom' &&
@@ -265,7 +266,7 @@ export function RunInspector({ id, onClose }: { id: string; onClose: () => void 
     }}>{t('integrations.retryRun')}</Button>}
   </>
   return <>
-    <Drawer open title={title} onClose={onClose} className="integration-drawer" headerActions={actions}>
+    <Drawer open title={title} onClose={onClose} className="configuration-drawer integration-drawer" headerActions={actions}>
     <article className="integration-run-reader" aria-label={title}>
       {detail.isPending && <div className="wb-blank" role="status"><Spinner /></div>}
       {detail.error && <div role="alert"><p className="field-error">{errorText(detail.error)}</p>

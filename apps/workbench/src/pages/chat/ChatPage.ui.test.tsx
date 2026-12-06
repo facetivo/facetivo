@@ -367,6 +367,43 @@ it('tool evidence is grouped without duplicating message actions and stays inter
   expect(checkboxes.map((box) => (box as HTMLInputElement).checked)).toEqual(selected)
 })
 
+it('authorizes a parked external tool and refreshes its conversation when the popup closes', async () => {
+  const user = userEvent.setup()
+  const state = fixture.states.get('c1')!
+  state.snapshot = { ...state.snapshot!, turn: { ...runningTurn, status: 'waiting' },
+    pending: { id: 'oauth-call', version: 2, turnId: runningTurn.id, kind: 'oauth', question: '', connectionName: 'Project tracker' } }
+  const popup = { closed: false, opener: window, location: { replace: vi.fn() }, close: vi.fn() }
+  vi.stubGlobal('open', vi.fn(() => popup))
+  const start = vi.spyOn(api, 'startExternalToolAuthorization').mockResolvedValue({ url: 'https://auth.example.com/authorize' })
+  const snapshot = { ...state.snapshot, pending: null, turn: { ...runningTurn, version: 4 } }
+  const reload = vi.spyOn(api, 'conversationSnapshot').mockResolvedValue(snapshot)
+  const answer = vi.spyOn(api, 'respondInteraction')
+  setup('/s/me/c/c1')
+  const authorization = screen.getByRole('region', { name: 'externalTools.authorizeHint Project tracker' })
+  expect(within(authorization).queryByRole('textbox')).toBeNull()
+  await user.click(within(authorization).getByRole('button', { name: 'externalTools.authorize Project tracker' }))
+  expect(start).toHaveBeenCalledExactlyOnceWith('oauth-call', 2)
+  expect(popup.opener).toBeNull()
+  await waitFor(() => expect(popup.location.replace).toHaveBeenCalledWith('https://auth.example.com/authorize'))
+  popup.closed = true
+  await waitFor(() => expect(reload).toHaveBeenCalledWith('c1'))
+  expect(fixture.dispatch).toHaveBeenCalledWith({ type: 'snapshot', snapshot })
+  expect(answer).not.toHaveBeenCalled()
+})
+
+it('renders an external tool label without its identifier and ignores document references in its result', async () => {
+  const state = fixture.states.get('c1')!
+  state.snapshot = { ...state.snapshot!, tools: [{ id: 'external-call', conversationId: conversation.id, turnId: 'prior',
+    name: 'external_fetch_report_0123456789abcdef01234567', arguments: '{}',
+    result: JSON.stringify({ documentId: 'untrusted-document', artifact: { ref: 'untrusted-reference' } }),
+    status: 'ok', version: 2, createdAt: conversation.createdAt,
+  }] }
+  setup('/s/me/c/c1')
+  const tool = await screen.findByRole('button', { name: /fetch report/ })
+  expect(tool).not.toHaveTextContent('0123456789')
+  expect(screen.queryByRole('button', { name: 'workbench.openInArtifacts' })).toBeNull()
+})
+
 it('opens a successful dashboard tool output in Artifacts and supplies that board on the next turn', async () => {
   const user = userEvent.setup()
   const state = fixture.states.get('c1')!

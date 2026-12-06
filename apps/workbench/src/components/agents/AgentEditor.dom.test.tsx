@@ -57,9 +57,30 @@ beforeEach(() => {
   testSpace.canManage = true
   vi.spyOn(api, 'getAgent').mockResolvedValue({ agent })
   vi.spyOn(api, 'listTools').mockResolvedValue({ items: [] })
+  vi.spyOn(api, 'externalToolCatalog').mockResolvedValue({ items: [] })
 })
 
 const agentTab = (name: string) => within(screen.getByRole('tablist', { name: 'agents.sections' })).getByRole('tab', { name })
+
+it('enables approved external operations individually while keeping the built-in tool policy', async () => {
+  vi.spyOn(api, 'getAgent').mockResolvedValue({ agent: { ...agent, tools: null } })
+  vi.spyOn(api, 'externalToolCatalog').mockResolvedValue({ items: [{
+    name: 'Read project', description: 'Read the project', toolName: 'external_stable_id', connectionName: 'Project tracker', interactiveOnly: true,
+  }] })
+  const save = vi.spyOn(api, 'updateAgent').mockResolvedValue({ agent: { ...agent, tools: null, externalTools: ['external_stable_id'], version: 2 } })
+  await openEditor()
+  fireEvent.click(agentTab('agents.tools'))
+  expect(screen.getByRole('switch', { name: 'agents.toolsAll' })).toBeChecked()
+  fireEvent.click(await screen.findByRole('button', { name: 'externalTools.agentManage' }))
+  const picker = screen.getByRole('dialog', { name: 'externalTools.agentManage' })
+  expect(within(picker).getByRole('button', { name: 'Project tracker' })).toBeVisible()
+  expect(within(picker).getAllByRole('checkbox')).toHaveLength(1)
+  fireEvent.click(within(picker).getByRole('checkbox', { name: 'Read project' }))
+  fireEvent.click(within(picker).getByRole('button', { name: 'agents.toolDone' }))
+  fireEvent.click(screen.getByRole('button', { name: 'agents.save' }))
+  await waitFor(() => expect(save).toHaveBeenCalledWith('agent', expect.objectContaining({ tools: null, externalTools: ['external_stable_id'] })))
+  expect(api.externalToolCatalog).toHaveBeenCalledWith('known-group')
+})
 
 it('preserves edits made while saving and uses the returned version for the next save', async () => {
   const first = deferred<{ agent: Agent }>()

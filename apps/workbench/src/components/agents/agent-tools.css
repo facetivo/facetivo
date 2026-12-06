@@ -133,3 +133,5 @@
   .agent-tool-overview { grid-template-columns: minmax(0, 1fr); gap: 0.5rem; }
   .agent-tool-overview > .btn { grid-row: 1; justify-self: end; }
 }
+.agent-external-tools { margin-block-start: 0.75rem; border-block-start: 1px solid rgb(var(--border-light)); }
+.agent-tool-interactive { overflow: hidden; max-width: 35%; color: rgb(var(--text-secondary)); font-size: var(--font-size-xs); text-overflow: ellipsis; white-space: nowrap; }

@@ -237,11 +237,19 @@ The values travel **with the result**, as `call` on a `tool` message, rather tha
 the page has to join: which argument is worth a glance is the tool's answer, not the page's
 guess, and a result row is the one place that already knows what was called.
 
-## Not this
+## External tools
 
-- MCP is not a source here. The transport has churned and the parts that matter — auth
-  binding, per-tool permissions — are left to the implementer. The registry is an
-  interface so a fourth source stays cheap; nothing else depends on the decision.
+- Workbench connects OpenAPI operations and remote MCP Streamable HTTP tools through **Resources → External tools**.
+  Publish individual operations in the workspace, then choose which of them each Agent can use.
+  Their argument schemas use the same progressive disclosure as built-in tools.
+- Connections resolve credentials on the server. A personal OAuth tool can suspend an interactive
+  conversation and resume only the waiting call after authorization. Timer and inbound runs
+  exclude personal OAuth tools from the catalogue.
+
+See [external tool connections](external-tools.md) for deployment and authorization setup.
+
+## Boundaries
+
 - A skill is not a tool. A skill is content — instructions, optionally with scripts and
   resources — that changes how the model works on a problem; `load_skill` is the tool, and
   it is not built either. Loading a skill grants instructions, not trust, and not a sandbox.

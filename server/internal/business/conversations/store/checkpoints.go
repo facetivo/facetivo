@@ -24,7 +24,7 @@ func conversationSettings(conversation *domain.Conversation, assembly *domain.As
 		ModelID: conversation.ModelID, ContextWindow: conversation.ContextWindow,
 		ReasoningEffort: conversation.ReasoningEffort, SystemPrompt: conversation.SystemPrompt,
 		AgentID: conversation.AgentID, AgentName: conversation.AgentName, AgentVersion: conversation.AgentVersion,
-		AgentDefaultLocale: conversation.AgentDefaultLocale, Tools: conversation.Tools, Asks: conversation.Asks,
+		AgentDefaultLocale: conversation.AgentDefaultLocale, Tools: conversation.Tools, ExternalTools: conversation.ExternalTools, Asks: conversation.Asks,
 		Starters: conversation.Starters, HandbookDefaults: conversation.HandbookDefaults, Assembly: assembly,
 	}
 }

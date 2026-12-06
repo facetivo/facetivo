@@ -66,7 +66,7 @@ function BackendTool({ toolCallId, toolName, argsText, result, isError }: ToolCa
     status: isError ? 'failed' : result === undefined ? 'pending' : 'ok',
     version: source?.version ?? 0, createdAt: source?.createdAt ?? '',
   } satisfies ConversationTool
-  const reference = documentArtifactId(tool.result)
+  const reference = tool.name.startsWith('external_') ? null : documentArtifactId(tool.result)
   const dashboard = dashboardArtifact(tool)
   const props = {
     message: toolMessage(tool, source), tool,

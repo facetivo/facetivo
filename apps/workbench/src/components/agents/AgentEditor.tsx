@@ -48,13 +48,14 @@ import type {
   ToolInfo,
 } from '@console/types'
 import AgentGlyph, { AGENT_ICONS } from './AgentGlyph'
-import { AgentToolGroups } from './AgentToolGroups'
+import { AgentToolGroups, type ToolGroup } from './AgentToolGroups'
 import { useAgentSettingSummaries } from './useAgentSettingSummaries'
 import { AgentDataScopeDialog } from './AgentDataScopeDialog'
 import { AgentMetricPatternsDialog } from './AgentMetricPatternsDialog'
 import { HandbookDefaultsDrawer } from '../HandbookDefaultsDrawer'
 import ShareAgentDialog from './ShareAgentDialog'
 import { OutboundChannels } from '../../pages/integrations/OutboundChannels'
+import { externalToolKeys } from '../../pages/external-tools/externalToolsModel'
 import '../../pages/configuration.css'
 import './agent-editor.css'
 
@@ -70,6 +71,7 @@ const fieldLocations = [
   { field: 'reasoningEffort', section: 'model', control: 'ag-effort' },
   { field: 'systemPrompt', section: 'instructions', control: 'ag-prompt' },
   { field: 'tools', section: 'tools' },
+  { field: 'externalTools', section: 'tools' },
   { field: 'starters', section: 'starters' },
   { field: 'visibility', section: 'settings', control: 'ag-visibility' },
 ] as const
@@ -115,6 +117,7 @@ interface FormState {
   // cannot say both. Off, `tools` is the exact allowlist.
   toolsAll: boolean
   tools: string[]
+  externalTools: string[]
   asks: boolean
   starters: StarterSets
   visibility: AgentVisibility
@@ -153,6 +156,7 @@ const emptyForm = (defaultLocale: Locale): FormState => ({
   reasoningEffort: '',
   toolsAll: true,
   tools: [],
+  externalTools: [],
   asks: true,
   starters: {},
   visibility: 'private',
@@ -171,6 +175,7 @@ function formOf(agent: Agent): FormState {
     reasoningEffort: agent.reasoningEffort,
     toolsAll: agent.tools === null,
     tools: agent.tools ?? [],
+    externalTools: agent.externalTools ?? [],
     asks: agent.asks,
     starters: agent.starters ?? {},
     visibility: agent.visibility ?? 'private',
@@ -204,6 +209,7 @@ function payloadOf(form: FormState): AgentPayload {
     contextWindow: form.contextWindow,
     reasoningEffort: form.reasoningEffort,
     tools: form.toolsAll ? null : form.tools,
+    externalTools: form.externalTools,
     asks: form.asks,
     starters,
     visibility: form.visibility,
@@ -421,6 +427,18 @@ export default function AgentEditor({
     ? space?.groups.find((group) => group.id === agent.groupId)?.name
     : agent.ownerId === user?.id ? t('spaces.personal') : agent.ownerName
   const scopeGroup = agent?.groupId ?? (creating ? home : '')
+  const externalCatalog = useQuery({ queryKey: externalToolKeys.catalog(scopeGroup), queryFn: () => api.externalToolCatalog(scopeGroup),
+    enabled: activeTab === 'tools' && (!editingId || Boolean(agent && !readOnly)) })
+  const externalGroups = useMemo(() => {
+    const groups = new Map<string, ToolGroup>()
+    for (const tool of externalCatalog.data?.items ?? []) {
+      const provider = tool.connectionName
+      const group = groups.get(provider) ?? { provider, label: provider, items: [] }
+      group.items.push({ provider, name: tool.toolName, title: tool.name, description: tool.description, interactiveOnly: tool.interactiveOnly })
+      groups.set(provider, group)
+    }
+    return [...groups.values()]
+  }, [externalCatalog.data])
   const showOutbound = Boolean(agent && (agent.groupId ? agent.groupId === space?.homeKey : !readOnly && !space?.homeKey))
   const canEditOutbound = showOutbound && (!agent?.groupId || Boolean(space?.canManage))
   const canConfigureScope = Boolean(scopeGroup && scopeGroup === space?.homeKey && space.canEdit)
@@ -955,6 +973,17 @@ export default function AgentEditor({
                 {toolsQuery.isPending ? <div className="ag-tools-loading" role="status"><Spinner /></div> : null}
                 {!form.toolsAll && toolsReady ? <AgentToolGroups groups={groups} selected={selectedTools} readOnly={readOnly}
                   onToolChange={toggleTool} onGroupChange={setGroupTools} /> : null}
+                {(form.externalTools.length > 0 || !readOnly) ? <div className="agent-external-tools">
+                  <AgentSettingRow title={t('externalTools.agentTitle')} help={t('externalTools.agentHelp')} />
+                  {errors.externalTools ? <p className="field-error" role="alert">{errors.externalTools}</p> : null}
+                  {externalCatalog.isLoading ? <div className="ag-tools-loading" role="status"><Spinner /></div> : null}
+                  {externalCatalog.isError ? <div className="ag-form-notice" role="alert"><span>{errorText(externalCatalog.error)}</span>
+                    <Button size="sm" onClick={() => void externalCatalog.refetch()}>{t('common.retry')}</Button></div> : null}
+                  {externalGroups.length || form.externalTools.length ? <AgentToolGroups external groups={externalGroups}
+                    selected={new Set(form.externalTools)} readOnly={readOnly} onToolChange={(name) => patch({ externalTools:
+                      form.externalTools.includes(name) ? form.externalTools.filter((tool) => tool !== name) : [...form.externalTools, name],
+                    })} /> : externalCatalog.isSuccess ? <p className="agent-tool-empty">{t('externalTools.agentEmpty')}</p> : null}
+                </div> : null}
               </div>
             </section>
 

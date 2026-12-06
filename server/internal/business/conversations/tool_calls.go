@@ -84,6 +84,10 @@ func (s *Service) runTool(ctx context.Context, rt ToolRuntime, conversationID st
 		}
 	}
 
+	return s.invokeRecordedTool(ctx, rt, recorded, tool)
+}
+
+func (s *Service) invokeRecordedTool(ctx context.Context, rt ToolRuntime, call *domain.ToolCall, tool tooling.Tool) error {
 	value, err := tool.Invoke(tooling.WithRuntime(ctx, rt.Runtime), json.RawMessage(call.Arguments))
 	if err != nil {
 		// The model asked for something the tool does not do; it gets to read that and retry.
@@ -93,7 +97,7 @@ func (s *Service) runTool(ctx context.Context, rt ToolRuntime, conversationID st
 		if errors.As(err, &apiErr) && (apiErr.Code == domain.ToolErrorDeliveryUnconfirmed || apiErr.Code == domain.ToolErrorDeliveryRejected) {
 			code = apiErr.Code
 		}
-		return s.finishTool(ctx, conversationID, recorded.ID, string(content), domain.ToolFailed, code)
+		return s.finishTool(ctx, call.ConversationID, call.ID, string(content), domain.ToolFailed, code)
 	}
 
 	if await, ok := value.(tooling.Await); ok {
@@ -101,7 +105,7 @@ func (s *Service) runTool(ctx context.Context, rt ToolRuntime, conversationID st
 		if err != nil {
 			return err
 		}
-		if err := s.repo.FinishToolCall(ctx, recorded.ID, string(payload), domain.ToolAwaiting, ""); err != nil {
+		if err := s.repo.FinishToolCall(ctx, call.ID, string(payload), domain.ToolAwaiting, ""); err != nil {
 			return err
 		}
 		return ErrAwaitingInput
@@ -111,8 +115,8 @@ func (s *Service) runTool(ctx context.Context, rt ToolRuntime, conversationID st
 	if err != nil {
 		return err
 	}
-	payload = s.putIfAsked(ctx, rt, call.Name, recorded.ID, call.Arguments, payload)
-	return s.finishTool(ctx, conversationID, recorded.ID, string(payload), domain.ToolOK, "")
+	payload = s.putIfAsked(ctx, rt, call.Name, call.ID, call.Arguments, payload)
+	return s.finishTool(ctx, call.ConversationID, call.ID, string(payload), domain.ToolOK, "")
 }
 
 // putIfAsked puts an answer away when the call said to, and puts the id where the model will read

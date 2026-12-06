@@ -14,12 +14,13 @@ import { type DirectorySection, DirectoryResults, DirectorySectionContent, Direc
 import LoadMore from '../../components/LoadMore'
 import { nextPage, useDirectoryQuery, useLoaded } from '../../paging'
 import { workspaceRouteID } from '../../routing/workspaceUrl'
-import { spaceHref, useSpace } from '../../state/space'
+import { SpaceHome, spaceHref, useSpace } from '../../state/space'
 import { ConnectorsPage } from '../connectors/ConnectorsPage'
 import { useHeadSlot, useUnsavedNavigation, WorkPane } from '../shell/Pane'
 import { BindingEditor, type BindingTarget } from './BindingEditor'
 import { RunInspector, TestChannelDialog, TriggerReader, TriggerStatus } from './IntegrationInspectors'
 import { deliveryState, integrationKeys, integrationPath, integrationTabs as tabs, newInboundTriggerPath, runState, triggerConnectionState, wecomReplyLabels, wecomReplyMode } from './integrationsModel'
+import '../configuration.css'
 import './integrations.css'
 
 const iconOf: Record<ChannelKind, typeof ClockIcon> = { schedule: ClockIcon, wecom: WeComIcon, webhook: WebhookIcon, send: ConnectorIcon }
@@ -32,13 +33,14 @@ export function IntegrationsPage() {
   const { homeKey: group } = useSpace()
   const { t, locale } = useI18n()
   const { tab: segment, id: ref } = useParams()
-  const tab = tabs.find((item) => item === segment) ?? 'connections'
+  const tab = segment === undefined ? 'connections' : tabs.find((item) => item === segment)
   const id = workspaceRouteID(ref)
   const navigate = useNavigate()
   const tabId = useId()
   const tabFocus = useRef(false)
   const sectionNav = useRef<HTMLDivElement>(null)
-  const index = useQuery({ queryKey: integrationKeys.index(group), queryFn: () => api.integrations(group), enabled: tab !== 'runs', refetchInterval: 5000 })
+  const index = useQuery({ queryKey: integrationKeys.index(group), queryFn: () => api.integrations(group),
+    enabled: tab === 'connections' || tab === 'triggers', refetchInterval: 5000 })
   const data = index.data ?? fallback
   useLayoutEffect(() => {
     const selectedTab = sectionNav.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')
@@ -53,6 +55,12 @@ export function IntegrationsPage() {
     if (tabFocus.current) selectedTab.focus({ preventScroll: true })
     tabFocus.current = false
   }, [tab, locale])
+  if (segment === 'agents' || segment === 'conversations') {
+    const ownerType = segment === 'agents' ? 'agent' : 'conversation'
+    return <Navigate replace to={{ pathname: integrationPath(group, 'triggers'),
+      search: id ? new URLSearchParams({ ownerType, ownerId: ref ?? id }).toString() : '' }} />
+  }
+  if (!tab) return <SpaceHome />
   const sections: DirectorySection = {
     panelID: `${tabId}-panel-${tab}`,
     tabID: `${tabId}-tab-${tab}`,
@@ -65,11 +73,6 @@ export function IntegrationsPage() {
       {tabs.filter((value) => value !== tab).map((value) => <div key={value} hidden id={`${tabId}-panel-${value}`}
         role="tabpanel" aria-labelledby={`${tabId}-tab-${value}`} />)}
     </div>,
-  }
-  if (segment === 'agents' || segment === 'conversations') {
-    const ownerType = segment === 'agents' ? 'agent' : 'conversation'
-    return <Navigate replace to={{ pathname: integrationPath(group, 'triggers'),
-      search: id ? new URLSearchParams({ ownerType, ownerId: ref ?? id }).toString() : '' }} />
   }
   const feedback = { loading: index.isPending, error: index.error, onRetry: () => void index.refetch() }
   const occupiedInboundConnections = index.data?.occupiedInboundConnectionIds ?? []
@@ -185,7 +188,7 @@ function Triggers({ id, bindings, endpoints, occupiedInboundConnections, section
         </DirectorySectionContent>
       </div>}>{null}</WorkPane>
     <Drawer open={Boolean(id || creating)} onClose={closeDetail} busy={saving}
-      className="integration-drawer" title={creating ? t('integrations.newTrigger') : selected?.name || label}
+      className="configuration-drawer integration-drawer" title={creating ? t('integrations.newTrigger') : selected?.name || label}
       headerActions={canManage && selected && !hasEditor && <div ref={drawerActions.ref} className="integration-drawer-slot" />}
       footer={hasEditor && <div ref={drawerFooter.ref} className="integration-drawer-slot" />}>
       {hasEditor ? <BindingEditor key={creating ? 'new-trigger' : selected?.id} owner={target}
@@ -352,6 +355,7 @@ function ConnectionBindings({ connector, bindings, inboundOccupied, loading }: {
         <div className="integration-section-heading">
           <div className="heading-with-info">
             <h2>{t(direction === 'in' ? 'integrations.inboundTrigger' : 'integrations.outboundChannels')}</h2>
+            {direction === 'in' && <InfoTip label={t('externalTools.agentTitle')}>{t('externalTools.triggerNotice')}</InfoTip>}
             {direction === 'out' && <InfoTip label={t('integrations.outboundChannels')}>{t('integrations.outboundEntryHint')}</InfoTip>}
           </div>
           {(personal || canManage) && direction === 'in' && !loading && !inboundOccupied && !uses.length &&
@@ -430,7 +434,7 @@ function CreateEndpoint({ onClose, onCreated }: { onClose: () => void; onCreated
   const [error, setError] = useState('')
   const nameInput = useRef<HTMLInputElement>(null)
   const close = () => { if (created) onCreated(created.endpoint); onClose() }
-  return <Modal open size="sm" title={t(created ? 'integrations.endpointCreated' : 'integrations.newEndpoint')}
+  return <Modal open size="sm" title={t(created ? 'integrations.endpointCreated' : 'integrations.newEndpoint')} help={t('externalTools.triggerNotice')}
     initialFocusRef={nameInput} onClose={close} busy={saving} footer={created ? <Button variant="primary" onClick={close}>{t('integrations.done')}</Button> : <>
     <Button onClick={close}>{t('common.cancel')}</Button>
     <Button type="submit" form="integration-endpoint-create" variant="primary" loading={saving}>{t('common.save')}</Button>

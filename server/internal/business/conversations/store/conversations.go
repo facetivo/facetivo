@@ -27,7 +27,7 @@ const conversationColumns = `c.id, COALESCE(c.group_id::text, ''), c.title, c.pr
 	c.reasoning_effort, c.system_prompt, c.created_by, c.agent_id, c.agent_name, c.agent_version,
 	c.agent_default_locale, c.tools, c.asks, c.starters, c.version, c.created_at, c.updated_at,
 	COALESCE(c.data_scope_agent_id::text, ''), c.handbook_defaults,
-	(c.external_thread_key IS NOT NULL OR c.external_peer_key IS NOT NULL), c.wecom_private`
+	(c.external_thread_key IS NOT NULL OR c.external_peer_key IS NOT NULL), c.wecom_private, c.external_tools`
 
 // ConversationWrite is the row a thread is created with, or edited to. The agent fields are only
 // read by Create: an agent is what a thread was started from, so editing the thread cannot move its
@@ -46,6 +46,7 @@ type ConversationWrite struct {
 	AgentVersion       int64
 	AgentDefaultLocale string
 	Tools              []string
+	ExternalTools      []string
 	Asks               bool
 	Starters           map[string][]string
 	HandbookDefaults   domain.HandbookDefaults
@@ -160,14 +161,14 @@ func createConversationRow(ctx context.Context, db conversationInserter, userID 
 		INSERT INTO conversations (id, group_id, title, provider_id, model_id, context_window,
 			reasoning_effort, system_prompt, created_by, agent_id, agent_name, agent_version,
 			agent_default_locale, tools, asks, starters, version, created_at, updated_at, data_scope_agent_id,
-			handbook_defaults, assembly, external_thread_key, integration_run_key, wecom_private)
+			handbook_defaults, assembly, external_thread_key, integration_run_key, wecom_private, external_tools)
 		VALUES ($1, NULLIF($2, '')::uuid, $3, $4, $5, $6, $7, $8, $9, $10::uuid, $11, $12, $13, $14, $15,
-			$16, 1, $17, $17, CASE WHEN $2 = '' THEN NULL ELSE $10::uuid END, $18, $19, NULLIF($20, ''), NULLIF($21, ''), $22)
+			$16, 1, $17, $17, CASE WHEN $2 = '' THEN NULL ELSE $10::uuid END, $18, $19, NULLIF($20, ''), NULLIF($21, ''), $22, $23)
 		ON CONFLICT DO NOTHING`,
 		id, in.GroupID, in.Title, in.ProviderID, in.ModelID, in.ContextWindow,
 		string(in.ReasoningEffort), in.SystemPrompt, userID, agentID, in.AgentName,
 		in.AgentVersion, agentDefaultLocale, platformdb.EncodeList(in.Tools), in.Asks,
-		platformdb.EncodeSets(in.Starters), now, defaults, assembly, in.ExternalThreadKey, in.IntegrationRunKey, in.WeComPrivate)
+		platformdb.EncodeSets(in.Starters), now, defaults, assembly, in.ExternalThreadKey, in.IntegrationRunKey, in.WeComPrivate, platformdb.EncodeList(append([]string{}, in.ExternalTools...)))
 	if err != nil {
 		if platformdb.IsForeignKeyViolation(err) {
 			return "", false, fmt.Errorf("unknown provider: %w", platformdb.ErrNotFound)
@@ -303,19 +304,20 @@ func (r *Repo) TouchConversation(ctx context.Context, id string) error {
 
 func scanConversation(row scanner) (*domain.Conversation, error) {
 	var (
-		item     domain.Conversation
-		effort   string
-		provider sql.NullString
-		created  sql.NullString
-		agentID  sql.NullString
-		tools    []byte
-		starters []byte
-		handbook []byte
+		item          domain.Conversation
+		effort        string
+		provider      sql.NullString
+		created       sql.NullString
+		agentID       sql.NullString
+		tools         []byte
+		externalTools []byte
+		starters      []byte
+		handbook      []byte
 	)
 	err := row.Scan(&item.ID, &item.GroupID, &item.Title, &provider, &item.ModelID, &item.ContextWindow,
 		&effort, &item.SystemPrompt, &created, &agentID, &item.AgentName, &item.AgentVersion,
 		&item.AgentDefaultLocale, &tools, &item.Asks, &starters, &item.Version,
-		&item.CreatedAt, &item.UpdatedAt, &item.DataScopeAgentID, &handbook, &item.ExternalThread, &item.WeComPrivate)
+		&item.CreatedAt, &item.UpdatedAt, &item.DataScopeAgentID, &handbook, &item.ExternalThread, &item.WeComPrivate, &externalTools)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, platformdb.ErrNotFound
 	}
@@ -329,6 +331,7 @@ func scanConversation(row scanner) (*domain.Conversation, error) {
 	item.CreatedBy = created.String
 	item.AgentID = agentID.String
 	item.Tools = platformdb.DecodeList(tools)
+	item.ExternalTools = append([]string{}, platformdb.DecodeList(externalTools)...)
 	item.Starters = platformdb.DecodeSets(starters)
 	item.ReasoningEffort = domain.ReasoningEffort(effort)
 	item.CreatedAt = item.CreatedAt.UTC()

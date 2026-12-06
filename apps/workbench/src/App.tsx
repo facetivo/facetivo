@@ -24,6 +24,7 @@ const SpaceSettingsPage = lazy(() => import('./pages/space/SpaceSettingsPage').t
 const SpacePeoplePage = lazy(() => import('./pages/space/SpacePeoplePage'))
 const SharedConversationPage = lazy(() => import('./pages/shared/SharedConversationPage').then((module) => ({ default: module.SharedConversationPage })))
 const IntegrationsPage = lazy(() => import('./pages/integrations/IntegrationsPage').then((module) => ({ default: module.IntegrationsPage })))
+const ExternalToolsPage = lazy(() => import('./pages/external-tools/ExternalToolsPage'))
 
 function page(element: ReactNode) {
   return <Suspense fallback={<main className="wb-main"><div className="wb-blank" role="status"><Spinner /></div></main>}>{element}</Suspense>
@@ -45,6 +46,11 @@ function ScopedIntegrationsPage({ legacy = false }: { legacy?: boolean }) {
     pathname: space.href('/integrations/connections' + (id ? '/' + encodeURIComponent(id) : '')),
     search: location.search, hash: location.hash,
   }} state={location.state} replace />
+}
+
+function ScopedExternalToolsPage() {
+  const space = useSpace()
+  return page(<ExternalToolsPage key={space.key} />)
 }
 
 function DashboardExploreRoute({ prometheus = false }: { prometheus?: boolean }) {
@@ -112,6 +118,7 @@ export function App() {
           <Route path="dashboard/:id/explore/:panelId" element={<DashboardExploreRoute />} />
           <Route path="handbook" element={page(<HandbookPage />)} />
           <Route path="handbook/:id" element={page(<HandbookPage />)} />
+          <Route path="external-tools/:id?" element={<ScopedExternalToolsPage />} />
           <Route path="presets" element={page(<LegacyPresetRoute />)} />
           <Route path="presets/:key" element={page(<LegacyPresetRoute />)} />
           {/* The roster moved onto the space's own page; this keeps an old link working. */}

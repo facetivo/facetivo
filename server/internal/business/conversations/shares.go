@@ -159,8 +159,11 @@ func (s *Service) publishItems(ctx context.Context, conversationID string,
 			if err != nil {
 				return nil, err
 			}
-			// Briefs and dashboard definitions remain workspace material, including raw tool results.
+			// Workspace definitions and connected account results stay inside the conversation.
 			if slices.ContainsFunc(calls, func(call domain.ToolCall) bool {
+				if strings.HasPrefix(call.Name, "external_") {
+					return true
+				}
 				switch call.Name {
 				case briefReadTool, briefSearchTool, "dashboard_list", "dashboard_read", "dashboard_create", "dashboard_update":
 					return true

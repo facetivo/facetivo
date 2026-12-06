@@ -7,9 +7,10 @@ import type { ToolInfo } from '@console/types'
 import { PanelSearch } from '../../pages/shell/Pane'
 import './agent-tools.css'
 
-interface ToolGroup {
+export interface ToolGroup {
   provider: string
-  items: ToolInfo[]
+  label?: string
+  items: (ToolInfo & { title?: string; interactiveOnly?: boolean })[]
 }
 
 interface AgentToolGroupsProps {
@@ -17,7 +18,8 @@ interface AgentToolGroupsProps {
   selected: ReadonlySet<string>
   readOnly: boolean
   onToolChange: (name: string) => void
-  onGroupChange: (names: string[], enabled: boolean) => void
+  onGroupChange?: (names: string[], enabled: boolean) => void
+  external?: boolean
 }
 
 function messageKey(prefix: string, value: string): MessageKey | undefined {
@@ -27,7 +29,7 @@ function messageKey(prefix: string, value: string): MessageKey | undefined {
 
 const previewLimit = 6
 
-export function AgentToolGroups({ groups, selected, readOnly, onToolChange, onGroupChange }: AgentToolGroupsProps) {
+export function AgentToolGroups({ groups, selected, readOnly, onToolChange, onGroupChange, external }: AgentToolGroupsProps) {
   const { t, locale } = useI18n()
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
@@ -35,7 +37,11 @@ export function AgentToolGroups({ groups, selected, readOnly, onToolChange, onGr
   const searchRef = useRef<HTMLInputElement>(null)
   const manageRef = useRef<HTMLButtonElement>(null)
   const catalogId = useId()
+  const available = groups.flatMap(({ items }) => items)
+  const titles = new Map(available.map(({ name, title }) => [name, title]))
   const titleOf = (name: string) => {
+    const title = titles.get(name)
+    if (title) return title
     const key = messageKey('agents.tool', name)
     return key ? t(key) : name.replaceAll('_', ' ')
   }
@@ -47,16 +53,15 @@ export function AgentToolGroups({ groups, selected, readOnly, onToolChange, onGr
     const key = messageKey('agents.toolHelp', tool.name)
     return key ? t(key) : tool.description
   }
-  const available = groups.flatMap(({ items }) => items)
   const availableNames = new Set(available.map(({ name }) => name))
   const unavailable = [...selected].filter((name) => !availableNames.has(name))
   const chosen = [...available.filter(({ name }) => selected.has(name)).map(({ name }) => name), ...unavailable]
   const term = search.trim().toLocaleLowerCase(locale)
   const matches = (values: string[]) => values.some((value) => value.toLocaleLowerCase(locale).includes(term))
-  const visibleGroups = groups.map(({ provider, items }) => ({
+  const visibleGroups = groups.map(({ provider, items, label = labelOf(provider) }) => ({
     provider,
-    label: labelOf(provider),
-    items: !term || matches([labelOf(provider), provider]) ? items : items.filter((tool) =>
+    label,
+    items: !term || matches([label, provider]) ? items : items.filter((tool) =>
       matches([titleOf(tool.name), tool.name, descriptionOf(tool), tool.description])),
   })).filter(({ items }) => items.length > 0)
   const missingMatches = unavailable.filter((name) => !term || matches([name, titleOf(name), t('agents.toolUnavailable')]))
@@ -69,6 +74,7 @@ export function AgentToolGroups({ groups, selected, readOnly, onToolChange, onGr
     setSearch(value)
     setClosed({})
   }
+  const manageLabel = t(external ? 'externalTools.agentManage' : readOnly ? 'agents.toolView' : 'agents.toolManage')
 
   return <>
     <div className="agent-tool-overview">
@@ -83,10 +89,10 @@ export function AgentToolGroups({ groups, selected, readOnly, onToolChange, onGr
         {chosen.length > previewLimit ? <li className="agent-tool-preview-more" aria-label={t('agents.toolMoreSelected')}>
           <span aria-hidden="true">…</span>
         </li> : null}
-      </ul> : <p className="agent-tool-empty" role="status">{t('agents.toolNoneSelected')}</p>}
-      <Button ref={manageRef} type="button" size="sm" onClick={manage}>{t(readOnly ? 'agents.toolView' : 'agents.toolManage')}</Button>
+      </ul> : <p className="agent-tool-empty" role="status">{t(external ? 'externalTools.agentSelectedNone' : 'agents.toolNoneSelected')}</p>}
+      <Button ref={manageRef} type="button" size="sm" onClick={manage}>{manageLabel}</Button>
     </div>
-    {open ? <Drawer open title={t(readOnly ? 'agents.toolView' : 'agents.toolManage')} className="agent-tool-picker-drawer"
+    {open ? <Drawer open title={manageLabel} className="agent-tool-picker-drawer"
       initialFocusRef={searchRef} onClose={() => setOpen(false)} footer={<Button variant="primary" onClick={() => setOpen(false)}>{t('agents.toolDone')}</Button>}>
       <div className="agent-tool-catalog">
         <PanelSearch value={search} onChange={updateSearch} placeholder={t('agents.toolSearch')} inputRef={searchRef} icon={<SearchIcon size={15} />} />
@@ -98,7 +104,7 @@ export function AgentToolGroups({ groups, selected, readOnly, onToolChange, onGr
             const panelId = `${catalogId}-${provider}`
             return <section key={provider} className="agent-tool-category">
               <div className="agent-tool-category-head">
-                {!readOnly ? <input type="checkbox" aria-label={t(term ? 'agents.toolGroupShown' : 'agents.toolGroupSelection', { name: label })}
+                {!readOnly && onGroupChange ? <input type="checkbox" aria-label={t(term ? 'agents.toolGroupShown' : 'agents.toolGroupSelection', { name: label })}
                   title={t(all ? 'agents.toolsClear' : 'agents.toolsSelectAll')}
                   checked={all} ref={(input) => { if (input) input.indeterminate = partial }}
                   onChange={(event) => onGroupChange(names, event.target.checked)} /> : null}
@@ -120,7 +126,10 @@ export function AgentToolGroups({ groups, selected, readOnly, onToolChange, onGr
                       <input type="checkbox" checked={allowed} onChange={() => onToolChange(tool.name)} />
                       <span title={title}>{title}</span>
                     </label>}
-                    <InfoTip label={title}>{`${descriptionOf(tool)}\n\n${tool.name}`}</InfoTip>
+                    {tool.interactiveOnly && <span className="agent-tool-interactive" title={t('externalTools.interactiveOnly')}>
+                      {t('externalTools.interactiveOnly')}
+                    </span>}
+                    <InfoTip label={title}>{external ? descriptionOf(tool) || title : `${descriptionOf(tool)}\n\n${tool.name}`}</InfoTip>
                   </li>
                 })}
               </ul>

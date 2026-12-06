@@ -41,6 +41,7 @@ vi.mock('monaco-editor/editor/editor.worker?worker', () => ({ default: class { k
 vi.mock('monaco-editor/language/json/json.worker?worker', () => ({ default: class { kind = 'json' } }))
 vi.mock('monaco-editor/languages/definitions/html/register', () => ({}))
 vi.mock('monaco-editor/languages/definitions/markdown/register', () => ({}))
+vi.mock('monaco-editor/languages/definitions/yaml/register', () => ({}))
 vi.mock('monaco-editor/languages/definitions/sql/register', () => ({}))
 vi.mock('monaco-editor/language/json/monaco.contribution', () => ({}))
 vi.mock('monaco-editor/editor/contrib/suggest/browser/suggestController', () => ({}))

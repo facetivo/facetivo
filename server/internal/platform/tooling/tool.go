@@ -51,12 +51,17 @@ func ToolAppearance(tool Tool) Appearance {
 // The call id is filled in when the question is read back out of storage, never by the
 // tool: it is the identity of the parked call, which is what an answer resolves.
 type Await struct {
-	ID       string        `json:"id,omitempty"`
-	Version  int64         `json:"version,omitempty"`
-	TurnID   string        `json:"turnId,omitempty"`
-	Question string        `json:"question"`
-	Options  []AwaitOption `json:"options,omitempty"`
-	Multiple bool          `json:"multiple,omitempty"`
+	ID                string        `json:"id,omitempty"`
+	Version           int64         `json:"version,omitempty"`
+	TurnID            string        `json:"turnId,omitempty"`
+	Question          string        `json:"question,omitempty"`
+	Options           []AwaitOption `json:"options,omitempty"`
+	Multiple          bool          `json:"multiple,omitempty"`
+	Kind              string        `json:"kind,omitempty"`
+	ConnectionID      string        `json:"connectionId,omitempty"`
+	ConnectionName    string        `json:"connectionName,omitempty"`
+	ConnectionVersion int64         `json:"connectionVersion,omitempty"`
+	GroupID           string        `json:"-"`
 }
 
 // AwaitOption is one answer a question offers: a short label, which is what a reply comes

@@ -1,6 +1,21 @@
 package api
 
 func (a *API) mountWorkbench(routes surfaceRoutes) {
+	if h := a.externalTools; h != nil {
+		routes.scoped("GET /external-tools/connections", a.requireAuth(h.List))
+		routes.scoped("POST /external-tools/connections", a.requireAuth(h.Create))
+		routes.scoped("PUT /external-tools/connections/{id}", a.requireAuth(h.Update))
+		routes.scoped("DELETE /external-tools/connections/{id}", a.requireAuth(h.Delete))
+		routes.scoped("POST /external-tools/connections/{id}/discover", a.requireAuth(h.Discover))
+		routes.scoped("PUT /external-tools/connections/{id}/operations", a.requireAuth(h.Operations))
+		routes.scoped("POST /external-tools/connections/{id}/authorizations/start", a.requireAuth(h.AuthorizeConnection))
+		routes.scoped("GET /external-tools/catalog", a.requireAuth(h.Catalog))
+		routes.scoped("GET /external-tools/identities", a.requireAuth(h.Identities))
+		routes.scoped("GET /external-tools/authorizations", a.requireAuth(h.Authorizations))
+		routes.scoped("DELETE /external-tools/authorizations/{id}", a.requireAuth(h.RevokeAuthorization))
+		routes.scoped("POST /external-tools/authorizations/start", a.requireAuth(h.AuthorizeCall))
+		routes.scoped("GET /external-tools/oauth/callback/{issuer}", a.requireAuth(h.OAuthCallback))
+	}
 	if h := a.prometheus; h != nil {
 		routes.scoped("GET /prometheus/connections", a.requireAuth(h.WorkspaceConnections))
 		routes.scoped("GET /prometheus/connections/{connectionID}/metrics", a.requireAuth(h.WorkspaceMetrics))

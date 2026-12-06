@@ -87,13 +87,15 @@ export default function ToolCall({ message, tool, pendingCallId, paused = false,
   const data: Record<string, unknown> = tool ? { ...tool } : {}
   const call = message?.call
   const name = textOf(data.name) ?? call?.name
+  const external = name?.startsWith('external_') ?? false
+  const externalOperation = external ? /^external_(?:(.+)_)?[0-9a-f]{24,32}$/.exec(name ?? '')?.[1] : undefined
   const summaryValue = data.summary ?? call?.summary
   const summaryParts = Array.isArray(summaryValue)
     ? summaryValue.filter((value): value is string => typeof value === 'string')
     : [textOf(summaryValue) ?? '']
   const rawResult = tool ? tool.result : message?.role === 'tool_call' ? undefined : message?.content
   const result = record(parsed(rawResult))
-  const documentId = textOf(result.documentId) ?? textOf(record(data.artifact).documentId) ?? textOf(record(result.artifact).documentId)
+  const documentId = external ? undefined : textOf(result.documentId) ?? textOf(record(data.artifact).documentId) ?? textOf(record(result.artifact).documentId)
   const slug = name?.startsWith('document_') ? textOf(result.slug) : undefined
   const openDocument = documentId && onOpenDocument ? () => onOpenDocument(documentId)
     : slug && onOpenPage ? () => onOpenPage(slug) : undefined
@@ -105,7 +107,8 @@ export default function ToolCall({ message, tool, pendingCallId, paused = false,
       name === 'prometheus_metrics' ? t('prometheus.metrics') : undefined
   const dashboardLabel = name === 'dashboard_list' || name === 'dashboard_read' || name === 'dashboard_create' || name === 'dashboard_update'
     ? t(`agents.tool.${name}`) : undefined
-  const displayLabel = textOf(data.displayLabel) ?? observabilityLabel ?? dashboardLabel ?? (
+  const externalLabel = external ? externalOperation?.replaceAll('_', ' ') || t('externalTools.externalTool') : undefined
+  const displayLabel = textOf(data.displayLabel) ?? observabilityLabel ?? dashboardLabel ?? externalLabel ?? (
     name === 'document_create' ? t('docs.new')
       : name === 'document_read' ? t('docs.title')
         : name === 'document_update' ? t('docs.modeEdit')
@@ -123,7 +126,7 @@ export default function ToolCall({ message, tool, pendingCallId, paused = false,
     <div className="wb-call" data-open={open || undefined} data-state={state}>
       <button type="button" className="wb-call-head" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen(!open)}>
         <ChevronRightIcon size={13} className="wb-call-chevron" />
-        <ToolGlyph name={textOf(data.icon) ?? call?.icon ?? (dashboardLabel ? 'dashboard' : undefined)} />
+        <ToolGlyph name={textOf(data.icon) ?? call?.icon ?? (dashboardLabel ? 'dashboard' : external ? 'connector' : undefined)} />
         <span className="wb-call-name" title={displayLabel}>{displayLabel}</span>
         {summaryParts.map((part) =>
           part ? (

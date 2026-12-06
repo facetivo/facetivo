@@ -35,6 +35,8 @@ import { workspaceRouteID } from '../../routing/workspaceUrl'
 import { ConversationThread } from './thread/ConversationThread'
 import { QuestionPanel, questionDraftKey, type ModelChoice } from './composer/ChatControls'
 import ChatComposer, { type StagedPreset } from './composer/ChatComposer'
+import { ToolAuthorization } from './composer/ToolAuthorization'
+import { externalToolKeys } from '../external-tools/externalToolsModel'
 import { MAX_BRIEFS_PER_MESSAGE } from './composer/HandbookPicker'
 import { artifactDashboardKey, useArtifactWorkspace } from './artifacts/useArtifactWorkspace'
 import { artifactAt, withMessageDashboard, withoutMessageDashboard } from './artifacts/artifactReference'
@@ -92,6 +94,7 @@ function ConversationPage({ scope, activeId, store, state }: {
   const active = snapshot?.conversation ?? null
   const turn = snapshot?.turn
   const pending = snapshot?.pending ?? null
+  const oauth = pending?.kind === 'oauth' ? pending : null
   const [questionReveal, setQuestionReveal] = useState(0)
   const inFlight = turnIsActive(turn)
   const running = turn?.status === 'queued' || turn?.status === 'running'
@@ -780,7 +783,18 @@ function ConversationPage({ scope, activeId, store, state }: {
         <SelectionToolbarPrimitive.Root className="wb-selection-toolbar" role="toolbar" aria-label={t('workbench.quoteSelection')}>
           <SelectionToolbarPrimitive.Quote className="wb-selection-quote" onClick={() => composerRef.current?.focus()}>{t('workbench.quoteSelection')}</SelectionToolbarPrimitive.Quote>
         </SelectionToolbarPrimitive.Root>
-        {pending ? <QuestionPanel key={`${pending.id}:${pending.version}`} scope={scope} question={pending} reveal={questionReveal} cancelling={stopping || Boolean(turn?.cancelRequestedAt)}
+        {oauth ? <ToolAuthorization key={`${oauth.id}:${oauth.version}`} name={oauth.connectionName || t('externalTools.agentTitle')}
+          disabled={questionBlock !== null} onStart={() => api.startExternalToolAuthorization(oauth.id, oauth.version!)}
+          onRefresh={async () => {
+            if (!activeId || !mounted.current) return true
+            const refreshed = await api.conversationSnapshot(activeId)
+            if (!mounted.current) return true
+            store.dispatch({ type: 'snapshot', snapshot: refreshed })
+            store.follow()
+            void queryClient.invalidateQueries({ queryKey: externalToolKeys.authorizations })
+            return refreshed.pending?.id !== oauth.id || refreshed.pending.version !== oauth.version
+          }} onSkip={() => void respond(oauth, 'skip')} error={state.requestError ? errorText(state.requestError) : undefined} />
+        : pending ? <QuestionPanel key={`${pending.id}:${pending.version}`} scope={scope} question={pending} reveal={questionReveal} cancelling={stopping || Boolean(turn?.cancelRequestedAt)}
           busy={questionBlock !== null} phase={questionPhase}
           request={state.interaction} error={state.requestError ? errorText(state.requestError) : undefined}
           onAnswer={(answer) => void respond(pending, 'answer', answer)} onSkip={() => void respond(pending, 'skip')}

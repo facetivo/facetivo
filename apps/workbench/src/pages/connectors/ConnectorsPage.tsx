@@ -180,11 +180,11 @@ export function ConnectorsPage({ id, route, sections, endpointRows = [], endpoin
       {endpointMatches.map((endpoint) => <ResourceDirectoryLink key={endpoint.id} href={href(endpoint.id)} current={endpoint.id === connectorId}
         name={endpoint.name} icon={<WebhookIcon size={16} />} detail={t('integrations.webhook')} />)}
     </ResourceDirectory>}>{null}</WorkPane>
-    {selectedEndpoint ? <Drawer open title={selectedEndpoint.name} onClose={close} headerActions={endpointAction} className="integration-drawer">
+    {selectedEndpoint ? <Drawer open title={selectedEndpoint.name} onClose={close} headerActions={endpointAction} className="configuration-drawer integration-drawer">
       {endpointDetail}
-    </Drawer> : checkingEndpoint ? <Drawer open title={label} onClose={close} className="integration-drawer">
+    </Drawer> : checkingEndpoint ? <Drawer open title={label} onClose={close} className="configuration-drawer integration-drawer">
       <QueryFeedback pending={endpointPending} error={endpointError} onRetry={retryDirectory} />
-    </Drawer> : connectorId && !canManage ? <Drawer open title={selectedConnector?.name || label} onClose={close} className="integration-drawer configuration-connectors">
+    </Drawer> : connectorId && !canManage ? <Drawer open title={selectedConnector?.name || label} onClose={close} className="configuration-drawer integration-drawer configuration-connectors">
       <QueryFeedback pending={connectors.isPending} error={directoryError} onRetry={retryDirectory} />
       {selectedConnector ? <div className="automation-content connector-content">
         <ConnectionSummary connector={selectedConnector} />
@@ -422,7 +422,7 @@ function ConnectorEditor({ connectorId, onClose, route, connectorDetails, initia
 
   return <>
     <Drawer open title={current?.name || t(editingId ? 'connector.title' : 'connector.new')} onClose={onClose}
-      className="integration-drawer configuration-connectors" headerActions={actions} closeDisabled={saving || deleting || testing}
+      className="configuration-drawer integration-drawer configuration-connectors" headerActions={actions} closeDisabled={saving || deleting || testing}
       footer={(!editingId || current) && <Button type="submit" form="connector-settings" variant="primary" size="sm"
         loading={saving} disabled={deleting || testing || !visibleKind}>{t('common.save')}</Button>}>
     <QueryFeedback pending={!!editingId && detail.isPending} error={detail.error} onRetry={() => void detail.refetch()} />
@@ -450,7 +450,9 @@ function ConnectorEditor({ connectorId, onClose, route, connectorDetails, initia
           {visibleKind && <section id="connector-configuration" className="connector-section connector-config" aria-labelledby="connector-config-heading">
             <div className="heading-with-info">
               <h2 id="connector-config-heading" className="connector-section-title">{t('connector.configuration')}</h2>
-              {draft.kind === 'wecom' && <InfoTip label={t('connector.kind.bot')}>{t('integrations.wecomSettingsHelp') + ' ' + t('integrations.triggerIdentity')}</InfoTip>}
+              {draft.kind === 'wecom' && <InfoTip label={t('connector.kind.bot')}>{
+                [t('integrations.wecomSettingsHelp'), t('integrations.triggerIdentity'), t('externalTools.triggerNotice')].join(' ')
+              }</InfoTip>}
               {draft.kind === 'wecom' && <a className="connector-guide" aria-label={t('connector.wecomDocs')} title={t('connector.wecomDocs')}
                 href="https://developer.work.weixin.qq.com/document/path/101463" target="_blank" rel="noopener noreferrer"><BookOpenIcon size={16} /></a>}
             </div>

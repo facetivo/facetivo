@@ -55,7 +55,13 @@ type Service struct {
 	putter        Putter
 	pictures      Pictures
 	channelTools  func(context.Context, *domain.User, *domain.Conversation, *domain.TurnSource) ([]tooling.Tool, error)
+	externalTools func(context.Context, *domain.User, *domain.Conversation, *domain.TurnSource) ([]tooling.Tool, error)
 	executorSlots chan struct{}
+}
+
+func (s *Service) WithExternalTools(resolve func(context.Context, *domain.User, *domain.Conversation, *domain.TurnSource) ([]tooling.Tool, error)) *Service {
+	s.externalTools = resolve
+	return s
 }
 
 // Putter is where an answer goes when a call says to put it away.
@@ -305,6 +311,7 @@ func (s *Service) create(ctx context.Context, actor *domain.User, in CreateConve
 			AgentVersion:       agent.Version,
 			AgentDefaultLocale: agent.DefaultLocale,
 			Tools:              agent.Tools,
+			ExternalTools:      agent.ExternalTools,
 			Asks:               agent.Asks,
 			Starters:           agent.Starters,
 		}

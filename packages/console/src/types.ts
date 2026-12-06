@@ -768,6 +768,7 @@ export interface Agent {
   reasoningEffort: ReasoningEffort
   /** Null is every tool; an empty array is none. They are different answers. */
   tools: string[] | null
+  externalTools?: string[]
   asks: boolean
   starters: StarterSets
   /** Private (owner and grants) or open to every active account. */
@@ -813,6 +814,7 @@ export interface AgentPayload {
   contextWindow: number
   reasoningEffort: ReasoningEffort
   tools: string[] | null
+  externalTools?: string[]
   asks: boolean
   starters: StarterSets
   visibility: AgentVisibility
@@ -1027,6 +1029,8 @@ export interface PendingQuestion {
   multiple?: boolean
   version?: number
   turnId?: string
+  kind?: 'oauth'
+  connectionName?: string
 }
 
 export type ConversationTurnStatus = 'queued' | 'running' | 'waiting' | 'completed' | 'failed' | 'cancelled' | 'interrupted'
@@ -1596,6 +1600,81 @@ export interface Connector {
   createdAt: string
   updatedAt: string
   im?: IMConnectorSettings & { secretHint: string }
+}
+
+export type ExternalToolKind = 'openapi' | 'mcp'
+export type ExternalToolAuthMode = 'none' | 'basic' | 'bearer' | 'oauth' | 'mtls' | 'workload'
+
+export interface ExternalToolAuth {
+  mode: ExternalToolAuthMode
+  username?: string
+  authorizationUrl?: string
+  tokenUrl?: string
+  issuer?: string
+  resource?: string
+  clientId?: string
+  clientAuthMethod?: string
+  scopes?: string[]
+  workloadIdentity?: string
+}
+
+export interface ExternalToolCredential {
+  password?: string
+  token?: string
+  clientSecret?: string
+  certificate?: string
+  privateKey?: string
+  caCertificate?: string
+}
+
+export interface ExternalToolOperation {
+  id: string
+  name: string
+  toolName: string
+  description: string
+  method?: string
+  path?: string
+  enabled: boolean
+  interactiveOnly: boolean
+  supported?: boolean
+}
+
+export interface ExternalToolConnection {
+  id: string
+  name: string
+  kind: ExternalToolKind
+  endpoint: string
+  auth: ExternalToolAuth
+  hasCredential: boolean
+  hasSpec?: boolean
+  version: number
+  operations?: ExternalToolOperation[]
+  callbackUrl?: string
+}
+
+export interface ExternalToolConnectionInput {
+  name: string
+  kind: ExternalToolKind
+  endpoint: string
+  auth: ExternalToolAuth
+  spec?: string
+  credential?: ExternalToolCredential
+  version?: number
+}
+
+export interface ExternalToolCatalogItem {
+  name: string
+  toolName: string
+  description: string
+  connectionName: string
+  interactiveOnly: boolean
+}
+
+export interface ExternalToolAuthorization {
+  id: string
+  name: string
+  groupId?: string | null
+  updatedAt?: string
 }
 
 export type ChannelOwnerType = 'agent' | 'conversation'

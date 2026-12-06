@@ -52,7 +52,10 @@ func (s *Service) newRuntime(ctx context.Context, conversation *domain.Conversat
 		finalAnswer = &finalAnswerStream{appendText: appendText}
 		turnTools = append(turnTools, finalAnswer.tool())
 	}
-	tools := s.tools.ForTurn(conversation.Tools, conversation.Asks && turn.Source == nil, turnTools)
+	tools, err := s.turnRegistry(ctx, actor, conversation, turn.Source, turnTools)
+	if err != nil {
+		return ToolRuntime{}, err
+	}
 	return ToolRuntime{
 		Runtime: tooling.Runtime{
 			ConversationID:   conversation.ID,
@@ -60,6 +63,7 @@ func (s *Service) newRuntime(ctx context.Context, conversation *domain.Conversat
 			DataScopeAgentID: conversation.DataScopeAgentID,
 			AgentID:          conversation.AgentID,
 			Actor:            actor,
+			Unattended:       turn.Source != nil,
 			Disclosed:        resident,
 			Turn:             sequence,
 			Schemas:          tools.Schemas(),
@@ -72,6 +76,19 @@ func (s *Service) newRuntime(ctx context.Context, conversation *domain.Conversat
 		integrationInstructions: turn.Instructions,
 		finalAnswer:             finalAnswer,
 	}, nil
+}
+
+func (s *Service) turnRegistry(ctx context.Context, actor *domain.User, conversation *domain.Conversation,
+	source *domain.TurnSource, turnTools []tooling.Tool) (*tooling.ToolRegistry, error) {
+	var external []tooling.Tool
+	if s.externalTools != nil && len(conversation.ExternalTools) > 0 {
+		var err error
+		external, err = s.externalTools(ctx, actor, conversation, source)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return s.tools.ForTurn(conversation.Tools, conversation.Asks && source == nil, turnTools, external...), nil
 }
 
 // runSteps drives the model calls of one turn. It is shared by the paths that start a turn

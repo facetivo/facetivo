@@ -276,7 +276,12 @@ func (s *Service) RespondInteraction(ctx context.Context, actor *domain.User, id
 		return nil, httpx.ValidationError(fields)
 	}
 	if call.Name != "ask_user" {
-		return nil, httpx.NewError(http.StatusConflict, "turn_conflict", "This tool is not an interaction.")
+		if in.Action != "skip" {
+			return nil, httpx.NewError(http.StatusConflict, "turn_conflict", "The authorization can only be completed in the connected service or skipped.")
+		}
+		if _, _, err := s.oauthInteraction(ctx, actor, call.ID, in.ExpectedVersion); err != nil {
+			return nil, err
+		}
 	}
 	t, err := s.repo.RespondInteraction(ctx, call, in)
 	return t, turnError(err)
@@ -442,6 +447,11 @@ func (s *Service) executeSteps(ctx context.Context, turn *domain.Turn, turnTools
 			provided = append(provided, spec)
 		}
 		if err := s.repo.SaveChannelTools(ctx, turn.ID, provided); err != nil {
+			return err
+		}
+	}
+	if turn.StepIndex > 0 && turn.Source == nil {
+		if err := s.resumeOAuthCall(ctx, turn, rt); err != nil {
 			return err
 		}
 	}

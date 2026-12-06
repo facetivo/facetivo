@@ -3,13 +3,14 @@ import { monaco } from '../../lib/monacoCore'
 import { observeEditorTheme, syncEditorTheme } from '../../lib/workbenchEditorTheme'
 import 'monaco-editor/languages/definitions/sql/register'
 import 'monaco-editor/languages/definitions/markdown/register'
+import 'monaco-editor/languages/definitions/yaml/register'
 import 'monaco-editor/language/json/monaco.contribution'
 import './promql'
 
 export type CodeEditorProps = {
   id: string
   label: string
-  language: 'sql' | 'json' | 'markdown' | 'plaintext' | 'promql'
+  language: 'sql' | 'json' | 'yaml' | 'markdown' | 'plaintext' | 'promql'
   value: string
   onChange: (value: string) => void
   descriptionId?: string

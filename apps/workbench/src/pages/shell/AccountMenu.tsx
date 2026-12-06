@@ -2,7 +2,7 @@ import { passwordProblem, validateFields } from '@console/lib/validation'
 import { useState, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Avatar, Button, Field, Input, Menu, Modal, Select } from '@console/components/ui'
-import { ConnectorIcon, LogOutIcon, SettingsIcon } from '@console/components/icons'
+import { ConnectorIcon, KeyIcon, LogOutIcon, SettingsIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { useAuth } from '@console/state/auth'
 import { useTheme } from '@console/state/theme'
@@ -11,6 +11,7 @@ import { catalogs } from '@console/i18n/locales'
 import { workbenchApi as api } from '@console/lib/api'
 import { useSpace } from '../../state/space'
 import { DiscardChangesDialog } from '../../components/DiscardChangesDialog'
+import { AuthorizedApps } from '../external-tools/AuthorizedApps'
 
 export function AccountMenu() {
   const { t, errorText } = useI18n()
@@ -19,6 +20,7 @@ export function AccountMenu() {
   const navigate = useNavigate()
   const space = useSpace()
   const [preferences, setPreferences] = useState(false)
+  const [authorizedApps, setAuthorizedApps] = useState(false)
   const [leaving, setLeaving] = useState(false)
   if (!user) return null
   const signOut = async () => {
@@ -33,9 +35,11 @@ export function AccountMenu() {
       items={[
         { label: t('account.preferences'), icon: <SettingsIcon size={15} />, onSelect: () => setPreferences(true) },
         { label: t('connector.title'), icon: <ConnectorIcon size={15} />, onSelect: () => navigate(space.href('/integrations/connections')) },
+        { label: t('externalTools.authorizations'), icon: <KeyIcon size={15} />, onSelect: () => setAuthorizedApps(true) },
         { label: t('layout.signOut'), icon: <LogOutIcon size={15} />, disabled: leaving, onSelect: () => { void signOut() } },
       ]} />
     {preferences ? <Preferences onClose={() => setPreferences(false)} /> : null}
+    {authorizedApps ? <AuthorizedApps onClose={() => setAuthorizedApps(false)} /> : null}
   </>
 }
 
