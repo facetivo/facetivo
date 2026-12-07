@@ -7,7 +7,7 @@ import { ChartKindPreview } from '../../../chart-spec/render/ChartKindPreview'
 
 type DataChartKind = Exclude<ChartKind, 'text'>
 
-const labels = {
+export const chartTypeLabels = {
   bar: 'dashboards.chartBar', line: 'dashboards.chartLine', area: 'dashboards.chartArea', pie: 'dashboards.chartPie',
   table: 'dashboards.chartTable', number: 'dashboards.chartNumber', pivot: 'dashboards.chartPivot',
   heatmap: 'dashboards.chartHeatmap', sunburst: 'dashboards.chartSunburst', funnel: 'dashboards.chartFunnel',
@@ -16,7 +16,7 @@ const labels = {
   radar: 'dashboards.chartRadar', gauge: 'dashboards.chartGauge',
 } satisfies Record<DataChartKind, MessageKey>
 
-const allKinds = Object.keys(labels) as DataChartKind[]
+const allKinds = Object.keys(chartTypeLabels) as DataChartKind[]
 const commonKinds = allKinds.slice(0, 6)
 
 export function ChartTypes({ selected, fits, onSelect, kinds = allKinds }: {
@@ -33,7 +33,7 @@ export function ChartTypes({ selected, fits, onSelect, kinds = allKinds }: {
     <div className={`wb-explore-chart-gallery${inDialog ? ' wb-explore-chart-picker' : ''}`} role="radiogroup"
       aria-label={inDialog ? title : undefined} aria-labelledby={inDialog ? undefined : id}>
       {kinds.map((kind) => {
-        const label = t(labels[kind])
+        const label = t(chartTypeLabels[kind])
         return <label key={kind} className="wb-explore-chart-choice" title={label}>
           <input type="radio" name={inDialog ? `${id}-picker` : id} value={kind} checked={value === kind}
             disabled={selected !== kind && !fits(kind)} onChange={() => onChange(kind)} />

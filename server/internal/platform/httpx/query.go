@@ -18,6 +18,15 @@ func IntQuery(value string, fallback int) int {
 	return parsed
 }
 
+// PositiveInt64 parses an identifier or cursor that must refer to a saved version.
+func PositiveInt64(value, field string) (int64, error) {
+	parsed, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || parsed < 1 {
+		return 0, ValidationError(map[string]string{field: "Enter a positive integer."})
+	}
+	return parsed, nil
+}
+
 // OptionalQuery reads a filter that is told apart by being there rather than by what it holds. A
 // space is either somebody's own — written as an empty value — or a group's, so "not named" and
 // "named as empty" are two different questions and only the presence of the parameter separates

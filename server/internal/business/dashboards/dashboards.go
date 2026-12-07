@@ -171,7 +171,7 @@ func (s *Service) Update(ctx context.Context, actor *domain.User, id string,
 	if err := s.checkDashboardSources(ctx, actor, home, &in.Body, &current.Body); err != nil {
 		return nil, err
 	}
-	item, err := s.repo.UpdateDashboard(ctx, current.ID, DashboardWrite{
+	item, err := s.repo.UpdateDashboard(ctx, current.ID, actor.ID, DashboardWrite{
 		OwnerID: current.CreatedBy, GroupID: home, Name: name, Description: description,
 		Body: in.Body,
 	}, version)

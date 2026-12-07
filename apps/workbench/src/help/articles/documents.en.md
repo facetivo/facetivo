@@ -15,6 +15,10 @@ Open **Artifacts → Documents**. Use **Document tree** to see the hierarchy, **
 
 For custom charts and shared filters, see [interactive HTML documents](./html-documents).
 
+## Review and restore versions
+
+If you can edit the page, open **Version history** in the page menu and select a version to see its title and content. **Restore this version** publishes the selected content as a new version and keeps the preceding version in the history. Finish or discard any open draft before restoring. Existing documents start with the version published when history was enabled.
+
 ## Share and check access
 
 Open the page menu and choose **Settings** to see **Who can read**. The owner of a personal document can set its audience from edit mode. A document in a team follows the team’s access. **Copy link** gives you its address. When sharing with someone else, check that their account can open the published page.

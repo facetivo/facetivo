@@ -51,6 +51,7 @@ func TestContentLanguageWithoutStoredFunctions(t *testing.T) {
 		board     = "00000000-0000-0000-0000-000000000007"
 		unchanged = "00000000-0000-0000-0000-000000000008"
 		group     = "00000000-0000-0000-0000-000000000009"
+		draft     = "00000000-0000-0000-0000-000000000010"
 	)
 	exec(`INSERT INTO users (id, username, name, role_key, status) VALUES ($1, 'locale-owner', 'Owner', 'owner', 'active')`, owner.ID)
 	exec(`INSERT INTO groups (id, name, created_by) VALUES ($1, 'Operations', $2)`, group, owner.ID)
@@ -66,9 +67,10 @@ func TestContentLanguageWithoutStoredFunctions(t *testing.T) {
 		VALUES ($1, 'events', 'array', 3, '{"element":{"fields":[{"name":"event","labels":{"en":"Event"}}]}}')`, dataset)
 	exec(`INSERT INTO dataset_measures (dataset_id, name, expression, position, description)
 		VALUES ($1, 'total', 'COUNT(*)', 1, '{"en":"Total"}')`, dataset)
-	exec(`INSERT INTO dashboards (id, name, body, created_by)
-		VALUES ($1, 'Board', '{"panels":[{"id":"first","title":{"en":"Title","zh":"标题"}},{"id":"second"}],"sections":[{"filters":[{"name":{"en":"Filter"}}]}],"extra":{"keep":true}}', $3),
-		       ($2, 'Unchanged', '{"panels":[{"id":"untouched"}]}', $3)`, board, unchanged, owner.ID)
+	exec(`INSERT INTO dashboards (id, name, body, created_by, published)
+		VALUES ($1, 'Board', '{"panels":[{"id":"first","title":{"en":"Title","zh":"标题"}},{"id":"second"}],"sections":[{"filters":[{"name":{"en":"Filter"}}]}],"extra":{"keep":true}}', $4, true),
+		       ($2, 'Unchanged', '{"panels":[{"id":"untouched"}]}', $4, true),
+		       ($3, 'Draft', '{"panels":[{"id":"draft","title":{"en":"Draft","zh":"草稿"}}]}', $4, false)`, board, unchanged, draft, owner.ID)
 	exec(`INSERT INTO roles (key, rank, builtin) VALUES ('locale-reviewer', 99, false)`)
 
 	current, err := service.Get(ctx)
@@ -131,5 +133,21 @@ func TestContentLanguageWithoutStoredFunctions(t *testing.T) {
 	}
 	if err := pool.QueryRowContext(ctx, `SELECT version FROM dashboards WHERE id = $1`, unchanged).Scan(&version); err != nil || version != 1 {
 		t.Fatalf("untranslated board version: %d, %v", version, err)
+	}
+	if err := pool.QueryRowContext(ctx, `SELECT version, body #>> '{panels,0,defaultLocale}' FROM dashboards WHERE id = $1`, draft).
+		Scan(&version, &body); err != nil || version != 2 || body != "zh" {
+		t.Fatalf("unpublished board locale or version did not follow the switch: %d, %s, %v", version, body, err)
+	}
+	var captured bool
+	if err := pool.QueryRowContext(ctx, `SELECT v.name = d.name AND v.description = d.description
+		AND v.body = d.body AND v.created_by IS NULL AND v.restored_from_version IS NULL
+		FROM dashboard_versions v JOIN dashboards d ON d.id = v.dashboard_id AND d.version = v.version
+		WHERE d.id = $1`, board).Scan(&captured); err != nil || !captured {
+		t.Fatalf("published board should have an unattributed snapshot of the locale change: %t, %v", captured, err)
+	}
+	var skipped int
+	if err := pool.QueryRowContext(ctx, `SELECT count(*) FROM dashboard_versions WHERE dashboard_id IN ($1, $2)`, unchanged, draft).
+		Scan(&skipped); err != nil || skipped != 0 {
+		t.Fatalf("unchanged or unpublished dashboard created snapshots: %d, %v", skipped, err)
 	}
 }

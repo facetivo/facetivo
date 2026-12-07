@@ -32,8 +32,9 @@ const documentColumns = `id, owner_id, group_id, parent_id, position, title, slu
 // they set to empty: clearing a title and not mentioning it are different edits, and a save that
 // renamed a page to "" because a form omitted the field would be a data loss nobody asked for.
 type DocumentWrite struct {
-	Title *string
-	Body  *string
+	ActorID string
+	Title   *string
+	Body    *string
 	// Format is how the page is read. Nil on an update leaves it alone, like every other field
 	// here: an editor saving a keystroke has no opinion about the format.
 	Format *domain.DocumentFormat
@@ -296,6 +297,9 @@ func (r *Repo) CreateDocument(ctx context.Context, ownerID string, groupID *stri
 		}
 		return nil, fmt.Errorf("create document: %w", err)
 	}
+	if err := insertDocumentVersion(ctx, tx, created, ownerID, nil); err != nil {
+		return nil, err
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit document creation: %w", err)
 	}
@@ -307,7 +311,16 @@ func (r *Repo) CreateDocument(ctx context.Context, ownerID string, groupID *stri
 // and is told to re-read rather than quietly overwriting the first.
 func (r *Repo) UpdateDocument(ctx context.Context, id string, in DocumentWrite,
 	expectedVersion int64) (*domain.Document, error) {
-	result, err := r.db.ExecContext(ctx, `
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	previous, err := loadDocumentForWrite(ctx, tx, id, expectedVersion)
+	if err != nil {
+		return nil, err
+	}
+	row := tx.QueryRowContext(ctx, `
 		UPDATE documents SET
 			title       = COALESCE($1, title),
 			body        = COALESCE($2, body),
@@ -321,22 +334,22 @@ func (r *Repo) UpdateDocument(ctx context.Context, id string, in DocumentWrite,
 			-- published, and a flip that moved that time would be the page claiming an edit.
 			updated_at  = CASE WHEN $1::text IS NULL AND $2::text IS NULL AND $3::text IS NULL
 			                   THEN updated_at ELSE $4 END
-		WHERE id = $5 AND version = $6`,
+		WHERE id = $5 AND version = $6
+		RETURNING `+documentColumns,
 		in.Title, in.Body, in.Format, time.Now().UTC(), id, expectedVersion, in.Visibility, in.Slug)
+	updated, err := scanDocument(row)
 	if err != nil {
 		return nil, fmt.Errorf("update document: %w", err)
 	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return nil, err
-	}
-	if affected == 0 {
-		if _, err := r.GetDocumentByID(ctx, id); err != nil {
+	if previous.Title != updated.Title || previous.Body != updated.Body || previous.Format != updated.Format {
+		if err := insertDocumentVersion(ctx, tx, updated, in.ActorID, nil); err != nil {
 			return nil, err
 		}
-		return nil, platformdb.ErrConflict
 	}
-	return r.GetDocumentByID(ctx, id)
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit document update: %w", err)
+	}
+	return updated, nil
 }
 
 func (r *Repo) GetDocumentByID(ctx context.Context, id string) (*domain.Document, error) {

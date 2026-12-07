@@ -54,21 +54,28 @@ const translationRows = `
 	ORDER BY kind, name_key, id, path`
 
 const updateDashboardLocales = `
-	UPDATE dashboards d SET body = updated.body, version = d.version + 1
-	FROM (
-		SELECT board.id, jsonb_set(board.body, '{panels}', panels.value) AS body
-		FROM dashboards board
-		CROSS JOIN LATERAL (
-			SELECT jsonb_agg(
-				CASE WHEN p.value ?| ARRAY['title', 'labels', 'defaultLocale']
-					THEN jsonb_set(p.value, '{defaultLocale}', to_jsonb($1::text)) ELSE p.value END ORDER BY p.position
-			) AS value
-			FROM jsonb_array_elements(CASE WHEN jsonb_typeof(board.body -> 'panels') = 'array'
-				THEN board.body -> 'panels' END) WITH ORDINALITY AS p(value, position)
-		) panels
-		WHERE panels.value IS NOT NULL
-	) updated
-	WHERE d.id = updated.id AND d.body <> updated.body`
+	WITH changed AS (
+		UPDATE dashboards d SET body = updated.body, version = d.version + 1
+		FROM (
+			SELECT board.id, jsonb_set(board.body, '{panels}', panels.value) AS body
+			FROM dashboards board
+			CROSS JOIN LATERAL (
+				SELECT jsonb_agg(
+					CASE WHEN p.value ?| ARRAY['title', 'labels', 'defaultLocale']
+						THEN jsonb_set(p.value, '{defaultLocale}', to_jsonb($1::text)) ELSE p.value END ORDER BY p.position
+				) AS value
+				FROM jsonb_array_elements(CASE WHEN jsonb_typeof(board.body -> 'panels') = 'array'
+					THEN board.body -> 'panels' END) WITH ORDINALITY AS p(value, position)
+			) panels
+			WHERE panels.value IS NOT NULL
+		) updated
+		WHERE d.id = updated.id AND d.body <> updated.body
+		RETURNING d.id, d.version, d.name, d.description, d.body, d.published
+	)
+	INSERT INTO dashboard_versions (dashboard_id, version, name, description, body, created_at)
+	SELECT id, version, name, description, body, clock_timestamp()
+	FROM changed
+	WHERE published`
 
 // Plain text is shared by all readers. Optional fields with no written translation inherit their label.
 func missingTranslation(value any, locale string, required, list bool) bool {

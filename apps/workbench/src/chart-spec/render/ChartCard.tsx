@@ -540,7 +540,7 @@ export default function ChartCard({
 }
 
 /** A text panel's body: the author's own words, on the surface and in the ink they chose. */
-function TextBody({ viz }: { viz: ChartViz }) {
+export function TextBody({ viz }: { viz: Pick<ChartViz, 'text' | 'textStyle'> }) {
   const style = viz.textStyle ?? {}
   return (
     <div

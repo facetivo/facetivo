@@ -165,6 +165,9 @@ func (a *API) mountWorkbench(routes surfaceRoutes) {
 	routes.scoped("POST /panels/compare", a.requireAuth(a.withConversationDataScope(a.dashboards.ComparePanel)))
 	routes.scoped("POST /panels/sql/compare", a.requireAuth(a.withConversationDataScope(a.dashboards.CompareSQLPanel)))
 	routes.handle("GET /dashboards/{id}", a.requireAuth(a.dashboards.GetDashboard))
+	routes.handle("GET /dashboards/{id}/versions", a.requireAuth(a.dashboards.ListVersions))
+	routes.handle("GET /dashboards/{id}/versions/{version}", a.requireAuth(a.dashboards.GetVersion))
+	routes.handle("POST /dashboards/{id}/versions/{version}/restore", a.requireAuth(a.dashboards.RestoreVersion))
 	routes.handle("PUT /dashboards/{id}", a.requireAuth(a.dashboards.UpdateDashboard))
 	routes.handle("DELETE /dashboards/{id}", a.requireAuth(a.dashboards.DeleteDashboard))
 
@@ -191,6 +194,9 @@ func (a *API) mountWorkbench(routes surfaceRoutes) {
 	// The text, on its own resource: a page is kilobytes of words beside a few hundred bytes of
 	// metadata, and only the words are worth a conditional request.
 	routes.handle("GET /documents/{id}/body", a.requireAuth(a.documents.GetBody))
+	routes.handle("GET /documents/{id}/versions", a.requireAuth(a.documents.ListVersions))
+	routes.handle("GET /documents/{id}/versions/{version}", a.requireAuth(a.documents.GetVersion))
+	routes.handle("POST /documents/{id}/versions/{version}/restore", a.requireAuth(a.documents.RestoreVersion))
 	routes.handle("GET /documents/{id}/draft/body", a.requireAuth(a.documents.GetDraftBody))
 	routes.handle("PATCH /documents/{id}", a.requireAuth(a.documents.Update))
 	routes.handle("PUT /documents/{id}/draft", a.requireAuth(a.documents.SaveDraft))

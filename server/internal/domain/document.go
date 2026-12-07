@@ -117,9 +117,8 @@ type DocumentNode struct {
 
 // DocumentDraft is the page as one writer is writing it, before it is published.
 //
-// It is not a revision: publishing deletes it, and there is no history of what it said before. What
-// it is for is surviving — a crash, a refresh, another device — without putting half a sentence in
-// front of a reader.
+// Only published content enters version history. The draft survives a crash or a refresh so a
+// writer can continue on another device while the published version stays available to readers.
 type DocumentDraft struct {
 	DocumentID string `json:"documentId"`
 	OwnerID    string `json:"ownerId"`

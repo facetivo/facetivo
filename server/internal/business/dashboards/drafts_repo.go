@@ -101,10 +101,7 @@ func (r *Repo) PublishDashboardDraft(ctx context.Context, id, actorID string, ex
 		return nil, err
 	}
 	write := DashboardWrite{Name: draft.Name, Description: draft.Description, Body: draft.Body}
-	if err := updatePublishedDashboard(ctx, tx, id, write, currentVersion, locale, true); err != nil {
-		return nil, err
-	}
-	board, err := scanDashboard(tx.QueryRowContext(ctx, `SELECT `+dashboardColumns+`, true FROM dashboards d WHERE d.id = $1`, id))
+	board, err := updatePublishedDashboard(ctx, tx, id, actorID, write, currentVersion, locale, true, 0)
 	if err != nil {
 		return nil, err
 	}

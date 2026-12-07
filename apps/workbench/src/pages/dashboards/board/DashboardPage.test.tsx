@@ -13,11 +13,13 @@ import { dashboardDrafts } from '../../../state/dashboardDraft'
 import { dashboardDraftQueryKey } from '../model/dashboard'
 
 const mocks = vi.hoisted(() => ({ dashboard: vi.fn(), draft: vi.fn(), save: vi.fn(), publish: vi.fn(), list: vi.fn(), folders: vi.fn(), shape: vi.fn(), values: vi.fn(),
+  versions: vi.fn(), version: vi.fn(), restore: vi.fn(),
   datasets: vi.fn(), chart: vi.fn(), displayData: new Map<string, ChartDisplayData>(), phone: false, userId: 'owner' }))
 vi.mock('@console/lib/analytics', () => ({ press: () => {} }))
 vi.mock('@console/state/auth', () => ({ useAuth: () => ({ user: { id: mocks.userId } }) }))
 vi.mock('@console/lib/api', async (original) => ({ ...(await original<typeof import('@console/lib/api')>()), workbenchApi: {
   dashboard: mocks.dashboard, dashboardDraft: mocks.draft, saveDashboardDraft: mocks.save,
+  dashboardVersions: mocks.versions, dashboardVersion: mocks.version, restoreDashboardVersion: mocks.restore,
   publishDashboardDraft: mocks.publish, listDashboards: mocks.list, listFolders: mocks.folders,
   datasetShape: mocks.shape, listColumnValues: mocks.values, listDatasets: mocks.datasets,
 } }))
@@ -27,6 +29,7 @@ vi.mock('@console/i18n', async (original) => ({ ...(await original<typeof import
   useI18n: () => ({
     locale: 'en',
     t: (key: string) => key,
+    dateTime: (value: string) => value,
     fieldText: (error: unknown) => error instanceof ApiError ? error.fields : {},
     errorText: (error: unknown) => error instanceof Error ? error.message : String(error),
   }),
@@ -52,7 +55,7 @@ vi.mock('../../../chart-spec/render/ChartCard', () => ({ default: function Chart
 } }))
 
 const board: Dashboard = { id: 'test', slug: 'test', name: 'Original', description: 'Original description',
-  version: 3, createdBy: 'owner', createdAt: '2026-11-01', updatedAt: '2026-11-01',
+  version: 3, createdBy: 'owner', createdAt: '2026-11-01', updatedAt: '2026-11-01', canEdit: true,
   body: { grid: { columns: 12, rowHeight: 32, gap: 12 }, panels: [] } }
 
 function ExploreProbe() {
@@ -101,6 +104,37 @@ beforeEach(() => {
 })
 
 afterEach(() => vi.unstubAllGlobals())
+
+it('previews an earlier dashboard layout without querying its chart and restores the published version', async () => {
+  const original = { version: 2, name: 'Previous layout', createdAt: board.createdAt }
+  const latest = { version: 3, name: board.name, createdAt: board.updatedAt }
+  const panel: DashboardPanel = { id: 'historic', x: 0, y: 0, w: 6, h: 4, title: 'Earlier sales', dataset: 'orders',
+    question: { select: [{ key: 'sales', expr: { kind: 'column', name: 'sales' } }] }, viz: { kind: 'number' } }
+  const body = { ...board.body, panels: [panel] }
+  mocks.versions.mockResolvedValue({ items: [latest, original], currentVersion: 3 })
+  mocks.version.mockImplementation(async (_id, version) => ({ version: version === 2
+    ? { ...original, description: 'Earlier description', body }
+    : { ...latest, description: board.description, body: board.body },
+  }))
+  mocks.restore.mockResolvedValue({ dashboard: { ...board, name: original.name, version: 4 } })
+  const user = userEvent.setup()
+  mount()
+  await user.click(await screen.findByRole('button', { name: 'dashboards.more' }))
+  await user.click(await screen.findByRole('menuitem', { name: 'history.title' }))
+  const history = within(screen.getByRole('dialog', { name: 'history.title' }))
+  await user.click(await history.findByRole('button', { name: /Previous layout/ }))
+  expect(await history.findByText('Earlier sales')).toBeVisible()
+  expect(history.getByText('dashboards.chartNumber')).toBeVisible()
+  expect(mocks.chart).not.toHaveBeenCalled()
+  await user.click(history.getByRole('button', { name: 'history.configuration' }))
+  expect(history.getByText(/"description": "Earlier description"/)).toBeVisible()
+  await user.click(history.getByRole('button', { name: 'history.restore' }))
+  expect(mocks.restore).not.toHaveBeenCalled()
+  await user.click(history.getByRole('button', { name: 'history.restore' }))
+  await waitFor(() => expect(mocks.restore).toHaveBeenCalledExactlyOnceWith('test', 2, 3))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(screen.getByRole('heading', { name: original.name })).toBeVisible()
+})
 
 it('lets a collaborator edit a dashboard while reserving deletion for its creator or the workspace creator', async () => {
   mocks.userId = 'collaborator'

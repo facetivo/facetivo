@@ -17,6 +17,7 @@ import type {
   AgentPayload,
   AgentShareTargets,
   AuthConfig,
+  AssetVersionPage,
   Brief,
   BriefSummary,
   BriefInput,
@@ -30,6 +31,8 @@ import type {
   DashboardDraft,
   DashboardFolder,
   DashboardSummary,
+  DashboardVersion,
+  DashboardVersionSummary,
   CreateDataSourcePayload,
   CreateGroupPayload,
   CreateProviderPayload,
@@ -52,6 +55,8 @@ import type {
   DocumentNode,
   DocumentLibraryEntry,
   DocumentPayload,
+  DocumentVersion,
+  DocumentVersionSummary,
   Dataset,
   DatasetShape,
   DatasetPanelRequest,
@@ -1350,6 +1355,21 @@ export const workbenchApi = {
     return saved
   },
 
+  documentVersions: (id: string, before?: number) =>
+    workbenchRequest<AssetVersionPage<DocumentVersionSummary>>(`/documents/${encodeURIComponent(id)}/versions${toQuery({ before, limit: 30 })}`),
+
+  documentVersion: (id: string, version: number) =>
+    workbenchRequest<{ version: DocumentVersion }>(`/documents/${encodeURIComponent(id)}/versions/${version}`),
+
+  restoreDocumentVersion: async (id: string, version: number, expectedVersion: number) => {
+    const saved = await workbenchRequest<{ document: Document }>(`/documents/${encodeURIComponent(id)}/versions/${version}/restore`, {
+      method: 'POST', body: JSON.stringify({ expectedVersion }),
+    })
+    rememberText(id, 'document', saved.document.bodySha256, saved.document.body)
+    forgetMeta(id)
+    return saved
+  },
+
   // Both gestures of a drag: a new parent, and a place among that parent's children. Children
   // follow their parent, so moving a page moves its subtree.
   //
@@ -1443,6 +1463,17 @@ export const workbenchApi = {
 
   dashboard: (id: string) =>
     workbenchRequest<{ dashboard: Dashboard }>(`/dashboards/${encodeURIComponent(id)}`),
+
+  dashboardVersions: (id: string, before?: number) =>
+    workbenchRequest<AssetVersionPage<DashboardVersionSummary>>(`/dashboards/${encodeURIComponent(id)}/versions${toQuery({ before, limit: 30 })}`),
+
+  dashboardVersion: (id: string, version: number) =>
+    workbenchRequest<{ version: DashboardVersion }>(`/dashboards/${encodeURIComponent(id)}/versions/${version}`),
+
+  restoreDashboardVersion: (id: string, version: number, expectedVersion: number) =>
+    workbenchRequest<{ dashboard: Dashboard }>(`/dashboards/${encodeURIComponent(id)}/versions/${version}/restore`, {
+      method: 'POST', body: JSON.stringify({ expectedVersion }),
+    }),
 
   dashboardDraft: (id: string) =>
     workbenchRequest<{ draft: DashboardDraft | null }>(`/dashboards/${encodeURIComponent(id)}/draft`),

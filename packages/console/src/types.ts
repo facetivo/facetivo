@@ -899,6 +899,29 @@ export interface DocumentDraft {
   updatedAt: string
 }
 
+export interface AssetVersionSummary {
+  version: number
+  createdAt: string
+  createdBy?: string
+  createdByName?: string
+  restoredFromVersion?: number
+}
+
+export interface AssetVersionPage<T extends AssetVersionSummary> {
+  items: T[]
+  currentVersion: number
+  nextBefore?: number
+}
+
+export interface DocumentVersionSummary extends AssetVersionSummary {
+  title: string
+}
+
+export interface DocumentVersion extends DocumentVersionSummary {
+  format: DocumentFormat
+  body: string
+}
+
 /**
  * What one save sends. Everything but the version is optional: the editor may save the body
  * without touching the title, and a save that sent "" for an absent title would rename the page.
@@ -2170,6 +2193,15 @@ export interface DashboardDraft {
   version: number
   baseVersion: number
   updatedAt: string
+}
+
+export interface DashboardVersionSummary extends AssetVersionSummary {
+  name: string
+}
+
+export interface DashboardVersion extends DashboardVersionSummary {
+  description: string
+  body: DashboardBody
 }
 
 /**

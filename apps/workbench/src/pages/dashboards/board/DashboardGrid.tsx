@@ -47,13 +47,13 @@ export function DashboardGrid({
   /** The first grid row drawn; a section's panels keep board coordinates but start at its own top. */
   yOffset?: number
   sections?: DashboardSection[]
-  onPlace: (panel: DashboardPanel) => void
-  onOpen: (panel: DashboardPanel) => void
-  onRemove: (panel: DashboardPanel) => void
-  onDuplicate: (panel: DashboardPanel) => void
-  onCopy: (panel: DashboardPanel) => void
-  onMoveToSection: (panel: DashboardPanel, sectionId: string) => void
-  canMoveToSection: (panel: DashboardPanel, sectionId: string) => boolean
+  onPlace?: (panel: DashboardPanel) => void
+  onOpen?: (panel: DashboardPanel) => void
+  onRemove?: (panel: DashboardPanel) => void
+  onDuplicate?: (panel: DashboardPanel) => void
+  onCopy?: (panel: DashboardPanel) => void
+  onMoveToSection?: (panel: DashboardPanel, sectionId: string) => void
+  canMoveToSection?: (panel: DashboardPanel, sectionId: string) => boolean
   renderPanelActions?: (panel: DashboardPanel, chrome: ChartChrome | null | undefined) => ReactNode
   /**
    * The body, and a way for it to hand back what it knows: how many rows, how long it took, and
@@ -109,7 +109,7 @@ export function DashboardGrid({
   const end = () => {
     // A press that never moved is a click, and a click on a panel opens it rather than restating
     // where it already is.
-    if (drag && preview) onPlace(preview)
+    if (drag && preview) onPlace?.(preview)
     setDrag(null)
     setPreview(null)
   }
@@ -127,8 +127,8 @@ export function DashboardGrid({
       } as CSSProperties}
     >
       {arranged.map((panel) => {
-        const moves = sections.filter((section) => canMoveToSection(panel, section.id))
-        const canDetach = canMoveToSection(panel, '')
+        const moves = sections.filter((section) => canMoveToSection?.(panel, section.id))
+        const canDetach = canMoveToSection?.(panel, '')
         const shown = preview && preview.id === panel.id ? preview : panel
         // A text panel may have no title at all: its body is the title, and an empty header is
         // better than the platform's word for a panel nobody named.
@@ -146,15 +146,15 @@ export function DashboardGrid({
           ] : []),
         ]
         if (editable) {
-          if (canDetach) menu.push({ label: t('dashboards.removeFromSection'), icon: <FolderIcon size={13} />, onSelect: () => onMoveToSection(panel, '') })
+          if (canDetach) menu.push({ label: t('dashboards.removeFromSection'), icon: <FolderIcon size={13} />, onSelect: () => onMoveToSection?.(panel, '') })
           for (const section of moves) {
             menu.push({ label: t('dashboards.moveToNamedSection', { name: section.title }), icon: <FolderIcon size={13} />,
-              onSelect: () => onMoveToSection(panel, section.id) })
+              onSelect: () => onMoveToSection?.(panel, section.id) })
           }
           menu.push(
-            { label: t('dashboards.duplicatePanelHere'), onSelect: () => onDuplicate(panel) },
-            { label: t('dashboards.copyPanelToAnotherBoard'), onSelect: () => onCopy(panel) },
-            { label: t('dashboards.removePanel'), icon: <TrashIcon size={13} />, tone: 'danger', onSelect: () => onRemove(panel) },
+            { label: t('dashboards.duplicatePanelHere'), onSelect: () => onDuplicate?.(panel) },
+            { label: t('dashboards.copyPanelToAnotherBoard'), onSelect: () => onCopy?.(panel) },
+            { label: t('dashboards.removePanel'), icon: <TrashIcon size={13} />, tone: 'danger', onSelect: () => onRemove?.(panel) },
           )
         }
         const header = shown.viz.header
@@ -190,7 +190,7 @@ export function DashboardGrid({
               {editable || menu.length || panelActions ? <span className="wb-dashboard-card-tools">
                 {panelActions}
                 {editable ? <button type="button" className="wb-dashboard-card-act"
-                  aria-label={t('dashboards.editPanel')} title={t('dashboards.editPanel')} onClick={() => onOpen(panel)}>
+                  aria-label={t('dashboards.editPanel')} title={t('dashboards.editPanel')} onClick={() => onOpen?.(panel)}>
                   <PencilIcon size={13} />
                 </button> : null}
                 {menu.length ? <Menu label={t('dashboards.panelActions', { name: title || t('dashboards.textPanel') })}

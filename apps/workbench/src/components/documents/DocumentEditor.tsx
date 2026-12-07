@@ -4,11 +4,12 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, workbenchApi as api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import { createPortal } from 'react-dom'
-import type { Document, DocumentDraft, DocumentFormat, DocumentVisibility } from '@console/types'
+import type { Document, DocumentDraft, DocumentFormat, DocumentVersion, DocumentVersionSummary, DocumentVisibility } from '@console/types'
 import { useUnsavedNavigation } from '../../pages/shell/Pane'
 import { useSpaceOrNull } from '../../state/space'
 import {
   ArrowUpRightIcon,
+  ClockIcon,
   CopyIcon,
   CodeIcon,
   SettingsIcon,
@@ -21,6 +22,7 @@ import { useTheme } from '@console/state/theme'
 import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
 import { Button, Field, Menu, Modal, Select } from '@console/components/ui'
+import VersionHistory from '../VersionHistory'
 import { copyText } from '../../clipboard'
 import { allow, allowedBy, declineBody, declinedBody, revokeAllowed } from './runConsent'
 import { useDocumentTrust } from '../../state/documentTrust'
@@ -136,7 +138,7 @@ export default function DocumentEditor({
   readOnlyNow.current = readOnly
   const writes = useRef<Promise<unknown>>(Promise.resolve())
   const writeEpoch = useRef(0)
-  const barrier = useRef<'publish' | 'reload' | null>(null)
+  const barrier = useRef<'publish' | 'reload' | 'restore' | null>(null)
   const conflicted = useRef(false)
   conflicted.current = state === 'conflict'
   const pendingWrites = useRef(0)
@@ -152,6 +154,7 @@ export default function DocumentEditor({
   // to have edited something else earlier. The mode lives for as long as this page is open.
   const [mode, setMode] = useState<DocMode>(initialEdit && !readOnly ? 'edit' : 'read')
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
   // A page that could not read its data says so here, on the pane's own edge. It is the
   // application's notice about somebody's document, so it sits outside the document: inside it, it
   // would cover the text it is describing and read as part of the page.
@@ -480,6 +483,37 @@ export default function DocumentEditor({
 
   const discard = () => reload(false)
 
+  const restoreVersion = async (revision: number, expectedVersion: number) => {
+    if (readOnly || !page.data?.document.canEdit || barrier.current || dirty.current || hasDraft || page.data.draft) {
+      throw new Error(t('history.draftHint'))
+    }
+    barrier.current = 'restore'
+    writeEpoch.current += 1
+    window.clearTimeout(draftTimer.current)
+    setState('saving')
+    const operation = writes.current.then(async () => {
+      try {
+        const { document: saved } = await api.restoreDocumentVersion(id, revision, expectedVersion)
+        await client.cancelQueries({ queryKey: ['document', id] })
+        const cached = client.getQueryData<{ document: Document; draft: DocumentDraft | null }>(['document', id])
+        // A draft created in another tab remains separate from the restored published version.
+        applyServer({ document: saved, draft: cached?.draft ?? null }, true)
+        setMode('read')
+        void client.invalidateQueries({ queryKey: ['documents'] })
+        void client.invalidateQueries({ queryKey: ['document', id] })
+        onSaved(saved)
+        push('success', t('history.restored'))
+      } catch (error) {
+        setState('clean')
+        throw error
+      } finally {
+        barrier.current = null
+      }
+    })
+    writes.current = operation.catch(() => {})
+    await operation
+  }
+
   const startSplit = (event: React.PointerEvent<HTMLDivElement>) => {
     event.currentTarget.setPointerCapture(event.pointerId)
     dragging.current = true
@@ -765,6 +799,7 @@ export default function DocumentEditor({
             },
           }] : []),
           { label: t(readOnly ? 'docs.visibility' : 'docs.settings'), icon: <SettingsIcon size={15} />, onSelect: () => setSettingsOpen(true) },
+          ...(published?.canEdit ? [{ label: t('history.title'), icon: <ClockIcon size={15} />, onSelect: () => setHistoryOpen(true) }] : []),
           ...(reading ? [{ label: t('docs.copySource'), icon: <CopyIcon size={15} />, onSelect: async () => {
             const copied = await copyText(shown)
             push(copied ? 'success' : 'error', t(copied ? 'workbench.copied' : 'docs.copySourceFailed'))
@@ -816,6 +851,17 @@ export default function DocumentEditor({
             <dt>{t('docs.visibility')}</dt><dd>{audience}</dd>
           </dl>}
         </Modal>
+        {historyOpen && published?.canEdit ? <VersionHistory<DocumentVersionSummary, DocumentVersion>
+          kind="document" id={id} currentVersion={published.version}
+          canRestore={writable && state !== 'saving'} blockedByDraft={Boolean(draft || hasDraft || unsaved || state === 'conflict')}
+          titleOf={(item) => item.title} listVersions={(before) => api.documentVersions(id, before)}
+          getVersion={(revision) => api.documentVersion(id, revision)} onClose={() => setHistoryOpen(false)}
+          onRefresh={() => page.refetch()} onRestore={restoreVersion}
+          sourceLabel="history.source" source={(item) => item.body}
+          renderPreview={(item) => item.body ? <Suspense fallback={null}>
+            {item.format === 'html' ? <HtmlPane text={item.body} running={false} /> : <Markdown text={item.body} charts={false} />}
+          </Suspense> : <p>{t('history.emptyContent')}</p>}
+        /> : null}
 
       {/* The pane's notice band: everything the application has to say about this page, above the
           page and outside its scroller. A row here does not move with the text, does not sit inside

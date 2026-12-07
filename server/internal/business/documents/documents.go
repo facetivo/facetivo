@@ -519,7 +519,7 @@ func (s *Service) Update(ctx context.Context, actor *domain.User, slug string,
 	}
 
 	updated, err := s.repo.UpdateDocument(ctx, doc.ID,
-		DocumentWrite{Title: title, Body: in.Body, Visibility: visibility, Slug: name},
+		DocumentWrite{ActorID: actor.ID, Title: title, Body: in.Body, Visibility: visibility, Slug: name},
 		in.ExpectedVersion)
 	if err != nil {
 		return nil, translateDocument(err)

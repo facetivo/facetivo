@@ -148,6 +148,9 @@ func (r *Repo) CreateDashboard(ctx context.Context, in DashboardWrite) (*domain.
 	if err := contentlanguage.Validate(ctx, tx, platformLocale, "dashboard", id); err != nil {
 		return nil, err
 	}
+	if err := recordDashboardVersion(ctx, tx, id, in.OwnerID, 0); err != nil {
+		return nil, err
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
@@ -171,7 +174,7 @@ func insertDashboard(ctx context.Context, tx *sql.Tx, id string, in DashboardWri
 	return nil
 }
 
-func (r *Repo) UpdateDashboard(ctx context.Context, id string, in DashboardWrite,
+func (r *Repo) UpdateDashboard(ctx context.Context, id, actorID string, in DashboardWrite,
 	expectedVersion int64) (*domain.Dashboard, error) {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -182,13 +185,14 @@ func (r *Repo) UpdateDashboard(ctx context.Context, id string, in DashboardWrite
 	if err != nil {
 		return nil, err
 	}
-	if err := updatePublishedDashboard(ctx, tx, id, in, expectedVersion, platformLocale, false); err != nil {
+	item, err := updatePublishedDashboard(ctx, tx, id, actorID, in, expectedVersion, platformLocale, false, 0)
+	if err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	return r.dashboardByID(ctx, id)
+	return item, nil
 }
 
 func marshalDashboardBody(body domain.DashboardBody, locale string) ([]byte, error) {
@@ -204,34 +208,59 @@ func marshalDashboardBody(body domain.DashboardBody, locale string) ([]byte, err
 	return json.Marshal(body)
 }
 
-func updatePublishedDashboard(ctx context.Context, tx *sql.Tx, id string, in DashboardWrite,
-	expectedVersion int64, locale string, firstPublishAllowed bool) error {
-	payload, err := marshalDashboardBody(in.Body, locale)
-	if err != nil {
-		return err
+func updatePublishedDashboard(ctx context.Context, tx *sql.Tx, id, actorID string, in DashboardWrite,
+	expectedVersion int64, locale string, firstPublishAllowed bool, restoredFromVersion int64) (*domain.Dashboard, error) {
+	var payload []byte
+	var err error
+	if restoredFromVersion == 0 {
+		payload, err = marshalDashboardBody(in.Body, locale)
+	} else {
+		payload, err = dashboardVersionBody(ctx, tx, id, restoredFromVersion, locale)
 	}
-	result, err := tx.ExecContext(ctx, `
-		UPDATE dashboards SET
+	if err != nil {
+		return nil, err
+	}
+	// Compare the stored configuration as JSONB while locking the same version we publish.
+	var contentChanged bool
+	err = tx.QueryRowContext(ctx, `
+		SELECT NOT d.published OR ROW(d.name, d.description, d.body) IS DISTINCT FROM ROW($5::text, $6::text, $7::jsonb)
+		FROM dashboards d
+		WHERE d.id = $1 AND d.version = $2 AND (d.published OR $3) AND `+workspaceAccess("d", "$4")+` FOR UPDATE`,
+		id, expectedVersion, firstPublishAllowed, actorID, in.Name, in.Description, payload).Scan(&contentChanged)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, httpx.ErrConflict
+	}
+	if err != nil {
+		return nil, err
+	}
+	row := tx.QueryRowContext(ctx, `
+		UPDATE dashboards d SET
 			name        = $2,
 			description = $3,
 			body        = $4,
 			version     = version + 1,
 			updated_at  = $5,
 			published   = true
-		WHERE id = $1 AND version = $6 AND (published OR $7)`,
+		WHERE d.id = $1 AND d.version = $6 AND (d.published OR $7) AND `+workspaceAccess("d", "$8")+`
+		RETURNING `+dashboardColumns+`, true`,
 		id, in.Name, in.Description, payload, time.Now().UTC().Truncate(time.Second),
-		expectedVersion, firstPublishAllowed)
+		expectedVersion, firstPublishAllowed, actorID)
+	item, err := scanDashboard(row)
+	if errors.Is(err, httpx.ErrNotFound) {
+		return nil, httpx.ErrConflict
+	}
 	if err != nil {
-		return fmt.Errorf("update dashboard: %w", err)
+		return nil, fmt.Errorf("update dashboard: %w", err)
 	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return err
+	if err := contentlanguage.Validate(ctx, tx, locale, "dashboard", id); err != nil {
+		return nil, err
 	}
-	if affected == 0 {
-		return httpx.ErrConflict
+	if contentChanged || restoredFromVersion != 0 {
+		if err := recordDashboardVersion(ctx, tx, id, actorID, restoredFromVersion); err != nil {
+			return nil, err
+		}
 	}
-	return contentlanguage.Validate(ctx, tx, locale, "dashboard", id)
+	return item, nil
 }
 
 func (r *Repo) DeleteDashboard(ctx context.Context, id string, expectedVersion int64) error {

@@ -11,17 +11,20 @@ import { CodeField } from '@console/components/editor/CodeField'
 import { LocalizedTextField, trimLocalizedValue, type LocalizedValue } from '@console/components/LocalizedContent'
 import type {
   Dashboard,
+  DashboardDraft,
   DashboardFilter,
   DashboardPalette,
   DashboardPanel,
   DashboardSection,
   DashboardTheme,
+  DashboardVersion,
+  DashboardVersionSummary,
 } from '@console/types'
 import { ConfigurationDrawer } from '../../../components/ConfigurationDrawer'
 import ChartCard from '../../../chart-spec/render/ChartCard'
 import type { ChartChrome, ChartDisplayFilters } from '../../../chart-spec/render/ChartCard'
 import { BoardPalette } from '../../../chart-spec/render/palette'
-import { CheckIcon, ChevronDownIcon, DownloadIcon, MoreIcon, PencilIcon, PlusIcon, ShareIcon } from '@console/components/icons'
+import { CheckIcon, ChevronDownIcon, ClockIcon, DownloadIcon, MoreIcon, PencilIcon, PlusIcon, ShareIcon } from '@console/components/icons'
 import { pickText } from '../../../chart-spec/model/text'
 import { press } from '@console/lib/analytics'
 import { useSpace } from '../../../state/space'
@@ -41,6 +44,8 @@ import { useDashboardDraft } from '../model/useDashboardDraft'
 import { captureBoard, saveHtml, savePdf, savePng } from './export'
 import { clonePanelForBoard, readPanelClipboard, writePanelClipboard } from './panelClipboard'
 import DashboardsPanel from './DashboardsPanel'
+import VersionHistory from '../../../components/VersionHistory'
+import { DashboardVersionPreview } from './DashboardVersionPreview'
 import {
   GRID,
   addressWithDefaults,
@@ -166,6 +171,7 @@ function DashboardBoard({ id, embedded }: { id: string; embedded: boolean }) {
   })
   const dashboard = dashboardQuery.data?.dashboard
   const canAccessDraft = Boolean(dashboard) && dashboard?.canEdit !== false
+  const canAccessVersions = dashboard?.canEdit === true
   const readOnly = phone || dashboard?.canEdit === false
   const canDelete = !readOnly && Boolean(user && dashboard && (dashboard.createdBy === user.id || space.group?.createdBy === user.id))
   const sharedQuery = useDashboardDraft(id, canAccessDraft && (!phone || embedded || dashboard?.published === false), embedded)
@@ -210,6 +216,7 @@ function DashboardBoard({ id, embedded }: { id: string; embedded: boolean }) {
   const [groupFilterEditing, setGroupFilterEditing] = useState(false)
   const editingSubform = Boolean(settings || textEditing || sectionEditing || sectionDeleting || jsonOpen || groupFilterEditing)
   const [deleting, setDeleting] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
   const [deleteProblem, setDeleteProblem] = useState('')
   const [reloadOpen, setReloadOpen] = useState(false)
   const [reloading, setReloading] = useState(false)
@@ -241,6 +248,7 @@ function DashboardBoard({ id, embedded }: { id: string; embedded: boolean }) {
     setJsonOpen(false)
     setGroupFilterEditing(false)
     setDiscardVersion(null)
+    setHistoryOpen(false)
     setSaveProblem('')
     setDeleteProblem('')
     hydrated.current = null
@@ -737,6 +745,40 @@ function DashboardBoard({ id, embedded }: { id: string; embedded: boolean }) {
     } finally { setReloading(false) }
   }
 
+  const restoreVersion = async (revision: number, expectedVersion: number) => {
+    if (readOnly || !sharedReady || dirty || shared || writing.current || reloading) throw new Error(t('history.draftHint'))
+    writing.current = true
+    setSaving(true)
+    try {
+      const result = await api.restoreDashboardVersion(id, revision, expectedVersion)
+      result.dashboard = parseDashboard(result.dashboard)
+      await Promise.all([queryClient.cancelQueries({ queryKey: dashboardDraftQueryKey(id) }), queryClient.cancelQueries({ queryKey: dashboardKey })])
+      const cached = queryClient.getQueryData<{ draft: DashboardDraft | null }>(dashboardDraftQueryKey(id))
+      queryClient.setQueryData(dashboardKey, result)
+      if (currentIdentity.current === identity) {
+        version.current = cached?.draft?.baseVersion ?? result.dashboard.version
+        draftVersion.current = cached?.draft?.version ?? 0
+        dashboardDrafts.clear(space.homeKey, id)
+        setDraft(fromBoard(cached?.draft ?? result.dashboard))
+        setDirty(false)
+        setEditingLayout(false)
+        setArranging(false)
+        setConflict(false)
+        setRemote(false)
+        setDropped(null)
+        setSaveProblem('')
+        setPanelFilters({})
+        setReadingSections({})
+        push('success', t('history.restored'))
+      }
+      void queryClient.invalidateQueries({ queryKey: dashboardDraftQueryKey(id) })
+      void queryClient.invalidateQueries({ queryKey: ['dashboards'] })
+    } finally {
+      if (currentIdentity.current === identity) setSaving(false)
+      writing.current = false
+    }
+  }
+
   const place = (moved: DashboardPanel) => {
     if (!draft) return
     // A section has its own grid and its own rows. Settling across the whole board would push
@@ -1012,6 +1054,8 @@ function DashboardBoard({ id, embedded }: { id: string; embedded: boolean }) {
           iconLabel={t(exporting ? 'dashboards.exporting' : 'dashboards.export')} icon={<DownloadIcon size={16} />} />}
         items={exportItems}
       /> : null}
+      {readOnly && canAccessVersions ? <Button size="sm" variant="ghost" iconLabel={t('history.title')} icon={<ClockIcon size={16} />}
+        onClick={() => setHistoryOpen(true)} /> : null}
       {readOnly ? <Button size="sm" variant="ghost" iconLabel={t('workbench.copyLink')} icon={<ShareIcon size={16} />}
         onClick={async () => {
           const copied = await copyText(window.location.href)
@@ -1022,6 +1066,7 @@ function DashboardBoard({ id, embedded }: { id: string; embedded: boolean }) {
         trigger={<Button size="sm" variant="ghost" iconLabel={t('dashboards.more')} icon={<MoreIcon size={16} />} />}
         items={[
           { label: t('dashboards.menuSettings'), onSelect: () => setSettings({ description: draft.description, theme: draft.theme }) },
+          ...(canAccessVersions ? [{ label: t('history.title'), icon: <ClockIcon size={15} />, onSelect: () => setHistoryOpen(true) }] : []),
           ...(dirty ? [{ label: t('dashboards.discard'), disabled: saving, onSelect: discard }] : []),
           ...(shared && !unpublished ? [{ label: t('dashboards.discardDraft'), disabled: saving || ((remote || conflict) && !baseConflict),
             onSelect: () => setDiscardVersion(shared.version) }] : []),
@@ -1034,6 +1079,15 @@ function DashboardBoard({ id, embedded }: { id: string; embedded: boolean }) {
   )
 
   return boardPane(heading, actions, <>
+      {historyOpen && canAccessVersions ? <VersionHistory<DashboardVersionSummary, DashboardVersion> key={id}
+        kind="dashboard" id={id} currentVersion={dashboard.version}
+        canRestore={!readOnly && sharedReady && !saving && !reloading} blockedByDraft={Boolean(dirty || shared || conflict || remote)}
+        titleOf={(item) => item.name} listVersions={(before) => api.dashboardVersions(id, before)}
+        getVersion={(revision) => api.dashboardVersion(id, revision)} onClose={() => setHistoryOpen(false)}
+        onRefresh={() => Promise.all([dashboardQuery.refetch(), sharedQuery.refetch()])} onRestore={restoreVersion}
+        sourceLabel="history.configuration" source={(item) => JSON.stringify({ name: item.name, description: item.description, body: item.body }, null, 2)}
+        renderPreview={(item) => <DashboardVersionPreview version={item} />}
+      /> : null}
       <div className="wb-dashboard-flow" ref={dashboardFlow} data-editing={editingLayout || undefined}
         data-arranging={editingLayout && arranging || undefined} data-reading-phone={readOnly || undefined}>
       {!readOnly && panelNote ? <div className="wb-dashboard-inline-status" role="status">{panelNote}</div> : null}

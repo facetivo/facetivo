@@ -80,6 +80,57 @@ it('leaves panel expansion to the artifact frame and retains source and preview 
   expect(editor.closest('.wb-document-source')).not.toHaveAttribute('hidden')
 })
 
+it('previews published document history and restores after confirmation', async () => {
+  const first = { version: 1, title: 'First draft', createdAt: published.createdAt }
+  const second = { version: 2, title: 'Published', createdAt: published.updatedAt }
+  const current = { ...published, version: 3 }
+  const restored = { ...published, version: 4, title: first.title, body: 'Earlier body' }
+  vi.spyOn(api, 'getDocument').mockResolvedValue({ document: current, draft: null })
+  vi.spyOn(api, 'documentVersions').mockResolvedValue({ items: [second, first], currentVersion: 3 })
+  vi.spyOn(api, 'documentVersion').mockImplementation(async (_id, revision) => ({
+    version: revision === 1 ? { ...first, body: restored.body, format: 'markdown' } : { ...second, body: current.body, format: 'markdown' },
+  }))
+  const restore = vi.spyOn(api, 'restoreDocumentVersion').mockImplementation(async () => {
+    vi.spyOn(api, 'getDocument').mockResolvedValue({ document: restored, draft: null })
+    return { document: restored }
+  })
+  await openEditor()
+  pageAction('history.title')
+  const history = within(screen.getByRole('dialog', { name: 'history.title' }))
+  const latest = await history.findByRole('button', { name: /history.current/ })
+  expect(latest).toHaveAttribute('aria-pressed', 'true')
+  expect(history.getByRole('button', { name: 'history.restore' })).toBeDisabled()
+  fireEvent.click(history.getByRole('button', { name: /First draft/ }))
+  expect(await history.findByText(restored.body)).toBeVisible()
+  fireEvent.click(history.getByRole('button', { name: 'history.restore' }))
+  expect(history.getByText('history.confirmHint')).toBeVisible()
+  expect(restore).not.toHaveBeenCalled()
+  fireEvent.click(history.getByRole('button', { name: 'history.restore' }))
+  await waitFor(() => expect(restore).toHaveBeenCalledExactlyOnceWith('doc', 1, 3))
+  expect(await screen.findByRole('heading', { name: first.title })).toBeVisible()
+  expect(screen.queryByRole('dialog', { name: 'history.title' })).toBeNull()
+})
+
+it('shows document history with a draft and leaves its unsaved text in place', async () => {
+  const historical = { version: 1, title: 'Older page', createdAt: published.createdAt }
+  const newest = { version: 2, title: 'Published', createdAt: published.updatedAt }
+  vi.spyOn(api, 'getDocument').mockResolvedValue({ document: { ...published, version: 2 }, draft: null })
+  vi.spyOn(api, 'documentVersions').mockResolvedValue({ items: [newest, historical], currentVersion: 2 })
+  vi.spyOn(api, 'documentVersion').mockImplementation(async (_id, revision) => ({
+    version: { ...(revision === 1 ? historical : newest), body: `Body ${revision}`, format: 'markdown' },
+  }))
+  const { editor } = await openEditor()
+  fireEvent.change(editor, { target: { value: 'Keep my work' } })
+  pageAction('history.title')
+  const dialog = screen.getByRole('dialog', { name: 'history.title' })
+  const history = within(dialog)
+  fireEvent.click(await history.findByRole('button', { name: /Older page/ }))
+  expect(await history.findByText('Body 1')).toBeVisible()
+  expect(history.getByRole('button', { name: 'history.restore' })).toBeDisabled()
+  fireEvent.click(history.getAllByRole('button', { name: 'common.close' })[0])
+  expect(editor).toHaveValue('Keep my work')
+})
+
 it('serializes draft writes, waits for in-flight writes before publishing, skips old queues and preserves edits made during publication', async () => {
   const first = deferred<{ draft: DocumentDraft }>()
   const publishing = deferred<{ document: Document }>()
