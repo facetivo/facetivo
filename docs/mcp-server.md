@@ -6,16 +6,84 @@ the workspaces the client may use, and select the tools to allow in each workspa
 
 ## Connect a client
 
-For Codex, use the URL copied from Workbench.
+Replace the example URL with the complete URL copied from **MCP access** in Workbench.
+On first connection, sign in to Facetivo and choose the workspaces and tools to grant.
+
+### Codex
+
+Add the following entry to `~/.codex/config.toml`. Run `codex mcp login facetivo` to start
+OAuth. Add `--no-browser` to print the authorization link and enter the callback URL manually.
+See the [Codex MCP guide](https://developers.openai.com/codex/mcp).
+
+```toml
+[mcp_servers.facetivo]
+url = "https://facetivo.example.com/api/workbench/mcp"
+```
+
+You can also register and authorize the server from the command line.
 
 ```sh
 codex mcp add facetivo --url https://facetivo.example.com/api/workbench/mcp
 codex mcp login facetivo
 ```
 
+### Claude Code
+
+Merge this entry into `.mcp.json` in your project root. Approve the project server when prompted,
+then run `claude mcp login facetivo` or use `/mcp` inside Claude Code.
+See the [Claude Code MCP guide](https://code.claude.com/docs/en/mcp#authenticate-with-remote-mcp-servers).
+
+```json
+{
+  "mcpServers": {
+    "facetivo": {
+      "type": "http",
+      "url": "https://facetivo.example.com/api/workbench/mcp"
+    }
+  }
+}
+```
+
+### DeepSeek Harness
+
+On a build with MCP OAuth support, such as `v0.2.3-alpha.4`, append the following item to
+`$DSH_HOME/profiles/<profile>/cordis.patch.yml`. In **Plugins → Experimental plugins**, enable
+**Connectors**. Open the `facetivo` server there and select **Connect**.
+See the [DeepSeek Harness Connectors guide](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.4/packages/experimental/client-ui-connectors/README.md).
+
+```yaml
+- insert:
+    - id: mcp-server-facetivo
+      name: '@deepseek-ai/dsh-mcp-manager/server'
+      config:
+        serverName: facetivo
+        transport: streamable-http
+        url: https://facetivo.example.com/api/workbench/mcp
+        oauth:
+          credentialKey: mcp-client/facetivo
+```
+
+### WorkBuddy
+
+Merge this entry into `~/.workbuddy/mcp.json` for all projects, or `.workbuddy/mcp.json` in the
+project root. Complete the first sign-in when the client prompts you to connect.
+See the [WorkBuddy MCP guide](https://www.codebuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/MCP-Guide).
+
+```json
+{
+  "mcpServers": {
+    "facetivo": {
+      "type": "streamableHttp",
+      "url": "https://facetivo.example.com/api/workbench/mcp"
+    }
+  }
+}
+```
+
 For a WorkBuddy Enterprise custom connector, choose **MCP OAuth 2.1** and **Streamable HTTP**.
-See the [WorkBuddy Enterprise connector documentation](https://cloud.tencent.com/document/product/1831/134453).
-Facetivo provides OAuth dynamic client registration, Authorization Code with S256 PKCE and refresh.
+WorkBuddy's cloud needs to reach both the MCP API and the OAuth endpoints for cloud-managed credentials.
+See the [WorkBuddy Enterprise connector documentation](https://cloud.tencent.com/document/product/1831/134453)
+and [WorkBuddy OAuth setup](https://open.workbuddy.cn/docs/connector).
 
 ## Authorized workspaces and tools
 
