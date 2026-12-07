@@ -168,7 +168,7 @@ func TestInboundTurnExposesItsReplyAndDeclaredDestinationsAndDoesNotResendOnRepl
 	if len(requests) != 0 || len(delivered) != 1 {
 		t.Fatal("replayed event triggered another model call or send")
 	}
-	in.EventID, in.Content = "event-two", "Keep this internal."
+	in.EventID, in.Content = "event-two", "引用的企业微信消息\n\n> 原消息\n\nKeep this internal."
 	if err := s.RunInbound(ctx, user, in, reply); err != nil {
 		t.Fatal(err)
 	}
@@ -176,6 +176,9 @@ func TestInboundTurnExposesItsReplyAndDeclaredDestinationsAndDoesNotResendOnRepl
 		t.Fatal("assistant message with no tool call was sent")
 	}
 	next := <-requests
+	if got := next.Messages[len(next.Messages)-1]; got.Role != "user" || got.Content != in.Content {
+		t.Fatalf("the quote was not preserved in the model input: %+v", got)
+	}
 	if !slices.ContainsFunc(next.Messages, func(m provider.ChatMessage) bool { return m.Content == "Send a short status." }) {
 		t.Fatal("sender did not continue its existing thread")
 	}

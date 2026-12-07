@@ -104,10 +104,9 @@ func wireIntegrations(threads *conversations.Service, conns *connectors.Connecto
 		in := conversations.InboundTurnInput{
 			ConnectorID: message.ConnectorID, ConnectorName: message.ConnectorName,
 			ChannelKind: "wecom", ChatType: message.ChatType, ChatID: message.ChatID, SenderID: message.UserID,
-			EventID: message.MsgID, Content: message.Content,
+			EventID: message.MsgID,
 		}
-		payload := map[string]any{"text": message.Content, "chatType": message.ChatType}
-		content, matched, err := integrations.PrepareInput(binding, payload)
+		content, matched, err := integrations.PrepareWeComInput(binding, message.Content, message.ChatType, message.QuotedContent)
 		if err != nil {
 			connectors.DebugWeComEvent(ctx, connectors.WeComDebugEvent{Stage: "trigger", Outcome: "invalid_input"})
 			return err

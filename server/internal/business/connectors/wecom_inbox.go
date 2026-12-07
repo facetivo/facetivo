@@ -110,7 +110,7 @@ func (i *wecomInbox) receive(ctx context.Context, callback wecomCallback) {
 		}
 		msg.Text.Content = weComGroupText(msg.Text.Content)
 	}
-	if msg.Text.Content == "" {
+	if msg.Text.Content == "" && msg.QuotedContent == "" {
 		i.debugCallback(ctx, "empty_message")
 		return
 	}
@@ -123,4 +123,44 @@ func (i *wecomInbox) receive(ctx context.Context, callback wecomCallback) {
 		slog.DebugContext(ctx, "WeCom callback accepted for dispatch", "connector_id", c.ID)
 		i.service.dispatch(ctx, c, i.socket, callback.reqID, msg)
 	}
+}
+
+// Quote payloads can include media download URLs and keys. Only pass their readable
+// text and media types to a plain-text turn.
+func weComQuotedContent(body map[string]any) string {
+	quote, _ := body["quote"].(map[string]any)
+	readText := func(item map[string]any, kind string) string {
+		payload, _ := item[kind].(map[string]any)
+		content, _ := payload["content"].(string)
+		return strings.TrimSpace(content)
+	}
+	switch quote["msgtype"] {
+	case "text":
+		return readText(quote, "text")
+	case "voice":
+		return readText(quote, "voice")
+	case "image":
+		return "[图片]"
+	case "file":
+		return "[文件]"
+	case "video":
+		return "[视频]"
+	case "mixed":
+		mixed, _ := quote["mixed"].(map[string]any)
+		items, _ := mixed["msg_item"].([]any)
+		var parts []string
+		for _, raw := range items {
+			item, _ := raw.(map[string]any)
+			switch item["msgtype"] {
+			case "text":
+				if content := readText(item, "text"); content != "" {
+					parts = append(parts, content)
+				}
+			case "image":
+				parts = append(parts, "[图片]")
+			}
+		}
+		return strings.Join(parts, "\n")
+	}
+	return ""
 }

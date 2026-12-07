@@ -435,12 +435,14 @@ func translate(err error) error {
 	return err
 }
 
-func PrepareInput(binding Binding, payload map[string]any) (string, bool, error) {
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return "", false, err
+func PrepareWeComInput(binding Binding, text, chatType, quotedContent string) (string, bool, error) {
+	raw, _ := json.Marshal(map[string]string{"text": text, "chatType": chatType})
+	var prefix string
+	if quotedContent != "" {
+		quotedContent = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(quotedContent)
+		prefix = "引用的企业微信消息\n\n> " + strings.ReplaceAll(quotedContent, "\n", "\n> ")
 	}
-	input, matched, err := prepareInput(binding, raw)
+	input, matched, err := prepareInputWithPrefix(binding, raw, prefix)
 	if err != nil {
 		return "", false, httpx.ValidationError(map[string]string{"payload": err.Error()})
 	}

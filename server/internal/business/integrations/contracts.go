@@ -340,6 +340,10 @@ func validateContract(b Binding) error {
 }
 
 func prepareInput(b Binding, raw json.RawMessage) (input string, matched bool, err error) {
+	return prepareInputWithPrefix(b, raw, "")
+}
+
+func prepareInputWithPrefix(b Binding, raw json.RawMessage, prefix string) (input string, matched bool, err error) {
 	schema, err := parseSchema(b.Schema)
 	if err != nil {
 		return "", false, err
@@ -362,19 +366,26 @@ func prepareInput(b Binding, raw json.RawMessage) (input string, matched bool, e
 		}
 	}
 	if b.Input == "" {
-		return string(raw), true, nil
+		input = string(raw)
+	} else {
+		input, err = interpolate(b.Input, func(path string) (string, error) {
+			one, ok := eventValue(payload, path)
+			if !ok {
+				return "", fmt.Errorf("event is missing template field %s", path)
+			}
+			if text, ok := one.(string); ok {
+				return text, nil
+			}
+			value, err := json.Marshal(one)
+			return string(value), err
+		})
 	}
-	input, err = interpolate(b.Input, func(path string) (string, error) {
-		one, ok := eventValue(payload, path)
-		if !ok {
-			return "", fmt.Errorf("event is missing template field %s", path)
+	if err == nil && prefix != "" {
+		if strings.TrimSpace(input) == "" {
+			return prefix, true, nil
 		}
-		if text, ok := one.(string); ok {
-			return text, nil
-		}
-		value, err := json.Marshal(one)
-		return string(value), err
-	})
+		input = prefix + "\n\n" + input
+	}
 	if err == nil && strings.TrimSpace(input) == "" {
 		err = errors.New("the event produced a blank input")
 	}

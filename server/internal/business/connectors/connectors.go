@@ -55,6 +55,7 @@ type Inbound struct {
 	ChatID        string
 	UserID        string
 	Content       string
+	QuotedContent string
 	revision      time.Time
 }
 
@@ -465,6 +466,7 @@ type wecomMessage struct {
 	Text    struct {
 		Content string `json:"content"`
 	} `json:"text"`
+	QuotedContent string `json:"-"`
 }
 type wecomSocket struct {
 	conn    *websocket.Conn
@@ -698,7 +700,8 @@ func parseWecomMessage(body map[string]any) (wecomMessage, error) {
 	m.From.UserID, _ = from["userid"].(string)
 	text, _ := body["text"].(map[string]any)
 	m.Text.Content, _ = text["content"].(string)
-	if m.MsgType == "text" && m.Text.Content == "" {
+	m.QuotedContent = weComQuotedContent(body)
+	if m.MsgType == "text" && m.Text.Content == "" && m.QuotedContent == "" {
 		return m, errors.New("empty text")
 	}
 	return m, nil
@@ -719,7 +722,8 @@ func (s *ConnectorService) dispatch(ctx context.Context, c domain.Connector, w *
 	in := Inbound{
 		ConnectorID: c.ID, ConnectorName: c.Name, OwnerID: c.OwnerID, GroupID: c.GroupID,
 		MsgID: msg.MsgID, ReqID: reqID,
-		ChatType: msg.ChatType, ChatID: msg.ChatID, UserID: msg.From.UserID, Content: msg.Text.Content, revision: c.UpdatedAt,
+		ChatType: msg.ChatType, ChatID: msg.ChatID, UserID: msg.From.UserID,
+		Content: msg.Text.Content, QuotedContent: msg.QuotedContent, revision: c.UpdatedAt,
 	}
 	streamID := uuid.NewString()
 	reply := func(callCtx context.Context, content string, finish bool) error {

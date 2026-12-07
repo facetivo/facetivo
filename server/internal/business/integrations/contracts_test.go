@@ -79,3 +79,25 @@ func TestWeComChatTypeFilterUsesProtocolValues(t *testing.T) {
 		t.Fatalf("direct event: %v %v", matched, err)
 	}
 }
+
+func TestPrepareWeComInputKeepsQuoteSeparateFromTriggerFields(t *testing.T) {
+	b := Binding{Kind: "wecom", Schema: defaultSchemas["wecom"], Input: "请处理：{{text}}",
+		Condition: &Condition{Field: "text", Equals: json.RawMessage(`"请总结"`)}}
+	input, matched, err := PrepareWeComInput(b, "请总结", "group", "第一行\r\n{{literal}}\r第三行")
+	if want := "引用的企业微信消息\n\n> 第一行\n> {{literal}}\n> 第三行\n\n请处理：请总结"; err != nil || !matched || input != want {
+		t.Fatalf("quoted reply: %q %v %v", input, matched, err)
+	}
+	_, matched, err = PrepareWeComInput(b, "别处理", "group", "请总结")
+	if err != nil || matched {
+		t.Fatalf("quote matched a condition on the reply text: %v %v", matched, err)
+	}
+	input, matched, err = PrepareWeComInput(b, "请总结", "group", "")
+	if err != nil || !matched || input != "请处理：请总结" {
+		t.Fatalf("plain reply: %q %v %v", input, matched, err)
+	}
+	b.Input, b.Condition = "{{text}}", nil
+	input, matched, err = PrepareWeComInput(b, "", "single", "引用内容")
+	if err != nil || !matched || input != "引用的企业微信消息\n\n> 引用内容" {
+		t.Fatalf("quote-only reply: %q %v %v", input, matched, err)
+	}
+}

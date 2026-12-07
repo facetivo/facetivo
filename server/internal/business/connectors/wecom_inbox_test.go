@@ -2,6 +2,7 @@ package connectors
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -42,13 +43,18 @@ func TestWeComSocketOrdersCallbacksPerChatAndDiscoversGroups(t *testing.T) {
 	}
 	special := callback("assistant", "other-assistant", "a", "@Robot ignored")
 	special.Body.(map[string]any)["compat_info"] = map[string]string{"source": "ai_assistant"}
-	direct := callback("direct", "ignored-in-direct-chat", "new-contact", "Private question")
-	direct.Body.(map[string]any)["chattype"] = "single"
+	direct := callback("direct", "ignored-in-direct-chat", "new-contact", "")
+	directBody := direct.Body.(map[string]any)
+	directBody["chattype"] = "single"
+	directBody["quote"] = map[string]any{"msgtype": "voice", "voice": map[string]string{"content": "Private transcript"}}
+	quoted := callback("a2", "approved", "b", "@Robot second")
+	quoted.Body.(map[string]any)["quote"] = map[string]any{
+		"msgtype": "text", "text": map[string]string{"content": "@Colleague report\nSecond line"},
+	}
 	frames := []wecomFrame{callback("hello", "new-group", "a", "@Robot"), callback("unapproved", "private", "stranger", "@Robot hello"), special,
 		callback("plain", "approved", "new-user", "A message without a mention"),
 		callback("missing-sender", "malformed", "", "@Robot hello"), direct,
-		callback("a1", "approved", "a", "@Robot first"), callback("a2", "approved", "b", "@Robot second"),
-		callback("a2", "approved", "b", "@Robot second"), callback("a3", "approved", "a", "@Robot third"),
+		callback("a1", "approved", "a", "@Robot first"), quoted, quoted, callback("a3", "approved", "a", "@Robot third"),
 		callback("b1", "other-approved", "b", "Independent question without a mention")}
 	replies := make(chan wecomFrame, 16)
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -94,8 +100,20 @@ func TestWeComSocketOrdersCallbacksPerChatAndDiscoversGroups(t *testing.T) {
 			t.Errorf("admitted callback failed reauthorization: %v", err)
 			return err
 		}
-		if msg.MsgID == "direct" && (msg.ChatID != "new-contact" || msg.ChatType != "single" || msg.UserID != "new-contact") {
-			t.Errorf("unexpected direct chat: %+v", msg)
+		switch msg.MsgID {
+		case "direct":
+			if msg.ChatID != "new-contact" || msg.ChatType != "single" || msg.UserID != "new-contact" ||
+				msg.Content != "" || msg.QuotedContent != "Private transcript" {
+				t.Errorf("unexpected quote-only direct callback: %+v", msg)
+			}
+		case "a2":
+			if msg.Content != "second" || msg.QuotedContent != "@Colleague report\nSecond line" {
+				t.Errorf("unexpected quoted group callback: %+v", msg)
+			}
+		default:
+			if msg.QuotedContent != "" {
+				t.Errorf("unquoted callback received an unexpected quote: %+v", msg)
+			}
 		}
 		started <- msg.MsgID
 		switch msg.MsgID {
@@ -185,5 +203,35 @@ func TestWeComSocketOrdersCallbacksPerChatAndDiscoversGroups(t *testing.T) {
 		if err := pool.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM im_messages WHERE connector_id=$1 AND msg_id=$2)`, c.ID, id).Scan(&handled); err != nil || handled {
 			t.Fatalf("unexpected accepted callback %s: %t %v", id, handled, err)
 		}
+	}
+}
+
+func TestParseWeComQuote(t *testing.T) {
+	for _, test := range []struct {
+		name, payload, want string
+	}{
+		{"text", `{"msgtype":"text","text":{"content":"  引用\n下一行  "}}`, "引用\n下一行"},
+		{"voice", `{"msgtype":"voice","voice":{"content":"语音转写"}}`, "语音转写"},
+		{"mixed", `{"msgtype":"mixed","mixed":{"msg_item":[{"msgtype":"text","text":{"content":"说明"}},{"msgtype":"image","image":{"url":"https://example.test/private","aeskey":"secret"}},null,{"msgtype":"text","text":{"content":"结尾"}}]}}`, "说明\n[图片]\n结尾"},
+		{"file", `{"msgtype":"file","file":{"url":"https://example.test/private","aeskey":"secret"}}`, "[文件]"},
+		{"video", `{"msgtype":"video","video":{"url":"https://example.test/private","aeskey":"secret"}}`, "[视频]"},
+		{"malformed", `{"msgtype":"text","text":{"content":42}}`, ""},
+		{"unknown", `{"msgtype":"unknown","text":{"content":"ignore"}}`, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var quote any
+			if err := json.Unmarshal([]byte(test.payload), &quote); err != nil {
+				t.Fatal(err)
+			}
+			body := map[string]any{"msgtype": "text", "text": map[string]any{"content": "正文"}, "quote": quote}
+			got, err := parseWecomMessage(body)
+			if err != nil || got.Text.Content != "正文" || got.QuotedContent != test.want {
+				t.Fatalf("text %q, quote %q, error %v", got.Text.Content, got.QuotedContent, err)
+			}
+			delete(body, "text")
+			if _, err := parseWecomMessage(body); (err == nil) != (test.want != "") {
+				t.Fatalf("quote-only callback: %v", err)
+			}
+		})
 	}
 }

@@ -13,6 +13,8 @@ Receive direct messages and group mentions from a WeCom intelligent bot. A WebSo
 
 Send a short private message and check whether the reply matches the selected mode. To use a group, first mention the bot in that group, refresh the group list in the connection settings, and approve the group. Send another mention with the actual question. A continuing trigger keeps separate context for each group or private sender.
 
+To ask about a message, quote it in WeCom and write your question. Mention the bot in group chats. The Agent receives the quoted text, any voice transcript from WeCom, and a type label for quoted images, files, or videos.
+
 ## Diagnose missing replies
 
 Check connection status, trigger settings, group approval, and reply mode. A **Test trigger** run checks the Agent with sample input while skipping external delivery. Real chat content stays outside ordinary conversation and run history.
