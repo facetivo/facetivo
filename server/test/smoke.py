@@ -845,15 +845,70 @@ check("refresh preserves restrictions between workspaces",
       call_mcp_tool(rotated, "dataset_list", {"workspaceId": sharing_gid})[1].get("isError"), True)
 check("refresh token replay is refused", call("POST", mcp_oauth + "/token", refresh, form=True)[0], 400)
 check("refresh token replay revokes access for the grant", call("POST", mcp_path, mcp_list, mcp_headers(rotated))[0], 401)
-_, mcp_token = call("POST", mcp_oauth + "/token", {**exchange, "code": authorize_mcp()["code"][0]}, form=True)
+initial_selection = [{"id": "personal", "tools": ["context", "dataset_list"]}]
+code = authorize_mcp(workspaces=initial_selection)["code"][0]
+_, mcp_token = call("POST", mcp_oauth + "/token", {**exchange, "code": code}, form=True)
 status, grants = call("GET", mcp_grant_path, token=guest_token)
 check("the account can list its OAuth authorizations", (status, grants.get("serverUrl")), (200, mcp_resource))
 grant = next(item for item in grants["items"] if item["name"] == client_name)
 check("grant listing exposes metadata only", sorted(grant),
       ["createdAt", "expiresAt", "fixedExpiration", "id", "name", "workspaces"])
+permissions_path = f"{mcp_grant_path}/{grant['id']}/permissions"
+status, permissions = call("GET", permissions_path, token=guest_token)
+available_workspaces = {item["id"] for item in permissions.get("workspaces", [])}
+check("the owner can review current and available MCP permissions",
+      (status, permissions.get("selection"), {"personal", sharing_gid} <= available_workspaces),
+      (200, initial_selection, True))
+check("another account cannot view these MCP permissions", call("GET", permissions_path, token=token)[0], 404)
+check("another account cannot change these MCP permissions",
+      call("PUT", permissions_path, {"workspaces": selection}, token)[0], 404)
+check("an MCP access token cannot edit its own permissions",
+      call("PUT", permissions_path, {"workspaces": selection}, mcp_headers(mcp_token))[0], 401)
+check("MCP permission editing rejects an empty selection",
+      call("PUT", permissions_path, {"workspaces": []}, guest_token)[0], 422)
+check("MCP permission editing rejects a tool outside the offer", call("PUT", permissions_path, {
+    "workspaces": [{"id": "personal", "tools": ["tool-that-does-not-exist"]}],
+}, guest_token)[0], 403)
+check("MCP permission editing rejects an inaccessible workspace", call("PUT", permissions_path, {
+    "workspaces": [{"id": gid, "tools": ["context"]}],
+}, guest_token)[0], 403)
+check("the authorization cannot call team tools before editing",
+      call_mcp_tool(mcp_token, "context", {"workspaceId": sharing_gid})[1].get("isError"), True)
+check("the owner can add a workspace and tools to the existing grant",
+      call("PUT", permissions_path, {"workspaces": selection}, guest_token)[0], 204)
+status, tools = call("POST", mcp_path, mcp_list, mcp_headers(mcp_token))
+check("the original access token discovers the tools added by editing",
+      (status, sorted(tool["name"] for tool in tools["result"]["tools"])), (200, sorted(schemas)))
+status, world = call_mcp_tool(mcp_token, "context", {"workspaceId": sharing_gid})
+check("the original access token can call the newly authorized workspace immediately",
+      (status, bool(world.get("structuredContent", {}).get("timeZone"))), (200, True))
+_, updated_grants = call("GET", mcp_grant_path, token=guest_token)
+edited_grant = next(item for item in updated_grants["items"] if item["id"] == grant["id"])
+check("editing preserves the grant's creation time and expiry",
+      (edited_grant["createdAt"], edited_grant["expiresAt"], edited_grant["fixedExpiration"]),
+      (grant["createdAt"], grant["expiresAt"], grant["fixedExpiration"]))
 check("grant listing preserves workspace and tool pairs",
-      {item["id"]: sorted(tool["name"] for tool in item["tools"]) for item in grant["workspaces"]},
+      {item["id"]: sorted(tool["name"] for tool in item["tools"]) for item in edited_grant["workspaces"]},
       {item["id"]: sorted(item["tools"]) for item in selection})
+restricted_selection = [{"id": "personal", "tools": ["context"]}]
+check("the owner can remove a workspace and tools from the grant",
+      call("PUT", permissions_path, {"workspaces": restricted_selection}, guest_token)[0], 204)
+status, tools = call("POST", mcp_path, mcp_list, mcp_headers(mcp_token))
+check("the original access token immediately stops discovering the removed tools",
+      (status, [tool["name"] for tool in tools["result"]["tools"]]), (200, ["context"]))
+check("the original access token immediately loses access to the removed workspace",
+      call_mcp_tool(mcp_token, "context", {"workspaceId": sharing_gid})[1].get("isError"), True)
+removed_tool = {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                "params": {"name": "dataset_list", "arguments": {"workspaceId": "personal"}}}
+_, response = call("POST", mcp_path, removed_tool, mcp_headers(mcp_token))
+check("the original access token cannot call a removed tool",
+      bool(response.get("error") or response.get("result", {}).get("isError")), True)
+status, mcp_token = call("POST", mcp_oauth + "/token", {**refresh, "refresh_token": mcp_token["refresh_token"]}, form=True)
+check("the original refresh token works after scope editing", status, 200)
+check("the refreshed access token still cannot call the removed workspace",
+      call_mcp_tool(mcp_token, "context", {"workspaceId": sharing_gid})[1].get("isError"), True)
+check("the owner can restore both sets of permissions",
+      call("PUT", permissions_path, {"workspaces": selection}, guest_token)[0], 204)
 _, owner_grants = call("GET", mcp_grant_path, token=token)
 check("another account cannot see this authorization", any(item["id"] == grant["id"] for item in owner_grants["items"]), False)
 call("DELETE", f"{mcp_grant_path}/{grant['id']}", token=token)
@@ -910,6 +965,7 @@ check("refresh still works for the remaining workspace", status, 200)
 check("refresh cannot restore access to the closed workspace",
       call_mcp_tool(rotated, "context", {"workspaceId": sharing_gid})[1].get("isError"), True)
 check("revoke the MCP authorization", call("DELETE", f"{mcp_grant_path}/{grant['id']}", token=guest_token)[0], 204)
+check("a revoked grant can no longer be edited", call("PUT", permissions_path, {"workspaces": selection}, guest_token)[0], 404)
 check("revocation applies to the next MCP call", call("POST", mcp_path, mcp_list, mcp_headers(rotated))[0], 401)
 check("revocation stops refresh", call("POST", mcp_oauth + "/token", {**refresh, "refresh_token": rotated["refresh_token"]}, form=True)[0], 400)
 

@@ -109,17 +109,22 @@ access and applies the current permission rules for the tool and its assets.
 The client keeps its own conversation history and presents any `ask_user` questions. WeCom
 callback tools `channel_reply` and `begin_final_answer` are created inside a live inbound WeCom run.
 
-## Refresh and revoke access
+## Manage and revoke access
+
+In Workbench, open **MCP access** from the account menu. Choose **Edit permissions** for a
+client authorization, update its workspace and tool selections, and save. Facetivo uses the
+updated permissions on the next MCP request. The client keeps its current access and refresh
+tokens and the authorization keeps its deadline. A client that caches its tool list may need
+to refresh that list to show newly available tools. To remove all access, revoke the authorization.
 
 Choose a duration when you approve access. The default is renewable, with a 30-day window
 that restarts each time the client refreshes. For a fixed authorization, choose 1, 7, or 30 days.
 The fixed period starts when the client first exchanges the authorization code. The client can
 refresh during that period, and the original deadline still applies.
 
-Access tokens last up to 10 minutes and expire by the authorization deadline. Refreshing carries
-over the selected workspaces and tools. To choose a new duration or change the workspace or tool
-selection, sign in again to create a new authorization. The previous grant stays active until it
-expires or you revoke it.
+Access tokens last up to 10 minutes and expire by the authorization deadline. Refreshing uses
+the authorization's current workspace and tool selections. To choose a new duration, sign in
+again to create a new authorization. The previous grant stays active until it expires or you revoke it.
 
 The account menu's **MCP access** dialog shows each client's workspaces and tools and the
 deadline for a fixed authorization.

@@ -1,10 +1,11 @@
 import { useId, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Field, IconButton, Input, Modal, Spinner } from '@console/components/ui'
-import { ChevronRightIcon, TrashIcon } from '@console/components/icons'
+import { ChevronRightIcon, PencilIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
-import { workbenchApi as api } from '@console/lib/api'
+import { type MCPWorkspace, workbenchApi as api } from '@console/lib/api'
 import { copyText } from '../../clipboard'
+import { MCPGrantPermissions } from './MCPGrantPermissions'
 import './mcp-management.css'
 
 type Grants = Awaited<ReturnType<typeof api.mcpGrants.list>>
@@ -16,15 +17,26 @@ export function MCPAccess({ userId, onClose }: { userId: string, onClose: () => 
   const grantsId = useId()
   const [copyState, setCopyState] = useState<'ready' | 'copied' | 'failed'>('ready')
   const [selected, setSelected] = useState<Grants['items'][number]>()
+  const [editing, setEditing] = useState<Grants['items'][number]>()
   const queryKey = ['mcp-grants', userId]
   const grants = useQuery({ queryKey, queryFn: api.mcpGrants.list })
+  const removeGrant = (id: string) => {
+    cache.setQueryData<Grants>(queryKey, (current) => current && {
+      ...current, items: current.items.filter((item) => item.id !== id),
+    })
+    void cache.invalidateQueries({ queryKey })
+  }
+  const updateGrant = (id: string, workspaces: MCPWorkspace[]) => {
+    cache.setQueryData<Grants>(queryKey, (current) => current && {
+      ...current, items: current.items.map((item) => item.id === id ? { ...item, workspaces } : item),
+    })
+    void cache.invalidateQueries({ queryKey })
+    setEditing(undefined)
+  }
   const revoke = useMutation({
     mutationFn: api.mcpGrants.revoke,
     onSuccess: (_, id) => {
-      cache.setQueryData<Grants>(queryKey, (current) => current && {
-        ...current, items: current.items.filter((item) => item.id !== id),
-      })
-      void cache.invalidateQueries({ queryKey })
+      removeGrant(id)
       setSelected(undefined)
     },
   })
@@ -70,14 +82,23 @@ export function MCPAccess({ userId, onClose }: { userId: string, onClose: () => 
                   </div>)}
                 </dl>
               </details>
-              <IconButton className="mcp-client-revoke" label={t('mcp.revokeClient', { name: item.name })} onClick={() => setSelected(item)}>
-                <TrashIcon size={15} />
-              </IconButton>
+              <div className="mcp-client-actions">
+                <IconButton label={t('mcp.editClientPermissions', { name: item.name })} onClick={(event) => {
+                  event.currentTarget.focus()
+                  setEditing(item)
+                }}><PencilIcon size={15} /></IconButton>
+                <IconButton label={t('mcp.revokeClient', { name: item.name })} onClick={() => setSelected(item)}>
+                  <TrashIcon size={15} />
+                </IconButton>
+              </div>
             </li>)}
           </ul> : <p className="field-hint">{t('mcp.noGrants')}</p>}
         </section>
       </div>}
     </Modal>
+    {editing && <MCPGrantPermissions key={editing.id} userId={userId} grantId={editing.id} clientName={editing.name}
+      onClose={() => setEditing(undefined)} onMissing={() => { removeGrant(editing.id); setEditing(undefined) }}
+      onSave={(workspaces) => updateGrant(editing.id, workspaces)} />}
     {selected && <Modal open size="sm" title={t('mcp.revoke')} busy={revoke.isPending}
       description={t('mcp.revokeConfirm', { name: selected.name })} onClose={cancelRevoke} footer={<>
         <Button variant="ghost" disabled={revoke.isPending} onClick={cancelRevoke}>{t('common.cancel')}</Button>

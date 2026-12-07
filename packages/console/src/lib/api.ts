@@ -815,6 +815,11 @@ export interface MCPWorkspace {
   tools: MCPTool[]
 }
 
+export interface MCPWorkspaceSelection {
+  id: string
+  tools: string[]
+}
+
 export type MCPGrantDuration = 'renewable' | '1d' | '7d' | '30d'
 
 interface MCPGrant {
@@ -828,17 +833,22 @@ interface MCPGrant {
 
 const mcpGrantsPath = '/mcp/grants'
 const mcpConsentPath = '/mcp/oauth/consent'
+const mcpGrantPath = (id: string) => `${mcpGrantsPath}/${encodeURIComponent(id)}`
 
 export const workbenchApi = {
   mcpGrants: {
     list: () => workbenchRequest<{ items: MCPGrant[], serverUrl: string }>(mcpGrantsPath),
-    revoke: (id: string) => workbenchRequest<void>(`${mcpGrantsPath}/${encodeURIComponent(id)}`, {
+    permissions: (id: string) => workbenchRequest<{ workspaces: MCPWorkspace[], selection: MCPWorkspaceSelection[] }>(`${mcpGrantPath(id)}/permissions`),
+    updatePermissions: (id: string, workspaces: MCPWorkspaceSelection[]) => workbenchRequest<void>(`${mcpGrantPath(id)}/permissions`, {
+      method: 'PUT', body: JSON.stringify({ workspaces }),
+    }),
+    revoke: (id: string) => workbenchRequest<void>(mcpGrantPath(id), {
       method: 'DELETE',
     }),
   },
   mcpConsent: {
     review: (request: string) => workbenchRequest<{ clientName: string, redirectHost: string, workspaces: MCPWorkspace[] }>(`${mcpConsentPath}?${request}`),
-    respond: (request: string, approve: boolean, workspaces?: { id: string, tools: string[] }[], duration?: MCPGrantDuration) => workbenchRequest<{ redirectUrl: string }>(mcpConsentPath, {
+    respond: (request: string, approve: boolean, workspaces?: MCPWorkspaceSelection[], duration?: MCPGrantDuration) => workbenchRequest<{ redirectUrl: string }>(mcpConsentPath, {
       method: 'POST', body: JSON.stringify({ request, approve, workspaces, duration }),
     }),
   },

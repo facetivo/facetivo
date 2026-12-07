@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, expect, it, vi } from 'vitest'
@@ -103,6 +104,69 @@ it('shows the unified MCP URL and lets the account revoke a client grant', async
   fireEvent.click(confirmation.getByRole('button', { name: 'Revoke access' }))
   expect(await access.findByText('No MCP clients are authorized.')).toBeVisible()
   expect(revoke.mock.calls[0][0]).toBe(grant.id)
+})
+
+it('edits the current MCP grant in place and keeps changes after a failed save', async () => {
+  const user = userEvent.setup()
+  const serverUrl = 'https://facetivo.example/api/workbench/mcp'
+  const query = { name: 'dataset_ask', description: 'Query data', requiresConversation: false }
+  const dashboard = { name: 'dashboard_update', description: 'Edit a dashboard', requiresConversation: false }
+  const sales = { id: 'sales', name: 'Sales', tools: [query, dashboard] }
+  const operations = { id: 'operations', name: 'Operations', tools: [dashboard] }
+  const grant = {
+    id: 'oauth-1', name: 'Codex', createdAt: '2026-01-01T00:00:00Z',
+    expiresAt: '2026-01-08T00:00:00Z', fixedExpiration: true, workspaces: [{ ...sales, tools: [query] }],
+  }
+  const list = vi.spyOn(api.mcpGrants, 'list').mockResolvedValue({ serverUrl, items: [grant] })
+  const load = vi.spyOn(api.mcpGrants, 'permissions').mockResolvedValue({
+    workspaces: [operations, sales], selection: [{ id: sales.id, tools: [query.name, 'removed_tool'] }],
+  })
+  const update = vi.spyOn(api.mcpGrants, 'updatePermissions').mockRejectedValueOnce(new Error('Write failed')).mockImplementation(async () => {
+    list.mockResolvedValue({ serverUrl, items: [{ ...grant, workspaces: [{ ...sales, tools: [dashboard] }, operations] }] })
+  })
+
+  mount('/s/me/doc')
+  await user.click(await screen.findByRole('button', { name: 'Account menu' }))
+  await user.click(await screen.findByRole('menuitem', { name: 'MCP access' }))
+  const access = within(screen.getByRole('dialog', { name: 'MCP access' }))
+  await user.click(await access.findByText('Codex'))
+  const edit = access.getByRole('button', { name: 'Edit permissions for Codex' })
+  await user.click(edit)
+
+  const editor = within(screen.getByRole('dialog', { name: 'Edit permissions' }))
+  expect(editor.getByText('Choose the workspaces and tools Codex can use.')).toBeVisible()
+  expect(load).toHaveBeenCalledExactlyOnceWith(grant.id)
+  const salesWorkspace = await editor.findByRole('button', { name: 'Sales' })
+  expect(salesWorkspace).toHaveAccessibleDescription('1 selected')
+  expect(salesWorkspace).toHaveAttribute('aria-pressed', 'true')
+  const salesTools = within(editor.getByRole('group', { name: 'Sales' }))
+  const selectedQuery = salesTools.getByRole('checkbox', { name: 'Run dataset queries' })
+  expect(selectedQuery).toBeChecked()
+  await user.click(selectedQuery)
+  const save = editor.getByRole('button', { name: 'Save changes' })
+  expect(save).toBeDisabled()
+  expect(editor.getByRole('status')).toHaveTextContent('To remove all access, revoke this authorization.')
+
+  const salesDashboard = salesTools.getByRole('checkbox', { name: 'Edit dashboard drafts' })
+  await user.click(salesDashboard)
+  await user.click(editor.getByRole('button', { name: 'Operations' }))
+  const opsDashboard = within(editor.getByRole('group', { name: 'Operations' })).getByRole('checkbox', { name: 'Edit dashboard drafts' })
+  await user.click(opsDashboard)
+  await user.click(save)
+  expect(await editor.findByRole('alert')).toBeVisible()
+  expect(opsDashboard).toBeChecked()
+  await user.click(salesWorkspace)
+  const retained = within(editor.getByRole('group', { name: 'Sales' }))
+  expect(retained.getByRole('checkbox', { name: 'Edit dashboard drafts' })).toBeChecked()
+  expect(retained.getByRole('checkbox', { name: 'Run dataset queries' })).not.toBeChecked()
+  await user.click(save)
+
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit permissions' })).not.toBeInTheDocument())
+  expect(update).toHaveBeenLastCalledWith(grant.id, [{ id: operations.id, tools: [dashboard.name] }, { id: sales.id, tools: [dashboard.name] }])
+  expect(edit).toHaveFocus()
+  expect(access.getByText('Operations')).toBeVisible()
+  expect(access.queryByText(query.name)).not.toBeInTheDocument()
+  expect(within(access.getByText('Expires')).getByRole('time')).toHaveAttribute('datetime', grant.expiresAt)
 })
 
 it('gives phones the full content width and opens navigation only from the global header', async () => {

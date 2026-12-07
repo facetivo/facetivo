@@ -2,7 +2,10 @@ package mcptools
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
+	"mime"
 	"net/http"
 	"time"
 
@@ -59,6 +62,101 @@ func (h *Handler) ListGrants(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	httpx.JSON(w, http.StatusOK, map[string]any{"items": items, "serverUrl": origin + ResourcePath})
+}
+
+func (h *Handler) GrantPermissions(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	ctx := r.Context()
+	actor := httpx.Actor(ctx)
+	if !h.active(actor) {
+		httpx.Fail(w, r, httpx.ErrForbidden)
+		return
+	}
+	id, err := uuid.Parse(r.PathValue("grantID"))
+	if err != nil {
+		httpx.Fail(w, r, httpx.ErrNotFound)
+		return
+	}
+	var stored []byte
+	err = h.db.QueryRowContext(ctx, `SELECT workspaces FROM mcp_oauth_grants
+		WHERE id=$1 AND user_id=$2 AND expires_at>clock_timestamp()`, id, actor.ID).Scan(&stored)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = httpx.ErrNotFound
+	}
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	workspaces, err := h.threads.MCPWorkspaces(ctx, actor)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		var approved []conversations.MCPWorkspace
+		if err := json.Unmarshal(stored, &approved); err != nil {
+			httpx.Fail(w, r, err)
+			return
+		}
+		httpx.JSON(w, http.StatusOK, map[string]any{
+			"workspaces": workspaces,
+			"selection":  editableGrantSelection(workspaces, approved),
+		})
+		return
+	}
+	media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if media != "application/json" {
+		httpx.Fail(w, r, invalidRequest.apiError())
+		return
+	}
+	var in struct {
+		Workspaces []workspaceSelection `json:"workspaces"`
+	}
+	if err := httpx.DecodeJSON(r, &in); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	approved, err := approveWorkspaces(workspaces, in.Workspaces)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	// Refresh updates credentials and lifetime on the same row. Each operation writes only its own fields.
+	var updated string
+	err = h.db.QueryRowContext(ctx, `UPDATE mcp_oauth_grants SET workspaces=$3
+		WHERE id=$1 AND user_id=$2 AND expires_at>clock_timestamp() RETURNING id`, id, actor.ID, approved).Scan(&updated)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = httpx.ErrNotFound
+	}
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.NoContent(w)
+}
+
+func editableGrantSelection(offered, approved []conversations.MCPWorkspace) []workspaceSelection {
+	selected := make(map[string]map[string]bool, len(approved))
+	for _, workspace := range approved {
+		tools := make(map[string]bool, len(workspace.Tools))
+		for _, tool := range workspace.Tools {
+			tools[tool.Name] = true
+		}
+		selected[workspace.ID] = tools
+	}
+	selection := make([]workspaceSelection, 0, len(approved))
+	for _, workspace := range offered {
+		entry := workspaceSelection{ID: workspace.ID}
+		for _, tool := range workspace.Tools {
+			if selected[workspace.ID][tool.Name] {
+				entry.Tools = append(entry.Tools, tool.Name)
+			}
+		}
+		if len(entry.Tools) > 0 {
+			selection = append(selection, entry)
+		}
+	}
+	return selection
 }
 
 func (h *Handler) RevokeGrant(w http.ResponseWriter, r *http.Request) {

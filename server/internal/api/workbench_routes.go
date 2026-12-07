@@ -18,6 +18,8 @@ func (a *API) mountWorkbench(routes surfaceRoutes) {
 		browser := http.NewCrossOriginProtection()
 		routes.mux.Handle("POST "+mcptools.OAuthPath+"/consent", browser.Handler(a.requireAuth(h.Consent)))
 		routes.scoped("GET /mcp/grants", a.requireAuth(h.ListGrants))
+		routes.scoped("GET /mcp/grants/{grantID}/permissions", a.requireAuth(h.GrantPermissions))
+		routes.scoped("PUT /mcp/grants/{grantID}/permissions", browser.Handler(a.requireAuth(h.GrantPermissions)))
 		routes.scoped("DELETE /mcp/grants/{grantID}", browser.Handler(a.requireAuth(h.RevokeGrant)))
 	}
 	if h := a.externalTools; h != nil {
