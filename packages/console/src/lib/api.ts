@@ -803,7 +803,41 @@ function conversationHeaders(id?: string): HeadersInit | undefined {
 
 const prometheusHome = (group: string) => group ? `/groups/${encodeURIComponent(group)}` : ''
 
+export interface MCPTool {
+  name: string
+  description: string
+  requiresConversation: boolean
+}
+
+export interface MCPWorkspace {
+  id: string
+  name: string
+  tools: MCPTool[]
+}
+
+interface MCPGrant {
+  id: string
+  name: string
+  createdAt: string
+  workspaces: MCPWorkspace[]
+}
+
+const mcpGrantsPath = '/mcp/grants'
+const mcpConsentPath = '/mcp/oauth/consent'
+
 export const workbenchApi = {
+  mcpGrants: {
+    list: () => workbenchRequest<{ items: MCPGrant[], serverUrl: string }>(mcpGrantsPath),
+    revoke: (id: string) => workbenchRequest<void>(`${mcpGrantsPath}/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  },
+  mcpConsent: {
+    review: (request: string) => workbenchRequest<{ clientName: string, redirectHost: string, workspaces: MCPWorkspace[] }>(`${mcpConsentPath}?${request}`),
+    respond: (request: string, approve: boolean, workspaces?: { id: string, tools: string[] }[]) => workbenchRequest<{ redirectUrl: string }>(mcpConsentPath, {
+      method: 'POST', body: JSON.stringify({ request, approve, workspaces }),
+    }),
+  },
   prometheus: {
     connections: (group?: string) =>
       workbenchRequest<{ items: PrometheusConnectionRef[] }>(`/prometheus/connections${toQuery({ group })}`),

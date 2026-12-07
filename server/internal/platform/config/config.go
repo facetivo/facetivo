@@ -73,6 +73,8 @@ type Config struct {
 	ExternalToolsPrivateHosts       []string `env:"APP_EXTERNAL_TOOLS_PRIVATE_HOSTS" envSeparator:","`
 	ExternalToolsWorkloadIdentities string   `env:"APP_EXTERNAL_TOOLS_WORKLOAD_IDENTITIES"`
 	ExternalToolsOAuthCallback      string   `env:"APP_EXTERNAL_TOOLS_OAUTH_CALLBACK"`
+	MCPOAuthPublicOrigin            string   `env:"APP_MCP_OAUTH_PUBLIC_ORIGIN"`
+	MCPOAuthWorkbenchOrigin         string   `env:"APP_MCP_OAUTH_WORKBENCH_ORIGIN"`
 
 	// The first account. It is seeded with whichever way in this deployment uses:
 	// a password in standalone, a subject in external. Either way there is no
@@ -146,6 +148,9 @@ func (c Config) Validate() error {
 	if !slices.Contains(SupportedAuthModes, c.AuthMode) {
 		return fmt.Errorf("APP_AUTH_MODE has unknown entry %q (supported: %s)",
 			c.AuthMode, strings.Join(SupportedAuthModes, ", "))
+	}
+	if c.MCPOAuthWorkbenchOrigin != "" && c.MCPOAuthPublicOrigin == "" {
+		return fmt.Errorf("APP_MCP_OAUTH_WORKBENCH_ORIGIN requires APP_MCP_OAUTH_PUBLIC_ORIGIN to identify the API")
 	}
 	if c.IsStandalone() {
 		if len(c.JWTSecret) == 0 {

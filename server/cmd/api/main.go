@@ -46,6 +46,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/business/groups"
 	"github.com/facetivo/facetivo/server/internal/business/handbook"
 	"github.com/facetivo/facetivo/server/internal/business/integrations"
+	"github.com/facetivo/facetivo/server/internal/business/mcptools"
 
 	"github.com/facetivo/facetivo/server/internal/business/accounts"
 	"github.com/facetivo/facetivo/server/internal/business/objects"
@@ -92,6 +93,21 @@ func main() {
 	if err := cfg.Validate(); err != nil {
 		logger.Error("invalid configuration", "error", err)
 		os.Exit(1)
+	}
+	var mcpOrigin, mcpWorkbenchOrigin string
+	if cfg.MCPOAuthPublicOrigin != "" {
+		mcpOrigin, err = mcptools.CanonicalOrigin(cfg.MCPOAuthPublicOrigin)
+		if err != nil {
+			logger.Error("invalid APP_MCP_OAUTH_PUBLIC_ORIGIN", "error", err)
+			os.Exit(1)
+		}
+	}
+	if cfg.MCPOAuthWorkbenchOrigin != "" {
+		mcpWorkbenchOrigin, err = mcptools.CanonicalOrigin(cfg.MCPOAuthWorkbenchOrigin)
+		if err != nil {
+			logger.Error("invalid APP_MCP_OAUTH_WORKBENCH_ORIGIN", "error", err)
+			os.Exit(1)
+		}
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -237,6 +253,7 @@ func main() {
 		dashboards.DashboardProvider(dashboardsService),
 		harness.ContextTools())
 	threads.WithTools(toolset)
+	mcpServer := mcptools.New(conn, users, threads, mcpOrigin, mcpWorkbenchOrigin)
 
 	titleRepo := titles.NewRepo(conn)
 	titlesService := titles.New(titleRepo, accountsRepo, providersService)
@@ -247,7 +264,8 @@ func main() {
 	handbookService := handbook.New(handbook.NewRepo(conn), groupsService, agentsService)
 	// A thread started from an agent inherits that agent's configuration, so the conversation asks
 	// the agent module — after both exist.
-	threads.WithAgents(agentsService).WithHandbookDefaults(handbookService).WithExternalTools(externalTools.Tools)
+	threads.WithAgents(agentsService).WithHandbookDefaults(handbookService).
+		WithExternalTools(externalTools.Tools).WithMCPExternalTools(externalTools.WorkspaceTools)
 	connectorRepo := connectors.NewRepo(conn)
 	connectorsService := connectors.New(ctx, connectorRepo, cipher)
 	integrationService := integrations.New(conn, threads, func(ctx context.Context, actorID, id string) (*domain.Connector, error) {
@@ -276,9 +294,7 @@ func main() {
 		}
 	}()
 
-	// Everything below deletes by age, and every age here is counted in days: a
-	// row does not fall due in the seconds between two passes. Hourly keeps the
-	// lag inside the same day while leaving the database alone the rest of it.
+	// Authentication checks expiration on use. The hourly sweep reclaims expired rows.
 	go func() {
 		sweep := time.NewTicker(time.Hour)
 		defer sweep.Stop()
@@ -287,6 +303,9 @@ func main() {
 			case <-ctx.Done():
 				return
 			case <-sweep.C:
+				if err := mcpServer.Prune(ctx); err != nil {
+					logger.Warn("could not prune expired MCP OAuth credentials", "error", err)
+				}
 				// The answer cache is a cache: rows are deleted for being old, not for being
 				// wrong, and nothing reads them by name afterwards.
 				if pruned, err := datasets.PruneAnswers(ctx); err != nil {
@@ -334,7 +353,7 @@ func main() {
 			objects.NewHandler(objectsService),
 			signIn, session).WithConnectors(connectorsService).WithIntegrations(integrationService).WithContentLanguage(contentlanguage.New(conn, accountsRepo)).
 			WithBriefs(briefs.NewHandler(briefsService)).WithHandbook(handbook.NewHandler(handbookService)).WithPrometheus(prometheus).
-			WithExternalTools(externalTools).Router(),
+			WithExternalTools(externalTools).WithMCPTools(mcpServer).Router(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		// A turn is a stream, and a stream is as long as the work: a write deadline here would

@@ -52,11 +52,12 @@ type Service struct {
 	agents Agents
 	// putter stores a tool's answer when the call asked for it. Optional: a build without one answers
 	// every question and stores none of the answers.
-	putter        Putter
-	pictures      Pictures
-	channelTools  func(context.Context, *domain.User, *domain.Conversation, *domain.TurnSource) ([]tooling.Tool, error)
-	externalTools func(context.Context, *domain.User, *domain.Conversation, *domain.TurnSource) ([]tooling.Tool, error)
-	executorSlots chan struct{}
+	putter           Putter
+	pictures         Pictures
+	channelTools     func(context.Context, *domain.User, *domain.Conversation, *domain.TurnSource) ([]tooling.Tool, error)
+	externalTools    func(context.Context, *domain.User, *domain.Conversation, *domain.TurnSource) ([]tooling.Tool, error)
+	mcpExternalTools func(context.Context, *domain.User, string) ([]tooling.Tool, error)
+	executorSlots    chan struct{}
 }
 
 func (s *Service) WithExternalTools(resolve func(context.Context, *domain.User, *domain.Conversation, *domain.TurnSource) ([]tooling.Tool, error)) *Service {
@@ -104,6 +105,8 @@ func New(repo *store.Repo, providers *providers.Service,
 // prompt a space contributes to the threads answered inside it.
 type Spaces interface {
 	CanSee(ctx context.Context, groupID, userID string) (bool, error)
+	IsMember(ctx context.Context, groupID, userID string) (bool, error)
+	MemberGroups(ctx context.Context, userID string) ([]domain.Group, error)
 	InstructionsOf(ctx context.Context, groupID string) (string, error)
 }
 

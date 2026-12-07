@@ -46,9 +46,12 @@ func NewPresetListTool(p *presets.Service, c *Service) tooling.Tool {
 			return nil, err
 		}
 		items := listed.Items
-		assembly, err := c.Assembly(ctx, rt.ConversationID)
-		if err != nil {
-			return nil, err
+		var assembly domain.Assembly
+		if rt.ConversationID != "" {
+			assembly, err = c.Assembly(ctx, rt.ConversationID)
+			if err != nil {
+				return nil, err
+			}
 		}
 		shaped := make([]map[string]any, 0, len(items))
 		for _, item := range items {
@@ -57,10 +60,13 @@ func NewPresetListTool(p *presets.Service, c *Service) tooling.Tool {
 			if !item.Enabled {
 				continue
 			}
-			shaped = append(shaped, map[string]any{
+			preset := map[string]any{
 				"key": item.Key, "kind": string(item.Kind), "title": item.Title,
-				"installed": assembly.Holds(item.ID),
-			})
+			}
+			if rt.ConversationID != "" {
+				preset["installed"] = assembly.Holds(item.ID)
+			}
+			shaped = append(shaped, preset)
 		}
 		if len(shaped) == 0 {
 			return map[string]any{"presets": []any{}, "note": "Nothing is written down yet."}, nil

@@ -42,7 +42,7 @@ func putToolDef(service *Service) tooling.Tool {
 			"everything written under it, newest first.",
 		func(ctx context.Context, in putInput) (any, error) {
 			rt, ok := tooling.RuntimeFrom(ctx)
-			if !ok || rt.ConversationID == "" {
+			if !ok || rt.Actor == nil {
 				return nil, fmt.Errorf("objects are not reachable from this run")
 			}
 			if in.Body == "" {

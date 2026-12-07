@@ -11,6 +11,8 @@ Start a conversation to query data, work with artifacts, or ask an Agent to carr
 
 From the **More actions** menu, open **Handbook** to attach reference material, **Notes** to review conversation notes, and **Memory** to review remembered information. The menu can also show **Outbound channels** in an existing conversation.
 
+To use Facetivo tools from Codex or another external Agent, open [MCP access](./mcp-server) from the account menu. When a tool needs a conversation, provide the ID of a conversation you own in an authorized workspace.
+
 [Add reusable knowledge to the Handbook](./handbook) or [configure an Agent for recurring work](./agents).
 
 ## Find or share an answer

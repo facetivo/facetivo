@@ -38,6 +38,10 @@ export default defineConfig({
         target: process.env.VITE_PROXY_TARGET ?? 'http://localhost:8080',
         changeOrigin: false,
       },
+      '^/\\.well-known/oauth-(protected-resource|authorization-server)/api/workbench/mcp(?:/oauth)?(?:$|\\?)': {
+        target: process.env.VITE_PROXY_TARGET ?? 'http://localhost:8080',
+        changeOrigin: false,
+      },
     },
   },
 })

@@ -77,6 +77,30 @@ it('keeps the single account entry at the top right and desktop resources in the
   expect(within(rail).getByRole('link', { name: 'Integrations' })).toHaveAttribute('href', '/s/me/integrations')
 })
 
+it('shows the unified MCP URL and lets the account revoke a client grant', async () => {
+  const serverUrl = 'https://facetivo.example/api/workbench/mcp'
+  const workspace = { id: 'sales', name: 'Sales', tools: [{ name: 'dataset_ask', description: 'Query data', requiresConversation: false }] }
+  const grant = { id: 'oauth-1', name: 'Codex', createdAt: '2026-01-01T00:00:00Z', workspaces: [workspace] }
+  const list = vi.spyOn(api.mcpGrants, 'list').mockResolvedValue({ serverUrl, items: [grant] })
+  const revoke = vi.spyOn(api.mcpGrants, 'revoke').mockImplementation(async () => {
+    list.mockResolvedValue({ serverUrl, items: [] })
+  })
+  mount('/s/me/doc')
+  fireEvent.click(await screen.findByRole('button', { name: 'Account menu' }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'MCP access' }))
+  const access = within(screen.getByRole('dialog', { name: 'MCP access' }))
+  expect(await access.findByRole('textbox', { name: 'Server URL' })).toHaveValue(serverUrl)
+  fireEvent.click(access.getByText('Codex'))
+  expect(access.getByText('Sales')).toBeVisible()
+  expect(access.getByText('dataset_ask')).toBeVisible()
+  fireEvent.click(access.getByRole('button', { name: 'Revoke access for Codex' }))
+  const confirmation = within(await screen.findByRole('dialog', { name: 'Revoke access' }))
+  expect(revoke).not.toHaveBeenCalled()
+  fireEvent.click(confirmation.getByRole('button', { name: 'Revoke access' }))
+  expect(await access.findByText('No MCP clients are authorized.')).toBeVisible()
+  expect(revoke.mock.calls[0][0]).toBe(grant.id)
+})
+
 it('gives phones the full content width and opens navigation only from the global header', async () => {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 375 })
   mount('/s/me/doc')

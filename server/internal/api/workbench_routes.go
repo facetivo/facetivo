@@ -1,6 +1,25 @@
 package api
 
+import (
+	"net/http"
+
+	"github.com/facetivo/facetivo/server/internal/business/mcptools"
+)
+
 func (a *API) mountWorkbench(routes surfaceRoutes) {
+	if h := a.mcpTools; h != nil {
+		routes.mux.Handle(mcptools.ResourcePath, h)
+		routes.mux.HandleFunc("GET "+mcptools.ResourceMeta, h.ResourceMetadata)
+		routes.mux.HandleFunc("GET "+mcptools.IssuerMeta, h.IssuerMetadata)
+		routes.mux.HandleFunc("GET "+mcptools.OAuthPath+"/authorize", h.Authorize)
+		routes.mux.HandleFunc("POST "+mcptools.OAuthPath+"/register", h.Register)
+		routes.mux.HandleFunc("POST "+mcptools.OAuthPath+"/token", h.Token)
+		routes.mux.Handle("GET "+mcptools.OAuthPath+"/consent", a.requireAuth(h.Consent))
+		browser := http.NewCrossOriginProtection()
+		routes.mux.Handle("POST "+mcptools.OAuthPath+"/consent", browser.Handler(a.requireAuth(h.Consent)))
+		routes.scoped("GET /mcp/grants", a.requireAuth(h.ListGrants))
+		routes.scoped("DELETE /mcp/grants/{grantID}", browser.Handler(a.requireAuth(h.RevokeGrant)))
+	}
 	if h := a.externalTools; h != nil {
 		routes.scoped("GET /external-tools/connections", a.requireAuth(h.List))
 		routes.scoped("POST /external-tools/connections", a.requireAuth(h.Create))

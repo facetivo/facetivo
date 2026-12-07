@@ -124,11 +124,11 @@ def enter(username, subj="", password=PASSWORD):
     return settle(username, password)
 
 
-def call(method, path, body=None, token=None):
-    req = urllib.request.Request(BASE + path, method=method)
+def call(method, path, body=None, token=None, *, form=False, base=BASE):
+    req = urllib.request.Request(base + path, method=method)
     if body is not None:
-        req.data = json.dumps(body).encode()
-        req.add_header("Content-Type", "application/json")
+        req.data = (urllib.parse.urlencode(body) if form else json.dumps(body)).encode()
+        req.add_header("Content-Type", "application/x-www-form-urlencoded" if form else "application/json")
     for key, value in (token or {}).items():
         req.add_header(key, value)
     try:
@@ -630,8 +630,8 @@ check("the guest may not edit it",
            {"expectedVersion": narrowed["agent"]["version"]}, guest_token)[0], 403)
 check("the guest may not read the grant list",
       call("GET", f"/agents/{smoke_agent['id']}/grants", None, guest_token)[0], 403)
-check("the guest may start a thread from it",
-      call("POST", f"/agents/{smoke_agent['id']}/conversations", None, guest_token)[0], 201)
+status, guest_started = call("POST", f"/agents/{smoke_agent['id']}/conversations", None, guest_token)
+check("the guest may start a thread from it", status, 201)
 
 # Platform visibility is the agent's column, not another grant: one decision for everybody.
 status, opened = call("PATCH", f"/agents/{smoke_agent['id']}", {
@@ -659,10 +659,218 @@ check("the guest's list says platform",
       next((item["access"] for item in call("GET", "/agents", None, guest_token)[1]["items"]
             if item["id"] == smoke_agent["id"]), ""), "platform")
 
+# The MCP resource is shared. OAuth consent authorizes workspace and tool pairs for one account.
+mcp_grant_path = "/workbench/mcp/grants"
+mcp_path = "/workbench/mcp"
+mcp_oauth = mcp_path + "/oauth"
+api_origin = BASE.removesuffix("/api")
+status, access = call("GET", mcp_grant_path, token=guest_token)
+check("the account can find the shared MCP address", status, 200)
+mcp_resource = access["serverUrl"]
+check("MCP address names the shared endpoint", urllib.parse.urlsplit(mcp_resource).path, "/api" + mcp_path)
+status, protected_resource = call("GET", "/.well-known/oauth-protected-resource/api" + mcp_path, base=api_origin)
+check("MCP resource metadata identifies the shared URL", (status, protected_resource.get("resource")),
+      (200, mcp_resource))
+mcp_issuer = protected_resource["authorization_servers"][0]
+status, oauth_metadata = call("GET", "/.well-known/oauth-authorization-server/api" + mcp_oauth, base=api_origin)
+check("MCP issuer metadata identifies the token endpoint", (status, oauth_metadata.get("issuer"), oauth_metadata.get("token_endpoint")),
+      (200, mcp_issuer, mcp_issuer + "/token"))
+
+mcp_accept = {"Accept": "application/json, text/event-stream", "Mcp-Protocol-Version": "2025-11-25"}
+mcp_list = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+check("MCP requires a dedicated credential", call("POST", mcp_path, mcp_list, {**token, **mcp_accept})[0], 401)
+check("legacy MCP Bearer credentials are rejected", call("POST", mcp_path, mcp_list,
+      {**mcp_accept, "Authorization": "Bearer fct_mcp_OLDTOKEN"})[0], 401)
+client_name = "Smoke MCP client " + stamp
+mcp_callback = "http://127.0.0.1:9876/callback"
+status, mcp_client = call("POST", mcp_oauth + "/register", {
+    "client_name": client_name, "redirect_uris": [mcp_callback], "token_endpoint_auth_method": "none",
+})
+check("register an OAuth MCP client", status, 201)
+mcp_verifier = "smoke-verifier-" + uuid.uuid4().hex
+mcp_challenge = base64.urlsafe_b64encode(hashlib.sha256(mcp_verifier.encode()).digest()).rstrip(b"=").decode()
+mcp_request = urllib.parse.urlencode({
+    "client_id": mcp_client["client_id"], "response_type": "code", "resource": mcp_resource,
+    "redirect_uri": mcp_callback, "state": "smoke-state", "scope": "mcp:tools",
+    "code_challenge": mcp_challenge, "code_challenge_method": "S256",
+})
+status, reviewed = call("GET", mcp_oauth + "/consent?" + mcp_request, token=guest_token)
+check("review the OAuth client before approval", (status, reviewed.get("clientName")), (200, client_name))
+offers = {
+    item["id"]: {tool["name"]: tool.get("requiresConversation", False) for tool in item["tools"]}
+    for item in reviewed["workspaces"]
+}
+check("consent offers personal and member workspaces", {"personal", sharing_gid} <= offers.keys(), True)
+check("consent marks conversation-dependent tools",
+      (offers["personal"].get("dataset_list"), offers[sharing_gid].get("note_search")), (False, True))
+selection = [
+    {"id": "personal", "tools": ["channel_send", "context", "dataset_ask", "dataset_list", "note_search"]},
+    {"id": sharing_gid, "tools": ["context", "note_search"]},
+]
+approval_request = {"request": mcp_request, "approve": True, "workspaces": selection}
+check("an unsigned browser cannot approve", call("POST", mcp_oauth + "/consent", approval_request)[0], 401)
+check("consent rejects an empty selection",
+      call("POST", mcp_oauth + "/consent", {**approval_request, "workspaces": []}, guest_token)[0] // 100, 4)
+check("consent rejects tools outside the offer", call("POST", mcp_oauth + "/consent", {
+    **approval_request, "workspaces": [{"id": sharing_gid, "tools": ["tool-that-does-not-exist"]}],
+}, guest_token)[0] // 100, 4)
+check("consent rejects a workspace outside the offer", call("POST", mcp_oauth + "/consent", {
+    **approval_request, "workspaces": [{"id": str(uuid.uuid4()), "tools": ["context"]}],
+}, guest_token)[0] // 100, 4)
+status, refusal = call("POST", mcp_oauth + "/consent", {"request": mcp_request, "approve": False}, guest_token)
+refusal_params = urllib.parse.parse_qs(urllib.parse.urlsplit(refusal["redirectUrl"]).query)
+check("declining consent returns an OAuth error without a code",
+      (status, refusal_params.get("error"), "code" in refusal_params), (200, ["access_denied"], False))
+
+
+def authorize_mcp():
+    status, approval = call("POST", mcp_oauth + "/consent", approval_request, guest_token)
+    check("approve workspace and tool pairs in Workbench", status, 200)
+    return urllib.parse.parse_qs(urllib.parse.urlsplit(approval["redirectUrl"]).query)
+
+
+def mcp_headers(tokens):
+    return {**mcp_accept, "Authorization": "Bearer " + tokens["access_token"]}
+
+
+def call_mcp_tool(credentials, name, arguments):
+    status, response = call("POST", mcp_path, {
+        "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+        "params": {"name": name, "arguments": arguments},
+    }, mcp_headers(credentials))
+    return status, (response or {}).get("result", {})
+
+
+codes = authorize_mcp()
+check("the callback preserves OAuth state and issuer", (codes["state"], codes["iss"]), (["smoke-state"], [mcp_issuer]))
+exchange = {
+    "grant_type": "authorization_code", "client_id": mcp_client["client_id"], "resource": mcp_resource,
+    "code": codes["code"][0], "code_verifier": mcp_verifier, "redirect_uri": mcp_callback,
+}
+check("PKCE rejects the wrong verifier", call("POST", mcp_oauth + "/token", {**exchange, "code_verifier": "x" * 43}, form=True)[0], 400)
+status, invalid_target = call("POST", mcp_oauth + "/token", {**exchange, "resource": mcp_resource + "/other"}, form=True)
+check("the authorization code is bound to the shared MCP resource", (status, invalid_target.get("error")), (400, "invalid_target"))
+status, mcp_token = call("POST", mcp_oauth + "/token", exchange, form=True)
+check("redeem the code for short-lived access and a refresh token",
+      (status, mcp_token.get("expires_in"), bool(mcp_token.get("refresh_token"))), (200, 600, True))
+check("the authorization code cannot be redeemed twice", call("POST", mcp_oauth + "/token", exchange, form=True)[0], 400)
+status, tools = call("POST", mcp_path, mcp_list, mcp_headers(mcp_token))
+check("MCP can discover the allowed tools", status, 200)
+schemas = {tool["name"]: tool["inputSchema"] for tool in tools["result"]["tools"]}
+check("MCP discovery only exposes allowed tools", sorted(schemas),
+      ["channel_send", "context", "dataset_ask", "dataset_list", "note_search"])
+check("the MCP client can see when workspace and conversation arguments are required",
+      ("workspaceId" in schemas["context"]["required"], "conversationId" in schemas["note_search"]["required"],
+       "conversationId" in schemas["channel_send"]["required"]), (True, True, True))
+check("MCP discovery hides the query storage option without object write permission",
+      "put" in schemas["dataset_ask"]["properties"], False)
+status, world = call_mcp_tool(mcp_token, "context", {"workspaceId": sharing_gid})
+check("call a team tool without a conversation", (status, bool(world.get("structuredContent", {}).get("timeZone"))),
+      (200, True))
+status, dataset_result = call_mcp_tool(mcp_token, "dataset_list", {})
+check("MCP infers a tool's sole authorized workspace", (status, "datasets" in dataset_result.get("structuredContent", {})),
+      (200, True))
+check("MCP requires a choice when the tool is allowed in multiple workspaces",
+      call_mcp_tool(mcp_token, "context", {})[1].get("isError"), True)
+check("MCP refuses a tool that is only authorized in another workspace",
+      call_mcp_tool(mcp_token, "dataset_list", {"workspaceId": sharing_gid})[1].get("isError"), True)
+status, storage_denial = call_mcp_tool(mcp_token, "dataset_ask", {
+    "sql": "SELECT * FROM mcp_smoke_missing_dataset", "put": {"prefix": "mcp-smoke/"},
+})
+check("the query tool cannot store results without object write permission",
+      (status, storage_denial.get("isError"), storage_denial.get("structuredContent", {}).get("code")),
+      (200, True, "forbidden"))
+check("MCP rejects cross-origin browser calls", call("POST", mcp_path, mcp_list,
+      {**mcp_headers(mcp_token), "Origin": "https://unrelated.example"})[0], 403)
+check("the MCP token cannot access the Workbench API", call("GET", mcp_grant_path, token=mcp_headers(mcp_token))[0], 401)
+
+# Conversation inputs are evaluated separately from the workspace grant.
+status, made_thread = call("POST", "/workbench/conversations", {
+    "title": "Smoke MCP notes", "providerId": smoke_provider["id"], "modelId": "smoke-model",
+    "contextWindow": 8192, "reasoningEffort": "low",
+}, guest_token)
+check("create a conversation for the conversation-dependent tool", status, 201)
+mcp_thread_id = made_thread["conversation"]["id"]
+note_text = "Note visible through workspace OAuth " + stamp
+check("write a note as the conversation owner",
+      call("POST", f"/workbench/conversations/{mcp_thread_id}/notes", {"content": note_text}, guest_token)[0], 201)
+note_args = {"query": note_text, "workspaceId": "personal", "conversationId": mcp_thread_id}
+status, notes = call_mcp_tool(mcp_token, "note_search", note_args)
+check("an owned conversation in the chosen workspace supplies the tool's notes",
+      (status, [item["content"] for item in notes.get("structuredContent", {}).get("notes", [])]), (200, [note_text]))
+check("MCP requires an explicit conversation for note search",
+      call_mcp_tool(mcp_token, "note_search", {"query": note_text, "workspaceId": "personal"})[1].get("isError"), True)
+check("MCP refuses a conversation in another workspace",
+      call_mcp_tool(mcp_token, "note_search", {**note_args, "workspaceId": sharing_gid})[1].get("isError"), True)
+check("MCP refuses a conversation owned by somebody else",
+      call_mcp_tool(mcp_token, "note_search", {**note_args, "conversationId": thread["id"]})[1].get("isError"), True)
+check("a selected Agent conversation can further restrict its tools",
+      call_mcp_tool(mcp_token, "note_search", {
+          **note_args, "conversationId": guest_started["conversation"]["id"],
+      })[1].get("isError"), True)
+status, destinations = call_mcp_tool(mcp_token, "channel_send", {"conversationId": mcp_thread_id})
+check("MCP discovers outbound destinations configured for the conversation",
+      (status, destinations.get("structuredContent", {}).get("destinations")), (200, {}))
+status, delivery_denial = call_mcp_tool(mcp_token, "channel_send", {
+    "conversationId": mcp_thread_id, "channelId": str(uuid.uuid4()),
+    "requestId": str(uuid.uuid4()), "content": "A channel outside the conversation",
+})
+check("MCP cannot send to an outbound channel outside the conversation",
+      (status, delivery_denial.get("isError"), delivery_denial.get("structuredContent", {}).get("code")),
+      (200, True, "forbidden"))
+
+refresh = {
+    "grant_type": "refresh_token", "client_id": mcp_client["client_id"],
+    "resource": mcp_resource, "refresh_token": mcp_token["refresh_token"],
+}
+status, rotated = call("POST", mcp_oauth + "/token", refresh, form=True)
+check("refresh rotates the token", (status, rotated.get("refresh_token") != mcp_token["refresh_token"]), (200, True))
+check("the refreshed access token can call MCP", call("POST", mcp_path, mcp_list, mcp_headers(rotated))[0], 200)
+check("refresh preserves restrictions between workspaces",
+      call_mcp_tool(rotated, "dataset_list", {"workspaceId": sharing_gid})[1].get("isError"), True)
+check("refresh token replay is refused", call("POST", mcp_oauth + "/token", refresh, form=True)[0], 400)
+check("refresh token replay revokes access for the grant", call("POST", mcp_path, mcp_list, mcp_headers(rotated))[0], 401)
+_, mcp_token = call("POST", mcp_oauth + "/token", {**exchange, "code": authorize_mcp()["code"][0]}, form=True)
+status, grants = call("GET", mcp_grant_path, token=guest_token)
+check("the account can list its OAuth authorizations", (status, grants.get("serverUrl")), (200, mcp_resource))
+grant = next(item for item in grants["items"] if item["name"] == client_name)
+check("grant listing exposes metadata only", sorted(grant), ["createdAt", "id", "name", "workspaces"])
+check("grant listing preserves workspace and tool pairs",
+      {item["id"]: sorted(tool["name"] for tool in item["tools"]) for item in grant["workspaces"]},
+      {item["id"]: sorted(item["tools"]) for item in selection})
+_, owner_grants = call("GET", mcp_grant_path, token=token)
+check("another account cannot see this authorization", any(item["id"] == grant["id"] for item in owner_grants["items"]), False)
+call("DELETE", f"{mcp_grant_path}/{grant['id']}", token=token)
+check("another account cannot revoke this authorization", call("POST", mcp_path, mcp_list, mcp_headers(mcp_token))[0], 200)
+
+status, public_group = call("PATCH", f"/groups/{sharing_gid}", {
+    "everyone": True, "expectedVersion": sharing_group["group"]["version"],
+}, token)
+check("make the team visible without membership for the MCP check", status, 200)
+check("remove the guest's team membership", call("DELETE", f"/groups/{sharing_gid}/members/{guest_id}", None, token)[0], 204)
+check("the former member can still see the open workspace in Workbench",
+      call("GET", f"/workbench/groups/{sharing_gid}/access", None, guest_token)[1].get("canEnter"), True)
+check("MCP rechecks each workspace on invocation",
+      call_mcp_tool(mcp_token, "context", {"workspaceId": sharing_gid})[1].get("isError"), True)
+status, tools = call("POST", mcp_path, mcp_list, mcp_headers(mcp_token))
+context_schema = next(tool["inputSchema"] for tool in tools["result"]["tools"] if tool["name"] == "context")
+check("MCP discovery drops a workspace when membership changes",
+      (status, context_schema["properties"]["workspaceId"]["enum"]), (200, ["personal"]))
+status, world = call_mcp_tool(mcp_token, "context", {})
+check("the remaining workspace is still usable", (status, bool(world.get("structuredContent", {}).get("timeZone"))), (200, True))
+status, rotated = call("POST", mcp_oauth + "/token", {**refresh, "refresh_token": mcp_token["refresh_token"]}, form=True)
+check("refresh still works for the remaining workspace", status, 200)
+check("refresh cannot restore a removed workspace",
+      call_mcp_tool(rotated, "context", {"workspaceId": sharing_gid})[1].get("isError"), True)
+check("revoke the MCP authorization", call("DELETE", f"{mcp_grant_path}/{grant['id']}", token=guest_token)[0], 204)
+check("revocation applies to the next MCP call", call("POST", mcp_path, mcp_list, mcp_headers(rotated))[0], 401)
+check("revocation stops refresh", call("POST", mcp_oauth + "/token", {**refresh, "refresh_token": rotated["refresh_token"]}, form=True)[0], 400)
+call("DELETE", f"/workbench/conversations/{mcp_thread_id}", token=guest_token)
+
 check("delete the agent", call("DELETE", f"/agents/{smoke_agent['id']}?version={opened['agent']['version']}",
                               None, token)[0], 204)
 check("delete the sharing group",
-      call("DELETE", f"/groups/{sharing_gid}?version=1", None, token)[0], 204)
+      call("DELETE", f"/groups/{sharing_gid}?version={public_group['group']['version']}", None, token)[0], 204)
 status, orphaned = call("GET", f"/conversations/{thread['id']}", None, token)
 check("the thread survives its agent", status, 200)
 check("the thread keeps the name it was made from", orphaned["conversation"]["agentName"], smoke_name_en)

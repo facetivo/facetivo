@@ -43,23 +43,34 @@ func (s *Service) Tools(ctx context.Context, actor *domain.User, conversation *d
 	if len(conversation.ExternalTools) == 0 {
 		return nil, nil
 	}
-	if err := s.access(ctx, actor, conversation.GroupID, false); err != nil {
+	return s.workspaceTools(ctx, actor, conversation.GroupID, source != nil, func(name string) bool {
+		return slices.Contains(conversation.ExternalTools, name)
+	})
+}
+
+// WorkspaceTools resolves operations published for use within a workspace.
+func (s *Service) WorkspaceTools(ctx context.Context, actor *domain.User, groupID string) ([]tooling.Tool, error) {
+	return s.workspaceTools(ctx, actor, groupID, false, func(string) bool { return true })
+}
+
+func (s *Service) workspaceTools(ctx context.Context, actor *domain.User, groupID string, unattended bool, selected func(string) bool) ([]tooling.Tool, error) {
+	if err := s.access(ctx, actor, groupID, false); err != nil {
 		if errors.Is(err, httpx.ErrNotFound) {
 			return nil, nil
 		}
 		return nil, err
 	}
-	items, err := s.list(ctx, actor, conversation.GroupID)
+	items, err := s.list(ctx, actor, groupID)
 	if err != nil {
 		return nil, err
 	}
 	var tools []tooling.Tool
 	for _, item := range items {
-		if source != nil && item.interactiveOnly() {
+		if unattended && item.interactiveOnly() {
 			continue
 		}
 		for _, op := range item.Operations {
-			if op.Enabled && op.Supported && op.Definition != nil && slices.Contains(conversation.ExternalTools, nameFor(item.ID, op.ID)) {
+			if op.Enabled && op.Supported && op.Definition != nil && selected(nameFor(item.ID, op.ID)) {
 				tools = append(tools, externalTool{service: s, connectionID: item.ID, connectionVersion: item.Version, operation: op})
 			}
 		}

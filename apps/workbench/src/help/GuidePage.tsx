@@ -13,7 +13,7 @@ export default function GuidePage() {
   return <main className="wb-main user-guide-page user-guide-context">
     <PageHead variant="page"><h1 className="wb-page-title">{t('guide.workbench')}</h1></PageHead>
     <div className="user-guide-scroll"><UserGuide sources={articles} basePath={space.href('/help')} slug={topic} groups={[
-      { name: t('guide.start'), slugs: ['workspaces', 'conversations', 'agents', 'conversation-artifacts'] },
+      { name: t('guide.start'), slugs: ['workspaces', 'conversations', 'agents', 'conversation-artifacts', 'mcp-server'] },
       { name: t('guide.data'), slugs: ['datasets-and-sql', 'data-definitions', 'prometheus'] },
       { name: t('guide.artifacts'), slugs: ['dashboards', 'dashboard-filters', 'documents', 'html-documents'] },
       { name: t('guide.resources'), slugs: ['handbook', 'external-tools'] },

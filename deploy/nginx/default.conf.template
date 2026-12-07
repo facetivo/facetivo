@@ -8,12 +8,18 @@ server {
     location /api/ {
         proxy_pass ${API_UPSTREAM};
         proxy_http_version 1.1;
-        proxy_set_header Host $host;
+        proxy_set_header Host $http_host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
         # A reply streams as it is written.
         proxy_buffering off;
         proxy_read_timeout 1h;
+    }
+
+    location ~ ^/\.well-known/oauth-(protected-resource|authorization-server)/api/workbench/mcp(/oauth)?$ {
+        proxy_pass ${API_UPSTREAM};
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
     }
 
     # The one file whose name never changes, while the build it names does. A browser holding

@@ -110,9 +110,13 @@ A session lives in an `HttpOnly`, `SameSite=Lax` cookie. The API also accepts `A
 Health, auth config and share-token reads are available without a session. Sign-in, sign-out and
 password changes are available in `APP_AUTH_MODE=standalone`. See `docs/identity.md` for external auth.
 
+Connect Codex or another MCP client to tools in authorized workspaces through the
+[Facetivo MCP server](docs/mcp-server.md).
+
 When migrating a split deployment, point both apps at the unified process. If the public Workbench
 proxy previously relied on the backend role for path isolation, restrict that proxy to
-`/api/workbench/*` and any explicit legacy paths required by existing clients or links.
+`/api/workbench/*`, the [MCP OAuth discovery paths](docs/mcp-server.md#deploy-the-endpoint),
+and any explicit legacy paths required by existing clients or links.
 
 ## Console
 

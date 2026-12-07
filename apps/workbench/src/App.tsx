@@ -1,10 +1,12 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import type { ReactNode } from 'react'
-import { Navigate, Route, Routes, useParams, useLocation } from 'react-router-dom'
+import { Navigate, Route, Routes, useParams, useLocation, useNavigate } from 'react-router-dom'
 import { Spinner } from '@console/components/ui'
 import { useAuth } from '@console/state/auth'
 import { FirstPasswordPage } from './pages/FirstPassword'
 import { LoginPage } from './pages/Login'
+import { MCPConsent } from './pages/MCPConsent'
+import { mcpConsentPage, takeMCPConsent } from './routing/mcpConsent'
 import { RequireUser, Shell, safeReturnTo, useShell } from './pages/shell/Shell'
 import { LegacyRedirect, SpaceHome, SpaceProvider, rememberedSpace, spaceHref, useSpace } from './state/space'
 
@@ -72,6 +74,13 @@ function DashboardExploreRoute({ prometheus = false }: { prometheus?: boolean })
 export function App() {
   const { user, ready, config } = useAuth()
   const location = useLocation()
+  const navigate = useNavigate()
+
+  useEffect(() => {
+    if (!ready || !user || user.mustChangePassword) return
+    const target = takeMCPConsent()
+    if (target && location.pathname !== mcpConsentPage) void navigate(target, { replace: true })
+  }, [ready, user, location.pathname, navigate])
 
   if (!ready) return <div className="boot" />
 
@@ -90,6 +99,7 @@ export function App() {
         element={user ? <Navigate to={safeReturnTo(location.search, spaceHref(rememberedSpace(user.id)))} replace /> : <LoginPage />}
       />
       <Route element={<RequireUser />}>
+        <Route path={mcpConsentPage} element={<MCPConsent />} />
         <Route
           path="/s/:space"
           element={

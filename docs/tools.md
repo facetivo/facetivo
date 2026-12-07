@@ -248,6 +248,12 @@ guess, and a result row is the one place that already knows what was called.
 
 See [external tool connections](external-tools.md) for deployment and authorization setup.
 
+## MCP server
+
+External Agents can discover and call authorized tools through Facetivo's
+[MCP server](mcp-server.md). Each user approves workspace and tool pairs via OAuth and can
+revoke individual client authorizations from the Workbench account menu.
+
 ## Boundaries
 
 - A skill is not a tool. A skill is content — instructions, optionally with scripts and

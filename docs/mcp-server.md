@@ -1,0 +1,72 @@
+# Facetivo MCP server
+
+Open **MCP access** from the Workbench account menu and copy the server URL. Add it as a
+Streamable HTTP MCP server. The client discovers OAuth and opens Workbench. Sign in, choose
+the workspaces the client may use, and select the tools to allow in each workspace.
+
+## Connect a client
+
+For Codex, use the URL copied from Workbench.
+
+```sh
+codex mcp add facetivo --url https://facetivo.example.com/api/workbench/mcp
+codex mcp login facetivo
+```
+
+For a WorkBuddy Enterprise custom connector, choose **MCP OAuth 2.1** and **Streamable HTTP**.
+See the [WorkBuddy Enterprise connector documentation](https://cloud.tencent.com/document/product/1831/134453).
+Facetivo provides OAuth dynamic client registration, Authorization Code with S256 PKCE and refresh.
+
+## Authorized workspaces and tools
+
+Each authorization grants specific workspace and tool pairs. For example, a client can query
+datasets in one workspace and edit dashboards in another. The server checks your current
+team membership and applies your asset and data permissions when it executes a tool.
+
+- `tools/list` returns the tools available through the current authorization.
+- If a tool is authorized in several workspaces, call it with `workspaceId`. If only one workspace
+  is available for that tool, Facetivo selects it automatically. Use `personal` for your personal
+  workspace and the workspace ID for a team workspace.
+- Workspace tools such as dataset queries and document reads can run directly in the selected
+  workspace. For a tool that needs a conversation, such as note search, pass `conversationId`
+  for a conversation you own in that workspace. Facetivo applies that conversation's Agent
+  configuration and data scope when you pass its ID.
+- For a tool from a published third-party connection, send its original arguments inside
+  the `input` object shown in the tool schema.
+- To list the outbound channels available to a conversation, call `channel_send` with the
+  conversation ID and omit the message fields. To send, provide `channelId`, `content`, and a
+  new UUID in `requestId`. Reuse that request ID if you retry the same send.
+
+The client keeps its own conversation history and presents any `ask_user` questions. WeCom
+callback tools `channel_reply` and `begin_final_answer` are created inside a live inbound WeCom run.
+
+## Refresh and revoke access
+
+Access tokens expire after 10 minutes. The client exchanges its refresh token for a new pair of
+tokens, extending the authorization by 30 days each time. The workspace and tool selections
+carry over to the new tokens. Sign in again to approve any additional workspace or tool.
+
+The account menu's **MCP access** dialog lists client authorizations and their workspace and tool
+selections. Revoking an authorization takes effect on the next call or refresh. Reuse of an
+unexpired refresh token that has already been exchanged also revokes its authorization.
+
+## Deploy the endpoint
+
+Deploy the Workbench over HTTPS and route OAuth discovery under
+`/.well-known/oauth-protected-resource/api/workbench/mcp` and
+`/.well-known/oauth-authorization-server/api/workbench/mcp/oauth` to the API. The supplied
+Workbench Nginx configuration and Vite development server already route these paths. Set
+`APP_MCP_OAUTH_PUBLIC_ORIGIN` to the public API origin if a proxy changes the host or scheme.
+Local `http://localhost` and loopback IPs work for development.
+
+When the MCP API and Workbench use different origins, set both values on the API server.
+
+```dotenv
+APP_MCP_OAUTH_PUBLIC_ORIGIN=https://api.facetivo.example.com
+APP_MCP_OAUTH_WORKBENCH_ORIGIN=https://workbench.facetivo.example.com
+```
+
+Clients connect to the API origin for MCP and OAuth discovery, code exchange and refresh. The
+authorization endpoint opens `/s/me/mcp/authorize` on the Workbench origin. Route the Workbench's
+`/api/workbench/` calls to the same API server so sign-in and consent use the Workbench session.
+With the browser origin unset, the authorization page opens on the API request's origin.

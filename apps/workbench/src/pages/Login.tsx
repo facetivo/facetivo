@@ -1,14 +1,17 @@
 import { validateFields } from '@console/lib/validation'
 import { useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { Button, Field, Input, Spinner } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { useAuth } from '@console/state/auth'
 import { AccountPage } from '../components/AccountPage'
+import { rememberMCPConsent } from '../routing/mcpConsent'
 
 // Two doors: this deployment's own form, or the one it points at.
 export function LoginPage() {
   const { t, errorText } = useI18n()
   const { config, configFailed, login } = useAuth()
+  const location = useLocation()
   const [identifier, setIdentifier] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
@@ -47,7 +50,10 @@ export function LoginPage() {
       <AccountPage title={t('auth.signIn')}>
         <p className="login-hint">{t('auth.subtitle')}</p>
         {config.loginUrl ? (
-          <Button variant="primary" onClick={() => window.location.assign(config.loginUrl as string)}>
+          <Button variant="primary" onClick={() => {
+            rememberMCPConsent(location.search)
+            window.location.assign(config.loginUrl as string)
+          }}>
             {t('auth.continue')}
           </Button>
         ) : (
