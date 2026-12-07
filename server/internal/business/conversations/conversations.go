@@ -105,8 +105,7 @@ func New(repo *store.Repo, providers *providers.Service,
 // prompt a space contributes to the threads answered inside it.
 type Spaces interface {
 	CanSee(ctx context.Context, groupID, userID string) (bool, error)
-	IsMember(ctx context.Context, groupID, userID string) (bool, error)
-	MemberGroups(ctx context.Context, userID string) ([]domain.Group, error)
+	VisibleGroupRefs(ctx context.Context, actor *domain.User) ([]domain.GroupRef, error)
 	InstructionsOf(ctx context.Context, groupID string) (string, error)
 }
 

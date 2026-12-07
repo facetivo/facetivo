@@ -382,6 +382,27 @@ func (r *Repo) VisibleGroupsFor(ctx context.Context, userID string) ([]string, e
 	return ids, rows.Err()
 }
 
+func (r *Repo) groupRefs(ctx context.Context, ids []string) ([]domain.GroupRef, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := r.db.QueryContext(ctx, `SELECT id,name FROM groups
+		WHERE id=ANY($1) ORDER BY lower(name),id`, platformdb.UUIDArray(ids))
+	if err != nil {
+		return nil, fmt.Errorf("list group refs: %w", err)
+	}
+	defer rows.Close()
+	refs := make([]domain.GroupRef, 0, len(ids))
+	for rows.Next() {
+		var group domain.GroupRef
+		if err := rows.Scan(&group.ID, &group.Name); err != nil {
+			return nil, fmt.Errorf("scan group ref: %w", err)
+		}
+		refs = append(refs, group)
+	}
+	return refs, rows.Err()
+}
+
 // IsManager is whether this person made the group. It is not a role: the person who made a space is
 // the one who can clean up what others leave in it, and nobody else can.
 func (r *Repo) IsManager(ctx context.Context, groupID, userID string) (bool, error) {

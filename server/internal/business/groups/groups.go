@@ -418,6 +418,15 @@ func (s *Service) VisibleTo(ctx context.Context, actor *domain.User) ([]string, 
 	return s.repo.VisibleGroupsFor(ctx, actor.ID)
 }
 
+// VisibleGroupRefs names the workspaces the caller may enter.
+func (s *Service) VisibleGroupRefs(ctx context.Context, actor *domain.User) ([]domain.GroupRef, error) {
+	ids, err := s.VisibleTo(ctx, actor)
+	if err != nil {
+		return nil, err
+	}
+	return s.repo.groupRefs(ctx, ids)
+}
+
 // IsManager is whether this person made the group, which is what lets them tidy it.
 func (s *Service) IsManager(ctx context.Context, groupID, userID string) (bool, error) {
 	return s.repo.IsManager(ctx, groupID, userID)

@@ -29,7 +29,7 @@ func (h *Handler) server(ctx context.Context, actor *domain.User, grantID, local
 		&mcp.ServerOptions{Instructions: "Use the tools listed for your authorization. Specify workspaceId when a tool is available in multiple workspaces. " +
 			"For conversation tools, provide the ID of a Workbench conversation you own in that workspace. " +
 			"Present any question returned by ask_user in your own conversation. If an external tool asks for OAuth, authorize the connection in Facetivo."})
-	// A workspace can lose membership or unpublish a tool between requests. The
+	// The caller can lose workspace access or a tool can be unpublished between requests. The
 	// approved pairs bound the live catalogue and remain unchanged on token refresh.
 	tools := make(map[string]toolAccess)
 	slices.SortFunc(approved, func(a, b conversations.MCPWorkspace) int { return strings.Compare(a.ID, b.ID) })

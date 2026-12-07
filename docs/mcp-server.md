@@ -88,8 +88,9 @@ and [WorkBuddy OAuth setup](https://open.workbuddy.cn/docs/connector).
 ## Authorized workspaces and tools
 
 Each authorization grants specific workspace and tool pairs. For example, a client can query
-datasets in one workspace and edit dashboards in another. The server checks your current
-team membership and applies your asset and data permissions when it executes a tool.
+datasets in one workspace and edit dashboards in another. You can authorize your personal workspace,
+teams you belong to and teams open to everyone. On each call the server rechecks workspace
+access and applies the current permission rules for the tool and its assets.
 
 - `tools/list` returns the tools available through the current authorization.
 - If a tool is authorized in several workspaces, call it with `workspaceId`. If only one workspace

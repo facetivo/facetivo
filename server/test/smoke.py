@@ -862,21 +862,52 @@ check("another account cannot revoke this authorization", call("POST", mcp_path,
 status, public_group = call("PATCH", f"/groups/{sharing_gid}", {
     "everyone": True, "expectedVersion": sharing_group["group"]["version"],
 }, token)
-check("make the team visible without membership for the MCP check", status, 200)
+check("open the team to everyone for the MCP check", status, 200)
 check("remove the guest's team membership", call("DELETE", f"/groups/{sharing_gid}/members/{guest_id}", None, token)[0], 204)
 check("the former member can still see the open workspace in Workbench",
       call("GET", f"/workbench/groups/{sharing_gid}/access", None, guest_token)[1].get("canEnter"), True)
-check("MCP rechecks each workspace on invocation",
+status, world = call_mcp_tool(mcp_token, "context", {"workspaceId": sharing_gid})
+check("the existing MCP grant still works for the open workspace after membership removal",
+      (status, bool(world.get("structuredContent", {}).get("timeZone"))), (200, True))
+status, reviewed = call("GET", mcp_oauth + "/consent?" + mcp_request, token=guest_token)
+check("consent offers the open workspace to a nonmember",
+      (status, any(item["id"] == sharing_gid for item in reviewed["workspaces"])), (200, True))
+open_code = authorize_mcp(workspaces=[{"id": sharing_gid, "tools": ["context", "dashboard_list"]}])["code"][0]
+status, open_token = call("POST", mcp_oauth + "/token", {**exchange, "code": open_code}, form=True)
+check("the nonmember can authorize the open workspace", status, 200)
+status, world = call_mcp_tool(open_token, "context", {"workspaceId": sharing_gid})
+check("the new MCP grant can call tools in the open workspace",
+      (status, bool(world.get("structuredContent", {}).get("timeZone"))), (200, True))
+status, dashboards = call_mcp_tool(open_token, "dashboard_list", {"workspaceId": sharing_gid})
+check("a nonmember can list dashboards in the authorized open workspace",
+      (status, "dashboards" in dashboards.get("structuredContent", {})), (200, True))
+_, grants = call("GET", mcp_grant_path, token=guest_token)
+open_grant = next(item for item in grants["items"] if item["name"] == client_name and item["id"] != grant["id"])
+check("the new grant contains only the open workspace", [item["id"] for item in open_grant["workspaces"]], [sharing_gid])
+
+status, closed_group = call("PATCH", f"/groups/{sharing_gid}", {
+    "everyone": False, "expectedVersion": public_group["group"]["version"],
+}, token)
+check("close the open workspace while the guest is a nonmember", status, 200)
+status, reviewed = call("GET", mcp_oauth + "/consent?" + mcp_request, token=guest_token)
+check("consent no longer offers the closed workspace to a nonmember",
+      (status, any(item["id"] == sharing_gid for item in reviewed["workspaces"])), (200, False))
+check("MCP denies calls to the closed workspace immediately",
       call_mcp_tool(mcp_token, "context", {"workspaceId": sharing_gid})[1].get("isError"), True)
+status, tools = call("POST", mcp_path, mcp_list, mcp_headers(open_token))
+check("the open-workspace-only grant discovers no tools after the workspace closes",
+      (status, tools["result"]["tools"]), (200, []))
+check("the new grant can be revoked after the workspace closes",
+      call("DELETE", f"{mcp_grant_path}/{open_grant['id']}", token=guest_token)[0], 204)
 status, tools = call("POST", mcp_path, mcp_list, mcp_headers(mcp_token))
 context_schema = next(tool["inputSchema"] for tool in tools["result"]["tools"] if tool["name"] == "context")
-check("MCP discovery drops a workspace when membership changes",
+check("MCP discovery drops the closed workspace from the original grant",
       (status, context_schema["properties"]["workspaceId"]["enum"]), (200, ["personal"]))
 status, world = call_mcp_tool(mcp_token, "context", {})
 check("the remaining workspace is still usable", (status, bool(world.get("structuredContent", {}).get("timeZone"))), (200, True))
 status, rotated = call("POST", mcp_oauth + "/token", {**refresh, "refresh_token": mcp_token["refresh_token"]}, form=True)
 check("refresh still works for the remaining workspace", status, 200)
-check("refresh cannot restore a removed workspace",
+check("refresh cannot restore access to the closed workspace",
       call_mcp_tool(rotated, "context", {"workspaceId": sharing_gid})[1].get("isError"), True)
 check("revoke the MCP authorization", call("DELETE", f"{mcp_grant_path}/{grant['id']}", token=guest_token)[0], 204)
 check("revocation applies to the next MCP call", call("POST", mcp_path, mcp_list, mcp_headers(rotated))[0], 401)
@@ -906,7 +937,7 @@ call("DELETE", f"/workbench/conversations/{mcp_thread_id}", token=guest_token)
 check("delete the agent", call("DELETE", f"/agents/{smoke_agent['id']}?version={opened['agent']['version']}",
                               None, token)[0], 204)
 check("delete the sharing group",
-      call("DELETE", f"/groups/{sharing_gid}?version={public_group['group']['version']}", None, token)[0], 204)
+      call("DELETE", f"/groups/{sharing_gid}?version={closed_group['group']['version']}", None, token)[0], 204)
 status, orphaned = call("GET", f"/conversations/{thread['id']}", None, token)
 check("the thread survives its agent", status, 200)
 check("the thread keeps the name it was made from", orphaned["conversation"]["agentName"], smoke_name_en)

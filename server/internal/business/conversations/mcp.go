@@ -41,14 +41,14 @@ func (s *Service) WithMCPExternalTools(resolve func(context.Context, *domain.Use
 	return s
 }
 
-// MCPWorkspaces supplies the OAuth consent choices from the caller's own and member spaces.
+// MCPWorkspaces supplies OAuth consent choices for the caller's personal and visible workspaces.
 func (s *Service) MCPWorkspaces(ctx context.Context, actor *domain.User) ([]MCPWorkspace, error) {
 	if actor == nil || actor.ID == "" || actor.Status != domain.StatusActive {
 		return nil, httpx.ErrForbidden
 	}
 	choices := []MCPWorkspace{{ID: MCPPersonalWorkspace, Name: "Personal workspace"}}
 	if s.spaces != nil {
-		teams, err := s.spaces.MemberGroups(ctx, actor.ID)
+		teams, err := s.spaces.VisibleGroupRefs(ctx, actor)
 		if err != nil {
 			return nil, err
 		}
@@ -60,7 +60,7 @@ func (s *Service) MCPWorkspaces(ctx context.Context, actor *domain.User) ([]MCPW
 	for _, choice := range choices {
 		tools, err := s.MCPWorkspaceTools(ctx, actor, choice.ID)
 		if err == httpx.ErrForbidden {
-			// Membership can be removed between listing the teams and reading their tools.
+			// Workspace access can change between listing the teams and reading their tools.
 			continue
 		}
 		if err != nil {
@@ -112,11 +112,11 @@ func (s *Service) mcpGroup(ctx context.Context, actor *domain.User, workspaceID 
 	if err != nil || id.String() != workspaceID || s.spaces == nil {
 		return "", httpx.ErrForbidden
 	}
-	member, err := s.spaces.IsMember(ctx, workspaceID, actor.ID)
+	visible, err := s.spaces.CanSee(ctx, workspaceID, actor.ID)
 	if err != nil {
 		return "", err
 	}
-	if !member {
+	if !visible {
 		return "", httpx.ErrForbidden
 	}
 	return workspaceID, nil
@@ -149,7 +149,7 @@ func (s *Service) mcpBuiltIns(selection []string, groupID string, includeConvers
 	return names
 }
 
-// MCPRuntime applies current membership and any explicitly selected conversation's scope.
+// MCPRuntime applies current workspace access and any explicitly selected conversation's scope.
 func (s *Service) MCPRuntime(ctx context.Context, actor *domain.User, workspaceID, conversationID, locale string) (ToolRuntime, error) {
 	groupID, err := s.mcpGroup(ctx, actor, workspaceID)
 	if err != nil {
