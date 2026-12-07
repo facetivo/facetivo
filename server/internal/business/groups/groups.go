@@ -399,9 +399,6 @@ func (s *Service) InstructionsOf(ctx context.Context, groupID string) (string, e
 	return group.Instructions, nil
 }
 
-// IsMember is the membership question other modules ask, answered by the module that owns the
-// table rather than by each caller.
-
 // GroupsOf is the one question every grant check asks first: which spaces does this account act as.
 // A membership row says yes; so does a space open to everyone, which is what that flag means. It is
 // answered here rather than inside each grant query so that there is one answer to disagree with.
@@ -426,12 +423,12 @@ func (s *Service) IsManager(ctx context.Context, groupID, userID string) (bool, 
 	return s.repo.IsManager(ctx, groupID, userID)
 }
 
-// CanSee is what a reader asks of a group: may I read what is in it. It is true for a member and
-// for a group open to everyone; writing asks IsMember instead.
+// CanSee reports workspace access for roster members and users of workspaces open to everyone.
 func (s *Service) CanSee(ctx context.Context, groupID, userID string) (bool, error) {
 	return s.repo.CanSee(ctx, groupID, userID)
 }
 
+// IsMember reports explicit membership in the roster.
 func (s *Service) IsMember(ctx context.Context, groupID, userID string) (bool, error) {
 	return s.repo.IsMember(ctx, groupID, userID)
 }

@@ -4,6 +4,7 @@ import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-quer
 import { workbenchApi as api, ApiError } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import { useToast } from '@console/state/toast'
+import { useAuth } from '@console/state/auth'
 import type { MessageKey } from '@console/i18n'
 import { Button, Combobox, Field, Input, Menu, Modal, Select, Spinner, Textarea } from '@console/components/ui'
 import { CodeField } from '@console/components/editor/CodeField'
@@ -140,6 +141,7 @@ export function DashboardPage({ boardId, embedded = false }: { boardId?: string;
 function DashboardBoard({ id, embedded }: { id: string; embedded: boolean }) {
   const { t, locale, errorText, fieldText } = useI18n()
   const { push } = useToast()
+  const { user } = useAuth()
   const { phone } = useShell()
   const space = useSpace()
   const location = useLocation()
@@ -165,6 +167,7 @@ function DashboardBoard({ id, embedded }: { id: string; embedded: boolean }) {
   const dashboard = dashboardQuery.data?.dashboard
   const canAccessDraft = Boolean(dashboard) && dashboard?.canEdit !== false
   const readOnly = phone || dashboard?.canEdit === false
+  const canDelete = !readOnly && Boolean(user && dashboard && (dashboard.createdBy === user.id || space.group?.createdBy === user.id))
   const sharedQuery = useDashboardDraft(id, canAccessDraft && (!phone || embedded || dashboard?.published === false), embedded)
   const shared = canAccessDraft ? sharedQuery.data?.draft : undefined
   const sharedReady = !canAccessDraft || (phone && !embedded && dashboard?.published !== false) || sharedQuery.data !== undefined
@@ -653,7 +656,7 @@ function DashboardBoard({ id, embedded }: { id: string; embedded: boolean }) {
   }
 
   const removeDashboard = async () => {
-    if (readOnly || deleting) return
+    if (!canDelete || deleting) return
     press('dashboard.delete')
     setDeleting(true)
     setDeleteProblem('')
@@ -1024,7 +1027,7 @@ function DashboardBoard({ id, embedded }: { id: string; embedded: boolean }) {
             onSelect: () => setDiscardVersion(shared.version) }] : []),
           { label: t('dashboards.menuJson'), onSelect: () => setJsonOpen(true) },
           ...(editingLayout ? exportItems : []),
-          { label: t('dashboards.menuDelete'), tone: 'danger', onSelect: () => setConfirming(true) },
+          ...(canDelete ? [{ label: t('dashboards.menuDelete'), tone: 'danger' as const, onSelect: () => setConfirming(true) }] : []),
         ]}
       />}
     </div>

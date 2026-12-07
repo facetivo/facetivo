@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"testing"
@@ -43,7 +44,7 @@ func TestDashboardDraftCollaboration(t *testing.T) {
 	exec(`INSERT INTO users (id, username, name, role_key, status) VALUES
 		($1,'draft-owner','Owner','owner','active'), ($2,'draft-member','Member','member','active'),
 		($3,'draft-reader','Reader','member','active')`, owner.ID, member.ID, reader.ID)
-	exec(`INSERT INTO groups (id, name, everyone, created_by) VALUES ($1, 'Public charts', true, $2)`, home, owner.ID)
+	exec(`INSERT INTO groups (id, name, everyone, created_by) VALUES ($1, 'Team charts', false, $2)`, home, owner.ID)
 	exec(`INSERT INTO group_members (group_id, user_id) VALUES ($1,$2), ($1,$3)`, home, owner.ID, member.ID)
 	service := New(NewRepo(pool), groups.New(groups.NewRepo(pool), nil, nil), nil, nil)
 	body := domain.DashboardBody{Panels: []domain.DashboardPanel{{
@@ -59,7 +60,7 @@ func TestDashboardDraftCollaboration(t *testing.T) {
 		t.Fatalf("draft is not separate from the canonical dashboard: board=%+v draft=%+v error=%v", board, draft, err)
 	}
 	if _, err := service.Get(ctx, reader, board.ID); !errors.Is(err, httpx.ErrNotFound) {
-		t.Fatalf("an open workspace reader saw the unpublished dashboard: %v", err)
+		t.Fatalf("a user outside the restricted workspace saw the unpublished dashboard: %v", err)
 	}
 	readList, err := service.List(ctx, reader, &home, "", 1, 10)
 	if err != nil || readList.Total != 0 {
@@ -110,14 +111,14 @@ func TestDashboardDraftCollaboration(t *testing.T) {
 	if old, err := service.Draft(ctx, owner, board.ID); err != nil || old != nil {
 		t.Fatalf("published draft was not cleared: %+v %v", old, err)
 	}
-	if read, err := service.Get(ctx, reader, board.ID); err != nil || read.Name != next.Name || read.CanEdit || !read.Published {
-		t.Fatalf("published dashboard inaccessible or editable by non-member: %+v %v", read, err)
+	if _, err := service.Get(ctx, reader, board.ID); !errors.Is(err, httpx.ErrNotFound) {
+		t.Fatalf("a published dashboard escaped its restricted workspace: %v", err)
 	}
-	if _, err := service.Draft(ctx, reader, board.ID); !errors.Is(err, httpx.ErrForbidden) {
-		t.Fatalf("open workspace reader entered draft editor: %v", err)
+	if _, err := service.Draft(ctx, reader, board.ID); !errors.Is(err, httpx.ErrNotFound) {
+		t.Fatalf("a user outside the restricted workspace entered the draft editor: %v", err)
 	}
-	if _, err := service.Update(ctx, reader, board.ID, DashboardInput{Name: "Unauthorized", Body: body}); !errors.Is(err, httpx.ErrForbidden) {
-		t.Fatalf("open workspace reader wrote canonical content: %v", err)
+	if _, err := service.Update(ctx, reader, board.ID, DashboardInput{Name: "Unauthorized", Body: body}); !errors.Is(err, httpx.ErrNotFound) {
+		t.Fatalf("a user outside the restricted workspace wrote canonical content: %v", err)
 	}
 
 	save.ExpectedDraftVersion = 0
@@ -127,7 +128,7 @@ func TestDashboardDraftCollaboration(t *testing.T) {
 	if err != nil || staged.Version <= next.Version {
 		t.Fatalf("draft revision was reused after publication: %+v %v", staged, err)
 	}
-	if read, err := service.Get(ctx, reader, board.ID); err != nil || read.Name != next.Name || read.Version != published.Version {
+	if read, err := service.Get(ctx, member, board.ID); err != nil || read.Name != next.Name || read.Version != published.Version {
 		t.Fatalf("staging changed the published dashboard: %+v %v", read, err)
 	}
 	if found, err := service.List(ctx, member, &home, next.Name, 1, 10); err != nil || found.Total != 1 ||
@@ -164,7 +165,7 @@ func TestDashboardDraftCollaboration(t *testing.T) {
 	if remaining, err := service.Draft(ctx, owner, board.ID); err != nil || remaining == nil || remaining.Version != recreated.Version {
 		t.Fatalf("failed publication did not preserve the draft: %+v %v", remaining, err)
 	}
-	if read, err := service.Get(ctx, reader, board.ID); err != nil || read.Version != updated.Version || read.Name != updated.Name {
+	if read, err := service.Get(ctx, member, board.ID); err != nil || read.Version != updated.Version || read.Name != updated.Name {
 		t.Fatalf("failed publication changed the published dashboard: %+v %v", read, err)
 	}
 
@@ -213,6 +214,61 @@ func TestDashboardDraftCollaboration(t *testing.T) {
 		}
 		if _, err = service.Get(ctx, reader, made.DashboardID); !errors.Is(err, httpx.ErrNotFound) {
 			t.Fatalf("an Agent edited the published dashboard: %v", err)
+		}
+	})
+
+	t.Run("everyone can collaborate without being added to the roster", func(t *testing.T) {
+		open := platformdb.NewID()
+		exec(`INSERT INTO groups (id, name, everyone, created_by) VALUES ($1, 'Everyone', true, $2)`, open, owner.ID)
+		folder, err := service.CreateFolder(ctx, owner, FolderInput{Name: "Reports", GroupID: &open})
+		if err != nil {
+			t.Fatal(err)
+		}
+		folders, err := service.Folders(ctx, reader, &open)
+		if err != nil || len(folders.Items) != 1 || folders.Items[0].ID != folder.ID {
+			t.Fatalf("open workspace folder missing from the directory: %+v, %v", folders, err)
+		}
+		board, draft, err := service.CreateDraft(ctx, reader, DashboardInput{Name: "New report", GroupID: &open, FolderID: &folder.ID})
+		if err != nil || !board.CanEdit || board.FolderID == nil || *board.FolderID != folder.ID {
+			t.Fatalf("could not create a draft in an open workspace folder: %+v, %v", board, err)
+		}
+		listed, err := service.List(ctx, member, &open, "New report", 1, 10)
+		if err != nil || len(listed.Items) != 1 || listed.Items[0].ID != board.ID || listed.Items[0].Published {
+			t.Fatalf("another account could not find the unpublished draft: %+v, %v", listed, err)
+		}
+		if item, err := service.Get(ctx, member, board.ID); err != nil || !item.CanEdit {
+			t.Fatalf("another account could not open the unpublished dashboard: %+v, %v", item, err)
+		}
+		shared, err := service.Draft(ctx, member, board.ID)
+		if err != nil || shared == nil || shared.Version != draft.Version {
+			t.Fatalf("another account could not open the shared draft: %+v, %v", shared, err)
+		}
+		update := DashboardDraftInput{DashboardInput: DashboardInput{Name: "Revised report", Body: shared.Body},
+			ExpectedDraftVersion: shared.Version, BaseVersion: board.Version}
+		revision, err := service.SaveDraft(ctx, member, board.ID, update)
+		if err != nil {
+			t.Fatal(err)
+		}
+		published, err := service.PublishDraft(ctx, member, board.ID, revision.Version)
+		if err != nil || !published.Published || published.Name != update.Name {
+			t.Fatalf("another account could not publish the draft: %+v, %v", published, err)
+		}
+		if moved, err := service.Move(ctx, member, board.ID, nil); err != nil || moved.FolderID != nil {
+			t.Fatalf("another account could not move the dashboard: %+v, %v", moved, err)
+		}
+		if renamed, err := service.RenameFolder(ctx, member, folder.ID, FolderInput{Name: "Published reports"}); err != nil || renamed.Name != "Published reports" {
+			t.Fatalf("another account could not rename the folder: %+v, %v", renamed, err)
+		}
+		if err := service.DeleteFolder(ctx, member, folder.ID); err != nil {
+			t.Fatalf("another account could not delete the folder: %v", err)
+		}
+		var refused *httpx.Error
+		if err := service.Delete(ctx, member, board.ID, published.Version); !errors.As(err, &refused) || refused.Status != http.StatusForbidden {
+			t.Fatalf("a collaborator could delete a dashboard they did not create: %v", err)
+		}
+		exec(`UPDATE groups SET everyone = false WHERE id = $1`, open)
+		if _, err := service.Get(ctx, member, board.ID); !errors.Is(err, httpx.ErrNotFound) {
+			t.Fatalf("an account outside the workspace retained access after closing it: %v", err)
 		}
 	})
 }

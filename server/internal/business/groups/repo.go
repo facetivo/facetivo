@@ -53,9 +53,7 @@ func (r *Repo) ListGroups(ctx context.Context, p ListParams) (ListResult, error)
 		args = append(args, like, like)
 	}
 	if mine := strings.TrimSpace(p.Mine); mine != "" {
-		// The spaces this account may enter: the ones it joined, and the ones open to everyone.
-		// Reading is what "everyone" grants — writing still asks IsMember — but a space somebody may
-		// read and cannot reach is a space that exists only in the console.
+		// The switcher includes joined spaces and spaces open to everyone.
 		clauses = append(clauses, `(g.everyone OR EXISTS (
 			SELECT 1 FROM group_members m WHERE m.group_id = g.id AND m.user_id = ?))`)
 		args = append(args, mine)
@@ -398,8 +396,7 @@ func (r *Repo) IsManager(ctx context.Context, groupID, userID string) (bool, err
 	return manager, nil
 }
 
-// CanSee is the question reading asks: is this person in the group, or is the group open to
-// everyone. Writing still asks IsMember — being able to read a group does not hand anybody a pen.
+// CanSee answers whether this account may enter the workspace.
 func (r *Repo) CanSee(ctx context.Context, groupID, userID string) (bool, error) {
 	var seen bool
 	err := r.db.QueryRowContext(ctx, `
@@ -412,8 +409,7 @@ func (r *Repo) CanSee(ctx context.Context, groupID, userID string) (bool, error)
 	return seen, nil
 }
 
-// IsMember is the one question a group page asks before it is shown or written: is this person in
-// the group that owns it. Groups are flat, so there is no second question about the role.
+// IsMember checks for an explicit entry in the workspace roster.
 func (r *Repo) IsMember(ctx context.Context, groupID, userID string) (bool, error) {
 	var member bool
 	err := r.db.QueryRowContext(ctx, `

@@ -45,7 +45,7 @@ func (r *Repo) CreateDashboardWithDraft(ctx context.Context, in DashboardWrite) 
 func (r *Repo) GetDashboardDraft(ctx context.Context, id, actorID string) (*domain.DashboardDraft, error) {
 	draft, err := scanDashboardDraft(r.db.QueryRowContext(ctx, `SELECT `+dashboardDraftColumns+`
 		FROM dashboard_drafts WHERE dashboard_id = $1 AND EXISTS (
-			SELECT 1 FROM dashboards d WHERE d.id = $1 AND `+editableToDashboard("$2")+`)`, id, actorID))
+			SELECT 1 FROM dashboards d WHERE d.id = $1 AND `+workspaceAccess("d", "$2")+`)`, id, actorID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -133,7 +133,7 @@ func (r *Repo) DiscardDashboardDraft(ctx context.Context, id, actorID string, ex
 func lockDashboardForDraft(ctx context.Context, tx *sql.Tx, id, actorID string) (int64, error) {
 	var version int64
 	err := tx.QueryRowContext(ctx, `SELECT version FROM dashboards d
-		WHERE d.id = $1 AND `+editableToDashboard("$2")+` FOR UPDATE`, id, actorID).Scan(&version)
+		WHERE d.id = $1 AND `+workspaceAccess("d", "$2")+` FOR UPDATE`, id, actorID).Scan(&version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, httpx.ErrNotFound
 	}

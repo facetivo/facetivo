@@ -13,8 +13,9 @@ import { dashboardDrafts } from '../../../state/dashboardDraft'
 import { dashboardDraftQueryKey } from '../model/dashboard'
 
 const mocks = vi.hoisted(() => ({ dashboard: vi.fn(), draft: vi.fn(), save: vi.fn(), publish: vi.fn(), list: vi.fn(), folders: vi.fn(), shape: vi.fn(), values: vi.fn(),
-  datasets: vi.fn(), chart: vi.fn(), displayData: new Map<string, ChartDisplayData>(), phone: false }))
+  datasets: vi.fn(), chart: vi.fn(), displayData: new Map<string, ChartDisplayData>(), phone: false, userId: 'owner' }))
 vi.mock('@console/lib/analytics', () => ({ press: () => {} }))
+vi.mock('@console/state/auth', () => ({ useAuth: () => ({ user: { id: mocks.userId } }) }))
 vi.mock('@console/lib/api', async (original) => ({ ...(await original<typeof import('@console/lib/api')>()), workbenchApi: {
   dashboard: mocks.dashboard, dashboardDraft: mocks.draft, saveDashboardDraft: mocks.save,
   publishDashboardDraft: mocks.publish, listDashboards: mocks.list, listFolders: mocks.folders,
@@ -84,6 +85,7 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   mocks.displayData.clear()
   mocks.phone = false
+  mocks.userId = 'owner'
   dashboardDrafts.clear('', 'test')
   mocks.dashboard.mockResolvedValue({ dashboard: board })
   mocks.list.mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
@@ -99,6 +101,17 @@ beforeEach(() => {
 })
 
 afterEach(() => vi.unstubAllGlobals())
+
+it('lets a collaborator edit a dashboard while reserving deletion for its creator or the workspace creator', async () => {
+  mocks.userId = 'collaborator'
+  mocks.dashboard.mockResolvedValue({ dashboard: { ...board, published: true, canEdit: true } })
+  const user = userEvent.setup()
+  mount()
+  expect(await screen.findByRole('button', { name: 'common.edit' })).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'dashboards.more' }))
+  expect(await screen.findByRole('menuitem', { name: 'dashboards.menuSettings' })).toBeVisible()
+  expect(screen.queryByRole('menuitem', { name: 'dashboards.menuDelete' })).not.toBeInTheDocument()
+})
 
 it('preserves name/description/body/baseVersion when returning from Explore to Dashboard editing', async () => {
   dashboardDrafts.set('', 'test', { name: 'Planned', description: 'Planned description', body: board.body, baseVersion: 2 })

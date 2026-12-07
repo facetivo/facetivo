@@ -99,7 +99,7 @@ export interface Group {
   description: string
   /** Who made it: the person who decides who is in it. Empty on groups older than the column. */
   createdBy?: string
-  /** Whether any account holder may see this group, besides its members. It adds no members. */
+  /** Whether the workspace is open to all signed-in users. */
   everyone: boolean
   /** What this space works by, said once for the space: a section of every thread's prompt. */
   instructions: string

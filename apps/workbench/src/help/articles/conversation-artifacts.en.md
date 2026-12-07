@@ -18,4 +18,4 @@ For a document, specify what to create or which part of a page to revise. Check 
 
 ## If an artifact is unavailable
 
-Keep the resource and conversation in the same workspace to open it beside the conversation. If a page opens as read-only, check its permissions. A dashboard that has never been published is available to its editors. Readers opening its link can only see a published version.
+Keep the resource and conversation in the same workspace to open it beside the conversation. Anyone who can enter a team workspace can work on its shared dashboard drafts, including before the first publish. If a document opens as read-only, check its editing permissions.

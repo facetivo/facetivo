@@ -60,12 +60,9 @@ type Service struct {
 	prometheus   *promquery.Service
 }
 
-// GroupSpaces is the one question a dashboard asks about a space: is this person in it. A dashboard lives in
-// somebody's own list or in a group's, and which one is decided once, when it is created.
 type GroupSpaces interface {
-	IsMember(ctx context.Context, groupID, userID string) (bool, error)
+	CanSee(ctx context.Context, groupID, userID string) (bool, error)
 	IsManager(ctx context.Context, groupID, userID string) (bool, error)
-	VisibleTo(ctx context.Context, actor *domain.User) ([]string, error)
 }
 
 func New(repo *Repo, spaces GroupSpaces, declarations *datamodule.DatasetService, prometheus *promquery.Service) *Service {
@@ -73,22 +70,20 @@ func New(repo *Repo, spaces GroupSpaces, declarations *datamodule.DatasetService
 }
 
 func (s *Service) List(ctx context.Context, actor *domain.User, home *string, query string, page, pageSize int) (DashboardListResult, error) {
-	visible, err := s.spaces.VisibleTo(ctx, actor)
-	if err != nil {
-		return DashboardListResult{}, err
+	if actor == nil {
+		return DashboardListResult{}, httpx.ErrForbidden
 	}
 	return s.repo.ListDashboards(ctx, DashboardListParams{
-		UserID: actor.ID, VisibleGroups: visible, GroupID: home, Query: strings.TrimSpace(query), Page: page, PageSize: pageSize,
+		UserID: actor.ID, GroupID: home, Query: strings.TrimSpace(query), Page: page, PageSize: pageSize,
 	})
 }
 
 func (s *Service) Get(ctx context.Context, actor *domain.User,
 	id string) (*domain.Dashboard, error) {
-	visible, err := s.spaces.VisibleTo(ctx, actor)
-	if err != nil {
-		return nil, err
+	if actor == nil {
+		return nil, httpx.ErrForbidden
 	}
-	item, err := s.repo.GetDashboard(ctx, id, actor.ID, visible)
+	item, err := s.repo.GetDashboard(ctx, id, actor.ID)
 	if err != nil {
 		return nil, dashboardFailure(err)
 	}
@@ -289,16 +284,11 @@ func (s *Service) checkDashboardSources(ctx context.Context, actor *domain.User,
 
 func (s *Service) Delete(ctx context.Context, actor *domain.User, id string,
 	expectedVersion int64) error {
-	visible, err := s.spaces.VisibleTo(ctx, actor)
+	current, err := s.Get(ctx, actor, id)
 	if err != nil {
 		return err
 	}
-	current, err := s.repo.GetDashboard(ctx, id, actor.ID, visible)
-	if err != nil {
-		return dashboardFailure(err)
-	}
-	// Seeing a board is not owning it: the same rule a page has. The person who made the space can
-	// tidy it; a reader who only sees it cannot.
+	// Deletion belongs to the creator of the board or its workspace.
 	if current.CreatedBy != actor.ID {
 		manager := false
 		if current.GroupID != nil {
@@ -516,9 +506,7 @@ func dashboardFailure(err error) error {
 	}
 }
 
-// homeOf resolves the space a new dashboard goes into: the group's, if one was named and the author is
-// in it; otherwise the author's own. A group somebody is not in is not found rather than forbidden —
-// whether it exists is not theirs to know.
+// homeOf accepts a workspace the author can enter, including one open to everyone.
 func homeOf(ctx context.Context, spaces GroupSpaces, actor *domain.User,
 	groupID *string) (string, error) {
 	if actor == nil {
@@ -528,7 +516,7 @@ func homeOf(ctx context.Context, spaces GroupSpaces, actor *domain.User,
 		return "", nil
 	}
 	home := strings.TrimSpace(*groupID)
-	seen, err := spaces.IsMember(ctx, home, actor.ID)
+	seen, err := spaces.CanSee(ctx, home, actor.ID)
 	if err != nil {
 		return "", err
 	}

@@ -8,7 +8,7 @@ A dashboard puts charts, tables, and notes on one page. Build it manually, or op
 2. Select **New dashboard** from the directory's plus menu. To create a dashboard inside a folder, use **New dashboard** in that folder's own menu. Open the new board and give it a recognizable name.
 3. Select the pencil icon **Edit** when the board is in reading mode. In **Add to dashboard**, choose **Data panel**, [Prometheus panel](./prometheus), **Text box**, or [New panel group](./dashboard-filters). A text box can explain what the page measures or when to use it.
 
-You need editing access to change a board. On a phone you can open published dashboards and use their filters. Use a desktop-width screen for building and arranging panels.
+In a team workspace open to everyone, any signed-in user can create dashboards, edit shared drafts, and publish. On a phone you can open dashboards and use their filters. Use a desktop-width screen for building and arranging panels.
 
 ## Build a shipment chart
 
@@ -21,7 +21,7 @@ Open a field's details to read its type and allowed uses. Use its plus button or
 
 ## Save, share, and work with an Agent
 
-**Apply to dashboard** keeps a panel in the board you're editing. Select **Save draft** to persist the edits for editors. When ready, select **Publish** to update the version readers see. Readers keep seeing the last published version while you edit. A new board needs its first publish before readers can open it.
+**Apply to dashboard** keeps a panel in the board you're editing. Select **Save draft** to let collaborators continue your work. Select **Publish** to update the published version. Opening a published board shows that version first. Collaborators can open its shared draft to continue editing.
 
 If your Agent has dashboard tools, ask for a specific layout and data source, then open the result in **Artifacts**. The Dashboards page and conversation use the same saved draft. Save your own changes before asking the Agent to extend them. Review the fields, filters, and results before publishing, then share the published address with people who have access to the data.
 

@@ -50,27 +50,20 @@ type DashboardWrite struct {
 const dashboardColumns = `d.id, d.name, d.description, d.group_id::text,
 	d.folder_id::text, d.body, d.version, d.published, d.created_by, d.created_at, d.updated_at`
 
-// visibleToDashboards is the one rule: somebody's own dashboard, or a group's dashboard they are in. Written
-// once because a list and a read that disagreed would be a dashboard somebody can see but not open.
-// Unpublished dashboards are visible to editors, including members of an open workspace.
-func visibleToDashboards(actor, groups string) string {
-	return `((d.group_id IS NULL AND d.created_by = ` + actor + `)
-		OR (d.group_id = ANY(` + groups + `::uuid[]) AND (d.published OR ` + editableToDashboard(actor) + `)))`
-}
-
-func editableToDashboard(actor string) string {
-	return `((d.group_id IS NULL AND d.created_by = ` + actor + `)
-		OR EXISTS (SELECT 1 FROM group_members m WHERE m.group_id = d.group_id AND m.user_id = ` + actor + `))`
+// workspaceAccess applies the same collaboration rule to dashboards, drafts, and folders.
+func workspaceAccess(resource, actor string) string {
+	return `((` + resource + `.group_id IS NULL AND ` + resource + `.created_by = ` + actor + `)
+		OR EXISTS (SELECT 1 FROM groups g WHERE g.id = ` + resource + `.group_id AND (g.everyone OR EXISTS (
+			SELECT 1 FROM group_members m WHERE m.group_id = g.id AND m.user_id = ` + actor + `))))`
 }
 
 // DashboardListParams is one page of the dashboards the reader may open.
 type DashboardListParams struct {
-	Query         string
-	UserID        string
-	VisibleGroups []string
-	GroupID       *string
-	Page          int
-	PageSize      int
+	Query    string
+	UserID   string
+	GroupID  *string
+	Page     int
+	PageSize int
 }
 
 type DashboardListResult struct {
@@ -91,12 +84,12 @@ func (r *Repo) ListDashboards(ctx context.Context, p DashboardListParams) (Dashb
 		ON draft.dashboard_id = d.id AND NOT d.published WHERE `
 	const name = `COALESCE(draft.name, d.name)`
 	const description = `COALESCE(draft.description, d.description)`
-	where := visibleToDashboards("$1", "$2") + homeClause("d", "$3") +
-		` AND ($4 = '' OR strpos(lower(` + name + `), lower($4)) > 0 OR strpos(lower(` + description + `), lower($4)) > 0)`
+	where := workspaceAccess("d", "$1") + homeClause("d", "$2") +
+		` AND ($3 = '' OR strpos(lower(` + name + `), lower($3)) > 0 OR strpos(lower(` + description + `), lower($3)) > 0)`
 	var total int
 	if err := r.db.QueryRowContext(ctx,
 		`SELECT COUNT(*)`+from+where,
-		p.UserID, platformdb.UUIDArray(p.VisibleGroups), p.GroupID, p.Query).Scan(&total); err != nil {
+		p.UserID, p.GroupID, p.Query).Scan(&total); err != nil {
 		return DashboardListResult{}, fmt.Errorf("count dashboards: %w", err)
 	}
 
@@ -106,7 +99,7 @@ func (r *Repo) ListDashboards(ctx context.Context, p DashboardListParams) (Dashb
 			jsonb_array_length(COALESCE(draft.body -> 'panels', d.body -> 'panels', '[]'::jsonb)),
 			d.version, d.published, d.created_by, COALESCE(draft.updated_at, d.updated_at)`+from+where+`
 		ORDER BY d.group_id NULLS FIRST, lower(`+name+`), d.id
-		LIMIT $5 OFFSET $6`, p.UserID, platformdb.UUIDArray(p.VisibleGroups), p.GroupID, p.Query,
+		LIMIT $4 OFFSET $5`, p.UserID, p.GroupID, p.Query,
 		pageSize, (page-1)*pageSize)
 	if err != nil {
 		return DashboardListResult{}, fmt.Errorf("list dashboards: %w", err)
@@ -131,11 +124,9 @@ func (r *Repo) ListDashboards(ctx context.Context, p DashboardListParams) (Dashb
 
 // GetDashboard reads one the reader may open. A dashboard in somebody else's space is not found rather
 // than forbidden: whether it exists is theirs to know.
-func (r *Repo) GetDashboard(ctx context.Context, id, userID string, visibleGroups []string) (*domain.Dashboard, error) {
+func (r *Repo) GetDashboard(ctx context.Context, id, userID string) (*domain.Dashboard, error) {
 	row := r.db.QueryRowContext(ctx,
-		`SELECT `+dashboardColumns+`, `+editableToDashboard("$1")+`
-		FROM dashboards d WHERE d.id = $2 AND `+visibleToDashboards("$1", "$3"),
-		userID, id, platformdb.UUIDArray(visibleGroups))
+		`SELECT `+dashboardColumns+`, true FROM dashboards d WHERE d.id = $2 AND `+workspaceAccess("d", "$1"), userID, id)
 	return scanDashboard(row)
 }
 
@@ -324,13 +315,6 @@ type FolderWrite struct {
 const folderColumns = `f.id, f.name, f.parent_id::text, f.group_id::text, f.created_by, f.position,
 	f.created_at, f.updated_at`
 
-// visibleToFolders is the dashboard rule again: one's own, or a group's that one is in. Folders and
-// dashboards share it so a folder nobody can open cannot appear in a tree beside one they can.
-const visibleToFolders = `((f.group_id IS NULL AND f.created_by = $1)
-	OR (f.group_id IS NOT NULL AND EXISTS (
-		SELECT 1 FROM group_members m
-		WHERE m.group_id = f.group_id AND m.user_id = $1)))`
-
 // folderCeiling is how much of the tree comes back at once. A folder is a place, not a document:
 // there are tens of them and not thousands, so this is a ceiling rather than a page — and the caller
 // is told the total, so a tree that hit it can say so instead of looking complete.
@@ -343,7 +327,7 @@ type FolderListResult struct {
 
 // ListFolders is every folder the reader may see, in the order they arranged them.
 func (r *Repo) ListFolders(ctx context.Context, userID string, home *string) (FolderListResult, error) {
-	where := visibleToFolders + homeClause("f", "$2")
+	where := workspaceAccess("f", "$1") + homeClause("f", "$2")
 	var total int
 	if err := r.db.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM dashboard_folders f WHERE `+where, userID, home).Scan(&total); err != nil {
@@ -414,7 +398,7 @@ func (r *Repo) FolderFor(ctx context.Context, id, userID string) (*domain.Dashbo
 	err := r.db.QueryRowContext(ctx, `
 		SELECT `+folderColumns+`
 		FROM dashboard_folders f
-		WHERE f.id = $2 AND `+visibleToFolders,
+		WHERE f.id = $2 AND `+workspaceAccess("f", "$1"),
 		userID, id).Scan(&item.ID, &item.Name, &item.ParentID, &item.GroupID, &item.CreatedBy,
 		&item.Position, &item.CreatedAt, &item.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {

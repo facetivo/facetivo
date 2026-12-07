@@ -1,10 +1,14 @@
 # Dashboards
 
-A dashboard arranges charts and text panels in a workspace. Editing opens a shared draft. An editor
-can save it, continue in another tab or in a conversation's Artifacts, and explicitly publish it.
-Until publishing, ordinary readers see the last published version. A new board is visible only to
-its editors until its first publish. The server checks both the draft revision and the published
-version it is based on to prevent one collaborator from overwriting another.
+A dashboard arranges charts and text panels in a workspace. Everyone who can enter the team
+workspace can create dashboards and folders, edit shared drafts, and publish. This includes all
+signed-in users when the workspace is open to everyone. The dashboard creator and workspace creator
+can delete a dashboard.
+
+Editing opens a shared draft, which collaborators can continue in another tab or in a conversation's
+Artifacts. A published dashboard opens on its published version and shows when there is a shared
+draft. The server checks both the draft revision and the published version it is based on to prevent
+one collaborator from overwriting another.
 
 ## Working with an Agent
 
