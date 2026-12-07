@@ -80,7 +80,10 @@ it('keeps the single account entry at the top right and desktop resources in the
 it('shows the unified MCP URL and lets the account revoke a client grant', async () => {
   const serverUrl = 'https://facetivo.example/api/workbench/mcp'
   const workspace = { id: 'sales', name: 'Sales', tools: [{ name: 'dataset_ask', description: 'Query data', requiresConversation: false }] }
-  const grant = { id: 'oauth-1', name: 'Codex', createdAt: '2026-01-01T00:00:00Z', workspaces: [workspace] }
+  const grant = {
+    id: 'oauth-1', name: 'Codex', createdAt: '2026-01-01T00:00:00Z',
+    expiresAt: '2026-01-08T00:00:00Z', fixedExpiration: true, workspaces: [workspace],
+  }
   const list = vi.spyOn(api.mcpGrants, 'list').mockResolvedValue({ serverUrl, items: [grant] })
   const revoke = vi.spyOn(api.mcpGrants, 'revoke').mockImplementation(async () => {
     list.mockResolvedValue({ serverUrl, items: [] })
@@ -93,6 +96,7 @@ it('shows the unified MCP URL and lets the account revoke a client grant', async
   fireEvent.click(access.getByText('Codex'))
   expect(access.getByText('Sales')).toBeVisible()
   expect(access.getByText('dataset_ask')).toBeVisible()
+  expect(within(access.getByText('Expires')).getByRole('time')).toHaveAttribute('datetime', grant.expiresAt)
   fireEvent.click(access.getByRole('button', { name: 'Revoke access for Codex' }))
   const confirmation = within(await screen.findByRole('dialog', { name: 'Revoke access' }))
   expect(revoke).not.toHaveBeenCalled()

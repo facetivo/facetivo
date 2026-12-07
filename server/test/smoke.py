@@ -12,6 +12,7 @@ in the environment do not already say which one it is.
 """
 
 import base64
+from datetime import datetime
 import hashlib
 import hmac
 import json
@@ -717,14 +718,21 @@ check("consent rejects tools outside the offer", call("POST", mcp_oauth + "/cons
 check("consent rejects a workspace outside the offer", call("POST", mcp_oauth + "/consent", {
     **approval_request, "workspaces": [{"id": str(uuid.uuid4()), "tools": ["context"]}],
 }, guest_token)[0] // 100, 4)
+status, invalid_duration = call("POST", mcp_oauth + "/consent", {
+    **approval_request, "duration": "2d",
+}, guest_token)
+duration_error = invalid_duration.get("error", {})
+check("consent rejects an unsupported duration",
+      (status, duration_error.get("code"), "duration" in duration_error.get("fields", {})),
+      (422, "validation_failed", True))
 status, refusal = call("POST", mcp_oauth + "/consent", {"request": mcp_request, "approve": False}, guest_token)
 refusal_params = urllib.parse.parse_qs(urllib.parse.urlsplit(refusal["redirectUrl"]).query)
 check("declining consent returns an OAuth error without a code",
       (status, refusal_params.get("error"), "code" in refusal_params), (200, ["access_denied"], False))
 
 
-def authorize_mcp():
-    status, approval = call("POST", mcp_oauth + "/consent", approval_request, guest_token)
+def authorize_mcp(**changes):
+    status, approval = call("POST", mcp_oauth + "/consent", {**approval_request, **changes}, guest_token)
     check("approve workspace and tool pairs in Workbench", status, 200)
     return urllib.parse.parse_qs(urllib.parse.urlsplit(approval["redirectUrl"]).query)
 
@@ -823,8 +831,15 @@ refresh = {
     "grant_type": "refresh_token", "client_id": mcp_client["client_id"],
     "resource": mcp_resource, "refresh_token": mcp_token["refresh_token"],
 }
+_, before_refresh = call("GET", mcp_grant_path, token=guest_token)
+renewable_grant = next(item for item in before_refresh["items"] if item["name"] == client_name)
+check("omitting the consent duration still creates a renewable grant", renewable_grant.get("fixedExpiration"), False)
 status, rotated = call("POST", mcp_oauth + "/token", refresh, form=True)
 check("refresh rotates the token", (status, rotated.get("refresh_token") != mcp_token["refresh_token"]), (200, True))
+_, after_refresh = call("GET", mcp_grant_path, token=guest_token)
+renewed_grant = next(item for item in after_refresh["items"] if item["id"] == renewable_grant["id"])
+check("refresh extends a renewable grant's deadline",
+      datetime.fromisoformat(renewed_grant["expiresAt"]) > datetime.fromisoformat(renewable_grant["expiresAt"]), True)
 check("the refreshed access token can call MCP", call("POST", mcp_path, mcp_list, mcp_headers(rotated))[0], 200)
 check("refresh preserves restrictions between workspaces",
       call_mcp_tool(rotated, "dataset_list", {"workspaceId": sharing_gid})[1].get("isError"), True)
@@ -834,7 +849,8 @@ _, mcp_token = call("POST", mcp_oauth + "/token", {**exchange, "code": authorize
 status, grants = call("GET", mcp_grant_path, token=guest_token)
 check("the account can list its OAuth authorizations", (status, grants.get("serverUrl")), (200, mcp_resource))
 grant = next(item for item in grants["items"] if item["name"] == client_name)
-check("grant listing exposes metadata only", sorted(grant), ["createdAt", "id", "name", "workspaces"])
+check("grant listing exposes metadata only", sorted(grant),
+      ["createdAt", "expiresAt", "fixedExpiration", "id", "name", "workspaces"])
 check("grant listing preserves workspace and tool pairs",
       {item["id"]: sorted(tool["name"] for tool in item["tools"]) for item in grant["workspaces"]},
       {item["id"]: sorted(item["tools"]) for item in selection})
@@ -865,6 +881,26 @@ check("refresh cannot restore a removed workspace",
 check("revoke the MCP authorization", call("DELETE", f"{mcp_grant_path}/{grant['id']}", token=guest_token)[0], 204)
 check("revocation applies to the next MCP call", call("POST", mcp_path, mcp_list, mcp_headers(rotated))[0], 401)
 check("revocation stops refresh", call("POST", mcp_oauth + "/token", {**refresh, "refresh_token": rotated["refresh_token"]}, form=True)[0], 400)
+
+fixed_code = authorize_mcp(duration="1d", workspaces=[selection[0]])["code"][0]
+status, fixed_token = call("POST", mcp_oauth + "/token", {**exchange, "code": fixed_code}, form=True)
+check("redeem a one-day authorization for access and refresh tokens",
+      (status, fixed_token.get("expires_in"), bool(fixed_token.get("refresh_token"))), (200, 600, True))
+_, fixed_grants = call("GET", mcp_grant_path, token=guest_token)
+fixed_grant = next(item for item in fixed_grants["items"] if item["name"] == client_name)
+deadline = datetime.fromisoformat(fixed_grant["expiresAt"])
+created = datetime.fromisoformat(fixed_grant["createdAt"])
+check("grant listing shows a fixed one-day deadline",
+      (fixed_grant.get("fixedExpiration"), abs((deadline - created).total_seconds() - 86400) < 60), (True, True))
+status, fixed_rotated = call("POST", mcp_oauth + "/token", {**refresh, "refresh_token": fixed_token["refresh_token"]}, form=True)
+check("a fixed authorization can refresh before its deadline",
+      (status, fixed_rotated.get("refresh_token") != fixed_token["refresh_token"]), (200, True))
+check("the refreshed fixed token can call MCP", call("POST", mcp_path, mcp_list, mcp_headers(fixed_rotated))[0], 200)
+_, fixed_grants = call("GET", mcp_grant_path, token=guest_token)
+fixed_renewed = next(item for item in fixed_grants["items"] if item["id"] == fixed_grant["id"])
+check("refresh retains a fixed authorization's exact deadline",
+      (fixed_renewed.get("fixedExpiration"), fixed_renewed["expiresAt"]), (True, fixed_grant["expiresAt"]))
+check("revoke the fixed authorization", call("DELETE", f"{mcp_grant_path}/{fixed_grant['id']}", token=guest_token)[0], 204)
 call("DELETE", f"/workbench/conversations/{mcp_thread_id}", token=guest_token)
 
 check("delete the agent", call("DELETE", f"/agents/{smoke_agent['id']}?version={opened['agent']['version']}",

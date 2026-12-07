@@ -110,13 +110,20 @@ callback tools `channel_reply` and `begin_final_answer` are created inside a liv
 
 ## Refresh and revoke access
 
-Access tokens expire after 10 minutes. The client exchanges its refresh token for a new pair of
-tokens, extending the authorization by 30 days each time. The workspace and tool selections
-carry over to the new tokens. Sign in again to approve any additional workspace or tool.
+Choose a duration when you approve access. The default is renewable, with a 30-day window
+that restarts each time the client refreshes. For a fixed authorization, choose 1, 7, or 30 days.
+The fixed period starts when the client first exchanges the authorization code. The client can
+refresh during that period, and the original deadline still applies.
 
-The account menu's **MCP access** dialog lists client authorizations and their workspace and tool
-selections. Revoking an authorization takes effect on the next call or refresh. Reuse of an
-unexpired refresh token that has already been exchanged also revokes its authorization.
+Access tokens last up to 10 minutes and expire by the authorization deadline. Refreshing carries
+over the selected workspaces and tools. To choose a new duration or change the workspace or tool
+selection, sign in again to create a new authorization. The previous grant stays active until it
+expires or you revoke it.
+
+The account menu's **MCP access** dialog shows each client's workspaces and tools and the
+deadline for a fixed authorization.
+Revoking an authorization takes effect on the next call or refresh. Reuse of an unexpired refresh
+token that has already been exchanged also revokes its authorization.
 
 ## Deploy the endpoint
 

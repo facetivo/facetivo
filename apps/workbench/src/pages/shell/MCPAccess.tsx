@@ -60,6 +60,9 @@ export function MCPAccess({ userId, onClose }: { userId: string, onClose: () => 
                   <strong>{item.name}</strong>
                   <time dateTime={item.createdAt}>{dateTime(item.createdAt)}</time>
                 </summary>
+                {item.fixedExpiration && <p className="mcp-client-expiration">
+                  {t('mcp.grantExpiresAt')} <time dateTime={item.expiresAt}>{dateTime(item.expiresAt)}</time>
+                </p>}
                 <dl className="mcp-client-scopes">
                   {item.workspaces.map((workspace) => <div key={workspace.id}>
                     <dt>{workspace.id === 'personal' ? t('spaces.personal') : workspace.name}</dt>

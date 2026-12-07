@@ -68,12 +68,13 @@ func oauthError(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 type oauthGrant struct {
-	ID          string
-	User        string
-	Resource    string
-	Scope       string
-	RefreshHash []byte
-	ExpiresAt   time.Time
+	ID              string
+	User            string
+	Resource        string
+	Scope           string
+	RefreshHash     []byte
+	ExpiresAt       time.Time
+	FixedExpiration bool
 }
 
 type tokenResponse struct {
@@ -161,8 +162,9 @@ func (h *Handler) exchangeCode(r *http.Request, client oauthClient) (tokenRespon
 		return out, err
 	}
 	defer tx.Rollback()
-	var used bool
-	err = tx.QueryRowContext(ctx, `DELETE FROM mcp_oauth_codes WHERE code_hash=$1 AND expires_at>now() RETURNING true`, hash[:]).Scan(&used)
+	var days int
+	err = tx.QueryRowContext(ctx, `DELETE FROM mcp_oauth_codes WHERE code_hash=$1 AND expires_at>clock_timestamp()
+		RETURNING grant_duration_days`, hash[:]).Scan(&days)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, invalidGrant
 	}
@@ -170,14 +172,20 @@ func (h *Handler) exchangeCode(r *http.Request, client oauthClient) (tokenRespon
 		return out, err
 	}
 	grant.ID = uuid.NewString()
+	now := time.Now()
+	grant.FixedExpiration = days > 0
+	grant.ExpiresAt = now.Add(refreshTTL)
+	if grant.FixedExpiration {
+		grant.ExpiresAt = now.Add(time.Duration(days) * 24 * time.Hour)
+	}
 	out, accessHash, refreshHash := mintTokens(grant)
 	_, err = tx.ExecContext(ctx, `INSERT INTO mcp_oauth_grants
-		(id,client_id,user_id,workspaces,resource,scope,refresh_hash,expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-		grant.ID, client.ID, grant.User, workspaces, grant.Resource, grant.Scope, refreshHash[:], time.Now().Add(refreshTTL))
+		(id,client_id,user_id,workspaces,resource,scope,refresh_hash,expires_at,fixed_expiration) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+		grant.ID, client.ID, grant.User, workspaces, grant.Resource, grant.Scope, refreshHash[:], grant.ExpiresAt, grant.FixedExpiration)
 	if err != nil {
 		return tokenResponse{}, err
 	}
-	return finishTokens(ctx, tx, grant.ID, out, accessHash)
+	return finishTokens(ctx, tx, grant, now, out, accessHash)
 }
 
 func (h *Handler) refresh(r *http.Request, client oauthClient) (tokenResponse, error) {
@@ -211,14 +219,19 @@ func (h *Handler) refresh(r *http.Request, client oauthClient) (tokenResponse, e
 		return out, err
 	}
 	defer tx.Rollback()
-	err = tx.QueryRowContext(ctx, `SELECT scope, refresh_hash, expires_at FROM mcp_oauth_grants
+	err = tx.QueryRowContext(ctx, `SELECT scope, refresh_hash, expires_at, fixed_expiration FROM mcp_oauth_grants
 		WHERE id=$1 AND expires_at>now() FOR UPDATE`, grant.ID).
-		Scan(&grant.Scope, &grant.RefreshHash, &grant.ExpiresAt)
+		Scan(&grant.Scope, &grant.RefreshHash, &grant.ExpiresAt, &grant.FixedExpiration)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, invalidGrant
 	}
 	if err != nil {
 		return out, err
+	}
+	// The grant can expire while this refresh waits for the row lock.
+	now := time.Now()
+	if !grant.ExpiresAt.After(now) {
+		return out, invalidGrant
 	}
 	hash := sha256.Sum256([]byte(raw))
 	if subtle.ConstantTimeCompare(hash[:], grant.RefreshHash) != 1 {
@@ -243,12 +256,15 @@ func (h *Handler) refresh(r *http.Request, client oauthClient) (tokenResponse, e
 	if err != nil {
 		return tokenResponse{}, err
 	}
+	if !grant.FixedExpiration {
+		grant.ExpiresAt = now.Add(refreshTTL)
+	}
 	_, err = tx.ExecContext(ctx, `UPDATE mcp_oauth_grants SET refresh_hash=$2,expires_at=$3,scope=$4 WHERE id=$1`,
-		grant.ID, refreshHash[:], time.Now().Add(refreshTTL), grant.Scope)
+		grant.ID, refreshHash[:], grant.ExpiresAt, grant.Scope)
 	if err != nil {
 		return tokenResponse{}, err
 	}
-	return finishTokens(ctx, tx, grant.ID, out, accessHash)
+	return finishTokens(ctx, tx, grant, now, out, accessHash)
 }
 
 func (h *Handler) checkGrantActor(ctx context.Context, grant oauthGrant) error {
@@ -279,14 +295,16 @@ func revokeOnReplay(ctx context.Context, tx *sql.Tx, id string, hash [sha256.Siz
 func mintTokens(grant oauthGrant) (tokenResponse, [sha256.Size]byte, [sha256.Size]byte) {
 	out := tokenResponse{
 		AccessToken: accessPrefix + rand.Text(), RefreshToken: refreshPrefix + grant.ID + "." + rand.Text(),
-		Type: "Bearer", ExpiresIn: int(accessTTL / time.Second), Scope: grant.Scope,
+		Type: "Bearer", Scope: grant.Scope,
 	}
 	return out, sha256.Sum256([]byte(out.AccessToken)), sha256.Sum256([]byte(out.RefreshToken))
 }
 
-func finishTokens(ctx context.Context, tx *sql.Tx, grant string, out tokenResponse, hash [sha256.Size]byte) (tokenResponse, error) {
+func finishTokens(ctx context.Context, tx *sql.Tx, grant oauthGrant, now time.Time, out tokenResponse, hash [sha256.Size]byte) (tokenResponse, error) {
+	lifetime := min(accessTTL, grant.ExpiresAt.Sub(now))
+	out.ExpiresIn = int(lifetime / time.Second)
 	_, err := tx.ExecContext(ctx, `INSERT INTO mcp_oauth_access_tokens (token_hash,grant_id,expires_at) VALUES ($1,$2,$3)`,
-		hash[:], grant, time.Now().Add(accessTTL))
+		hash[:], grant.ID, now.Add(lifetime))
 	if err != nil {
 		return tokenResponse{}, err
 	}

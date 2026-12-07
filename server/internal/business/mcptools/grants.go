@@ -12,10 +12,12 @@ import (
 )
 
 type grantInfo struct {
-	ID         string                       `json:"id"`
-	Name       string                       `json:"name"`
-	CreatedAt  time.Time                    `json:"createdAt"`
-	Workspaces []conversations.MCPWorkspace `json:"workspaces"`
+	ID              string                       `json:"id"`
+	Name            string                       `json:"name"`
+	CreatedAt       time.Time                    `json:"createdAt"`
+	ExpiresAt       time.Time                    `json:"expiresAt"`
+	FixedExpiration bool                         `json:"fixedExpiration"`
+	Workspaces      []conversations.MCPWorkspace `json:"workspaces"`
 }
 
 func (h *Handler) ListGrants(w http.ResponseWriter, r *http.Request) {
@@ -29,7 +31,7 @@ func (h *Handler) ListGrants(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, err)
 		return
 	}
-	rows, err := h.db.QueryContext(r.Context(), `SELECT g.id,c.name,g.created_at,g.workspaces FROM mcp_oauth_grants g
+	rows, err := h.db.QueryContext(r.Context(), `SELECT g.id,c.name,g.created_at,g.expires_at,g.fixed_expiration,g.workspaces FROM mcp_oauth_grants g
 		JOIN mcp_oauth_clients c ON c.id=g.client_id WHERE g.user_id=$1 AND g.expires_at>now()
 		ORDER BY g.created_at DESC,g.id`, actor.ID)
 	if err != nil {
@@ -41,7 +43,7 @@ func (h *Handler) ListGrants(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var item grantInfo
 		var workspaces []byte
-		if err := rows.Scan(&item.ID, &item.Name, &item.CreatedAt, &workspaces); err != nil {
+		if err := rows.Scan(&item.ID, &item.Name, &item.CreatedAt, &item.ExpiresAt, &item.FixedExpiration, &workspaces); err != nil {
 			httpx.Fail(w, r, err)
 			return
 		}

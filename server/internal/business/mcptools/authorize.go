@@ -131,6 +131,7 @@ func (h *Handler) Consent(w http.ResponseWriter, r *http.Request) {
 		Request    string               `json:"request"`
 		Approve    bool                 `json:"approve"`
 		Workspaces []workspaceSelection `json:"workspaces"`
+		Duration   string               `json:"duration"`
 	}
 	if r.Method == http.MethodPost {
 		media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
@@ -180,6 +181,11 @@ func (h *Handler) Consent(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	days, err := grantDurationDays(in.Duration)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
 	approved, err := approveWorkspaces(workspaces, in.Workspaces)
 	if err != nil {
 		httpx.Fail(w, r, err)
@@ -188,14 +194,29 @@ func (h *Handler) Consent(w http.ResponseWriter, r *http.Request) {
 	code := rand.Text()
 	hash := sha256.Sum256([]byte(code))
 	_, err = h.db.ExecContext(r.Context(), `INSERT INTO mcp_oauth_codes
-		(code_hash,client_id,user_id,workspaces,resource,redirect_uri,challenge,scope,expires_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8, now()+interval '5 minutes')`,
-		hash[:], request.client.ID, actor.ID, approved, request.resource, request.redirectURI, request.challenge, request.scope)
+		(code_hash,client_id,user_id,workspaces,resource,redirect_uri,challenge,scope,expires_at,grant_duration_days)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8, now()+interval '5 minutes',$9)`,
+		hash[:], request.client.ID, actor.ID, approved, request.resource, request.redirectURI, request.challenge, request.scope, days)
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
 	}
 	httpx.JSON(w, http.StatusOK, map[string]string{"redirectUrl": request.callback(origin+OAuthPath, code, nil)})
+}
+
+func grantDurationDays(duration string) (int, error) {
+	switch duration {
+	case "", "renewable":
+		return 0, nil
+	case "1d":
+		return 1, nil
+	case "7d":
+		return 7, nil
+	case "30d":
+		return 30, nil
+	default:
+		return 0, httpx.ValidationError(map[string]string{"duration": "Choose automatic renewal or a duration of 1, 7, or 30 days."})
+	}
 }
 
 type workspaceSelection struct {

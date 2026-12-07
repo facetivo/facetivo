@@ -815,10 +815,14 @@ export interface MCPWorkspace {
   tools: MCPTool[]
 }
 
+export type MCPGrantDuration = 'renewable' | '1d' | '7d' | '30d'
+
 interface MCPGrant {
   id: string
   name: string
   createdAt: string
+  expiresAt: string
+  fixedExpiration: boolean
   workspaces: MCPWorkspace[]
 }
 
@@ -834,8 +838,8 @@ export const workbenchApi = {
   },
   mcpConsent: {
     review: (request: string) => workbenchRequest<{ clientName: string, redirectHost: string, workspaces: MCPWorkspace[] }>(`${mcpConsentPath}?${request}`),
-    respond: (request: string, approve: boolean, workspaces?: { id: string, tools: string[] }[]) => workbenchRequest<{ redirectUrl: string }>(mcpConsentPath, {
-      method: 'POST', body: JSON.stringify({ request, approve, workspaces }),
+    respond: (request: string, approve: boolean, workspaces?: { id: string, tools: string[] }[], duration?: MCPGrantDuration) => workbenchRequest<{ redirectUrl: string }>(mcpConsentPath, {
+      method: 'POST', body: JSON.stringify({ request, approve, workspaces, duration }),
     }),
   },
   prometheus: {

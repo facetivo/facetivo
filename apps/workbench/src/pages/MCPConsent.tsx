@@ -2,8 +2,9 @@ import { useId, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useLocation } from 'react-router-dom'
 import { Button, Field, Select, Spinner } from '@console/components/ui'
+import { ChevronRightIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
-import { type MCPWorkspace, workbenchApi as api } from '@console/lib/api'
+import { type MCPGrantDuration, type MCPWorkspace, workbenchApi as api } from '@console/lib/api'
 import { AccountPage } from '../components/AccountPage'
 import { mcpToolLabel } from './mcpToolLabel'
 import './mcp-access.css'
@@ -15,19 +16,25 @@ export function MCPConsent() {
 
 function ConsentRequest({ request }: { request: string }) {
   const { t, errorText } = useI18n()
-  const [activeId, setActiveId] = useState('')
+  const workspacesId = useId()
+  const [duration, setDuration] = useState<MCPGrantDuration>('renewable')
   const [selections, setSelections] = useState(() => new Map<string, Set<string>>())
   const review = useQuery({ queryKey: ['mcp-consent', request], queryFn: () => api.mcpConsent.review(request), retry: false })
   const workspaces = review.data?.workspaces ?? []
-  const active = workspaces.find((workspace) => workspace.id === activeId) ?? workspaces[0]
-  const workspaceName = (workspace: MCPWorkspace) => workspace.id === 'personal' ? t('spaces.personal') : workspace.name
-  const permissions = workspaces.map((workspace) => ({
-    id: workspace.id,
-    tools: workspace.tools.filter(({ name }) => selections.get(workspace.id)?.has(name)).map(({ name }) => name),
-  })).filter(({ tools }) => tools.length > 0)
+  const choices = workspaces.map((workspace) => {
+    const selected = selections.get(workspace.id)
+    const tools = workspace.tools.filter(({ name }) => selected?.has(name)).map(({ name }) => name)
+    return { workspace, tools, selected }
+  })
+  const permissions = choices.flatMap(({ workspace, tools }) => tools.length > 0 ? [{ id: workspace.id, tools }] : [])
   const total = permissions.reduce((count, { tools }) => count + tools.length, 0)
+  const selectionSummary = permissions.length > 1
+    ? t('mcp.totalSelectedWorkspaces', { workspaces: permissions.length, count: total })
+    : t('mcp.totalSelected', { count: total })
   const response = useMutation({
-    mutationFn: (approve: boolean) => api.mcpConsent.respond(request, approve, approve ? permissions : undefined),
+    mutationFn: (approve: boolean) => approve
+      ? api.mcpConsent.respond(request, true, permissions, duration)
+      : api.mcpConsent.respond(request, false),
     onSuccess: ({ redirectUrl }) => window.location.assign(redirectUrl),
   })
   const busy = response.isPending || response.isSuccess
@@ -43,23 +50,37 @@ function ConsentRequest({ request }: { request: string }) {
         <p>{t('mcp.consentSummary', { name: review.data.clientName })}</p>
         <p className="login-hint">{t('mcp.consentDetails', { host: review.data.redirectHost })}</p>
       </div>
-      {active ? <>
-        <Field label={t('mcp.workspace')}>
-          <Select value={active.id} onChange={(event) => setActiveId(event.target.value)} disabled={busy}>
-            {workspaces.map((workspace) => {
-              const count = permissions.find(({ id }) => id === workspace.id)?.tools.length ?? 0
-              const name = workspaceName(workspace)
-              return <option key={workspace.id} value={workspace.id}>{count ? t('mcp.workspaceSelection', { name, count }) : name}</option>
-            })}
+      {choices.length > 0 ? <section className="mcp-workspaces" aria-labelledby={workspacesId}>
+        <h2 className="field-label" id={workspacesId}>{t('mcp.workspaces')}</h2>
+        {choices.map(({ workspace, selected, tools }) => {
+          const name = workspace.id === 'personal' ? t('spaces.personal') : workspace.name
+          return <details className="mcp-workspace" key={workspace.id} open={choices.length === 1 || undefined}>
+            <summary>
+              <ChevronRightIcon size={14} aria-hidden="true" />
+              <strong>{name}</strong>
+              <span className="mcp-workspace-count" data-selected={tools.length > 0 || undefined}>
+                {t('mcp.workspaceSelectionCount', { count: tools.length })}
+              </span>
+            </summary>
+            <ToolPermissions workspace={workspace} workspaceName={name} disabled={busy} count={tools.length}
+              selected={selected} onChange={(names) => setSelections((previous) => new Map(previous).set(workspace.id, names))} />
+          </details>
+        })}
+      </section> : <p className="login-hint">{t('mcp.noWorkspaces')}</p>}
+      {workspaces.some(({ tools }) => tools.length > 0) && <div className="mcp-consent-duration">
+        <Field label={t('mcp.duration')} hint={t(duration === 'renewable' ? 'mcp.durationRenewableHint' : 'mcp.durationFixedHint')}>
+          <Select value={duration} disabled={busy} onChange={(event) => setDuration(event.target.value as MCPGrantDuration)}>
+            <option value="renewable">{t('mcp.durationRenewable')}</option>
+            <option value="1d">{t('mcp.durationOneDay')}</option>
+            <option value="7d">{t('mcp.durationSevenDays')}</option>
+            <option value="30d">{t('mcp.durationThirtyDays')}</option>
           </Select>
         </Field>
-        <ToolPermissions key={active.id} workspace={active} workspaceName={workspaceName(active)} disabled={busy}
-          selected={selections.get(active.id)} onChange={(names) => setSelections((previous) => new Map(previous).set(active.id, names))} />
-      </> : <p className="login-hint">{t('mcp.noWorkspaces')}</p>}
+      </div>}
       <div className="mcp-consent-actions">
         {response.error && <p role="alert" className="field-error">{errorText(response.error)}</p>}
         <div className="mcp-consent-footer">
-          {active && <p className="login-hint" role="status">{t('mcp.totalSelected', { count: total })}</p>}
+          {choices.length > 0 && <p className="login-hint" role="status">{selectionSummary}</p>}
           <div className="dialog-actions">
             <Button variant="ghost" disabled={busy} onClick={() => response.mutate(false)}>{t('mcp.deny')}</Button>
             <Button variant="primary" disabled={busy || total === 0} onClick={() => response.mutate(true)}>
@@ -72,16 +93,16 @@ function ConsentRequest({ request }: { request: string }) {
   </AccountPage>
 }
 
-function ToolPermissions({ workspace, workspaceName, disabled, selected, onChange }: {
+function ToolPermissions({ workspace, workspaceName, disabled, count, selected, onChange }: {
   workspace: MCPWorkspace
   workspaceName: string
   disabled: boolean
+  count: number
   selected?: ReadonlySet<string>
   onChange: (names: Set<string>) => void
 }) {
   const { t } = useI18n()
   const detailsId = useId()
-  const count = workspace.tools.filter((tool) => selected?.has(tool.name)).length
   const allSelected = count === workspace.tools.length && count > 0
   return <fieldset className="mcp-permissions" aria-label={workspaceName} disabled={disabled}>
     <div className="mcp-permissions-head">
