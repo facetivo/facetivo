@@ -228,6 +228,7 @@ export function DatasetsPage() {
 function DatasetInspector({ dataset, domainName }: { dataset: WorkbenchDataset; domainName: string }) {
   const { t, locale } = useI18n()
   const space = useSpace()
+  const tabsId = useId()
   const [selectedPane, setPane] = useState<'columns' | 'measures' | 'about' | 'definitions'>('columns')
   const pane = selectedPane === 'definitions' && !dataset.canQuery ? 'columns' : selectedPane
   const [filter, setFilter] = useState('')
@@ -239,38 +240,44 @@ function DatasetInspector({ dataset, domainName }: { dataset: WorkbenchDataset; 
       .some(value => value.toLocaleLowerCase(locale).includes(term))
   const measures = dataset.measures.filter(matches)
   const bound = (value: number | null | undefined) => value ? `${value} s` : t('datasets.defaultBound')
+  const panes: { value: typeof pane; label: string }[] = [
+    { value: 'columns', label: t('datasets.tabColumns') },
+    { value: 'measures', label: t('datasets.tabMeasures') },
+    ...(dataset.canQuery ? [{ value: 'definitions' as const, label: t('datasets.dataDefinitions') }] : []),
+    { value: 'about', label: t('datasets.domainAbout') },
+  ]
 
   return <>
-    <Tabs value={pane} onChange={(next) => { setPane(next); setFilter(''); setSelection(undefined) }} label={t('datasets.tabs')} items={[
-      { value: 'columns', label: t('datasets.tabColumns') },
-      { value: 'measures', label: t('datasets.tabMeasures') },
-      ...(dataset.canQuery ? [{ value: 'definitions' as const, label: t('datasets.dataDefinitions') }] : []),
-      { value: 'about', label: t('datasets.domainAbout') },
-    ]} />
-    {pane === 'columns' || pane === 'measures' ? <div className="wb-dataset-field-toolbar">
-      <PanelSearch value={filter} onChange={setFilter} placeholder={t('datasets.content.searchFields')} icon={<SearchIcon size={15} />} />
-    </div> : null}
-    {pane === 'definitions' ? <DatasetDefinitions home={space.homeKey} dataset={dataset.id} defaultLocale={dataset.defaultLocale} canEdit={space.canEdit} />
-      : <div className="wb-dataset-inspector-scroll">
-      {pane === 'about' ? <div className="wb-dataset-about">
-        {dataset.description ? <p>{dataset.description}</p> : null}
-        {!dataset.domainId ? <p>{t('datasets.standaloneHint')}</p> : null}
-        <dl><dt>{t('datasets.content.reference')}</dt><dd className="wb-dataset-about-reference"><code>{dataset.slug}</code>
-          <DatasetFieldReference value={dataset.slug} label={t('datasets.content.copyReference')} />
-        </dd><dt>{t('datasets.domain')}</dt><dd>{domainName}</dd><dt>{t('datasets.kind')}</dt><dd>{t(`datasets.kind${dataset.kind === 'table' ? 'Table' : dataset.kind === 'virtual' ? 'Virtual' : 'Physical'}`)}</dd><dt>{t('datasets.tabAccess')}</dt><dd>{t(dataset.restricted ? 'datasets.content.restricted' : 'datasets.content.unrestricted')}</dd>
-          <dt>{t('datasets.resultMode')}</dt><dd>{t(dataset.resultMode === 'aggregate' ? 'datasets.aggregateOnly' : 'datasets.allowDetail')}</dd>
-        </dl>
-        <details><summary>{t('datasets.content.queryLimits')}</summary><dl><dt>{t('datasets.queryTimeout')}</dt><dd>{bound(dataset.queryTimeoutSeconds)}</dd><dt>{t('datasets.answerTtl')}</dt><dd>{bound(dataset.answerTtlSeconds)}</dd><dt>{t('datasets.refresh')}</dt><dd>{bound(dataset.refreshSeconds)}</dd></dl></details>
-      </div> : pane === 'columns' ? <DatasetFieldTree nodes={nodes} defaultLocale={dataset.defaultLocale} search={filter}
-        onSelect={node => setSelection({ node })} actions={node => <FieldPathCopy node={node} />} />
-        : measures.length ? <ul className="dataset-field-tree">{measures.map(measure => {
-          const label = fieldDisplayName(measure, dataset.defaultLocale, locale)
-          return <DatasetFieldEntry key={measure.name} name={label} title={label === measure.name ? label : `${label} · ${measure.name}`}
-            type={t('datasets.fieldMeasure')} onSelect={() => setSelection({ measure })}>
-            <DatasetFieldReference value={measure.name} label={t('datasets.content.copyField', { name: measure.name })} />
-          </DatasetFieldEntry>
-        })}</ul> : <DatasetFieldEmpty>{t(term ? 'common.nothingMatches' : 'datasets.content.noMeasures')}</DatasetFieldEmpty>}
-    </div>}
+    <Tabs id={tabsId} value={pane} onChange={(next) => { setPane(next); setFilter(''); setSelection(undefined) }} label={t('datasets.tabs')} items={panes} />
+    {panes.filter((item) => item.value !== pane).map((item) => <div key={item.value} hidden role="tabpanel"
+      id={`${tabsId}-panel-${item.value}`} aria-labelledby={`${tabsId}-tab-${item.value}`} />)}
+    <div className="wb-dataset-tab-panel" role="tabpanel" id={`${tabsId}-panel-${pane}`}
+      aria-labelledby={`${tabsId}-tab-${pane}`} tabIndex={pane === 'about' ? 0 : undefined}>
+      {pane === 'columns' || pane === 'measures' ? <div className="wb-dataset-field-toolbar">
+        <PanelSearch value={filter} onChange={setFilter} placeholder={t('datasets.content.searchFields')} icon={<SearchIcon size={15} />} />
+      </div> : null}
+      {pane === 'definitions' ? <DatasetDefinitions home={space.homeKey} dataset={dataset.id} defaultLocale={dataset.defaultLocale} canEdit={space.canEdit} />
+        : <div className="wb-dataset-inspector-scroll">
+        {pane === 'about' ? <div className="wb-dataset-about">
+          {dataset.description ? <p>{dataset.description}</p> : null}
+          {!dataset.domainId ? <p>{t('datasets.standaloneHint')}</p> : null}
+          <dl><dt>{t('datasets.content.reference')}</dt><dd className="wb-dataset-about-reference"><code>{dataset.slug}</code>
+            <DatasetFieldReference value={dataset.slug} label={t('datasets.content.copyReference')} />
+          </dd><dt>{t('datasets.domain')}</dt><dd>{domainName}</dd><dt>{t('datasets.kind')}</dt><dd>{t(`datasets.kind${dataset.kind === 'table' ? 'Table' : dataset.kind === 'virtual' ? 'Virtual' : 'Physical'}`)}</dd><dt>{t('datasets.tabAccess')}</dt><dd>{t(dataset.restricted ? 'datasets.content.restricted' : 'datasets.content.unrestricted')}</dd>
+            <dt>{t('datasets.resultMode')}</dt><dd>{t(dataset.resultMode === 'aggregate' ? 'datasets.aggregateOnly' : 'datasets.allowDetail')}</dd>
+          </dl>
+          <details><summary>{t('datasets.content.queryLimits')}</summary><dl><dt>{t('datasets.queryTimeout')}</dt><dd>{bound(dataset.queryTimeoutSeconds)}</dd><dt>{t('datasets.answerTtl')}</dt><dd>{bound(dataset.answerTtlSeconds)}</dd><dt>{t('datasets.refresh')}</dt><dd>{bound(dataset.refreshSeconds)}</dd></dl></details>
+        </div> : pane === 'columns' ? <DatasetFieldTree nodes={nodes} defaultLocale={dataset.defaultLocale} search={filter}
+          onSelect={node => setSelection({ node })} actions={node => <FieldPathCopy node={node} />} />
+          : measures.length ? <ul className="dataset-field-tree">{measures.map(measure => {
+            const label = fieldDisplayName(measure, dataset.defaultLocale, locale)
+            return <DatasetFieldEntry key={measure.name} name={label} title={label === measure.name ? label : `${label} · ${measure.name}`}
+              type={t('datasets.fieldMeasure')} onSelect={() => setSelection({ measure })}>
+              <DatasetFieldReference value={measure.name} label={t('datasets.content.copyField', { name: measure.name })} />
+            </DatasetFieldEntry>
+          })}</ul> : <DatasetFieldEmpty>{t(term ? 'common.nothingMatches' : 'datasets.content.noMeasures')}</DatasetFieldEmpty>}
+      </div>}
+    </div>
     {selection ? <DatasetFieldDrawer {...selection} defaultLocale={dataset.defaultLocale} onClose={() => setSelection(undefined)} /> : null}
   </>
 }
