@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Field, Input, Select } from '@console/components/ui'
+import { Button, Field, Input, Select } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { workbenchApi as api } from '@console/lib/api'
 import { useSpace } from '../../state/space'
@@ -22,7 +22,7 @@ export function ScheduleRunList({ runs, timezone }: { runs: string[]; timezone: 
 
 export function ScheduleFields({ value, change, error }: { value: ScheduleDraft; change: (value: ScheduleDraft) => void; error?: string }) {
   const { homeKey: group } = useSpace()
-  const { t, locale, errorText } = useI18n()
+  const { t, locale, errorText, fieldText } = useI18n()
   const update = <K extends keyof ScheduleDraft>(key: K, item: ScheduleDraft[K]) => change({ ...value, [key]: item, occurrence: key === 'occurrence' ? Number(item) : 0 })
   const zone = value.timezone.trim()
   let zoneValid = Boolean(zone)
@@ -36,6 +36,7 @@ export function ScheduleFields({ value, change, error }: { value: ScheduleDraft;
     queryKey: ['integration-schedule-preview', group, schedule], enabled: !!schedule,
     queryFn: () => api.previewChannelSchedule(group, schedule!), retry: false, staleTime: 20_000,
   })
+  const previewFieldIssue = fieldText(preview.error).schedule
   const instants = value.frequency === 'once' ? civilInstants(value.localRunAt, zone) : []
   const describeDay = (day: number) => new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone: 'UTC' }).format(new Date(Date.UTC(2026, 0, 4 + day)))
   return <div className="integration-form-grid">
@@ -62,13 +63,18 @@ export function ScheduleFields({ value, change, error }: { value: ScheduleDraft;
     </Select></Field>}
     {value.frequency === 'cron' && <div className="integration-span"><Field label={t('integrations.cron')} help={t('integrations.cronHelp')}
       validation={value.cron.trim() && value.cron.trim().split(/\s+/).length !== 5 ? t('integrations.cronFieldCount') : undefined}
-      error={error ?? (preview.error ? errorText(preview.error) : undefined)}>
+      error={error ?? previewFieldIssue}>
       <Input className="mono" required value={value.cron} placeholder="30 9 * * 1,3" spellCheck={false} onChange={(e) => update('cron', e.target.value)} />
     </Field></div>}
-    {schedule && !(value.frequency === 'cron' && preview.error) && <div className="trigger-upcoming integration-span" aria-live="polite">
+    {schedule && !(value.frequency === 'cron' && previewFieldIssue) && <div className="trigger-upcoming integration-span">
       <h3>{t('integrations.schedulePreview')}</h3>
-      {preview.data?.nextRuns?.length && !preview.isFetching ? <ScheduleRunList runs={preview.data.nextRuns} timezone={zone} />
-        : <p className="field-hint">{preview.isFetching ? t('workbench.resourcesWait') : preview.error ? errorText(preview.error) : t('integrations.noNextRuns')}</p>}
+      {preview.isFetching ? <p className="field-hint" role="status">{t('workbench.resourcesWait')}</p>
+        : preview.isError ? <div role="alert">
+          <p className="field-error">{previewFieldIssue ?? errorText(preview.error)}</p>
+          {!previewFieldIssue ? <Button type="button" size="sm" onClick={() => void preview.refetch()}>{t('common.retry')}</Button> : null}
+        </div>
+        : preview.data?.nextRuns?.length ? <div aria-live="polite"><ScheduleRunList runs={preview.data.nextRuns} timezone={zone} /></div>
+        : <p className="field-hint" role="status">{t('integrations.noNextRuns')}</p>}
     </div>}
   </div>
 }
