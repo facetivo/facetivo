@@ -146,14 +146,23 @@ function DatasetSQL({ home, directory }: { home: string; directory: string }) {
         {scopeAvailable ? <>
           <PanelSearch label={t('datasets.searchLabel')} placeholder={t('datasets.searchPlaceholder')} value={filter}
             onChange={setFilter} icon={<SearchIcon size={15} />} />
-          {catalog.isPending ? <Spinner /> : null}
-          {catalog.isError ? <p role="alert" className="field-error">{errorText(catalog.error)}</p> : null}
+          {catalog.isPending ? <p className="field-hint" role="status">{t('workbench.resourcesWait')}</p> : null}
+          {catalog.isError ? <div role="alert">
+            <p className="field-error">{errorText(catalog.error)}</p>
+            <Button size="sm" loading={catalog.isFetching} onClick={() => {
+              if (catalog.isFetchNextPageError) void catalog.fetchNextPage()
+              else void catalog.refetch()
+            }}>{t('common.retry')}</Button>
+          </div> : null}
           {catalog.isSuccess && !catalog.hasNextPage && !datasets.length ? <p className="muted">{t('sql.noDatasetsInScope')}</p> : null}
           <ul className="sql-workbench-object-list">{datasets.map((one) => <li key={one.id}>
             <button type="button" className="sql-catalog-dataset" aria-pressed={selected === one.slug} onClick={() => setSelected(one.slug)} title={one.name}><SchemaIcon size={14} /><span>{one.name}</span></button>
           </li>)}</ul>
-          {catalog.hasNextPage ? <Button size="sm" disabled={catalog.isFetchingNextPage} onClick={() => void catalog.fetchNextPage()}>{t('common.loadMore')}</Button> : null}
-          {shape.isFetching ? <Spinner /> : shape.isError ? <p role="alert" className="field-error">{errorText(shape.error)}</p> : null}
+          {catalog.hasNextPage && !catalog.isError ? <Button size="sm" loading={catalog.isFetchingNextPage} onClick={() => void catalog.fetchNextPage()}>{t('common.loadMore')}</Button> : null}
+          {shape.isError ? <div role="alert">
+            <p className="field-error">{errorText(shape.error)}</p>
+            <Button size="sm" loading={shape.isFetching} onClick={() => void shape.refetch()}>{t('common.retry')}</Button>
+          </div> : shape.isFetching ? <p className="field-hint" role="status">{t('workbench.resourcesWait')}</p> : null}
           {inspected && selected ? <DatasetSQLFields key={selected} dataset={inspected}
             insertName={(name, literal, reference) => {
               const text = literal ? name : quote(name)
