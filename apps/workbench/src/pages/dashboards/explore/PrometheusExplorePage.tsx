@@ -221,8 +221,11 @@ function PrometheusExploreEditor({ dashboard, draftVersion, editing, target }: {
       </div>
     </PageHead>
     {problem ? <p className="field-error" role="alert">{problem}</p> : null}
-    {connections.isError || connections.isSuccess && !sources.length
-      ? <p className="wb-dashboard-inline-status" role="alert">{connections.isError ? errorText(connections.error) : t('prometheus.noConnections')}</p> : null}
+    {connections.isError ? <div className="wb-dashboard-inline-status" role="alert">
+      <span>{errorText(connections.error)}</span>
+      <Button size="sm" loading={connections.isFetching} onClick={() => void connections.refetch()}>{t('common.retry')}</Button>
+    </div> : connections.isSuccess && !sources.length
+      ? <p className="wb-dashboard-inline-status" role="status">{t('prometheus.noConnections')}</p> : null}
     <Modal open={navigation.blocker.state === 'blocked'} onClose={navigation.cancel}
       title={t('dashboards.unsavedTitle')} description={t('dashboards.unsavedHint')}
       footer={<><Button onClick={navigation.cancel}>{t('dashboards.keepEditing')}</Button>
