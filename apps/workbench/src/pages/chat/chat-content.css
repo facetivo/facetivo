@@ -568,6 +568,10 @@
 }
 
 .wb-content-chat .wb-composer-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem 0.625rem;
   margin: 0;
   color: rgb(var(--text-secondary));
   font-size: var(--conversation-meta-size);
