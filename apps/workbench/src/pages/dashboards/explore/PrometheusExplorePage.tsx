@@ -284,7 +284,7 @@ function PrometheusExploreEditor({ dashboard, draftVersion, editing, target }: {
             onClick={run}>{t('prometheus.run')}</Button>
         </div>
         <div className="wb-prometheus-preview">
-          {preview.isPending && !matching ? <Spinner /> :
+          {preview.isPending ? <p className="wb-explore-placeholder" role="status">{t('prometheus.running')}</p> :
             outcomes ? <PrometheusPanelResults outcomes={outcomes} panel={{ viz, format }} showErrors={false} /> :
               <p className="wb-explore-placeholder">{t(preview.data ? 'prometheus.previewChanged' : 'prometheus.panelPreviewHint')}</p>}
           {preview.error ? <p className="field-error" role="alert">{errorText(preview.error)}</p> : null}
