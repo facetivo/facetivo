@@ -74,6 +74,13 @@ export function DatasetsPage() {
     },
     onError: (err) => push('error', t('datasets.saveFailed'), errorText(err)),
   })
+  const exportMutation = useMutation({
+    mutationFn: async (datasetId: string) => {
+      const { dataset } = await api.dataset(datasetId, { management: '1' })
+      download(datasetFileOf(dataset))
+    },
+    onError: (error) => push('error', t('common.failed'), errorText(error)),
+  })
 
   const sections = listQuery.data?.sections ?? []
   const total = listQuery.data?.total ?? 0
@@ -176,13 +183,11 @@ export function DatasetsPage() {
                           </button>
                           <IconButton
                             label={`${t('datasets.export')} ${dataset.name}`}
-                            onClick={() => {
-                              void api.dataset(dataset.id, { management: '1' }).then(({ dataset: full }) =>
-                                download(datasetFileOf(full)),
-                              )
-                            }}
+                            aria-busy={exportMutation.isPending && exportMutation.variables === dataset.id || undefined}
+                            disabled={exportMutation.isPending}
+                            onClick={() => exportMutation.mutate(dataset.id)}
                           >
-                            <ArrowUpRightIcon size={14} />
+                            {exportMutation.isPending && exportMutation.variables === dataset.id ? <Spinner size={14} /> : <ArrowUpRightIcon size={14} />}
                           </IconButton>
                           {can('data:datasets:delete') ? (
                             <IconButton
