@@ -3,7 +3,8 @@ import { useQueryClient } from '@tanstack/react-query'
 import { workbenchApi as api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import { press } from '@console/lib/analytics'
-import { Button, Field, Input, Spinner } from '@console/components/ui'
+import { Button, Field, Input, Spinner, Textarea } from '@console/components/ui'
+import { validateFields } from '@console/lib/validation'
 import { DiscardChangesDialog } from '../../components/DiscardChangesDialog'
 import { HandbookDefaultsDrawer } from '../../components/HandbookDefaultsDrawer'
 import { useSpace } from '../../state/space'
@@ -123,27 +124,30 @@ function GroupPanel() {
   }
 
   return (
-    <section className="wb-settings-section wb-space-profile">
+    <form className="wb-settings-section wb-space-profile" aria-labelledby="space-profile-title" noValidate onSubmit={(event) => {
+      event.preventDefault()
+      if (!readonly && !saving && dirty && validateFields(event.currentTarget)) void save()
+    }}>
       <div className="wb-settings-head">
-        <h2 className="wb-settings-title">{t('spaces.settingsGroup')}</h2>
+        <h2 id="space-profile-title" className="wb-settings-title">{t('spaces.settingsGroup')}</h2>
       </div>
       <div className="wb-space-profile-fields">
-        <Field label={t('groups.name')} htmlFor="space-name" error={errors.name} validation={nameIssue}><Input id="space-name" required disabled={readonly || saving} value={name} onChange={(event) => setName(event.target.value)} /></Field>
-        <Field label={t('spaces.description')} htmlFor="space-description" error={errors.description} validation={descriptionIssue}><Input id="space-description" disabled={readonly || saving} value={description} onChange={(event) => setDescription(event.target.value)} /></Field>
+        <Field label={t('groups.name')} htmlFor="space-name" error={errors.name} validation={nameIssue}><Input id="space-name" name="name" autoComplete="off" required disabled={readonly || saving} value={name} onChange={(event) => setName(event.target.value)} /></Field>
+        <Field label={t('spaces.description')} htmlFor="space-description" error={errors.description} validation={descriptionIssue}><Input id="space-description" name="description" autoComplete="off" disabled={readonly || saving} value={description} onChange={(event) => setDescription(event.target.value)} /></Field>
       </div>
       <Field label={t('spaces.notes')} help={t('spaces.notesHint')} htmlFor="space-instructions" error={errors.instructions}>
-        <textarea id="space-instructions" className="textarea" disabled={readonly || saving} rows={5} value={instructions}
+        <Textarea id="space-instructions" name="instructions" disabled={readonly || saving} rows={5} value={instructions}
           placeholder={t('spaces.notesPlaceholder')}
           onChange={(event) => setInstructions(event.target.value)} />
       </Field>
       <div className="wb-settings-actions">
-        <Button variant="primary" loading={saving} disabled={readonly || !dirty || saving || !name.trim() || Boolean(nameIssue || descriptionIssue)} onClick={save}>
+        <Button type="submit" variant="primary" loading={saving} disabled={readonly || !dirty}>
           {t('common.saveChanges')}
         </Button>
         {saved && !dirty ? <span className="wb-settings-note" role="status">{t('spaces.settingsSaved')}</span> : null}
         {failure ? <span className="wb-settings-error" role="alert">{failure}</span> : null}
       </div>
       <DiscardChangesDialog {...navigation.discardPrompt} />
-    </section>
+    </form>
   )
 }
