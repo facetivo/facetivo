@@ -1568,7 +1568,6 @@ export const zh: Record<MessageKey, string> = {
   'agents.toolSelectedList': '已选工具',
   'agents.toolNoneSelected': '未选择工具。',
   'agents.toolRemove': '移除{name}',
-  'agents.toolMoreSelected': '更多已选工具',
   'agents.toolUnavailable': '不可用的工具',
   'agents.toolDone': '完成',
   'agents.domain.documents': '文档',

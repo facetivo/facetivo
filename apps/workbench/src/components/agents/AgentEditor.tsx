@@ -745,7 +745,7 @@ export default function AgentEditor({
         }} />
 
         <div className="ag-scroll" ref={scrollArea} inert={start.isPending} aria-busy={start.isPending || undefined}>
-          <div className="ag-column" data-active-tab={tab}>
+          <div className="ag-column">
             {agentQuery.isError ? <p role="alert">{errorText(agentQuery.error)} <Button onClick={() => void agentQuery.refetch()}>{t('docs.reload')}</Button></p> : null}
             {conflict ? <div className="ag-form-notice" role="alert">
               <span>{t('docs.conflict')}</span>
@@ -960,7 +960,7 @@ export default function AgentEditor({
               </section>
             </div>
 
-            <section {...panel('tools')} className="ag-section ag-tab-only ag-tools-panel" tabIndex={0}>
+            <section {...panel('tools')} className="ag-section ag-tab-only" tabIndex={0}>
               <div id="ag-tools" tabIndex={-1}>
                 <AgentSettingRow title={t('agents.toolsAll')} help={t('agents.toolsAllHint')}
                   action={<Toggle checked={form.toolsAll} onChange={setAllTools} label={t('agents.toolsAll')}
@@ -971,7 +971,8 @@ export default function AgentEditor({
                   <Button size="sm" onClick={() => void toolsQuery.refetch()}>{t('common.retry')}</Button>
                 </div> : null}
                 {toolsQuery.isPending ? <div className="ag-tools-loading" role="status"><Spinner /></div> : null}
-                {!form.toolsAll && toolsReady ? <AgentToolGroups groups={groups} selected={selectedTools} readOnly={readOnly}
+                {toolsReady && (!form.toolsAll || allToolNames.length > 0) ? <AgentToolGroups groups={groups}
+                  selected={form.toolsAll ? new Set(allToolNames) : selectedTools} readOnly={readOnly || form.toolsAll}
                   onToolChange={toggleTool} onGroupChange={setGroupTools} /> : null}
                 {(form.externalTools.length > 0 || !readOnly) ? <div className="agent-external-tools">
                   <AgentSettingRow title={t('externalTools.agentTitle')} help={t('externalTools.agentHelp')} />

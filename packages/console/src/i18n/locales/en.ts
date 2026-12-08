@@ -1584,7 +1584,6 @@ export const en = {
   'agents.toolSelectedList': 'Selected tools',
   'agents.toolNoneSelected': 'No tools selected.',
   'agents.toolRemove': 'Remove {name}',
-  'agents.toolMoreSelected': 'More selected tools',
   'agents.toolUnavailable': 'Unavailable tools',
   'agents.toolDone': 'Done',
   'agents.domain.documents': 'Documents',

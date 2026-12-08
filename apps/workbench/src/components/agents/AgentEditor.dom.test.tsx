@@ -153,14 +153,27 @@ it('waits for the tool directory before initializing a custom tool selection', a
   await waitFor(() => expect(save).toHaveBeenCalledWith('agent', expect.objectContaining({ tools: ['context'] })))
 })
 
-it('remembers a custom tool selection when switching to all tools and back in the same draft', async () => {
-  vi.mocked(api.listTools).mockResolvedValue({ items: [{ name: 'context', description: 'Read context', provider: 'context' }] })
+it('shows the full tool selection and restores a custom selection after switching to all tools', async () => {
+  const items = Array.from({ length: 9 }, (_, index) => ({
+    name: `fixture_${index + 1}`, description: 'Read a fixture', provider: 'fixtures',
+  }))
+  const custom = items.slice(0, 8).map(({ name }) => name)
+  vi.mocked(api.listTools).mockResolvedValue({ items })
+  vi.mocked(api.getAgent).mockResolvedValue({ agent: { ...agent, tools: custom } })
   const { onDirtyChange } = await openEditor()
   fireEvent.click(agentTab('agents.tools'))
   const allTools = screen.getByRole('switch', { name: 'agents.toolsAll' })
+  const list = await screen.findByRole('list', { name: 'agents.toolSelectedList' })
+  expect(within(list).getAllByRole('listitem')).toHaveLength(custom.length)
+  expect(within(list).getByText('fixture 8')).toBeVisible()
   fireEvent.click(allTools)
+  expect(within(list).getAllByRole('listitem')).toHaveLength(items.length)
+  expect(within(list).getByText('fixture 9')).toBeVisible()
+  expect(within(list).queryByRole('button')).not.toBeInTheDocument()
   expect(onDirtyChange).toHaveBeenLastCalledWith(true)
   fireEvent.click(allTools)
+  expect(within(list).queryByText('fixture 9')).not.toBeInTheDocument()
+  expect(within(list).getAllByRole('button')).toHaveLength(custom.length)
   expect(onDirtyChange).toHaveBeenLastCalledWith(false)
 })
 

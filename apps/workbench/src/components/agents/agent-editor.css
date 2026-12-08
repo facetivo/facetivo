@@ -70,10 +70,8 @@
 
 .ag-column {
   box-sizing: border-box;
-  max-width: 54rem;
   padding: 0 var(--ag-inset) 1rem;
 }
-.ag-column[data-active-tab='settings'] { max-width: none; }
 
 .ag-section {
   padding-block: 0.75rem;
@@ -185,7 +183,6 @@
 .ag-tab-only { padding-top: 0.5rem; }
 .ag-tab-only:focus-visible { outline-offset: -2px; }
 
-.ag-tools-panel { max-width: 40rem; }
 .ag-tools-loading { display: flex; padding-block: 0.75rem; }
 
 .ag-starters {

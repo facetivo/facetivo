@@ -6,6 +6,12 @@
   padding-block: 0.5rem;
 }
 
+.agent-tool-overview > .btn {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
+}
+
 .agent-tool-preview {
   display: flex;
   flex-wrap: wrap;
@@ -23,6 +29,7 @@
   gap: 0.25rem;
   min-width: 0;
   max-width: 100%;
+  padding-block: 0.0625rem;
   padding-inline: 0.5rem 0.125rem;
   border: 1px solid rgb(var(--border-light));
   border-radius: var(--theme-control-radius);
@@ -33,9 +40,8 @@
 
 .agent-tool-token:not(:has(button)) { padding-inline-end: 0.5rem; }
 .agent-tool-token[data-unavailable] { border-color: rgb(var(--text-destructive)); }
-.agent-tool-token > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-tool-token > span { min-width: 0; overflow-wrap: anywhere; }
 .agent-tool-token .icon-btn { flex: none; width: 1.5rem; height: 1.5rem; padding: 0; }
-.agent-tool-preview-more { padding-inline: 0.25rem; color: rgb(var(--text-secondary)); }
 
 .agent-tool-empty {
   margin: 0;
@@ -131,7 +137,7 @@
 
 @container (max-width: 420px) {
   .agent-tool-overview { grid-template-columns: minmax(0, 1fr); gap: 0.5rem; }
-  .agent-tool-overview > .btn { grid-row: 1; justify-self: end; }
+  .agent-tool-overview > .btn { grid-column: 1; }
 }
 .agent-external-tools { margin-block-start: 0.75rem; border-block-start: 1px solid rgb(var(--border-light)); }
 .agent-tool-interactive { overflow: hidden; max-width: 35%; color: rgb(var(--text-secondary)); font-size: var(--font-size-xs); text-overflow: ellipsis; white-space: nowrap; }

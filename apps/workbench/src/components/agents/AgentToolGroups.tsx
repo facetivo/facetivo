@@ -27,8 +27,6 @@ function messageKey(prefix: string, value: string): MessageKey | undefined {
   return Object.hasOwn(catalogs.en.messages, key) ? key as MessageKey : undefined
 }
 
-const previewLimit = 6
-
 export function AgentToolGroups({ groups, selected, readOnly, onToolChange, onGroupChange, external }: AgentToolGroupsProps) {
   const { t, locale } = useI18n()
   const [open, setOpen] = useState(false)
@@ -78,19 +76,16 @@ export function AgentToolGroups({ groups, selected, readOnly, onToolChange, onGr
 
   return <>
     <div className="agent-tool-overview">
+      <Button ref={manageRef} type="button" size="sm" onClick={manage}>{manageLabel}</Button>
       {chosen.length ? <ul className="agent-tool-preview" aria-label={t('agents.toolSelectedList')}>
-        {chosen.slice(0, previewLimit).map((name) => <li key={name} className="agent-tool-token" data-unavailable={!availableNames.has(name) || undefined}>
-          <span title={titleOf(name)}>{titleOf(name)}</span>
+        {chosen.map((name) => <li key={name} className="agent-tool-token" data-unavailable={!availableNames.has(name) || undefined}>
+          <span>{titleOf(name)}</span>
           {!readOnly ? <IconButton type="button" label={t('agents.toolRemove', { name: titleOf(name) })} onClick={() => {
             onToolChange(name)
             manageRef.current?.focus()
           }}><CloseIcon size={12} /></IconButton> : null}
         </li>)}
-        {chosen.length > previewLimit ? <li className="agent-tool-preview-more" aria-label={t('agents.toolMoreSelected')}>
-          <span aria-hidden="true">…</span>
-        </li> : null}
       </ul> : <p className="agent-tool-empty" role="status">{t(external ? 'externalTools.agentSelectedNone' : 'agents.toolNoneSelected')}</p>}
-      <Button ref={manageRef} type="button" size="sm" onClick={manage}>{manageLabel}</Button>
     </div>
     {open ? <Drawer open title={manageLabel} className="agent-tool-picker-drawer"
       initialFocusRef={searchRef} onClose={() => setOpen(false)} footer={<Button variant="primary" onClick={() => setOpen(false)}>{t('agents.toolDone')}</Button>}>
