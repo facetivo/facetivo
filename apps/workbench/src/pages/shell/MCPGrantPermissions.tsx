@@ -3,6 +3,7 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { Button, Modal, Spinner } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { ApiError, type MCPWorkspace, type MCPWorkspaceSelection, workbenchApi as api } from '@console/lib/api'
+import { DiscardChangesDialog } from '../../components/DiscardChangesDialog'
 import { mcpGrantedWorkspaces, MCPWorkspacePicker } from '../MCPWorkspacePicker'
 
 export function MCPGrantPermissions({ userId, grantId, clientName, onClose, onMissing, onSave }: {
@@ -15,6 +16,7 @@ export function MCPGrantPermissions({ userId, grantId, clientName, onClose, onMi
 }) {
   const { t, errorText } = useI18n()
   const [draft, setDraft] = useState<MCPWorkspaceSelection[]>()
+  const [discarding, setDiscarding] = useState(false)
   const review = useQuery({
     queryKey: ['mcp-grant-permissions', userId, grantId],
     queryFn: () => api.mcpGrants.permissions(grantId),
@@ -24,17 +26,28 @@ export function MCPGrantPermissions({ userId, grantId, clientName, onClose, onMi
     refetchOnReconnect: false,
   })
   const workspaces = review.data?.workspaces ?? []
-  const selection = draft ?? review.data?.selection ?? []
+  const saved = review.data?.selection ?? []
+  const selection = draft ?? saved
   const granted = mcpGrantedWorkspaces(workspaces, selection)
+  const savedGrants = draft ? mcpGrantedWorkspaces(workspaces, saved) : granted
+  const dirty = granted.length !== savedGrants.length || granted.some(({ id, tools }, index) => {
+    const original = savedGrants[index]
+    return id !== original.id || tools.length !== original.tools.length ||
+      tools.some((tool, toolIndex) => tool.name !== original.tools[toolIndex].name)
+  })
   const save = useMutation({
     mutationFn: (chosen: MCPWorkspace[]) => api.mcpGrants.updatePermissions(grantId,
       chosen.map(({ id, tools }) => ({ id, tools: tools.map(({ name }) => name) }))),
     onSuccess: (_, chosen) => onSave(chosen),
   })
   const missing = [review.error, save.error].some((error) => error instanceof ApiError && error.status === 404)
-  const close = missing ? onMissing : onClose
+  const close = () => {
+    if (missing) onMissing()
+    else if (dirty) setDiscarding(true)
+    else onClose()
+  }
 
-  return <Modal open size="xl" title={t('mcp.editPermissions')} description={t('mcp.consentSummary', { name: clientName })}
+  return <><Modal open size="xl" title={t('mcp.editPermissions')} description={t('mcp.consentSummary', { name: clientName })}
     onClose={close} busy={save.isPending} footer={missing
       ? <Button onClick={close}>{t('common.close')}</Button>
       : <div className="mcp-edit-footer">
@@ -58,4 +71,6 @@ export function MCPGrantPermissions({ userId, grantId, clientName, onClose, onMi
       </>}
     </div>}
   </Modal>
+    <DiscardChangesDialog open={discarding} onKeepEditing={() => setDiscarding(false)} onDiscard={onClose} />
+  </>
 }
