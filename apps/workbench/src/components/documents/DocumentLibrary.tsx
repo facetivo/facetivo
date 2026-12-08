@@ -24,7 +24,7 @@ export function DocumentLibrary({ readOnly, drafts, search }: { readOnly: boolea
   return <DirectoryResults
     columns={{ name: t('docs.titleLabel'), meta: t('docs.lastEdited') }}
     pending={library.isPending}
-    error={library.isError ? errorText(library.error) : undefined} onRetry={() => void library.refetch()}
+    error={library.isError && !library.isFetchNextPageError ? errorText(library.error) : undefined} onRetry={() => void library.refetch()}
     empty={pages.length ? undefined : t(query ? 'common.nothingMatches' : drafts ? 'docs.noDrafts' : 'docs.empty')}>
     {pages.map((page) => <ResourceDirectoryLink key={page.id}
       href={space.href(`/doc/${encodeURIComponent(page.id)}`) + (!readOnly && page.hasDraft ? '?edit=1' : '')}
@@ -32,6 +32,9 @@ export function DocumentLibrary({ readOnly, drafts, search }: { readOnly: boolea
       name={page.title || t('docs.untitled')}
       tag={page.hasDraft ? t('docs.draft') : undefined}
       meta={<time dateTime={page.editedAt} title={dateTime(page.editedAt)}>{relative(page.editedAt)}</time>} />)}
-    {library.hasNextPage ? <Button size="sm" loading={library.isFetchingNextPage} onClick={() => void library.fetchNextPage()}>{t('common.loadMore')}</Button> : null}
+    {library.isFetchNextPageError ? <div className="wb-pane-empty" role="alert">
+      {errorText(library.error)}{' '}
+      <Button size="sm" loading={library.isFetchingNextPage} onClick={() => void library.fetchNextPage()}>{t('common.retry')}</Button>
+    </div> : library.hasNextPage ? <Button size="sm" loading={library.isFetchingNextPage} onClick={() => void library.fetchNextPage()}>{t('common.loadMore')}</Button> : null}
   </DirectoryResults>
 }
