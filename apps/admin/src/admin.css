@@ -53,6 +53,27 @@
   color: var(--cui-color-text-primary);
 }
 
+.audit-query-open {
+  display: inline-flex;
+  min-height: 1.5rem;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--cui-color-text-default);
+  font: inherit;
+  cursor: pointer;
+}
+
+.audit-tr:has(.audit-query-open) {
+  cursor: auto;
+}
+
+.audit-query-open:hover time {
+  text-decoration: underline;
+}
+
 @media (max-width: 480px) {
   .admin-overview .kpi-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -1,4 +1,4 @@
-import { FunnelIcon } from '@console/components/icons'
+import { ChevronRightIcon, FunnelIcon } from '@console/components/icons'
 import { useEffect, useId, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import {
@@ -224,20 +224,13 @@ export function QueryLogPage() {
             </thead>
             <tbody>
               {items.map((record: QueryRecord) => (
-                // The whole line opens the statement: it is written to look like one row of a table,
-                // and a row that only responds on three characters is a row people click twice.
-                <tr
-                  key={record.id}
-                  className="audit-tr"
-                  tabIndex={0}
-                  onClick={() => setOpen(record.id)}
-                  onKeyDown={(event) => {
-                    if (event.key !== 'Enter' && event.key !== ' ') return
-                    event.preventDefault()
-                    setOpen(record.id)
-                  }}
-                >
-                  <td className="audit-td-when">{dateTime(record.createdAt)}</td>
+                <tr key={record.id} className="audit-tr">
+                  <td className="audit-td-when"><button type="button" className="audit-query-open" aria-haspopup="dialog"
+                    aria-label={`${t('audit.showStatement')} · ${dateTime(record.createdAt)}`}
+                    onClick={() => setOpen(record.id)}>
+                    <time dateTime={record.createdAt}>{dateTime(record.createdAt)}</time>
+                    <ChevronRightIcon size={13} aria-hidden="true" />
+                  </button></td>
                   <td className="audit-td-name">{record.datasetSlugs?.join(', ') || record.datasetSlug || '—'}</td>
                   <td className="audit-td-name">{record.dataSourceSlug || '—'}</td>
                   <td>
