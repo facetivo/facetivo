@@ -2,7 +2,7 @@ import { useId, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Navigate, useNavigate, useParams } from 'react-router-dom'
-import { Button, Drawer, IconButton, InfoTip, Modal, Spinner } from '@console/components/ui'
+import { Button, Drawer, IconButton, InfoTip, Modal } from '@console/components/ui'
 import { CodeIcon, ConnectorIcon, PlusIcon, RefreshIcon, SearchIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { workbenchApi as api } from '@console/lib/api'
@@ -70,7 +70,11 @@ export default function ExternalToolsPage() {
       </ResourceDirectory>}>{null}</WorkPane>
     {creating || connection ? <ToolConnectionDrawer key={id} connection={connection} editable={manageable}
       onClose={close} onCreated={(created) => navigate(href(created.id), { replace: true })} /> : id ? <Drawer open title={label} className="configuration-drawer" onClose={close}>
-      {manageable && connections.isPending ? <Spinner /> : <p role="alert">{manageable && connections.isError ? errorText(connections.error) : t('error.notFound')}</p>}
+      {manageable && connections.isPending ? <p className="field-hint" role="status">{t('workbench.resourcesWait')}</p> :
+        manageable && connections.isError ? <div className="external-tool-error" role="alert">
+          <p>{errorText(connections.error)}</p>
+          <Button size="sm" loading={connections.isFetching} onClick={() => void connections.refetch()}>{t('common.retry')}</Button>
+        </div> : <p role="alert">{t('error.notFound')}</p>}
     </Drawer> : null}
   </>
 }
