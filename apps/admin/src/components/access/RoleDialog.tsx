@@ -12,6 +12,7 @@ import { ApiError, adminApi as api } from '@console/lib/api'
 import { useToast } from '@console/state/toast'
 import { useAuth } from '@console/state/auth'
 import type { RoleInfo, RoleTranslation, User } from '@console/types'
+import { AdminLoadError, AdminLoading } from '../AdminQueryFeedback'
 
 type Tab = 'members' | 'details' | 'permissions'
 
@@ -38,7 +39,7 @@ export function RoleDialog({
   const [key, setKey] = useState('')
   const [translations, setTranslations] = useState<Record<string, RoleTranslation>>({})
   const [isDefault, setIsDefault] = useState(false)
-  const [granted, setGranted] = useState<Set<string>>(new Set())
+  const [editedPermissions, setEditedPermissions] = useState<Set<string>>()
   const [memberSearch, setMemberSearch] = useState('')
   const [debouncedMemberSearch, setDebouncedMemberSearch] = useState('')
   const [memberPage, setMemberPage] = useState(1)
@@ -52,6 +53,7 @@ export function RoleDialog({
   const permissionsQuery = useQuery({
     queryKey: ['permissions'],
     queryFn: api.permissions,
+    enabled: open && Boolean(role),
     staleTime: 300_000,
   })
 
@@ -82,6 +84,7 @@ export function RoleDialog({
     setKey(role?.key ?? '')
     setTranslations(role?.translations ?? {})
     setIsDefault(role?.isDefault ?? false)
+    setEditedPermissions(undefined)
     setMemberSearch('')
     setDebouncedMemberSearch('')
     setMemberPage(1)
@@ -115,11 +118,6 @@ export function RoleDialog({
       window.removeEventListener('resize', measure)
     }
   }, [comboOpen])
-
-  useEffect(() => {
-    if (!rolePermissionsQuery.data) return
-    setGranted(new Set(rolePermissionsQuery.data.items))
-  }, [rolePermissionsQuery.data])
 
   const canAssign = can('platform:users:update')
   const memberIds = new Set((membersQuery.data?.items ?? []).map((member) => member.id))
@@ -165,9 +163,12 @@ export function RoleDialog({
     () => new Set(rolePermissionsQuery.data?.items ?? []),
     [rolePermissionsQuery.data],
   )
+  const granted = editedPermissions ?? originalPermissions
   const permissionsDirty =
     granted.size !== originalPermissions.size ||
     [...granted].some((item) => !originalPermissions.has(item))
+  const permissionsReady = permissionsQuery.isSuccess && rolePermissionsQuery.isSuccess
+  const permissionFailure = permissionsQuery.isError ? permissionsQuery : rolePermissionsQuery.isError ? rolePermissionsQuery : undefined
 
   const permissionGroups = useMemo(() => {
     const items = permissionsQuery.data?.items ?? []
@@ -218,7 +219,7 @@ export function RoleDialog({
   }
 
   const savePermissions = async () => {
-    if (!role) return
+    if (!role || !permissionsReady) return
     setSaving(true)
     setError('')
     try {
@@ -244,7 +245,7 @@ export function RoleDialog({
   const canSave =
     tab === 'details'
       ? (role ? detailsDirty : Boolean(key.trim())) && (hasName || lockedIdentity)
-      : permissionsDirty && !lockedPermissions
+      : permissionsReady && permissionsDirty && !lockedPermissions
 
   return (
     <Modal
@@ -471,7 +472,8 @@ export function RoleDialog({
             <p className="field-hint">
               {lockedPermissions ? t('access.ownerPermissionsLocked') : t('access.permissionsHint')}
             </p>
-            {permissionGroups.map((group) => (
+            {permissionFailure ? <AdminLoadError error={permissionFailure.error} retrying={permissionFailure.isFetching}
+              retry={() => void permissionFailure.refetch()} /> : !permissionsReady ? <AdminLoading /> : permissionGroups.map((group) => (
               <div className="permission-group" key={group.category}>
                 <p className="permission-group-title">
                   {t(`perm.category.${group.category}` as MessageKey)}
@@ -486,8 +488,8 @@ export function RoleDialog({
                           checked={checked}
                           disabled={saving || lockedPermissions}
                           onChange={() =>
-                            setGranted((current) => {
-                              const next = new Set(current)
+                            setEditedPermissions((current) => {
+                              const next = new Set(current ?? originalPermissions)
                               if (next.has(permission.key)) next.delete(permission.key)
                               else next.add(permission.key)
                               return next
