@@ -916,6 +916,8 @@ export const zh: Record<MessageKey, string> = {
   'shared.includeTools': '包含工具调用',
   'shared.includeToolsHint': '执行过的调用、它发出的 SQL 和返回的行。',
   'shared.revoke': '撤销',
+  'shared.revokeTitle': '撤销这个链接？',
+  'shared.revokeHint': '持有此链接的人将无法再访问。你可以生成新链接重新分享对话。',
   'shared.readOnly': '持有链接的人可以只读方式查看此对话。',
   'shared.unavailable': '这个链接不可用',
   'shared.unavailableHint': '链接可能已过期或被撤销。',

@@ -20,8 +20,10 @@ export function ShareDialog({ conversationId, scope, messages, sqlBlocks = 0, on
   const [published, setPublished] = useState<{ token: string; expiresAt: string; summary: string } | null>(null)
   const [publishing, setPublishing] = useState(false)
   const publishingRef = useRef(false)
-  const revokingRef = useRef(new Set<string>())
-  const [revoking, setRevoking] = useState<Set<string>>(() => new Set())
+  const revokingRef = useRef(false)
+  const [revoking, setRevoking] = useState(false)
+  const [revokeToken, setRevokeToken] = useState<string | null>(null)
+  const [revokeFailure, setRevokeFailure] = useState('')
   const [copied, setCopied] = useState(false)
   const [failure, setFailure] = useState('')
   const mounted = useRef(true)
@@ -54,20 +56,28 @@ export function ShareDialog({ conversationId, scope, messages, sqlBlocks = 0, on
     } catch (error) { if (mounted.current) setFailure(errorText(error)) }
     finally { publishingRef.current = false; if (mounted.current) setPublishing(false) }
   }
-  const revoke = async (token: string) => {
-    if (revokingRef.current.has(token)) return
-    revokingRef.current.add(token)
-    setRevoking(new Set(revokingRef.current))
-    setFailure('')
+  const requestRevoke = (token: string) => {
+    setRevokeToken(token)
+    setRevokeFailure('')
+  }
+  const revoke = async () => {
+    if (!revokeToken || revokingRef.current) return
+    const token = revokeToken
+    revokingRef.current = true
+    setRevoking(true)
+    setRevokeFailure('')
     try {
       await api.revokeConversationShare(token)
       client.setQueryData<Awaited<ReturnType<typeof api.conversationShares>>>(key,
         (previous) => previous ? { shares: previous.shares.filter((one) => one.token !== token) } : previous)
-      if (mounted.current) setPublished((previous) => previous?.token === token ? null : previous)
-    } catch (error) { if (mounted.current) setFailure(errorText(error)) }
+      if (mounted.current) {
+        setPublished((previous) => previous?.token === token ? null : previous)
+        setRevokeToken(null)
+      }
+    } catch (error) { if (mounted.current) setRevokeFailure(errorText(error)) }
     finally {
-      revokingRef.current.delete(token)
-      if (mounted.current) setRevoking(new Set(revokingRef.current))
+      revokingRef.current = false
+      if (mounted.current) setRevoking(false)
     }
   }
   const copy = async (token: string) => {
@@ -79,16 +89,16 @@ export function ShareDialog({ conversationId, scope, messages, sqlBlocks = 0, on
       copyTimer.current = window.setTimeout(() => setCopied(false), 1400)
     } catch (error) { if (mounted.current) setFailure(errorText(error)) }
   }
-  const close = () => { if (!publishingRef.current && !revokingRef.current.size) onClose(Boolean(published)) }
-  return <Modal open onClose={close} size="sm" title={t('shared.title')} footer={published ? <>
-    <Button variant="ghost" loading={revoking.has(published.token)} disabled={revoking.has(published.token)}
-      onClick={() => void revoke(published.token)}>{t('shared.revoke')}</Button>
+  const close = () => { if (!publishingRef.current && !revokeToken) onClose(Boolean(published)) }
+  const closeRevoke = () => { if (!revokingRef.current) setRevokeToken(null) }
+  return <><Modal open onClose={close} size="sm" title={t('shared.title')} footer={published ? <>
+    <Button variant="ghost" onClick={() => requestRevoke(published.token)}>{t('shared.revoke')}</Button>
     <Button variant="ghost" onClick={() => void copy(published.token)}>{copied ? t('shared.copied') : t('shared.copy')}</Button>
-    <Button variant="primary" disabled={revoking.size > 0} onClick={close}>{t('shared.done')}</Button>
+    <Button variant="primary" onClick={close}>{t('shared.done')}</Button>
   </> : <>
-    <Button variant="ghost" disabled={publishing || revoking.size > 0} onClick={close}>{t('shared.cancel')}</Button>
+    <Button variant="ghost" disabled={publishing} onClick={close}>{t('shared.cancel')}</Button>
     {messages.length ? <Button variant="primary" loading={publishing} disabled={publishing || carried.length === 0}
-      onClick={() => void publish()}>{t('shared.publish')}</Button> : onSelectMessages ? <Button variant="primary" disabled={revoking.size > 0}
+      onClick={() => void publish()}>{t('shared.publish')}</Button> : onSelectMessages ? <Button variant="primary"
       onClick={onSelectMessages}>{t('shared.chooseMessages')}</Button> : null}
   </>}>
     <div className="wb-share-dialog-body">
@@ -126,11 +136,17 @@ export function ShareDialog({ conversationId, scope, messages, sqlBlocks = 0, on
           <div className="wb-published-link-controls">
             <input className="wb-search-input" readOnly value={linkOf(one.token)} aria-label={`${t('shared.link')} ${one.title}`}
               onFocus={(event) => event.currentTarget.select()} />
-            <Button variant="ghost" disabled={revoking.has(one.token)} loading={revoking.has(one.token)}
-              onClick={() => void revoke(one.token)}>{t('shared.revoke')}</Button>
+            <Button variant="ghost" disabled={publishing} onClick={() => requestRevoke(one.token)}>{t('shared.revoke')}</Button>
           </div>
         </li>)}</ul> : <p className="wb-field-hint">{t('shared.noLinks')}</p>}
       {failure ? <span className="wb-settings-error" role="alert">{failure}</span> : null}
     </div>
   </Modal>
+  {revokeToken ? <Modal open onClose={closeRevoke} size="sm" title={t('shared.revokeTitle')} footer={<>
+    <Button variant="ghost" disabled={revoking} onClick={closeRevoke}>{t('shared.cancel')}</Button>
+    <Button variant="danger" loading={revoking} onClick={() => void revoke()}>{t('shared.revoke')}</Button>
+  </>}>
+    <p>{t('shared.revokeHint')}</p>
+    {revokeFailure ? <p className="field-error" role="alert">{revokeFailure}</p> : null}
+  </Modal> : null}</>
 }

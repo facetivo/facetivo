@@ -921,6 +921,8 @@ export const en = {
   'shared.includeTools': 'Include tool calls',
   'shared.includeToolsHint': 'The calls that ran, the SQL they sent and the rows they returned.',
   'shared.revoke': 'Revoke',
+  'shared.revokeTitle': 'Revoke this link?',
+  'shared.revokeHint': 'Anyone with this link will lose access. You can share the conversation again with a new link.',
   'shared.readOnly': 'Anyone with this link can read this conversation.',
   'shared.unavailable': 'This link is not available',
   'shared.unavailableHint': 'The link may have expired or been revoked.',

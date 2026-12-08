@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { expect, it, vi } from 'vitest'
 import { workbenchApi as api } from '@console/lib/api'
@@ -40,14 +40,18 @@ it('locks buttons while revoking and preserves existing links with visible error
   let reject!: (error: Error) => void
   const revoke = vi.spyOn(api, 'revokeConversationShare').mockReturnValueOnce(new Promise((_resolve, fail) => { reject = fail })).mockResolvedValue(undefined)
   renderDialog([])
-  const button = await screen.findByRole('button', { name: 'shared.revoke' })
+  const request = await screen.findByRole('button', { name: 'shared.revoke' })
+  fireEvent.click(request)
+  const dialog = screen.getByRole('dialog', { name: 'shared.revokeTitle' })
+  expect(revoke).not.toHaveBeenCalled()
+  const button = within(dialog).getByRole('button', { name: 'shared.revoke' })
   fireEvent.click(button)
   expect(button).toBeDisabled()
   fireEvent.click(button)
   expect(revoke).toHaveBeenCalledOnce()
   await act(async () => reject(new Error('Revocation failed')))
-  expect(screen.getByRole('alert')).toHaveTextContent('Revocation failed')
-  expect(screen.getByRole('textbox', { name: 'shared.link Original link' })).toHaveValue(`${window.location.origin}/shared/old`)
+  expect(within(dialog).getByRole('alert')).toHaveTextContent('Revocation failed')
+  expect(screen.getByRole('textbox', { name: 'shared.link Original link', hidden: true })).toHaveValue(`${window.location.origin}/shared/old`)
   fireEvent.click(button)
   await waitFor(() => expect(screen.queryByRole('textbox', { name: 'shared.link Original link' })).toBeNull())
   expect(revoke).toHaveBeenCalledTimes(2)
