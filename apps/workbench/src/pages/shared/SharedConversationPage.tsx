@@ -1,9 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
 import { useParams } from 'react-router-dom'
-import { workbenchApi as api } from '@console/lib/api'
+import { ApiError, workbenchApi as api } from '@console/lib/api'
 import { WORKBENCH_API } from '@console/lib/apiPaths'
 import { useI18n } from '@console/i18n'
-import { Spinner } from '@console/components/ui'
+import { Button, Spinner } from '@console/components/ui'
 import { WorkbenchBrand } from '../../components/WorkbenchBrand'
 import Markdown from '../../components/content/Markdown'
 import InlineMessage from '../chat/thread/InlineMessage'
@@ -24,16 +24,20 @@ export function SharedConversationPage() {
     enabled: token.length > 0,
   })
   const data = share.data?.share
+  const unavailable = share.error instanceof ApiError && [404, 410].includes(share.error.status)
   return (
     <main className="wb-shared">
       <div className="wb-account-brand"><WorkbenchBrand full /></div>
-      {share.isPending ? <div className="wb-shared-state"><Spinner /></div>
-        : share.isError ? (
+      {!data && share.isFetching ? <div className="wb-shared-state" role="status"><Spinner />{t('shared.loading')}</div>
+        : !data ? (
           <div className="wb-shared-state">
-            <h1 className="wb-shared-title">{t('shared.unavailable')}</h1>
-            <p className="wb-settings-hint">{t('shared.unavailableHint')}</p>
+            <div role="alert">
+              <h1 className="wb-shared-title">{t(unavailable ? 'shared.unavailable' : 'shared.loadFailed')}</h1>
+              <p className="wb-settings-hint">{t(unavailable ? 'shared.unavailableHint' : 'shared.loadRetryHint')}</p>
+            </div>
+            {!unavailable ? <Button size="sm" onClick={() => void share.refetch()}>{t('common.retry')}</Button> : null}
           </div>
-        ) : data ? (
+        ) : (
           <div className="wb-thread">
             <header className="wb-shared-head">
               <h1 className="wb-shared-title">{data.title}</h1>
@@ -63,7 +67,7 @@ export function SharedConversationPage() {
               </article>
             )}
           </div>
-        ) : null}
+        )}
     </main>
   )
 }
