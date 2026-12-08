@@ -55,5 +55,19 @@
 .external-tool-member-list { padding-inline: 0.625rem; }
 .external-tool-member-row > :is(svg, button) { flex: none; }
 .external-tool-member-name { min-width: 0; flex: 1; padding-block: 0.375rem; overflow-wrap: anywhere; }
-.external-tool-authorization-item > span:nth-child(2) { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.external-tool-authorization-identity {
+  display: grid;
+  gap: 0.125rem;
+  min-width: 0;
+  flex: 1;
+  padding-block: 0.375rem;
+  overflow-wrap: anywhere;
+  font-size: var(--font-size-sm);
+}
+
+.external-tool-authorization-identity > small {
+  color: rgb(var(--text-secondary));
+  font-size: var(--font-size-xs);
+}
+
 .external-tool-authorization-item > :is(svg, button) { flex: none; }

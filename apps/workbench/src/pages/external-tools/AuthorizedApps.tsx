@@ -39,8 +39,10 @@ export function AuthorizedApps({ onClose }: { onClose: () => void }) {
             const groupName = item.groupId ? space.groups.find((group) => group.id === item.groupId)?.name ?? t('externalTools.teamWorkspace') : t('spaces.personal')
             return <li key={item.id} className="external-tool-operation external-tool-authorization-item">
               <ConnectorIcon size={15} aria-hidden="true" />
-              <span title={item.name}>{item.name}</span>
-              <span className="external-tool-operation-tag" title={groupName}>{groupName}</span>
+              <div className="external-tool-authorization-identity">
+                <span>{item.name}</span>
+                <small>{groupName}</small>
+              </div>
               <IconButton label={`${t('externalTools.revoke')} · ${item.name}`} onClick={() => { setError(''); setSelected(item) }}><TrashIcon size={15} /></IconButton>
             </li>
           })}
