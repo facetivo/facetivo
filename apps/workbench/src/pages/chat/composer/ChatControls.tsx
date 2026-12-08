@@ -325,11 +325,12 @@ export function QuestionPanel({ question, busy, onAnswer, onSkip, scope, phase =
         data-selected={checked.includes(option.label) || undefined}>
         <input className="wb-option-choice" type={question.multiple ? 'checkbox' : 'radio'} name={`${id}-choice`}
           value={option.label} checked={checked.includes(option.label)} disabled={!canEdit}
+          aria-labelledby={`${id}-option-${index}`}
           aria-describedby={option.description ? `${id}-description-${index}` : undefined} onChange={() => {
             updateDraft(toggleQuestionChoice(question, checked, option.label), question.multiple ? own : '')
           }} />
         <span className="wb-option-text">
-          <span className="wb-option-label">{option.label}</span>
+          <span id={`${id}-option-${index}`} className="wb-option-label">{option.label}</span>
           {option.description ? <span id={`${id}-description-${index}`} className="wb-option-desc">{option.description}</span> : null}
         </span>
       </label>)}</div> : null}
