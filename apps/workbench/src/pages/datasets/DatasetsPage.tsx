@@ -110,11 +110,12 @@ export function DatasetsPage() {
   const toggleLabel = compact ? t(listSelected ? 'workbench.layout.backToContent' : 'workbench.layout.backToList', { name: t('nav.datasets') }) : t(open ? 'workbench.layout.hideList' : 'workbench.layout.showList', { name: t('nav.datasets') })
   const activeIndex = loaded.findIndex((one) => one.id === id)
   const refreshFailed = listQuery.isError || (!id && domainsQuery.isError) || detailQuery.isError
+  const refreshCatalog = () => {
+    if (listQuery.isFetchNextPageError) void listQuery.fetchNextPage()
+    else void listQuery.refetch()
+  }
   const refresh = () => {
-    if (catalogReady) {
-      if (listQuery.isFetchNextPageError) void listQuery.fetchNextPage()
-      else void listQuery.refetch()
-    }
+    if (catalogReady) refreshCatalog()
     if (!id) void domainsQuery.refetch()
     if (id) void detailQuery.refetch()
   }
@@ -181,10 +182,14 @@ export function DatasetsPage() {
           <div className="wb-dataset-domain-body">
             {!id ? <DatasetDomainPicker catalog={domainsQuery.data} selected={domainId} onSelect={setDomainId} /> : null}
             <div className="wb-dataset-directory-scroll">
-              {!id && domainsQuery.isError ? <p className="wb-dataset-notice field-error" role="alert">{errorText(domainsQuery.error)}</p> : null}
+              {!id && domainsQuery.isError ? <div className="wb-dataset-notice" role="alert">
+                <p className="field-error">{errorText(domainsQuery.error)}</p>
+                <Button size="sm" loading={domainsQuery.isFetching} onClick={() => void domainsQuery.refetch()}>{t('common.retry')}</Button>
+              </div> : null}
               {!id && selectedDomain?.description ? <p className="wb-dataset-domain-description">{selectedDomain.description}</p> : null}
-              {listQuery.isPending ? <div className="panel-loading"><Spinner /></div> : listQuery.isError && !loaded.length ? <div className="wb-dataset-notice" role="alert">
-                <EmptyState title={t('datasets.catalogLoadError')} description={errorText(listQuery.error)} />
+              {listQuery.isPending ? <div className="panel-loading" role="status"><Spinner /></div> : listQuery.isError && !loaded.length ? <div className="wb-dataset-notice" role="alert">
+                <EmptyState title={t('datasets.catalogLoadError')} description={errorText(listQuery.error)}
+                  action={<Button size="sm" loading={listQuery.isFetching} onClick={refreshCatalog}>{t('common.retry')}</Button>} />
               </div> : !loaded.length ? <div className="wb-dataset-notice"><EmptyState title={t(query || catalogDomain !== undefined ? 'datasets.emptyFiltered' : 'datasets.workbenchEmptyTitle')}
                 description={t(query || catalogDomain !== undefined ? 'datasets.emptyFilteredHint' : 'datasets.workbenchEmptyDescription')} />{query || (!id && domainId !== undefined) ? <Button onClick={() => {
                   if (id) setFilter('')
@@ -195,17 +200,26 @@ export function DatasetsPage() {
                     ? <h2 title={section.domainName}>{section.domainId ? section.domainName : t('datasets.standaloneDatasets')}</h2> : null}
                   {rows(section.items)}
                 </section>)}
-                {listQuery.isError ? <p className="wb-dataset-notice field-error" role="alert">{errorText(listQuery.error)}</p> : listQuery.hasNextPage ? <>
+                {listQuery.isError ? <div className="wb-dataset-notice" role="alert">
+                  <p className="field-error">{errorText(listQuery.error)}</p>
+                  <Button size="sm" loading={listQuery.isFetching} onClick={refreshCatalog}>{t('common.retry')}</Button>
+                </div> : listQuery.hasNextPage ? <>
                   <LoadMore fetching={listQuery.isFetchingNextPage} onReach={() => void listQuery.fetchNextPage()} /><Button className="wb-dataset-load" size="sm" disabled={listQuery.isFetchingNextPage} onClick={() => void listQuery.fetchNextPage()}>{t('common.loadMore')}</Button>
                 </> : null}
               </>}
             </div>
           </div>
-        </> : detailQuery.isPending ? <div className="panel-loading"><Spinner /></div> : null}
+        </> : detailQuery.isPending ? <div className="panel-loading" role="status"><Spinner /></div> : null}
       </section>
       {id && directoryVisible && !compact ? <PanelResize resize={resize} label={t('workbench.layout.resizePanel', { name: t('datasets.content.directory') })} /> : null}
       {id ? <section ref={inspectorRef} tabIndex={-1} className="wb-dataset-inspector" aria-label={t('datasets.detailTitle')} hidden={!inspectorVisible} inert={!inspectorVisible}>
-        {detailQuery.isPending ? <div className="panel-loading"><Spinner /></div> : detailQuery.isError ? <div className="wb-dataset-notice" role="alert"><EmptyState title={t('datasets.detailLoadError')} description={errorText(detailQuery.error)} /></div> : detail ? <DatasetInspector key={`${home}:${detail.id}`} dataset={detail} domainName={domainName} /> : null}
+        {detailQuery.isPending ? <div className="panel-loading" role="status"><Spinner /></div> : <>
+          {detailQuery.isError ? <div className="wb-dataset-notice" role="alert">
+            <EmptyState title={t('datasets.detailLoadError')} description={errorText(detailQuery.error)}
+              action={<Button size="sm" loading={detailQuery.isFetching} onClick={() => void detailQuery.refetch()}>{t('common.retry')}</Button>} />
+          </div> : null}
+          {detail ? <DatasetInspector key={`${home}:${detail.id}`} dataset={detail} domainName={domainName} /> : null}
+        </>}
       </section> : null}
     </div>
   </main>
