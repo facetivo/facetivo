@@ -37,16 +37,13 @@ type Connector struct {
 	IM *IMConnector `json:"im,omitempty"`
 }
 
-// IMConnector is the IM category's own settings. A webhook keeps only its
-// credential hint. A bot includes its ID and approved group chats.
+// IMConnector carries the credential hint and the Bot ID for WeCom WebSocket.
 type IMConnector struct {
-	BotID        string   `json:"botId"`
-	SecretHint   string   `json:"secretHint"`
-	AllowedChats []string `json:"allowedChats"`
+	BotID      string `json:"botId"`
+	SecretHint string `json:"secretHint"`
 }
 
 type IMDestination struct {
-	Approved   bool      `json:"approved"`
 	ChatType   string    `json:"chatType"`
 	ChatID     string    `json:"chatId"`
 	LastSeenAt time.Time `json:"lastSeenAt"`

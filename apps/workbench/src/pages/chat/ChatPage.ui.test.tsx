@@ -482,7 +482,7 @@ it('declares an approved outbound recipient in conversation settings without sub
   const user = userEvent.setup()
   const bot: Connector = { id: 'bot', ownerId: 'u', category: 'im', kind: 'wecom', name: 'Operations bot',
     status: 'invalid_credentials', enabled: true, lastError: '', createdAt: '', updatedAt: '',
-    im: { botId: 'bot', allowedChats: ['approved'], secretHint: '' } }
+    im: { botId: 'bot', secretHint: '' } }
   const inherited = { id: 'inherited', name: 'Agent alerts', ownerType: 'agent', ownerId: 'agent', enabled: true, kind: 'send',
     connectionId: bot.id, recipient: { chatType: 'single', chatId: 'owner' } } as const
   const outbound = vi.spyOn(api, 'outboundChannels').mockResolvedValue({ bindings: [], inherited: [inherited], connections: [bot] })

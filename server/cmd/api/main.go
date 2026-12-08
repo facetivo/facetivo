@@ -271,10 +271,13 @@ func main() {
 	integrationService := integrations.New(conn, threads, func(ctx context.Context, actorID, id string) (*domain.Connector, error) {
 		return connectorRepo.Connector(ctx, id, actorID)
 	}, cipher)
-	wireIntegrations(threads, connectorsService, integrationService, users)
+	reminders := newConversationReminders(conn, threads)
+	wireIntegrations(threads, connectorsService, integrationService, reminders, users)
 	go threads.RunExecutor(ctx)
 	connectorsService.Start()
+	connectorsService.StartConversationReplies(ctx, threads.ChannelFinalReply)
 	integrationService.Start(ctx)
+	reminders.Start(ctx)
 
 	// Closing a socket is bookkeeping over a map held in this process: no SQL, no
 	// round trip, so it can run often and should, because the TTL it enforces is

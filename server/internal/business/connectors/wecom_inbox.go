@@ -54,7 +54,7 @@ func (i *wecomInbox) accept(ctx context.Context, frame wecomFrame) {
 	case "single":
 		msg.ChatID = msg.From.UserID
 	case "group":
-		if msg.ChatID == "" {
+		if strings.TrimSpace(msg.ChatID) == "" {
 			i.debugCallback(ctx, "missing_group_id")
 			return
 		}
@@ -96,18 +96,13 @@ func (i *wecomInbox) drain(ctx context.Context, key wecomPeer) {
 func (i *wecomInbox) receive(ctx context.Context, callback wecomCallback) {
 	msg := callback.msg
 	c := i.connector
-	// WeCom emits ordinary group callbacks when the bot is mentioned. Discover
-	// the room even on an initial bare @mention so a manager can approve it.
+	// Observe the original chat for explicit outbound bindings and future replies.
 	if err := i.service.store.RememberDestination(ctx, c.ID, c.UpdatedAt, msg.ChatType, msg.ChatID); err != nil {
 		slog.Warn("remember WeCom destination", "connector_id", c.ID, "error", err)
 		return
 	}
 	msg.Text.Content = strings.TrimSpace(msg.Text.Content)
 	if msg.ChatType == "group" {
-		if !containsIMID(c.IM.AllowedChats, msg.ChatID) {
-			i.debugCallback(ctx, "group_not_allowed")
-			return
-		}
 		msg.Text.Content = weComGroupText(msg.Text.Content)
 	}
 	if msg.Text.Content == "" && msg.QuotedContent == "" {

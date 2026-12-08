@@ -11,13 +11,31 @@ Receive direct messages and group mentions from a WeCom intelligent bot. A WebSo
 
 ## Verify private and group chats
 
-Send a short private message and check whether the reply matches the selected mode. To use a group, first mention the bot in that group, refresh the group list in the connection settings, and approve the group. Send another mention with the actual question. A continuing trigger keeps separate context for each group or private sender.
+Send a short private message and check whether the reply matches the selected mode. In a group where the bot is installed, mention it with your question. A matching message starts the enabled trigger, which follows the configured reply mode. A continuing trigger keeps separate context for each group or private sender.
 
 To ask about a message, quote it in WeCom and write your question. Mention the bot in group chats. The Agent receives the quoted text, any voice transcript from WeCom, and a type label for quoted images, files, or videos.
 
+## Ask for a reminder in WeCom
+
+With replies enabled, ask the bot in the original chat. For example, “Check East China inventory again in ten minutes and send me the result here,” or “Remind me tomorrow at 9 a.m. to review inventory.” Reminders run once, within 365 days. Local times use **Asia/Shanghai** by default. Include a time zone if needed.
+
+The bot confirms the time once the reminder is saved. At that time, it uses the Agent’s current permissions and tools to run any requested query again. The result goes only to the chat where you asked. Chat content and reminders stay outside ordinary Workbench conversation and run history. There is no separate outbound channel to configure for this reminder.
+
+If a delivery acknowledgement is missing, the bot leaves delivery unconfirmed and does not resend it. Check the original chat for the message.
+
+## Schedule recurring tasks in a WeCom group
+
+In the Workbench WeCom trigger, a workspace manager can enable **Let group members schedule recurring tasks** after choosing a reply mode that sends replies. The setting is off by default.
+
+1. In a group where the bot is installed, mention it and ask for a routine, such as “Check East China inventory here at 9 a.m. every weekday.” Choose daily, Monday through Friday, or specific days of the week. Local times default to **Asia/Shanghai**. You can specify a different time zone.
+2. Within 15 minutes, the requester mentions the bot in the same group and sends the exact `/facetivo routine confirm <id>` command from the proposal. The task starts after confirmation.
+3. Mention the bot and send `/facetivo routine list` to see your tasks in this group. Use `/facetivo routine pause <id>`, `/facetivo routine resume <id>`, or `/facetivo routine cancel <id>` to manage one.
+
+Each run uses the original WeCom conversation as context, including when normal incoming messages start fresh conversations. The bot queries again when the task requires current data, then posts to the same group through the existing connection. Skipped runs are not backfilled. Turning the setting off cancels existing routines. To use a routine again after re-enabling the setting, request and confirm a new one.
+
 ## Diagnose missing replies
 
-Check connection status, trigger settings, group approval, and reply mode. A **Test trigger** run checks the Agent with sample input while skipping external delivery. Real chat content stays outside ordinary conversation and run history.
+Check the connection status, trigger conditions, and reply mode. In a group, check that the bot is installed and that the message mentions it. A **Test trigger** run checks the Agent with sample input while skipping external delivery. Real chat content stays outside ordinary conversation and run history.
 
 If the same Agent uses a tool in Workbench but cannot call it from WeCom, check whether it requires [personal OAuth](./external-tools). Inbound runs exclude those tools.
 

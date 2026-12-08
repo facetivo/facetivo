@@ -55,6 +55,7 @@ type Service struct {
 	putter           Putter
 	pictures         Pictures
 	channelTools     func(context.Context, *domain.User, *domain.Conversation, *domain.TurnSource) ([]tooling.Tool, error)
+	reminderAccess   func(context.Context, string, string) error
 	externalTools    func(context.Context, *domain.User, *domain.Conversation, *domain.TurnSource) ([]tooling.Tool, error)
 	mcpExternalTools func(context.Context, *domain.User, string) ([]tooling.Tool, error)
 	executorSlots    chan struct{}
@@ -240,7 +241,7 @@ func (s *Service) List(ctx context.Context, actor *domain.User, cursor, groupID,
 
 func (s *Service) Get(ctx context.Context, actor *domain.User, id string) (*domain.Conversation, error) {
 	item, err := s.ownedConversation(ctx, actor, id)
-	if err == nil && item.WeComPrivate {
+	if err == nil && item.ChannelPrivate {
 		return nil, httpx.ErrNotFound
 	}
 	return item, err
@@ -266,7 +267,7 @@ func (s *Service) Create(ctx context.Context, actor *domain.User, in CreateConve
 }
 
 func (s *Service) create(ctx context.Context, actor *domain.User, in CreateConversationInput,
-	locale, externalKey, runKey string, weComPrivate bool) (*domain.Conversation, error) {
+	locale, externalKey, runKey string, channelPrivate bool) (*domain.Conversation, error) {
 	title := strings.TrimSpace(in.Title)
 	write := store.ConversationWrite{Asks: true}
 	// A scope has to be a group the author is in: it decides what the run may read.
@@ -354,7 +355,7 @@ func (s *Service) create(ctx context.Context, actor *domain.User, in CreateConve
 	}
 	write.ExternalThreadKey = externalKey
 	write.IntegrationRunKey = runKey
-	write.WeComPrivate = weComPrivate
+	write.ChannelPrivate = channelPrivate
 	var item *domain.Conversation
 	var err error
 	if runKey != "" {

@@ -11,7 +11,7 @@ An inbound webhook starts an Agent from an event. An outbound channel gives an A
 
 ## Give the Agent a destination
 
-Create or choose a suitable outbound connection in **Connections**. Under the Agent’s **Settings → Outbound channels**, choose the connection and give it a recognizable name. You can also add or override a destination from **More actions → Outbound channels** in an existing conversation. For a WeCom WebSocket destination, choose a chat that has already messaged the bot. Group chats also need approval.
+Create or choose a suitable outbound connection in **Connections**. Under the Agent’s **Settings → Outbound channels**, choose the connection and give it a recognizable name. You can also add or override a destination from **More actions → Outbound channels** in an existing conversation. For a WeCom WebSocket destination, choose a chat that has already messaged the bot. To make a group available to select, mention the bot in that group.
 
 Ask the Agent to send specific content to the named destination and check the delivery outcome.
 

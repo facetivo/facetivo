@@ -49,6 +49,7 @@ type TurnSource struct {
 	EventID              string `json:"eventId,omitempty"`
 	TargetConversationID string `json:"targetConversationId,omitempty"`
 	CheckpointID         string `json:"checkpointId,omitempty"`
+	ReminderID           string `json:"reminderId,omitempty"`
 	Test                 bool   `json:"test,omitempty"`
 }
 

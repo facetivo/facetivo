@@ -17,6 +17,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/business/conversations"
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
+	"github.com/facetivo/facetivo/server/internal/platform/schedule"
 	"github.com/facetivo/facetivo/server/internal/platform/workspace"
 )
 
@@ -262,19 +263,19 @@ func (s *Service) scheduleDue(ctx context.Context, now time.Time) error {
 	}
 	for _, item := range selected {
 		b := item.binding
-		plan, err := compileSchedule(*b.Schedule)
+		plan, err := schedule.Compile(*b.Schedule)
 		if err != nil {
 			return fmt.Errorf("invalid stored schedule for %s: %w", b.ID, err)
 		}
 		var next *time.Time
 		when := item.at.UTC()
 		due := true
-		if plan.once == nil {
+		if plan.Once() == nil {
 			// A recurring timer resumes on the current wall minute. A one-shot timer
 			// keeps its original event time when a process restarts after it was due.
 			when = now.UTC().Truncate(time.Minute)
-			due = plan.matches(when)
-			if upcoming := plan.next(now, 1); len(upcoming) > 0 {
+			due = plan.Matches(when)
+			if upcoming := plan.Next(now, 1); len(upcoming) > 0 {
 				next = &upcoming[0]
 			}
 		}

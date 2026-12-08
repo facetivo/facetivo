@@ -3,7 +3,6 @@ package connectors
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"time"
 
@@ -16,7 +15,7 @@ import (
 )
 
 const connectorColumns = `c.id::text,COALESCE(c.owner_id::text,''),COALESCE(c.group_id::text,''),c.category,c.kind,c.name,c.enabled,c.status,c.last_error,c.created_at,c.updated_at,
- COALESCE(im.bot_id,''),COALESCE(im.secret_hint,''),COALESCE(im.allowed_chats,'[]')`
+ COALESCE(im.bot_id,''),COALESCE(im.secret_hint,'')`
 const connectorTable = ` FROM connectors c LEFT JOIN im_connectors im ON im.connector_id=c.id`
 
 // The creator owns a personal connector. A team connector belongs to its workspace.
@@ -25,16 +24,12 @@ const connectorScope = `c.group_id IS NOT DISTINCT FROM NULLIF($2,'')::uuid AND 
 func scanConnector(row interface{ Scan(...any) error }) (*domain.Connector, error) {
 	var c domain.Connector
 	var im domain.IMConnector
-	var chats []byte
 	err := row.Scan(&c.ID, &c.OwnerID, &c.GroupID, &c.Category, &c.Kind, &c.Name, &c.Enabled, &c.Status, &c.LastError, &c.CreatedAt, &c.UpdatedAt,
-		&im.BotID, &im.SecretHint, &chats)
+		&im.BotID, &im.SecretHint)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, platformdb.ErrNotFound
 		}
-		return nil, err
-	}
-	if err = json.Unmarshal(chats, &im.AllowedChats); err != nil {
 		return nil, err
 	}
 	c.IM = &im
@@ -136,7 +131,6 @@ func (s *Repo) SaveConnector(ctx context.Context, c domain.Connector, sealed []b
 	if im == nil {
 		return errors.New("connector settings required")
 	}
-	chats, _ := json.Marshal(im.AllowedChats)
 	if c.ID == "" {
 		c.ID = platformdb.NewID()
 	}
@@ -187,9 +181,8 @@ func (s *Repo) SaveConnector(ctx context.Context, c domain.Connector, sealed []b
 				return httpx.ValidationError(map[string]string{"secret": "Enter the secret for the new Bot ID."})
 			}
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE im_connectors SET bot_id=NULLIF($2,''),secret_ciphertext=COALESCE($3::bytea,secret_ciphertext),secret_hint=$4,
- allowed_chats=$5 WHERE connector_id=$1`,
-			c.ID, im.BotID, sealed, im.SecretHint, chats)
+		_, err = tx.ExecContext(ctx, `UPDATE im_connectors SET bot_id=NULLIF($2,''),secret_ciphertext=COALESCE($3::bytea,secret_ciphertext),secret_hint=$4
+ WHERE connector_id=$1`, c.ID, im.BotID, sealed, im.SecretHint)
 		if err != nil {
 			return err
 		}
@@ -198,9 +191,8 @@ func (s *Repo) SaveConnector(ctx context.Context, c domain.Connector, sealed []b
  VALUES($1,NULLIF($2,'')::uuid,$3,$4,$5,$6,$7,NULLIF($8,'')::uuid)`, c.ID, c.OwnerID, c.Category, c.Kind, c.Name, c.Enabled, status, c.GroupID); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO im_connectors(connector_id,bot_id,secret_ciphertext,secret_hint,allowed_chats)
- VALUES($1,NULLIF($2,''),$3,$4,$5)`,
-			c.ID, im.BotID, sealed, im.SecretHint, chats); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO im_connectors(connector_id,bot_id,secret_ciphertext,secret_hint)
+ VALUES($1,NULLIF($2,''),$3,$4)`, c.ID, im.BotID, sealed, im.SecretHint); err != nil {
 			return err
 		}
 	}
@@ -284,17 +276,10 @@ func (s *Repo) RememberDestination(ctx context.Context, connectorID string, revi
 	}
 	return err
 }
-func (s *Repo) Destinations(ctx context.Context, connectorID, actorID string, availableOnly bool) ([]domain.IMDestination, error) {
-	rows, err := s.db.QueryContext(ctx, `WITH observed AS (
- SELECT d.chat_type,d.chat_id,d.last_seen_at,
-   (d.chat_type='single' OR (d.chat_type='group' AND im.allowed_chats ? d.chat_id)) AS approved
- FROM im_destinations d JOIN connectors c ON c.id=d.connector_id JOIN im_connectors im ON im.connector_id=c.id
- WHERE c.id=$3 AND `+connectorScope+`
- ), discovered AS (
- SELECT * FROM observed WHERE NOT approved AND NOT $4 ORDER BY last_seen_at DESC,chat_type,chat_id LIMIT 200
- )
- SELECT * FROM observed WHERE approved UNION ALL SELECT * FROM discovered
- ORDER BY approved DESC,last_seen_at DESC,chat_type,chat_id`, actorID, workspace.Group(ctx), connectorID, availableOnly)
+func (s *Repo) Destinations(ctx context.Context, connectorID, actorID string) ([]domain.IMDestination, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT d.chat_type,d.chat_id,d.last_seen_at
+ FROM im_destinations d JOIN connectors c ON c.id=d.connector_id WHERE c.id=$3 AND `+connectorScope+`
+ ORDER BY d.last_seen_at DESC,d.chat_type,d.chat_id`, actorID, workspace.Group(ctx), connectorID)
 	if err != nil {
 		return nil, err
 	}
@@ -302,15 +287,10 @@ func (s *Repo) Destinations(ctx context.Context, connectorID, actorID string, av
 	items := []domain.IMDestination{}
 	for rows.Next() {
 		var item domain.IMDestination
-		if err := rows.Scan(&item.ChatType, &item.ChatID, &item.LastSeenAt, &item.Approved); err != nil {
+		if err := rows.Scan(&item.ChatType, &item.ChatID, &item.LastSeenAt); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
 	}
 	return items, rows.Err()
-}
-func (s *Repo) KnownDestination(ctx context.Context, connectorID, chatType, chatID string) (bool, error) {
-	var exists bool
-	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM im_destinations WHERE connector_id=$1 AND chat_type=$2 AND chat_id=$3)`, connectorID, chatType, chatID).Scan(&exists)
-	return exists, err
 }

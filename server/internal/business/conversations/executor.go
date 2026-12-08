@@ -24,10 +24,10 @@ type finalAnswerStream struct {
 
 func (s *finalAnswerStream) tool() tooling.Tool {
 	return tooling.Define(beginFinalAnswer,
-		"Call once when ready to answer the WeCom user. Finish all lookups and actions first. In the next step, write the full user-facing answer as normal assistant text. This tool does not send any text.",
+		"Call once when ready to answer the user. Finish all lookups and actions first. In the next step, write the full user-facing answer as normal assistant text. This tool does not send any text.",
 		func(context.Context, struct{}) (any, error) {
 			s.active = true
-			return "Write the final answer now. It will stream directly to the WeCom chat.", nil
+			return "Write the final answer now. It will stream directly to the originating chat.", nil
 		})
 }
 
@@ -64,6 +64,7 @@ func (s *Service) newRuntime(ctx context.Context, conversation *domain.Conversat
 			AgentID:          conversation.AgentID,
 			Actor:            actor,
 			Unattended:       turn.Source != nil,
+			FreshData:        turn.Source != nil && turn.Source.ReminderID != "",
 			Disclosed:        resident,
 			Turn:             sequence,
 			Schemas:          tools.Schemas(),
@@ -152,7 +153,7 @@ func (s *Service) runSteps(ctx context.Context, conversation *domain.Conversatio
 			// any provisional text. Keep a tool schema for providers that require one
 			// when the prior messages contain tool results.
 			options.Tools = []domain.ToolSpec{rt.Schemas[beginFinalAnswer]}
-			system += "\n\nWrite only the final answer for the WeCom chat. Do not call any tools."
+			system += "\n\nWrite only the final answer for the originating chat. Do not call any tools."
 			publish = rt.finalAnswer.appendText
 		}
 		compacted, result, streamErr := s.streamStep(ctx, client, rt.Actor, conversation, system, history, options, publish)

@@ -53,7 +53,7 @@ func TestWeComDebugAuthorizesOneChatUntilRevoked(t *testing.T) {
 	issuer := New(ctx, repo, nil)
 	socket := New(ctx, NewRepo(pool), nil)
 	c := domain.Connector{ID: db.NewID(), GroupID: group, Category: "im", Kind: "wecom", Name: "Debug bot", Enabled: true,
-		IM: &domain.IMConnector{BotID: "debug-fixture", AllowedChats: []string{"room", "other-room"}}}
+		IM: &domain.IMConnector{BotID: "debug-fixture"}}
 	if err := repo.SaveConnector(ctx, c, []byte("fixture"), true); err != nil {
 		t.Fatal(err)
 	}

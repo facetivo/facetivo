@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"slices"
 	"strings"
 	"time"
 
@@ -18,15 +17,12 @@ import (
 )
 
 func (s *Service) checkRecipient(ctx context.Context, conn *domain.Connector, target *Recipient) error {
-	choose := httpx.ValidationError(map[string]string{"recipient": "Choose a WeCom chat that the bot has seen and is allowed to message."})
+	choose := httpx.ValidationError(map[string]string{"recipient": "Choose a WeCom chat that the bot has seen."})
 	if target == nil || conn.IM == nil {
 		return choose
 	}
 	target.ChatID = strings.TrimSpace(target.ChatID)
 	if target.ChatID == "" || (target.ChatType != "single" && target.ChatType != "group") {
-		return choose
-	}
-	if target.ChatType == "group" && !slices.Contains(conn.IM.AllowedChats, target.ChatID) {
 		return choose
 	}
 	var known bool
@@ -310,7 +306,7 @@ const runColumns = `h.id::text,COALESCE(h.binding_id::text,''),h.binding,h.event
  COALESCE(h.group_id::text,''),h.source_removed,COALESCE(h.final_delivery_status,'')`
 const historyScope = `created_by=$1 AND group_id IS NOT DISTINCT FROM NULLIF($2,'')::uuid
  AND (test OR binding->>'kind' IS DISTINCT FROM 'wecom')
- AND NOT EXISTS (SELECT 1 FROM conversations private_chat WHERE private_chat.id=conversation_id AND private_chat.wecom_private)`
+ AND NOT EXISTS (SELECT 1 FROM conversations private_chat WHERE private_chat.id=conversation_id AND private_chat.channel_private)`
 const historySearch = ` AND ($3='' OR strpos(lower(binding->>'name'),lower($3))>0 OR strpos(lower(event_id),lower($3))>0)`
 const runHistory = `WITH history AS (` + integrationruns.History + `) `
 

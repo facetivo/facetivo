@@ -88,6 +88,7 @@ func (s *Service) runTool(ctx context.Context, rt ToolRuntime, conversationID st
 }
 
 func (s *Service) invokeRecordedTool(ctx context.Context, rt ToolRuntime, call *domain.ToolCall, tool tooling.Tool) error {
+	rt.ToolCallID = call.ID
 	value, err := tool.Invoke(tooling.WithRuntime(ctx, rt.Runtime), json.RawMessage(call.Arguments))
 	if err != nil {
 		// The model asked for something the tool does not do; it gets to read that and retry.

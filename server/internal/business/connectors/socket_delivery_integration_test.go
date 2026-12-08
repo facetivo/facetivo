@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -79,7 +80,7 @@ func testProactiveSocketDelivery(t *testing.T, team bool) {
 	worker := New(ctx, NewRepo(workerPool), cipher)
 	connector := domain.Connector{
 		ID: db.NewID(), OwnerID: owner.ID, Category: "im", Kind: "wecom", Name: "Operations", Enabled: true,
-		IM: &domain.IMConnector{BotID: "relay-test-bot", AllowedChats: []string{"allowed-room"}},
+		IM: &domain.IMConnector{BotID: "relay-test-bot"},
 	}
 	agentID, sender := db.NewID(), owner.ID
 	if team {
@@ -118,8 +119,8 @@ func testProactiveSocketDelivery(t *testing.T, team bool) {
 		t.Fatal("accepted empty direct sender and chat IDs")
 	}
 	if team {
-		in := Inbound{ConnectorID: current.ID, GroupID: current.GroupID, UserID: "approved-user", ChatType: "group",
-			ChatID: "allowed-room", revision: current.UpdatedAt}
+		in := Inbound{ConnectorID: current.ID, GroupID: current.GroupID, UserID: "room-member", ChatType: "group",
+			ChatID: "operations-room", revision: current.UpdatedAt}
 		if err := worker.AuthorizeInbound(context.Background(), in); err != nil {
 			t.Fatalf("team callback lost its workspace: %v", err)
 		}
@@ -128,10 +129,10 @@ func testProactiveSocketDelivery(t *testing.T, team bool) {
 			t.Fatal("callback authorized in another team")
 		}
 	}
-	binding := OutboundBinding{ID: db.NewID(), GroupID: connector.GroupID, ConnectorID: connector.ID, ChatType: "group", ChatID: "allowed-room"}
+	binding := OutboundBinding{ID: db.NewID(), GroupID: connector.GroupID, ConnectorID: connector.ID, ChatType: "group", ChatID: "operations-room"}
 	wireChatType := float64(2)
 	if !team {
-		binding.ChatType, binding.ChatID, wireChatType = "single", "approved-user", 1
+		binding.ChatType, binding.ChatID, wireChatType = "single", "observed-user", 1
 	}
 	if err := producer.store.RememberDestination(ctx, binding.ConnectorID, current.UpdatedAt, binding.ChatType, binding.ChatID); err != nil {
 		t.Fatal(err)
@@ -142,7 +143,7 @@ func testProactiveSocketDelivery(t *testing.T, team bool) {
 		binding.ID, owner.ID, agentID, binding.ConnectorID, binding.GroupID, binding.ChatType, binding.ChatID); err != nil {
 		t.Fatal(err)
 	}
-	// An approved chat may be older than hundreds of other callback senders.
+	// A configured recipient remains selectable despite many newer chat observations.
 	if _, err := producerPool.ExecContext(ctx, `INSERT INTO im_destinations(connector_id,chat_type,chat_id,last_seen_at)
  SELECT $1,'group','discovered-'||n,now()+interval '1 hour' FROM generate_series(1,205) n`, binding.ConnectorID); err != nil {
 		t.Fatal(err)
@@ -150,17 +151,12 @@ func testProactiveSocketDelivery(t *testing.T, team bool) {
 	for _, view := range []struct {
 		manager bool
 		view    string
-		count   int
-	}{{true, "", 201}, {true, "available", 1}, {false, "available", 1}} {
+	}{{true, ""}, {true, "available"}, {false, "available"}} {
 		list, err := producer.Destinations(workspace.WithAccess(ctx, connector.GroupID, view.manager), owner, binding.ConnectorID, view.view)
-		if err != nil || len(list) != view.count || !list[0].Approved || list[0].ChatID != binding.ChatID {
+		if err != nil || len(list) != 206 || !slices.ContainsFunc(list, func(dest domain.IMDestination) bool {
+			return dest.ChatType == binding.ChatType && dest.ChatID == binding.ChatID
+		}) {
 			t.Fatalf("recipient view %v = %d items, %v", view, len(list), err)
-		}
-	}
-	if team {
-		list, err := producer.Destinations(workspace.WithAccess(ctx, connector.GroupID, false), owner, binding.ConnectorID, "")
-		if err != nil || len(list) != 1 || !list[0].Approved {
-			t.Fatalf("member received unapproved chats: %v %v", list, err)
 		}
 	}
 	release, leased, err := worker.store.ConnectorLease(ctx, binding.ConnectorID)

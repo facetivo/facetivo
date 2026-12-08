@@ -430,22 +430,21 @@ func TestPostgresResolvesDeclaredOutboundDestinations(t *testing.T) {
 		}
 		return id
 	}
-	webhookSettings := domain.IMConnector{AllowedChats: []string{}}
+	webhookSettings := domain.IMConnector{}
 	webhook := addConnector(owner.ID, "wecom_webhook", "Status webhook", webhookSettings)
 	replacement := addConnector(owner.ID, "wecom_webhook", "Replacement webhook", webhookSettings)
 	foreign := addConnector(other.ID, "wecom_webhook", "Other user's webhook", webhookSettings)
 	bot := addConnector(owner.ID, "wecom", "Operations bot", domain.IMConnector{
-		BotID: "test-outbound-bot", AllowedChats: []string{"incidents", "unseen"},
+		BotID: "test-outbound-bot",
 	})
 	operator := &Recipient{ChatType: "single", ChatID: "operator"}
 	incidents := &Recipient{ChatType: "group", ChatID: "incidents"}
 	unseen := &Recipient{ChatType: "group", ChatID: "unseen"}
-	forbidden := &Recipient{ChatType: "group", ChatID: "forbidden"}
 	socketConnection, err := connectorRepo.Connector(ctx, bot, owner.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, peer := range []*Recipient{operator, incidents, forbidden} {
+	for _, peer := range []*Recipient{operator, incidents} {
 		if err := connectorRepo.RememberDestination(ctx, bot, socketConnection.UpdatedAt, peer.ChatType, peer.ChatID); err != nil {
 			t.Fatal(err)
 		}
@@ -531,8 +530,6 @@ func TestPostgresResolvesDeclaredOutboundDestinations(t *testing.T) {
 	checkField("", input, "recipient")
 	input.Recipient = unseen
 	checkField("", input, "recipient")
-	input.Recipient = forbidden
-	checkField("", input, "recipient")
 	input.Recipient = operator
 	checkField(agentBot.ID, input, "recipient")
 	input = agentDefault
@@ -544,7 +541,7 @@ func TestPostgresResolvesDeclaredOutboundDestinations(t *testing.T) {
 	}
 	expectBindings(owner.ID, agentID, conversationID, agentDefault, agentBot, conversationBot)
 
-	if _, err := tenant.ExecContext(ctx, `UPDATE im_connectors SET allowed_chats='[]' WHERE connector_id=$1`, bot); err != nil {
+	if _, err := tenant.ExecContext(ctx, `DELETE FROM im_destinations WHERE connector_id=$1 AND chat_type='group'`, bot); err != nil {
 		t.Fatal(err)
 	}
 	expectBindings(owner.ID, agentID, conversationID, agentDefault, conversationBot)
@@ -661,7 +658,7 @@ func TestTeamIntegrationsSeparateResourcesFromExecutionIdentity(t *testing.T) {
 		t.Fatalf("wrong actor or space for manual test: %v", err)
 	}
 
-	connector := domain.Connector{ID: db.NewID(), GroupID: group, Kind: "custom_webhook", Name: "Operations", Category: "im", Enabled: true, IM: &domain.IMConnector{AllowedChats: []string{}}}
+	connector := domain.Connector{ID: db.NewID(), GroupID: group, Kind: "custom_webhook", Name: "Operations", Category: "im", Enabled: true, IM: &domain.IMConnector{}}
 	if err := conns.SaveConnector(manage, connector, []byte("local fixture"), true); err != nil {
 		t.Fatal(err)
 	}

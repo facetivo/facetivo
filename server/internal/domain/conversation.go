@@ -47,7 +47,7 @@ type Conversation struct {
 	AgentVersion     int64  `json:"agentVersion,omitempty"`
 	DataScopeAgentID string `json:"-"`
 	ExternalThread   bool   `json:"externalThread,omitempty"`
-	WeComPrivate     bool   `json:"-"`
+	ChannelPrivate   bool   `json:"-"`
 	// HandbookDefaults holds the selection captured when this conversation was started.
 	HandbookDefaults HandbookDefaults `json:"-"`
 	// Tools is the allowlist copied from the agent. Nil means every tool and an empty list means

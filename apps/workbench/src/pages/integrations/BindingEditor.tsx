@@ -87,6 +87,7 @@ export function BindingEditor({ owner, binding, connectors, endpoints, kinds = a
   const onSavingChange = trigger?.onSavingChange
   const triggerEditor = Boolean(trigger)
   const formId = useId()
+  const recurringHelpId = useId()
   useEffect(() => { onDirtyChange?.(dirty) }, [dirty, onDirtyChange])
   useEffect(() => { onSavingChange?.(saving) }, [saving, onSavingChange])
   useEffect(() => () => { onDirtyChange?.(false); onSavingChange?.(false) }, [onDirtyChange, onSavingChange])
@@ -147,7 +148,10 @@ export function BindingEditor({ owner, binding, connectors, endpoints, kinds = a
       input.recipient = fixedDestination ? (binding ?? override)?.recipient
         : recipient ? { chatType: recipient.chatType, chatId: recipient.chatId } : undefined
     }
-    if (kind === 'wecom') input.replyMode = replyMode
+    if (kind === 'wecom') {
+      input.replyMode = replyMode
+      input.allowRecurringReminders = replyMode !== 'off' && draft.allowRecurringReminders === true
+    }
     if (kind !== 'send') {
       input.context = context
       input.input = draft.input
@@ -348,6 +352,14 @@ export function BindingEditor({ owner, binding, connectors, endpoints, kinds = a
             help={t(draft.kind === 'wecom' ? 'integrations.replyHelp' : 'integrations.sendHelp')} error={fields.outboundInstructions} validation={tooLong(draft.outboundInstructions?.trim(), 4000)}>
             <Textarea rows={3} maxLength={4000} value={draft.outboundInstructions ?? ''} onChange={(e) => update('outboundInstructions', e.target.value)} />
           </Field>}
+          {wecom && replyMode !== 'off' && <div>
+            <label className="wb-checkbox">
+              <input type="checkbox" checked={draft.allowRecurringReminders === true} aria-describedby={recurringHelpId}
+                onChange={(event) => update('allowRecurringReminders', event.target.checked)} />
+              {t('integrations.allowRecurringReminders')}
+            </label>
+            <p className="field-hint" id={recurringHelpId}>{t('integrations.recurringRemindersHelp')}</p>
+          </div>}
         </section>}
         {error && <p role="alert" className="field-error">{error}</p>}
       </fieldset>

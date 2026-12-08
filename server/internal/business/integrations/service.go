@@ -18,6 +18,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/domain"
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
+	"github.com/facetivo/facetivo/server/internal/platform/schedule"
 	"github.com/facetivo/facetivo/server/internal/platform/secret"
 	"github.com/facetivo/facetivo/server/internal/platform/workspace"
 	"github.com/google/uuid"
@@ -58,6 +59,8 @@ type Binding struct {
 	OwnerName             string            `json:"ownerName,omitempty"`
 	OwnerNames            map[string]string `json:"ownerNames,omitempty"`
 	OwnerGroupID          string            `json:"ownerGroupId,omitempty"`
+
+	AllowRecurringReminders bool `json:"allowRecurringReminders,omitempty"`
 }
 
 func (b Binding) WeComReplyMode() WeComReplyMode {
@@ -206,6 +209,7 @@ func (s *Service) SaveBinding(ctx context.Context, actor, id string, b Binding) 
 		b.ReplyMode = b.WeComReplyMode()
 		b.OutboundEnabled = b.ReplyMode != WeComReplyOff
 	}
+	b.AllowRecurringReminders = b.Kind == "wecom" && b.OutboundEnabled && b.AllowRecurringReminders
 	if len(b.Input) > 8000 || len(b.Instructions) > 8000 {
 		return b, httpx.ValidationError(map[string]string{"input": "The input template and instructions are too long."})
 	}
@@ -216,15 +220,15 @@ func (s *Service) SaveBinding(ctx context.Context, actor, id string, b Binding) 
 		if b.Schedule == nil {
 			return b, httpx.ValidationError(map[string]string{"schedule": "Choose an execution schedule."})
 		}
-		plan, err := compileSchedule(*b.Schedule)
+		plan, err := schedule.Compile(*b.Schedule)
 		if err != nil {
 			return b, httpx.ValidationError(map[string]string{"schedule": err.Error()})
 		}
 		if b.Enabled {
-			if plan.once != nil {
-				when := plan.once.UTC()
+			if once := plan.Once(); once != nil {
+				when := once.UTC()
 				next = &when
-			} else if times := plan.next(time.Now(), 1); len(times) > 0 {
+			} else if times := plan.Next(time.Now(), 1); len(times) > 0 {
 				next = &times[0]
 			}
 		}
@@ -333,6 +337,11 @@ func (s *Service) SaveBinding(ctx context.Context, actor, id string, b Binding) 
 		}
 		return b, translate(err)
 	}
+	if id != "" && b.Kind == "wecom" {
+		if err := connectors.RevokeWeComConversationRoutines(ctx, tx, b.ID); err != nil {
+			return b, translate(err)
+		}
+	}
 	if err = tx.Commit(); err != nil {
 		return b, translate(err)
 	}
@@ -409,8 +418,8 @@ func (s *Service) DeleteEndpoint(ctx context.Context, actor, id string) error {
 
 func withPreview(b Binding, now time.Time) Binding {
 	if b.Schedule != nil {
-		if plan, err := compileSchedule(*b.Schedule); err == nil {
-			b.NextRuns = plan.next(now, 3)
+		if plan, err := schedule.Compile(*b.Schedule); err == nil {
+			b.NextRuns = plan.Next(now, 3)
 		}
 	}
 	return b

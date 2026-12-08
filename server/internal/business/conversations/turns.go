@@ -379,7 +379,7 @@ func (s *Service) emitContext(ctx context.Context, cid string) error {
 	if err != nil {
 		return err
 	}
-	if conversation.WeComPrivate {
+	if conversation.ChannelPrivate {
 		return nil
 	}
 	actor, err := s.users.Get(ctx, conversation.CreatedBy)
@@ -410,11 +410,17 @@ func (s *Service) executeSteps(ctx context.Context, turn *domain.Turn, turnTools
 			return err
 		}
 	}
+	reminder := turn.Source != nil && turn.Source.ReminderID != ""
+	if reminder {
+		if err := s.prepareReminderTurn(ctx, actor, conversation, turn.Source); err != nil {
+			return err
+		}
+	}
 	message, err := s.repo.GetMessage(ctx, turn.UserMessageID)
 	if err != nil {
 		return err
 	}
-	if turn.StepIndex == 0 && !conversation.WeComPrivate {
+	if turn.StepIndex == 0 && !conversation.ChannelPrivate {
 		s.nameInBackground(ctx, conversation, message.Content)
 	}
 	item, err := s.providers.Get(ctx, conversation.Provider)
@@ -426,7 +432,7 @@ func (s *Service) executeSteps(ctx context.Context, turn *domain.Turn, turnTools
 		return err
 	}
 	// The source may add a callback reply alongside ordinary declared destinations.
-	if s.channelTools != nil && (turn.Source == nil || !turn.Source.Test) {
+	if s.channelTools != nil && !reminder && (turn.Source == nil || !turn.Source.Test) {
 		configured, err := s.channelTools(ctx, actor, conversation, turn.Source)
 		if err != nil {
 			return err

@@ -44,7 +44,7 @@ func (s *ConnectorService) AuthorizeInbound(ctx context.Context, in Inbound) err
 			return nil
 		}
 	case "group":
-		if containsIMID(connector.IM.AllowedChats, in.ChatID) {
+		if strings.TrimSpace(in.ChatID) != "" {
 			return nil
 		}
 	}

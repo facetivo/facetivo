@@ -10,16 +10,15 @@ Configure **Outbound channels** in the Agent's settings, or open **More actions*
 composer to review and override channels. A conversation with an Agent also links to the
 Agent's configuration.
 
-A trigger runs with the current permissions of the account that set it up. Connections keep
-their credentials and approved recipients in one place. The same WeCom WebSocket connection
-can receive messages, reply to the chat that sent a message, and send proactively to a configured
-recipient.
+A trigger runs with the current permissions of the account that set it up. Connections store
+credentials. The same WeCom WebSocket connection can receive messages, reply to the originating
+chat, and send proactively to a recipient configured on an outbound channel.
 
 | Trigger | What it does |
 | --- | --- |
 | Schedule | Starts an Agent or conversation at a calendar time |
 | Inbound Webhook | Starts an Agent or conversation after a signed JSON event matches |
-| WeCom WebSocket | Starts an Agent or conversation on a matching direct message or mention in an approved group |
+| WeCom WebSocket | Starts an Agent on a matching direct message or a mention in a group where the bot is installed |
 
 ## Trigger context
 
@@ -83,8 +82,8 @@ resolved with the current account's access to the connections.
 
 The Agent sees the destination labels and the conditions from its current declarations. It
 decides whether to call `channel_send` and writes the outbound text. For a WeCom WebSocket
-destination, choose a chat that has already contacted the bot. Group chats also require approval
-in the connection settings. You can change a declaration's name or conditions. Create a
+destination, choose a chat that has already contacted the bot. Mention the bot in a group to make
+that group available to select. You can change a declaration's name or conditions. Create a
 declaration to choose a different destination.
 
 Choose a reply mode on the WeCom trigger. **Reply tool** adds `channel_reply` and any
@@ -96,15 +95,52 @@ answer. Reasoning and tool output stay internal. **No reply** leaves the chat un
 Existing triggers with replies enabled use the reply tool.
 
 WeCom controls who can send a direct message to the bot. A direct message can start the
-connection's enabled trigger when the message matches its conditions. For group chats, ask a
-member to @mention the bot once. Refresh the group list in the connection settings and approve that
-chat. A group member can then start a request with an
-@mention followed by the question. Each chat's messages run in order, while separate chats can
-run independently.
+connection's enabled trigger when it matches the trigger conditions. In a group where the bot is
+installed, mention it with the request. A matching mention starts the trigger and follows the
+configured reply mode. Each chat's messages run in order, while separate chats can run
+independently.
 
 Temporary disconnects retry automatically. If credentials are rejected, check the Bot ID and
 Bot Secret and save the connection. If another WebSocket client has taken over the same bot,
 disconnect that client before saving to reconnect.
+
+## WeCom chat reminders
+
+In a live chat with replies enabled, a user can explicitly ask the bot for a one-time follow-up.
+For example, “Check East China inventory again in ten minutes and send me the result here.” The bot
+can also schedule an exact date and time within the next 365 days. Local times use **Asia/Shanghai**
+by default. Users can specify a different time zone in the request.
+
+Each reminder is scoped to its original chat and stored separately from Workbench's configured
+Schedule automation. The bot confirms the due time after saving the reminder. At the due time, it
+uses the current Agent tools and permissions to run any requested query again and send the result
+to that chat. The existing inbound connection and its reply-enabled rule are sufficient. Each
+reminder needs no additional outbound binding. Workbench's ordinary conversations and run history
+exclude these private chat records.
+
+The scheduling confirmation does not confirm message delivery. Delivery waits for the original
+bot connection to be active within the reminder's delivery window. If the receipt is unknown, the
+bot leaves it unconfirmed and does not resend. Check the original chat for the message.
+
+## Recurring tasks in WeCom groups
+
+A workspace manager can enable **Let group members schedule recurring tasks** in a WeCom trigger
+with replies enabled. This setting is off by default. In a group where the bot is installed, a
+member can mention it and ask for a recurring task such as “Check East China inventory here at
+9 a.m. every weekday.” Choose daily, Monday through Friday, or specific days of the week. The
+schedule uses an IANA time zone and defaults to **Asia/Shanghai**.
+
+To activate the proposal, the requester must mention the bot in the same group and send the exact
+`/facetivo routine confirm <id>` command within 15 minutes. To view your routines in that group,
+mention the bot and send `/facetivo routine list`. Use `/facetivo routine pause <id>`,
+`/facetivo routine resume <id>`, or `/facetivo routine cancel <id>` to manage a routine you requested.
+
+Each run reads the original private WeCom conversation as context, including when the inbound
+trigger starts a fresh conversation for each new message. The Agent uses its current tools and
+permissions to run any requested query again and posts to the original group through the existing
+connection. The routine needs no outbound binding. Skipped occurrences are not backfilled.
+Turning the setting off cancels existing routines. To run one again after re-enabling the setting,
+request and confirm a new routine.
 
 ## Debug a WeCom chat
 
@@ -112,8 +148,8 @@ On a saved WeCom WebSocket connection, open **Debug** and generate a command. Th
 owner or a team manager chooses whether to include history and how long the authorization
 lasts, from 1 to 120 minutes. The one-use command expires in five minutes.
 
-Send the `/facetivo debug <token>` command to the bot in the chat being debugged. In an approved
-group, @mention the bot before the command. The sender can override the initial options with
+Send the `/facetivo debug <token>` command to the bot in the chat being debugged. In a group,
+@mention the bot before the command. The sender can override the initial options with
 `--history`, `--no-history`, or `--ttl=15m`. Authorization covers only that chat's messages
 with the bot and can be revoked in the chat with `/facetivo debug stop`. In a group, any member may
 revoke. The person who generated the command can also revoke it in Workbench.

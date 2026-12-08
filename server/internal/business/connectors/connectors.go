@@ -38,17 +38,19 @@ type ConnectorInput struct {
 
 // IMConnectorInput is the IM category's settings on a create/update request.
 type IMConnectorInput struct {
-	BotID        string   `json:"botId"`
-	AllowedChats []string `json:"allowedChats"`
-	MentionName  string   `json:"mentionName"` // Accepted from older clients.
+	BotID string `json:"botId"`
+	// Accepted from older clients.
+	LegacyAllowedChats []string `json:"allowedChats,omitempty"`
+	MentionName        string   `json:"mentionName"`
 }
 
-// Inbound is an authenticated text callback after group admission and deduplication.
+// Inbound is an authenticated text callback after deduplication.
 type Inbound struct {
 	ConnectorID   string
 	ConnectorName string
 	OwnerID       string
 	GroupID       string
+	BotID         string
 	MsgID         string
 	ReqID         string
 	ChatType      string
@@ -145,7 +147,7 @@ func (s *ConnectorService) Destinations(ctx context.Context, actor *domain.User,
 	if _, err := s.Get(ctx, actor, id); err != nil {
 		return nil, err
 	}
-	return s.store.Destinations(ctx, id, actor.ID, view == "available" || !workspace.CanManage(ctx))
+	return s.store.Destinations(ctx, id, actor.ID)
 }
 func (s *ConnectorService) Save(ctx context.Context, actor *domain.User, id string, in ConnectorInput) (*domain.Connector, error) {
 	if !workspace.CanManage(ctx) {
@@ -203,34 +205,6 @@ func (s *ConnectorService) Save(ctx context.Context, actor *domain.User, id stri
 	if in.Secret == "" && prev == nil {
 		fields["secret"] = "Enter the Bot Secret from WeCom."
 	}
-	chats := []string{}
-	seenChats := map[string]bool{}
-	for _, raw := range in.IM.AllowedChats {
-		chat := strings.TrimSpace(raw)
-		if chat == "" || len(chat) > 128 {
-			fields["allowedChats"] = "Choose a valid group ID."
-			continue
-		}
-		if seenChats[chat] {
-			continue
-		}
-		seenChats[chat] = true
-		chats = append(chats, chat)
-		if prev != nil {
-			known, err := s.store.KnownDestination(ctx, prev.ID, "group", chat)
-			if err != nil {
-				return nil, err
-			}
-			if !known {
-				fields["allowedChats"] = "Only groups that already mentioned the bot can be approved."
-			}
-		} else {
-			fields["allowedChats"] = "Connect the bot first, then approve observed groups."
-		}
-	}
-	if len(chats) > 100 {
-		fields["allowedChats"] = "Approve at most 100 groups."
-	}
 	if len(fields) > 0 {
 		return nil, httpx.ValidationError(fields)
 	}
@@ -247,8 +221,7 @@ func (s *ConnectorService) Save(ctx context.Context, actor *domain.User, id stri
 		}
 		hint = secret.Hint(in.Secret)
 	}
-	c := domain.Connector{Kind: "wecom", IM: &domain.IMConnector{BotID: in.IM.BotID, SecretHint: hint,
-		AllowedChats: chats}}
+	c := domain.Connector{Kind: "wecom", IM: &domain.IMConnector{BotID: in.IM.BotID, SecretHint: hint}}
 	return s.saveConnector(ctx, actor, prev, in, c, sealed)
 }
 
@@ -264,9 +237,6 @@ func (s *ConnectorService) saveConnector(ctx context.Context, actor *domain.User
 	}
 	connector.Category, connector.Name = in.Category, in.Name
 	connector.Enabled = in.Enabled == nil || *in.Enabled
-	if connector.IM.AllowedChats == nil {
-		connector.IM.AllowedChats = []string{}
-	}
 	if err := s.store.SaveConnector(ctx, connector, sealed, prev == nil); err != nil {
 		if strings.Contains(err.Error(), "im_connectors_bot_id_key") {
 			return nil, httpx.ValidationError(map[string]string{"botId": "This Bot ID is already connected."})
@@ -662,14 +632,6 @@ func (s *ConnectorService) connect(ctx context.Context, c domain.Connector, botS
 	}
 	return context.Cause(ctx)
 }
-func containsIMID(ids []string, id string) bool {
-	for _, one := range ids {
-		if one == id {
-			return true
-		}
-	}
-	return false
-}
 
 // WeCom routes ordinary group callbacks to the bot that was mentioned.
 // Remove the leading display mention when it is present, for the message sent to the Agent.
@@ -715,13 +677,13 @@ func (s *ConnectorService) releaseUnacknowledged(id, msgID string) {
 }
 
 // dispatch hands an inbound message to the registered handler. The connector
-// has already deduplicated it and checked group admission.
+// has already observed the chat and deduplicated the message.
 func (s *ConnectorService) dispatch(ctx context.Context, c domain.Connector, w *wecomSocket,
 	reqID string, msg wecomMessage) {
 	ctx = workspace.WithGroup(ctx, c.GroupID)
 	in := Inbound{
 		ConnectorID: c.ID, ConnectorName: c.Name, OwnerID: c.OwnerID, GroupID: c.GroupID,
-		MsgID: msg.MsgID, ReqID: reqID,
+		BotID: msg.BotID, MsgID: msg.MsgID, ReqID: reqID,
 		ChatType: msg.ChatType, ChatID: msg.ChatID, UserID: msg.From.UserID,
 		Content: msg.Text.Content, QuotedContent: msg.QuotedContent, revision: c.UpdatedAt,
 	}

@@ -21,6 +21,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/domain"
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
+	"github.com/facetivo/facetivo/server/internal/platform/secret"
 	"github.com/facetivo/facetivo/server/internal/platform/tooling"
 	"github.com/facetivo/facetivo/server/internal/platform/workspace"
 	"github.com/gorilla/websocket"
@@ -33,6 +34,56 @@ func TestConnectorCategoryRequired(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "category") {
 			t.Errorf("category %q: got %v, want validation error", category, err)
 		}
+	}
+}
+
+func TestWeComSaveIgnoresLegacyGroupSettings(t *testing.T) {
+	pool := connectorTestPool(t, 4)
+	ctx := context.Background()
+	owner, err := accounts.NewRepo(pool).Create(ctx, accounts.CreateParams{
+		Username: "wecom-legacy", Name: "WeCom owner", Role: domain.RoleOwner, Status: domain.StatusActive,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := secret.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cipher, err := secret.NewCipher(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := New(ctx, NewRepo(pool), cipher)
+	var input ConnectorInput
+	request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"category":"im","kind":"wecom","name":"WeCom",
+ "enabled":false,"secret":"fixture-secret","im":{"botId":"old-client-bot","allowedChats":["any-room"]}}`))
+	if err := httpx.DecodeJSON(request, &input); err != nil {
+		t.Fatalf("legacy client request could not be decoded: %v", err)
+	}
+	connector, err := service.Save(ctx, owner, "", input)
+	if err != nil {
+		t.Fatalf("legacy client could not save its connector: %v", err)
+	}
+	assertStored := func(want string) {
+		t.Helper()
+		var value string
+		if err := pool.QueryRowContext(ctx, `SELECT allowed_chats::text FROM im_connectors WHERE connector_id=$1`, connector.ID).Scan(&value); err != nil || value != want {
+			t.Fatalf("legacy column = %q, want %q: %v", value, want, err)
+		}
+	}
+	assertStored(`[]`)
+	if _, err := pool.ExecContext(ctx, `UPDATE im_connectors SET allowed_chats='["historical-room"]' WHERE connector_id=$1`, connector.ID); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := service.Save(ctx, owner, connector.ID, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertStored(`["historical-room"]`)
+	response, err := json.Marshal(updated)
+	if err != nil || bytes.Contains(response, []byte(`"allowedChats"`)) {
+		t.Fatalf("connector response exposes legacy approval settings: %s, %v", response, err)
 	}
 }
 
@@ -87,7 +138,7 @@ func TestConnectorStorageUsesParentIdentity(t *testing.T) {
 	connector := domain.Connector{
 		ID: platformdb.NewID(), OwnerID: owner.ID, Category: "im", Kind: "wecom_webhook",
 		Name: "Webhook", Enabled: true,
-		IM: &domain.IMConnector{SecretHint: "configured", AllowedChats: []string{}},
+		IM: &domain.IMConnector{SecretHint: "configured"},
 	}
 	secret := []byte("sealed test credential")
 	if err := repo.SaveConnector(ctx, connector, secret, true); err != nil {

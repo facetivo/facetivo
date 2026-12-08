@@ -175,7 +175,7 @@ func submittedTurn(ctx context.Context, reader turnReader, cid, key string) (*do
 }
 
 func (r *Repo) SubmitTurn(ctx context.Context, cid, actor, key, content, locale string, evidence []domain.BriefEvidence) (*domain.Turn, *domain.Message, error) {
-	return r.submitTurn(ctx, cid, actor, key, content, locale, "", evidence, nil, false, "")
+	return r.submitTurn(ctx, cid, actor, key, content, locale, "", evidence, nil, false, "", false)
 }
 
 // SubmitInboundTurn gives the initial lease to the process that received the event, where the
@@ -187,17 +187,23 @@ func (r *Repo) SubmitInboundTurn(ctx context.Context, cid, actor, key, content, 
 
 func (r *Repo) SubmitChannelInbound(ctx context.Context, cid, actor, key, content, locale, instructions string,
 	source domain.TurnSource, fixedPeerKey string) (*domain.Turn, *domain.Message, error) {
-	return r.submitTurn(ctx, cid, actor, key, content, locale, instructions, nil, &source, true, fixedPeerKey)
+	return r.submitTurn(ctx, cid, actor, key, content, locale, instructions, nil, &source, true, fixedPeerKey, false)
 }
 
 // SubmitTriggeredTurn joins the ordinary durable turn queue with a trusted event source.
 func (r *Repo) SubmitTriggeredTurn(ctx context.Context, cid, actor, key, content, locale, instructions string,
 	source domain.TurnSource) (*domain.Turn, *domain.Message, error) {
-	return r.submitTurn(ctx, cid, actor, key, content, locale, instructions, nil, &source, false, "")
+	return r.submitTurn(ctx, cid, actor, key, content, locale, instructions, nil, &source, false, "", false)
+}
+
+// SubmitConversationReply queues a turn whose final answer can be picked up by the conversation's channel.
+func (r *Repo) SubmitConversationReply(ctx context.Context, cid, actor, key, content, locale, instructions string,
+	source domain.TurnSource) (*domain.Turn, *domain.Message, error) {
+	return r.submitTurn(ctx, cid, actor, key, content, locale, instructions, nil, &source, false, "", true)
 }
 
 func (r *Repo) submitTurn(ctx context.Context, cid, actor, key, content, locale, instructions string, evidence []domain.BriefEvidence,
-	source *domain.TurnSource, socketLease bool, fixedPeerKey string) (*domain.Turn, *domain.Message, error) {
+	source *domain.TurnSource, socketLease bool, fixedPeerKey string, publishReply bool) (*domain.Turn, *domain.Message, error) {
 	refs := make([]domain.BriefReference, 0, len(evidence))
 	for _, brief := range evidence {
 		refs = append(refs, brief.BriefReference)
@@ -270,10 +276,10 @@ func (r *Repo) submitTurn(ctx context.Context, cid, actor, key, content, locale,
 		status, lease = domain.TurnRunning, platformdb.NewID()
 	}
 	_, err = tx.ExecContext(ctx, `
- INSERT INTO conversation_turns(id,conversation_id,user_message_id,client_message_id,actor_id,locale,status,source,lease_token,heartbeat_at,lease_expires_at,integration_instructions)
+ INSERT INTO conversation_turns(id,conversation_id,user_message_id,client_message_id,actor_id,locale,status,source,lease_token,heartbeat_at,lease_expires_at,integration_instructions,publish_reply)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,NULLIF($9::text,'')::uuid,
- CASE WHEN $9 <> '' THEN now() END,CASE WHEN $9 <> '' THEN now()+interval '30 seconds' END,$10)`,
-		tid, cid, mid, key, actor, locale, string(status), origin, lease, instructions)
+ CASE WHEN $9 <> '' THEN now() END,CASE WHEN $9 <> '' THEN now()+interval '30 seconds' END,$10,$11)`,
+		tid, cid, mid, key, actor, locale, string(status), origin, lease, instructions, publishReply)
 	if err != nil {
 		return nil, nil, err
 	}

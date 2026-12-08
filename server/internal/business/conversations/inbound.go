@@ -25,11 +25,16 @@ type InboundTurnInput struct {
 	AgentID, Content, Locale                string
 	BindingID, ConversationID, CheckpointID string
 	Context, Instructions                   string
-	Test                                    bool
-	ReplyWithAssistant                      bool
-	OnAccepted                              func()
-	OnAnswerDelta                           func(string)
-	OnTurn                                  func(string)
+	// SourcePeerKey identifies the admitted peer. ConversationKey selects a continuing thread.
+	// The channel adapter scopes both keys before it calls the inbound runner.
+	SourcePeerKey, ConversationKey string
+	ChannelPrivate                 bool
+	Test                           bool
+	ReplyWithAssistant             bool
+	OnAccepted                     func()
+	OnAnswerDelta                  func(string)
+	OnTurn                         func(string)
+	BindConversation               func(context.Context, *domain.Turn) error
 }
 
 type ChannelTurnResult struct {
@@ -43,10 +48,10 @@ func externalKey(fields ...string) string {
 	return hex.EncodeToString(key[:])
 }
 
-func (s *Service) externalConversation(ctx context.Context, actor *domain.User, agentID, title, locale, key string, weComPrivate bool) (*domain.Conversation, error) {
+func (s *Service) externalConversation(ctx context.Context, actor *domain.User, agentID, title, locale, key string, channelPrivate bool) (*domain.Conversation, error) {
 	thread, err := s.repo.ExternalConversation(ctx, actor.ID, key)
 	if errors.Is(err, platformdb.ErrNotFound) {
-		return s.create(ctx, actor, CreateConversationInput{AgentID: agentID, Title: title}, locale, key, "", weComPrivate)
+		return s.create(ctx, actor, CreateConversationInput{AgentID: agentID, Title: title}, locale, key, "", channelPrivate)
 	}
 	return thread, err
 }
@@ -62,20 +67,17 @@ func (s *Service) RunChannelInbound(ctx context.Context, actor *domain.User, in 
 	if actor == nil || actor.Status != domain.StatusActive {
 		return nil, httpx.ErrForbidden
 	}
-	if in.ChannelKind == "wecom" && in.ChatType == "single" {
-		in.ChatID = in.SenderID
-	}
 	if in.ConnectorID == "" || in.ChannelKind == "" || in.ChatType == "" || in.ChatID == "" ||
 		in.SenderID == "" || in.EventID == "" || len(in.EventID) > 512 || (in.AgentID == "") == (in.ConversationID == "") {
 		return nil, httpx.ValidationError(map[string]string{"source": "Provide a valid inbound channel and event."})
 	}
-	if in.ChannelKind == "wecom" {
+	if in.ChannelPrivate {
 		if in.Context == "" {
 			in.Context = "fresh"
 		}
 		if in.AgentID == "" || in.CheckpointID != "" || (in.Context != "fresh" && in.Context != "external") ||
-			(in.ChatType != "single" && in.ChatType != "group") {
-			return nil, httpx.ValidationError(map[string]string{"context": "Choose a new or continuing WeCom conversation with an Agent."})
+			(in.Context == "external" && in.ConversationKey == "") {
+			return nil, httpx.ValidationError(map[string]string{"context": "Choose a new or continuing private channel conversation with an Agent."})
 		}
 	}
 	if err := validateIntegrationContent(in.Content); err != nil {
@@ -114,25 +116,21 @@ func (s *Service) RunChannelInbound(ctx context.Context, actor *domain.User, in 
 		clientKey = "inbound:" + externalKey(in.EventID)
 	}
 	var conversation *domain.Conversation
-	if in.ChannelKind == "wecom" {
-		if in.Context == "external" {
-			peerID := in.ChatID
-			if in.ChatType == "single" {
-				peerID = in.SenderID
+	private := in.ChannelPrivate && !in.Test
+	switch {
+	case in.Context == "external" && target.agent != nil && target.checkpoint == nil:
+		key := in.ConversationKey
+		if key == "" {
+			// By default each sender has their own thread, even in a shared chat.
+			key = externalKey(actor.ID, target.agent.ID, target.agent.GroupID, in.ChannelKind, in.ConnectorID, in.ChatType, in.ChatID, in.SenderID)
+			if in.BindingID != "" {
+				key = externalKey(key, in.BindingID)
 			}
-			key := domain.WeComThreadKey(actor.ID, target.agent.ID, target.agent.GroupID, in.ConnectorID, in.BindingID, in.ChatType, peerID)
-			conversation, err = s.externalConversation(ctx, actor, in.AgentID, in.ConnectorName, in.Locale, key, !in.Test)
-		} else {
-			conversation, err = s.create(ctx, actor, CreateConversationInput{AgentID: in.AgentID, Title: in.ConnectorName}, in.Locale, "", eventKey, !in.Test)
 		}
-	} else if in.Context == "external" && target.agent != nil && target.checkpoint == nil {
-		// By default each sender has their own thread, even in a group.
-		key := externalKey(actor.ID, target.agent.ID, target.agent.GroupID, in.ChannelKind, in.ConnectorID, in.ChatType, in.ChatID, in.SenderID)
-		if in.BindingID != "" {
-			key = externalKey(key, in.BindingID)
-		}
-		conversation, err = s.externalConversation(ctx, actor, in.AgentID, in.ConnectorName, in.Locale, key, false)
-	} else {
+		conversation, err = s.externalConversation(ctx, actor, in.AgentID, in.ConnectorName, in.Locale, key, private)
+	case in.Context == "fresh" && in.ChannelPrivate:
+		conversation, err = s.create(ctx, actor, CreateConversationInput{AgentID: in.AgentID, Title: in.ConnectorName}, in.Locale, "", eventKey, private)
+	default:
 		conversation, err = s.triggeredConversation(ctx, actor, target, in.Context, in.ConnectorName, in.Locale, eventKey)
 	}
 	if err != nil {
@@ -140,8 +138,8 @@ func (s *Service) RunChannelInbound(ctx context.Context, actor *domain.User, in 
 	}
 	source := domain.TurnSource{Kind: in.ChannelKind, ConnectorID: in.ConnectorID, ChannelName: in.ConnectorName, ChatType: in.ChatType,
 		BindingID: in.BindingID, EventID: in.EventID, CheckpointID: in.CheckpointID, Test: in.Test, TargetConversationID: in.ConversationID}
-	if in.ChannelKind == "wecom" && !in.Test {
-		source.PeerKey = domain.WeComPeerKey(in.ChatType, in.ChatID)
+	if !in.Test {
+		source.PeerKey = in.SourcePeerKey
 	}
 	var fixedPeerKey string
 	if in.Context == "fixed" {
@@ -156,6 +154,16 @@ func (s *Service) RunChannelInbound(ctx context.Context, actor *domain.User, in 
 	}
 	var assistantReply string
 	if turn.LeaseToken != "" {
+		if in.BindConversation != nil && !in.Test {
+			if err := in.BindConversation(store.WithTurnLease(ctx, turn), turn); err != nil {
+				finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				defer cancel()
+				if finishErr := s.repo.FinishTurn(finish, turn, domain.TurnFailed, "channel_binding_failed", ""); finishErr != nil {
+					return nil, errors.Join(err, finishErr)
+				}
+				return nil, err
+			}
+		}
 		runCtx := ctx
 		if in.Test {
 			tools = nil

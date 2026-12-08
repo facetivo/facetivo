@@ -372,27 +372,6 @@
   margin-bottom: 0.75rem;
 }
 
-.connector-chat-access > .automation-hint {
-  margin: 0;
-}
-
-.connector-chat-list {
-  display: grid;
-  max-block-size: 13rem;
-  overflow-y: auto;
-}
-
-.connector-chat-list label {
-  min-block-size: var(--wb-list-row-height);
-  min-inline-size: 0;
-  border-block-end: 1px solid rgb(var(--border-light));
-}
-
-.connector-chat-list input {
-  flex: none;
-}
-
-.connector-chat-list label span,
 .connector-directory-status > span:last-child {
   min-inline-size: 0;
   overflow: hidden;

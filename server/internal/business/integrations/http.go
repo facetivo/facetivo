@@ -11,6 +11,7 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
+	"github.com/facetivo/facetivo/server/internal/platform/schedule"
 )
 
 type Handler struct {
@@ -138,15 +139,15 @@ func (h *Handler) ReceiveWebhook(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) PreviewSchedule(w http.ResponseWriter, r *http.Request) {
-	var schedule Schedule
-	if err := httpx.DecodeJSON(r, &schedule); err != nil {
+	var spec schedule.Spec
+	if err := httpx.DecodeJSON(r, &spec); err != nil {
 		httpx.Fail(w, r, err)
 		return
 	}
-	plan, err := compileSchedule(schedule)
+	plan, err := schedule.Compile(spec)
 	if err != nil {
 		httpx.Fail(w, r, httpx.ValidationError(map[string]string{"schedule": err.Error()}))
 		return
 	}
-	reply(w, r, http.StatusOK, map[string][]time.Time{"nextRuns": plan.next(time.Now(), 3)}, nil)
+	reply(w, r, http.StatusOK, map[string][]time.Time{"nextRuns": plan.Next(time.Now(), 3)}, nil)
 }

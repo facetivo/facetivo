@@ -37,7 +37,7 @@ func TestRetryUsesOriginalDestinationAndDefiniteReceipt(t *testing.T) {
 	exec(`INSERT INTO conversation_turns(id,conversation_id,user_message_id,client_message_id,actor_id,status) VALUES($1,$2,$3,'turn',$4,'completed')`, turn, chat, msg, owner.ID)
 	threads := conversations.New(store.NewRepo(pool), nil, nil, accounts.NewUserService(repo, "", true))
 	connRepo := connectors.NewRepo(pool)
-	route := domain.Connector{ID: db.NewID(), OwnerID: owner.ID, Category: "im", Kind: "custom_webhook", Name: "Endpoint", Enabled: true, IM: &domain.IMConnector{SecretHint: "configured", AllowedChats: []string{}}}
+	route := domain.Connector{ID: db.NewID(), OwnerID: owner.ID, Category: "im", Kind: "custom_webhook", Name: "Endpoint", Enabled: true, IM: &domain.IMConnector{SecretHint: "configured"}}
 	if err := connRepo.SaveConnector(ctx, route, []byte("first destination"), true); err != nil {
 		t.Fatal(err)
 	}

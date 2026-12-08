@@ -49,7 +49,7 @@ func (s *Service) IntegrationRun(ctx context.Context, actorID, turnID string) (*
 		if err != nil {
 			return err
 		}
-		if thread.CreatedBy != actor.ID || thread.WeComPrivate {
+		if thread.CreatedBy != actor.ID || thread.ChannelPrivate {
 			return httpx.ErrNotFound
 		}
 		if thread.GroupID != workspace.Group(ctx) {

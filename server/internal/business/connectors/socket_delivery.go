@@ -37,7 +37,6 @@ const socketDeliveryAllowed = `EXISTS (
  AND b.config #>> '{recipient,chatType}'=$4 AND b.config #>> '{recipient,chatId}'=$5
  AND c.enabled AND c.kind='wecom' AND c.status NOT IN ('invalid_credentials','replaced')
  AND ($6::timestamptz IS NULL OR c.updated_at=$6)
- AND ($4='single' OR ($4='group' AND im.allowed_chats ? $5))
 )`
 
 // deliverSocket submits an authorized send even when this process does not own the socket.
@@ -120,6 +119,7 @@ func (s *ConnectorService) abortSocketDelivery(ctx context.Context, id string) e
 
 type socketDelivery struct {
 	id, actorID, bindingID, chatType, chatID string
+	turnID                                   string
 	sealed                                   []byte
 	expiresAt                                time.Time
 }
@@ -128,7 +128,7 @@ func (r *Repo) claimSocketDelivery(ctx context.Context, connector domain.Connect
 	var result socketDelivery
 	err := r.db.QueryRowContext(ctx, `
  WITH next AS (
-  SELECT d.id,d.actor_id,d.binding_id,d.chat_type,d.chat_id,d.sealed_content,d.expires_at
+  SELECT d.id,d.actor_id,d.binding_id,d.chat_type,d.chat_id,d.sealed_content,d.expires_at,d.turn_id
   FROM connector_socket_deliveries d
   JOIN connectors c ON c.id=d.connector_id
   WHERE d.connector_id=$1 AND c.enabled AND c.status NOT IN ('invalid_credentials','replaced') AND c.updated_at=$2
@@ -137,9 +137,10 @@ func (r *Repo) claimSocketDelivery(ctx context.Context, connector domain.Connect
  )
  UPDATE connector_socket_deliveries d SET status='sending', sealed_content=NULL
  FROM next WHERE d.id=next.id
- RETURNING next.id::text,next.actor_id::text,next.binding_id::text,next.chat_type,next.chat_id,next.sealed_content,next.expires_at`,
+ RETURNING next.id::text,next.actor_id::text,next.binding_id::text,next.chat_type,next.chat_id,next.sealed_content,next.expires_at,
+ COALESCE(next.turn_id::text,'')`,
 		connector.ID, connector.UpdatedAt).Scan(
-		&result.id, &result.actorID, &result.bindingID, &result.chatType, &result.chatID, &result.sealed, &result.expiresAt)
+		&result.id, &result.actorID, &result.bindingID, &result.chatType, &result.chatID, &result.sealed, &result.expiresAt, &result.turnID)
 	return result, err
 }
 
@@ -154,7 +155,7 @@ func (s *ConnectorService) drainSocketDeliveries(ctx context.Context, connector 
 		if err == nil {
 			status := s.sendClaimedSocketDelivery(ctx, connector, socket, delivery)
 			settle, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-			_, err = s.store.db.ExecContext(settle, `UPDATE connector_socket_deliveries SET status=$2 WHERE id=$1 AND status='sending'`, delivery.id, status)
+			err = s.store.settleSocketDelivery(settle, delivery, status)
 			cancel()
 			if err != nil {
 				slog.Warn("save WeCom delivery receipt", "delivery_id", delivery.id, "error", err)
@@ -172,12 +173,40 @@ func (s *ConnectorService) drainSocketDeliveries(ctx context.Context, connector 
 	}
 }
 
+func (r *Repo) settleSocketDelivery(ctx context.Context, delivery socketDelivery, status string) error {
+	if status == "pending" {
+		// The socket disappeared or changed before any write. Restore the claim's
+		// encrypted payload for the current connection if it still has time to send.
+		_, err := r.db.ExecContext(ctx, `UPDATE connector_socket_deliveries
+ SET status=CASE WHEN expires_at>statement_timestamp() THEN 'pending' ELSE 'rejected' END,
+ sealed_content=CASE WHEN expires_at>statement_timestamp() THEN $2::bytea END
+ WHERE id=$1 AND turn_id=$3 AND status='sending'`, delivery.id, delivery.sealed, delivery.turnID)
+		return err
+	}
+	_, err := r.db.ExecContext(ctx, `UPDATE connector_socket_deliveries SET status=$2 WHERE id=$1 AND status='sending'`, delivery.id, status)
+	return err
+}
+
 func (s *ConnectorService) sendClaimedSocketDelivery(ctx context.Context, connector domain.Connector, socket *wecomSocket, delivery socketDelivery) string {
 	send, cancel := context.WithDeadline(ctx, delivery.expiresAt)
 	defer cancel()
 	var allowed bool
-	err := s.store.db.QueryRowContext(send, `SELECT `+socketDeliveryAllowed, delivery.bindingID, delivery.actorID,
-		connector.ID, delivery.chatType, delivery.chatID, connector.UpdatedAt, connector.GroupID).Scan(&allowed)
+	var err error
+	if delivery.turnID == "" {
+		err = s.store.db.QueryRowContext(send, `SELECT `+socketDeliveryAllowed, delivery.bindingID, delivery.actorID,
+			connector.ID, delivery.chatType, delivery.chatID, connector.UpdatedAt, connector.GroupID).Scan(&allowed)
+	} else {
+		var revision time.Time
+		err = s.store.db.QueryRowContext(send, `SELECT c.updated_at FROM conversation_turns t
+ JOIN conversation_channel_routes p ON p.conversation_id=t.conversation_id JOIN connectors c ON c.id=p.connector_id
+ WHERE t.id=$1 AND t.status='completed' AND t.publish_reply AND t.reply_queued_at IS NOT NULL AND t.actor_id=p.actor_id
+ AND p.connector_id=$2 AND p.actor_id=$3 AND p.binding_id=$4 AND p.peer_type=$5 AND p.peer_id=$6 AND `+wecomConversationReplyAllowed,
+			delivery.turnID, connector.ID, delivery.actorID, delivery.bindingID, delivery.chatType, delivery.chatID).Scan(&revision)
+		if ctx.Err() != nil || (err == nil && !revision.Equal(connector.UpdatedAt)) {
+			return "pending"
+		}
+		allowed = err == nil
+	}
 	if err != nil || !allowed {
 		return "rejected"
 	}
@@ -187,6 +216,9 @@ func (s *ConnectorService) sendClaimedSocketDelivery(ctx context.Context, connec
 		return "rejected"
 	}
 	defer clear(content)
+	if delivery.turnID != "" && ctx.Err() != nil {
+		return "pending"
+	}
 	if send.Err() != nil {
 		return "rejected"
 	}
@@ -209,6 +241,19 @@ func (s *ConnectorService) sendClaimedSocketDelivery(ctx context.Context, connec
 }
 
 func (r *Repo) pruneSocketDeliveries(ctx context.Context) error {
-	_, err := r.db.ExecContext(ctx, `DELETE FROM connector_socket_deliveries WHERE expires_at<now()-interval '5 minutes'`)
+	if err := r.expireConversationDeliveries(ctx); err != nil {
+		return err
+	}
+	_, err := r.db.ExecContext(ctx, `DELETE FROM connector_socket_deliveries WHERE expires_at<now()-interval '5 minutes'
+ AND (turn_id IS NULL OR status IN ('sent','rejected','unknown'))`)
+	return err
+}
+
+func (r *Repo) expireConversationDeliveries(ctx context.Context) error {
+	// Leave a short grace period for a worker already settling a wire receipt.
+	_, err := r.db.ExecContext(ctx, `UPDATE connector_socket_deliveries
+ SET status=CASE WHEN status='pending' THEN 'rejected' ELSE 'unknown' END,sealed_content=NULL
+ WHERE turn_id IS NOT NULL AND (status='pending' AND expires_at<=now()
+ OR status='sending' AND expires_at<=now()-interval '5 seconds')`)
 	return err
 }

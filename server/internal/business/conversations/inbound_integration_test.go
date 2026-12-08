@@ -79,7 +79,7 @@ func TestInboundTurnExposesItsReplyAndDeclaredDestinationsAndDoesNotResendOnRepl
 		t.Fatal(err)
 	}
 	s.WithAgents(&handbookTestAgent{item: agent}).WithChannelTools(func(_ context.Context, _ *domain.User, thread *domain.Conversation, source *domain.TurnSource) ([]tooling.Tool, error) {
-		if source == nil || source.Kind != "wecom" || thread.AgentID != agent.ID {
+		if source == nil || source.Kind != "test-chat" || thread.AgentID != agent.ID {
 			return nil, nil
 		}
 		return []tooling.Tool{tooling.Define("channel_send", "Send published summaries to the declared status channel.", func(context.Context, struct{}) (any, error) {
@@ -93,9 +93,14 @@ func TestInboundTurnExposesItsReplyAndDeclaredDestinationsAndDoesNotResendOnRepl
 		delivered = append(delivered, in.Content)
 		return map[string]bool{"sent": true}, nil
 	})
-	in := InboundTurnInput{ConnectorID: db.NewID(), ConnectorName: "Ops bot", ChannelKind: "wecom",
+	in := InboundTurnInput{ConnectorID: db.NewID(), ConnectorName: "Ops bot", ChannelKind: "test-chat", ChannelPrivate: true,
 		ChatType: "group", ChatID: "private-chat-id", SenderID: "private-sender-id", AgentID: agent.ID,
 		EventID: "event-one", Content: "Send a short status.", Context: "external"}
+	setRouteKeys := func(in *InboundTurnInput) {
+		in.SourcePeerKey = externalKey(in.ChannelKind, in.ChatType, in.ChatID)
+		in.ConversationKey = externalKey(user.ID, in.AgentID, in.ChannelKind, in.ConnectorID, in.ChatType, in.ChatID)
+	}
+	setRouteKeys(&in)
 	for range cap(s.executorSlots) {
 		s.executorSlots <- struct{}{}
 	}
@@ -144,19 +149,18 @@ func TestInboundTurnExposesItsReplyAndDeclaredDestinationsAndDoesNotResendOnRepl
 	}
 	items, _, err := s.List(ctx, user, "", "", "", "", 10)
 	if err != nil || len(items) != 1 || items[0].ID != seed.ID {
-		t.Fatalf("WeCom conversation leaked into Workbench history: %v %v", items, err)
+		t.Fatalf("private channel conversation leaked into Workbench history: %v %v", items, err)
 	}
-	external, err := s.repo.ExternalConversation(ctx, user.ID,
-		externalKey(user.ID, in.AgentID, "", in.ChannelKind, in.ConnectorID, in.BindingID, in.ChatType, in.ChatID))
-	if err != nil || !external.WeComPrivate {
-		t.Fatalf("WeCom conversation was not kept private: %+v %v", external, err)
+	external, err := s.repo.ExternalConversation(ctx, user.ID, in.ConversationKey)
+	if err != nil || !external.ChannelPrivate {
+		t.Fatalf("channel conversation was not kept private: %+v %v", external, err)
 	}
 	if _, err := s.Snapshot(ctx, user, external.ID); !errors.Is(err, httpx.ErrNotFound) {
 		t.Fatalf("Workbench could load a private transcript: %v", err)
 	}
 	turn, err := s.repo.LatestTurn(ctx, external.ID)
 	if err != nil || turn.Status != domain.TurnCompleted || turn.Source == nil ||
-		turn.Source.ChannelName != in.ConnectorName || turn.Source.ConnectorID != in.ConnectorID {
+		turn.Source.ChannelName != in.ConnectorName || turn.Source.ConnectorID != in.ConnectorID || turn.Source.PeerKey != in.SourcePeerKey {
 		t.Fatalf("expected a completed private turn: %+v %v", turn, err)
 	}
 	if _, err := s.IntegrationRun(ctx, user.ID, turn.ID); !errors.Is(err, httpx.ErrNotFound) {
@@ -194,7 +198,11 @@ func TestInboundTurnExposesItsReplyAndDeclaredDestinationsAndDoesNotResendOnRepl
 	}
 	read := func(eventID, context, chatType, chatID, sender string) string {
 		t.Helper()
+		if chatType == "single" {
+			chatID = sender
+		}
 		in.EventID, in.Context, in.ChatType, in.ChatID, in.SenderID = eventID, context, chatType, chatID, sender
+		setRouteKeys(&in)
 		result, err := s.RunChannelInbound(ctx, user, in, reply)
 		if err != nil || result.Turn.Status != domain.TurnCompleted {
 			t.Fatalf("inbound %q: %+v %v", eventID, result, err)
@@ -217,7 +225,7 @@ func TestInboundTurnExposesItsReplyAndDeclaredDestinationsAndDoesNotResendOnRepl
 	invalid := in
 	invalid.AgentID, invalid.ConversationID, invalid.Context = "", seed.ID, "fixed"
 	if _, err := s.RunChannelInbound(ctx, user, invalid, reply); err == nil {
-		t.Fatal("WeCom accepted an existing Workbench conversation as target")
+		t.Fatal("private channel accepted an existing Workbench conversation as target")
 	}
 	in.ReplyWithAssistant = true
 	in.EventID, in.Content = "automatic-final", "Look up a tool first."

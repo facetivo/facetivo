@@ -25,8 +25,11 @@ func TestWeComSocketOrdersCallbacksPerChatAndDiscoversGroups(t *testing.T) {
 	}
 	s := New(ctx, NewRepo(pool), nil)
 	c := domain.Connector{ID: db.NewID(), OwnerID: owner.ID, Category: "im", Kind: "wecom", Name: "Agent", Enabled: true,
-		IM: &domain.IMConnector{BotID: "bot", AllowedChats: []string{"approved", "other-approved"}}}
+		IM: &domain.IMConnector{BotID: "bot"}}
 	if err := s.store.SaveConnector(ctx, c, []byte("fixture"), true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.ExecContext(ctx, `UPDATE im_connectors SET allowed_chats='["old-room"]' WHERE connector_id=$1`, c.ID); err != nil {
 		t.Fatal(err)
 	}
 	connector, err := s.store.Connector(ctx, c.ID, c.OwnerID)
@@ -47,15 +50,15 @@ func TestWeComSocketOrdersCallbacksPerChatAndDiscoversGroups(t *testing.T) {
 	directBody := direct.Body.(map[string]any)
 	directBody["chattype"] = "single"
 	directBody["quote"] = map[string]any{"msgtype": "voice", "voice": map[string]string{"content": "Private transcript"}}
-	quoted := callback("a2", "approved", "b", "@Robot second")
+	quoted := callback("a2", "room-a", "b", "@Robot second")
 	quoted.Body.(map[string]any)["quote"] = map[string]any{
 		"msgtype": "text", "text": map[string]string{"content": "@Colleague report\nSecond line"},
 	}
-	frames := []wecomFrame{callback("hello", "new-group", "a", "@Robot"), callback("unapproved", "private", "stranger", "@Robot hello"), special,
-		callback("plain", "approved", "new-user", "A message without a mention"),
+	frames := []wecomFrame{callback("hello", "new-group", "a", "@Robot"), callback("new-group-text", "new-group-with-text", "new-user", "@Robot hello"), special,
+		callback("plain", "room-a", "new-user", "A message without a mention"),
 		callback("missing-sender", "malformed", "", "@Robot hello"), direct,
-		callback("a1", "approved", "a", "@Robot first"), quoted, quoted, callback("a3", "approved", "a", "@Robot third"),
-		callback("b1", "other-approved", "b", "Independent question without a mention")}
+		callback("a1", "room-a", "a", "@Robot first"), quoted, quoted, callback("a3", "room-a", "a", "@Robot third"),
+		callback("b1", "room-b", "b", "Independent question without a mention")}
 	replies := make(chan wecomFrame, 16)
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
@@ -145,11 +148,13 @@ func TestWeComSocketOrdersCallbacksPerChatAndDiscoversGroups(t *testing.T) {
 		}
 	}
 	received := map[string]bool{}
-	for range 4 {
+	for range 6 {
 		received[next()] = true
 	}
-	if !received["plain"] || !received["a1"] || !received["b1"] || !received["direct"] {
-		t.Fatalf("admitted callbacks while the first group was active: %v", received)
+	for _, id := range []string{"hello", "new-group-text", "plain", "a1", "b1", "direct"} {
+		if !received[id] {
+			t.Fatalf("callback %s did not reach the handler while the first group was active: %v", id, received)
+		}
 	}
 	select {
 	case err := <-replied:
@@ -169,36 +174,20 @@ func TestWeComSocketOrdersCallbacksPerChatAndDiscoversGroups(t *testing.T) {
 	if f := <-replies; f.Cmd != "aibot_respond_msg" || f.Headers.ReqID != "callback-b1" {
 		t.Fatalf("unexpected reply: %+v", f)
 	}
-	for _, room := range []string{"new-group", "private"} {
-		for {
-			got, err := s.store.KnownDestination(ctx, c.ID, "group", room)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got {
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-	}
-	for _, room := range []string{"other-assistant", "malformed"} {
-		if got, err := s.store.KnownDestination(ctx, c.ID, "group", room); err != nil || got {
-			t.Fatalf("unexpected group discovery for %s: %t, %v", room, got, err)
-		}
-	}
-	available, err := s.store.Destinations(ctx, c.ID, c.OwnerID, true)
+	available, err := s.store.Destinations(ctx, c.ID, c.OwnerID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	choices := map[[2]string]bool{}
 	for _, dest := range available {
-		choices[[2]string{dest.ChatType, dest.ChatID}] = dest.Approved
+		choices[[2]string{dest.ChatType, dest.ChatID}] = true
 	}
-	if len(choices) != 3 || !choices[[2]string{"single", "new-contact"}] ||
-		!choices[[2]string{"group", "approved"}] || !choices[[2]string{"group", "other-approved"}] {
-		t.Fatalf("available destinations include an unseen contact or unapproved room: %+v", available)
+	if len(choices) != 5 || !choices[[2]string{"single", "new-contact"}] ||
+		!choices[[2]string{"group", "room-a"}] || !choices[[2]string{"group", "room-b"}] ||
+		!choices[[2]string{"group", "new-group"}] || !choices[[2]string{"group", "new-group-with-text"}] {
+		t.Fatalf("destinations did not match authenticated chat observations: %+v", available)
 	}
-	for _, id := range []string{"unapproved", "missing-sender", "assistant"} {
+	for _, id := range []string{"missing-sender", "assistant"} {
 		var handled bool
 		if err := pool.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM im_messages WHERE connector_id=$1 AND msg_id=$2)`, c.ID, id).Scan(&handled); err != nil || handled {
 			t.Fatalf("unexpected accepted callback %s: %t %v", id, handled, err)

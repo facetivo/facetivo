@@ -24,8 +24,12 @@ type Runtime struct {
 	Turn int64
 	// Actor is who is running: a domain tool answers for itself — permissions, ownership — and that
 	// is the difference between a domain tool and a harness one.
-	Actor                *domain.User
-	Unattended           bool
+	Actor      *domain.User
+	Unattended bool
+	// FreshData bypasses cached answers for a scheduled data check.
+	FreshData bool
+	// ToolCallID identifies the persisted invocation for tools that save a durable side effect.
+	ToolCallID           string
 	ResumedAuthorization bool
 	// Locale is the interface language the request asked for, empty when it did not say.
 	Locale string

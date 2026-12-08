@@ -7,10 +7,10 @@ import { workbenchApi as api, ApiError } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import { press } from '@console/lib/analytics'
 import type { MessageKey } from '@console/i18n/locales'
-import { Button, Drawer, Field, IconButton, InfoTip, Input, Menu, Modal, Select } from '@console/components/ui'
+import { Button, Drawer, Field, InfoTip, Input, Menu, Modal, Select } from '@console/components/ui'
 import { CodeField } from '@console/components/editor/CodeField'
-import { AlertIcon, BookOpenIcon, CheckIcon, ChevronDownIcon, ConnectorIcon, PlusIcon, RefreshIcon, SendIcon, TrashIcon, WeComIcon, WebhookIcon } from '@console/components/icons'
-import type { Connector, ConnectorInput, IMConnectorSettings, IntegrationEndpoint } from '@console/types'
+import { AlertIcon, BookOpenIcon, CheckIcon, ChevronDownIcon, ConnectorIcon, PlusIcon, SendIcon, TrashIcon, WeComIcon, WebhookIcon } from '@console/components/icons'
+import type { Connector, ConnectorInput, IntegrationEndpoint } from '@console/types'
 import { DiscardChangesDialog } from '../../components/DiscardChangesDialog'
 import { useSpace } from '../../state/space'
 import { workspaceRouteID } from '../../routing/workspaceUrl'
@@ -39,8 +39,7 @@ const connectionTypes: readonly KindChoice[] = [
   { kind: 'custom_webhook', icon: WebhookIcon, title: 'connector.kind.customWebhook', usage: 'integrations.connectionOutboundOnly' },
 ]
 
-const blankIM = (): IMConnectorSettings => ({ botId: '', allowedChats: [] })
-const blank = (): ConnectorInput => ({ category: 'im', kind: 'wecom', name: '', enabled: true, im: blankIM(), secret: '', webhookUrl: '' })
+const blank = (): ConnectorInput => ({ category: 'im', kind: 'wecom', name: '', enabled: true, im: { botId: '' }, secret: '', webhookUrl: '' })
 
 type ConnectorDraft = {
   draft: ConnectorInput
@@ -55,10 +54,7 @@ function draftOf(current?: Connector, kind?: ConnectorKind): ConnectorDraft {
       kind: current.kind,
       name: current.name,
       enabled: current.enabled,
-      im: current.im ? {
-        botId: current.im.botId,
-        allowedChats: [...current.im.allowedChats],
-      } : blankIM(),
+      im: { botId: current.im?.botId ?? '' },
       secret: '',
       webhookUrl: '',
     } : { ...blank(), kind: kind ?? 'wecom' },
@@ -291,8 +287,6 @@ function ConnectorEditor({ connectorId, onClose, route, connectorDetails, initia
   }
   const patch = <K extends keyof ConnectorInput>(key: K, value: ConnectorInput[K]) =>
     setEditor((previous) => ({ ...previous, draft: { ...previous.draft, [key]: value } }))
-  const patchIM = <K extends keyof IMConnectorSettings>(key: K, value: IMConnectorSettings[K]) =>
-    setEditor((previous) => ({ ...previous, draft: { ...previous.draft, im: { ...previous.draft.im, [key]: value } } }))
   const chooseConnection = (kind: ConnectorKind) => {
     if (editingId || savingRef.current || selectedKind === kind) return
     clearConnectionTest()
@@ -304,12 +298,6 @@ function ConnectorEditor({ connectorId, onClose, route, connectorDetails, initia
   }
   const visibleKind = current?.kind ?? selectedKind
   const kindOption = connectionTypes.find((item) => item.kind === visibleKind)
-  const destinations = useQuery({
-    queryKey: ['connectors', group, 'destinations', editingId],
-    queryFn: () => api.listConnectorDestinations(group, editingId!),
-    enabled: !!editingId && current?.kind === 'wecom',
-    refetchInterval: 10000,
-  })
   const webhookURL = httpURL(draft.webhookUrl)
   const wecomKey = webhookURL?.searchParams.get('key') ?? ''
   const webhookIssue = draft.webhookUrl.trim() ? visibleKind === 'wecom_webhook'
@@ -415,11 +403,6 @@ function ConnectorEditor({ connectorId, onClose, route, connectorDetails, initia
     <input type="checkbox" form="connector-settings" checked={draft.enabled} onChange={(e) => patch('enabled', e.target.checked)} />
     {t(draft.kind === 'wecom' ? 'connector.enabled' : 'connector.webhookEnabled')}
   </label>
-  const groupChats = [...new Set([
-    ...(destinations.data?.items ?? []).filter((destination) => destination.chatType === 'group').map((destination) => destination.chatId),
-    ...draft.im.allowedChats,
-  ])]
-
   return <>
     <Drawer open title={current?.name || t(editingId ? 'connector.title' : 'connector.new')} onClose={onClose}
       className="configuration-drawer integration-drawer configuration-connectors" headerActions={actions} closeDisabled={saving || deleting || testing}
@@ -469,7 +452,7 @@ function ConnectorEditor({ connectorId, onClose, route, connectorDetails, initia
             <div className="connector-core-row">
               <Field label={t('connector.botId')} htmlFor="connector-bot-id" error={fields.botId}>
                 <Input id="connector-bot-id" required value={draft.im.botId} autoComplete="off"
-                  onChange={(event) => { clearConnectionTest(); patchIM('botId', event.target.value) }} />
+                  onChange={(event) => { clearConnectionTest(); patch('im', { botId: event.target.value }) }} />
               </Field>
               <Field label={t('connector.secret')} htmlFor="connector-secret" error={fields.secret}
                 hint={current ? t(needsBotSecret ? 'connector.secretForNewBot' : 'connector.secretSaved') : undefined}>
@@ -517,23 +500,6 @@ function ConnectorEditor({ connectorId, onClose, route, connectorDetails, initia
               </Field> : null}
             </details>
           </>}
-          </section>}
-          {!!current && draft.kind === 'wecom' && <section className="connector-section connector-chat-access" aria-labelledby="connector-chat-access-heading">
-            <div className="heading-with-info">
-              <h2 id="connector-chat-access-heading" className="connector-section-title">{t('connector.approvedGroups')}</h2>
-              <InfoTip label={t('connector.approvedGroups')}>{t('connector.groupHint')}</InfoTip>
-              <IconButton type="button" label={t('connector.refreshGroups')} disabled={destinations.isFetching}
-                onClick={() => void destinations.refetch()}><RefreshIcon size={14} /></IconButton>
-            </div>
-            <QueryFeedback pending={destinations.isPending} error={destinations.error} onRetry={() => void destinations.refetch()} />
-            {groupChats.length > 0 ? <div className="connector-chat-list">
-              {groupChats.map((chatId) => <label key={chatId} className="automation-check" title={chatId}>
-                <input type="checkbox" checked={draft.im.allowedChats.includes(chatId)} onChange={(event) => patchIM('allowedChats', event.target.checked
-                  ? [...draft.im.allowedChats, chatId]
-                  : draft.im.allowedChats.filter((id) => id !== chatId))} /><span>{chatId}</span>
-              </label>)}
-            </div> : destinations.isSuccess && <p className="automation-hint">{t('connector.noGroups')}</p>}
-            {fields.allowedChats && <p className="field-error" role="alert">{fields.allowedChats}</p>}
           </section>}
           {!current && visibleKind && enableConnection}
           {error && <p className="automation-error" role="alert">{error}</p>}

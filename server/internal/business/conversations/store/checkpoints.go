@@ -158,7 +158,7 @@ func (r *Repo) FindCheckpoint(ctx context.Context, actor, id string) (*Checkpoin
 func (r *Repo) ListCheckpoints(ctx context.Context, actor, cid, groupID string) ([]domain.ConversationCheckpoint, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT `+checkpointColumns+`
  FROM conversation_checkpoints WHERE owner_id=$1 AND ($2='' OR conversation_id=NULLIF($2,'')::uuid)
- AND EXISTS (SELECT 1 FROM conversations c WHERE c.id=conversation_id AND NOT c.wecom_private AND c.group_id IS NOT DISTINCT FROM NULLIF($3,'')::uuid)
+ AND EXISTS (SELECT 1 FROM conversations c WHERE c.id=conversation_id AND NOT c.channel_private AND c.group_id IS NOT DISTINCT FROM NULLIF($3,'')::uuid)
  ORDER BY created_at DESC,id DESC`, actor, cid, groupID)
 	if err != nil {
 		return nil, err

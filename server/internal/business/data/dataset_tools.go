@@ -152,7 +152,7 @@ func NewDatasetAskTool(datasets *DatasetService) tooling.Tool {
 			if !ok {
 				return nil, fmt.Errorf("datasets are not reachable from this run")
 			}
-			return datasets.askSQLInDomain(ctx, rt.Actor, rt.GroupID, strings.TrimSpace(in.DomainID), in.SQL, in.Fresh)
+			return datasets.askSQLInDomain(ctx, rt.Actor, rt.GroupID, strings.TrimSpace(in.DomainID), in.SQL, in.Fresh || rt.FreshData)
 		},
 		// The slug is the call's subject in a list of calls; the statement is a paragraph nobody
 		// reads at a glance.

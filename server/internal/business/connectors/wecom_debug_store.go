@@ -125,7 +125,7 @@ func readWeComDebugItems(ctx context.Context, tx *sql.Tx, connectorID string, se
 ), visible_turns AS (
  SELECT t.id,t.created_at,t.status,t.error_code,t.source->>'eventId' AS message_id
  FROM conversation_turns t JOIN conversations c ON c.id=t.conversation_id
- WHERE c.wecom_private AND t.source->>'kind'='wecom' AND t.source->>'connectorId'=$1::text
+ WHERE c.channel_private AND t.source->>'kind'='wecom' AND t.source->>'connectorId'=$1::text
    AND (t.source->>'peerKey'=$2 OR ($5<>'' AND c.external_thread_key=$5))
    AND ($4 OR t.created_at >= $3)
 ), page AS (
