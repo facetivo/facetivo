@@ -124,7 +124,9 @@ export function DatasetsPage() {
                 <div>
                   <h2>{domain.name}</h2>
                   {domain.description ? <p>{domain.description}</p> : null}
-                  <p className="muted">{sourceQuery.data?.find((item) => item.id === domain.dataSourceId)?.name}</p>
+                  {domain.kind === 'sharded'
+                    ? <p className="muted">{t('datasets.domainKindSharded')} · {t('datasets.shardDomainQueryHint')}</p>
+                    : <p className="muted">{sourceQuery.data?.find((item) => item.id === domain.dataSourceId)?.name}</p>}
                 </div>
                 {canUpdate ? <div className="toolbar-actions">
                   <Button onClick={() => setAccessDomain(domain)}>{t('datasets.domainAccess')}</Button>
@@ -169,7 +171,7 @@ export function DatasetsPage() {
                               ) : null}
                             </span>
                             <span className="access-row-meta dataset-admin-kind">
-                              {t(dataset.kind === 'virtual' ? 'datasets.kindVirtual' : dataset.kind === 'table' ? 'datasets.kindTable' : 'datasets.kindPhysical')}
+                              {t(dataset.routed ? 'datasets.kindRouted' : dataset.kind === 'virtual' ? 'datasets.kindVirtual' : dataset.kind === 'table' ? 'datasets.kindTable' : 'datasets.kindPhysical')}
                             </span>
                           </button>
                           <IconButton

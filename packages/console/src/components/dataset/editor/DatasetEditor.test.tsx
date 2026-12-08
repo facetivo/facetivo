@@ -161,6 +161,32 @@ describe('dataset editing permissions and saving', () => {
     }))
   })
 
+  it('inherits composite shard keys and saves a logical table in its sharded domain', async () => {
+    const user = userEvent.setup()
+    const east = { dataSourceId: 'east', datasource: 'east', database: 'sales', table: 'orders_00' }
+    const west = { dataSourceId: 'west', datasource: 'west', database: 'sales', table: 'returns_00' }
+    const group = { id: 'sales', name: 'Sales', description: '', datasetCount: 1, kind: 'sharded' as const,
+      sharding: { keys: ['tenant_id', 'order_month'], tables: { orders: [east], returns: [west] } } }
+    const routed: Dataset = { ...dataset, kind: 'physical', domainId: group.id, table: 'orders' }
+    mocks.api.dataset.mockResolvedValue({ dataset: routed })
+    mocks.api.suggestDatasetColumns.mockResolvedValue({ columns: [column] })
+    mount({ dataset: routed, domains: [group] })
+    const table = await screen.findByRole('combobox', { name: 'datasets.shardLogicalTable' })
+    expect(screen.getByLabelText('datasets.domain')).toHaveValue('sales')
+    expect(table).toHaveValue('orders')
+    expect(screen.getByText('tenant_id, order_month')).toBeVisible()
+    expect(screen.getByText('datasets.shardKeysPreview')).toBeVisible()
+    await user.selectOptions(table, 'returns')
+    await waitFor(() => expect(mocks.api.suggestDatasetColumns).toHaveBeenLastCalledWith(expect.objectContaining({
+      dataSourceId: 'west', schema: 'sales', table: 'returns_00',
+    }), expect.any(AbortSignal)))
+    await user.click(screen.getByRole('button', { name: 'common.saveChanges' }))
+    expect(mocks.api.updateDataset).toHaveBeenCalledWith(dataset.id, expect.objectContaining({
+      domainId: group.id, table: 'returns', dataSourceId: '',
+    }))
+    expect(mocks.api.updateDataset.mock.calls[0][1]).not.toHaveProperty('shardKeys')
+  })
+
   it('read-only mode disables sources, columns, measures, grants and imports while allowing expanded inspection', async () => {
     const user = userEvent.setup()
     mocks.api.dataset.mockResolvedValue({ dataset: { ...dataset, restricted: true } })

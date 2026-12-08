@@ -22,6 +22,7 @@ type datasetReference struct {
 	// without its own text would leave the reader guessing which of the tables below is which.
 	Statement string           `json:"statement,omitempty"`
 	Tables    []tableReference `json:"tables"`
+	ShardKeys []string         `json:"shardKeys,omitempty"`
 }
 
 // Reference is what this dataset points at: for a table, its own definition — keys, partitions,
@@ -39,6 +40,9 @@ func (s *DatasetService) Reference(ctx context.Context, actor *domain.User, slug
 	item, err := s.loadDatasetMetadata(ctx, actor, slug, groupID)
 	if err != nil {
 		return datasetReference{}, err
+	}
+	if item.ShardRoute != nil {
+		return datasetReference{ShardKeys: item.ShardKeys, Tables: []tableReference{}}, nil
 	}
 	if item.Kind != domain.DatasetPhysical {
 		return s.statementReference(ctx, actor, item, table)

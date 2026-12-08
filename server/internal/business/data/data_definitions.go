@@ -57,7 +57,12 @@ func (s *DatasetService) validateDataDefinition(ctx context.Context, dataset *do
 	// A definition is validated here and released only when embedded in a real query.
 	declaration := *dataset
 	declaration.ResultMode = domain.DatasetResultDetail
-	plan, fields := prepareQueryPlan(&q, written.Name, map[string]*domain.Dataset{dataset.Slug: &declaration}, false)
+	declaration.ShardKeys = nil
+	if declaration.ShardRoute != nil {
+		declaration.ShardRoute = nil
+		declaration.Table = "dataset_source"
+	}
+	plan, fields := prepareQueryPlan(&q, written.Name, map[string]*domain.Dataset{dataset.Slug: &declaration}, false, nil)
 	if len(fields) == 0 {
 		_, fields = dialect.Lower(plan, written)
 	}

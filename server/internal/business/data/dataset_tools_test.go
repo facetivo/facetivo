@@ -455,6 +455,26 @@ func TestDatasetGroupScopeRechecksMembershipAndGrantsBeforeCache(t *testing.T) {
 	}
 }
 
+func TestDatasetAskChecksShardKeysBeforeReadingCache(t *testing.T) {
+	s, state := newDatasetGroupService(t)
+	item := state.items["orders"]
+	item.ShardKeys = []string{"id", "order_month"}
+	item.ShardRoute = &domain.DatasetShardRoute{Engine: "postgresql"}
+	item.Columns = append(item.Columns, domain.DatasetColumn{Name: "order_month", DataType: "text", Filterable: true})
+	actor := &domain.User{ID: "reader", Role: domain.RoleMember}
+	ctx := tooling.WithRuntime(context.Background(), tooling.Runtime{Actor: actor, GroupID: "team"})
+	shape, err := s.Shape(ctx, actor, "orders", "team")
+	if err != nil || !reflect.DeepEqual(shape.ShardKeys, item.ShardKeys) {
+		t.Fatalf("shard keys missing from description: %v, %v", shape.ShardKeys, err)
+	}
+	tool := NewDatasetAskTool(s)
+	_, err = tool.Invoke(ctx, json.RawMessage(`{"sql":"SELECT id FROM orders WHERE id = 1"}`))
+	var validation *httpx.Error
+	if !errors.As(err, &validation) || !strings.Contains(validation.Fields["where"], "order_month") || state.reads["cache"] != 0 {
+		t.Fatalf("missing shard key must be reported before cache or execution: %v, %v", err, state.reads)
+	}
+}
+
 func TestAskSQLGroupScopeCoversEveryJoinAndNestedSource(t *testing.T) {
 	statements := []string{
 		`select a.id from orders a join accounts b on a.id = b.id join regions c on b.id = c.id`,
@@ -831,7 +851,7 @@ func datasetCatalogRecord(item *domain.Dataset, content bool) *datasetGroupRows 
 		item.CreatedBy, item.Statement, item.Description, item.DefaultLocale,
 		item.Enabled, item.Restricted, item.Version, nil, nil, nil, time.Time{}, time.Time{},
 		"warehouse", "Warehouse", item.SourceEngine, item.SourceCatalog, int64(len(item.Columns)), int64(len(item.Measures)),
-		rows, item.DomainID, item.DomainName, item.Catalog, string(mode))
+		rows, item.DomainID, item.DomainName, item.Catalog, string(mode), shardKeysJSON(item.ShardKeys), shardRouteJSON(item.ShardRoute), string(item.DomainKind))
 }
 
 type datasetGroupRows struct {

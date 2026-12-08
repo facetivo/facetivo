@@ -120,6 +120,7 @@ func TestRouterSurfaces(t *testing.T) {
 		{"POST", "/datasets"},
 		{"POST", "/datasets/suggest"},
 		{"POST", "/datasets/preview"},
+		{"POST", "/datasets/shard-route/preview"},
 		{"PATCH", "/datasets/123"},
 		{"DELETE", "/datasets/123"},
 		{"GET", "/datasets/123/grants"},

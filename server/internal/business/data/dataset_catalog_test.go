@@ -65,8 +65,8 @@ func TestDatasetCatalogPostgresPublicationRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.ExecContext(ctx, `DELETE FROM datasets WHERE id=$1`, row.ID)
-	if row.Catalog != "" || row.SourceCatalog != "connection_catalog" {
-		t.Fatalf("catalog inheritance = %q, %q", row.Catalog, row.SourceCatalog)
+	if row.Catalog != "" || row.SourceCatalog != "connection_catalog" || len(row.ShardKeys) != 0 {
+		t.Fatalf("catalog after creation = %q, %q", row.Catalog, row.SourceCatalog)
 	}
 	write.Catalog = "lake_catalog"
 	override, err := repo.UpdateDataset(ctx, row.ID, write, row.Version)
@@ -79,7 +79,7 @@ func TestDatasetCatalogPostgresPublicationRoundTrip(t *testing.T) {
 	}
 	write.Catalog = ""
 	inherited, err := repo.UpdateDataset(ctx, row.ID, write, override.Version)
-	if err != nil || inherited.Catalog != "" || inherited.SourceCatalog != "connection_catalog" {
+	if err != nil || inherited.Catalog != "" || inherited.SourceCatalog != "connection_catalog" || len(inherited.ShardKeys) != 0 {
 		t.Fatalf("clearing the override did not restore inheritance: %+v, %v", inherited, err)
 	}
 }

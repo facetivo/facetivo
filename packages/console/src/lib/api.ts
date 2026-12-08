@@ -6,7 +6,9 @@ import type {
   AgentGrant,
   DatasetDomain,
   DatasetDomainAccess,
+  DatasetDomainKind,
   DatasetDomainList,
+  DatasetDomainSharding,
   DatasetCatalogPage,
   WorkbenchDataset,
   Insights,
@@ -75,6 +77,8 @@ import type {
   SQLRunPolicy,
   SQLResultPage,
   DatasetPayload,
+  DatasetShardCoordinate,
+  DatasetShardRoute,
   DatasourceGrant,
   Dialect,
   Group,
@@ -534,10 +538,10 @@ export const adminApi = {
       method: 'PUT', body: JSON.stringify({ grants, expectedVersion }),
     }),
 
-  createDatasetDomain: (input: { name: string; description: string; dataSourceId: string }) =>
+  createDatasetDomain: (input: { name: string; description: string; kind: DatasetDomainKind; dataSourceId?: string; sharding?: DatasetDomainSharding | null }) =>
     adminRequest<{ domain: DatasetDomain }>('/dataset-domains', { method: 'POST', body: JSON.stringify(input) }),
 
-  updateDatasetDomain: (id: string, input: { name: string; description: string; expectedVersion: number }) =>
+  updateDatasetDomain: (id: string, input: { name: string; description: string; kind: DatasetDomainKind; dataSourceId?: string; sharding?: DatasetDomainSharding | null; expectedVersion: number }) =>
     adminRequest<{ domain: DatasetDomain }>(`/dataset-domains/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(input) }),
 
   deleteDatasetDomain: (id: string, version: number) =>
@@ -702,6 +706,12 @@ export const adminApi = {
     limit?: number
   }) =>
     adminRequest<DatasetPreview>('/datasets/preview', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  previewDatasetShardRoute: (payload: { route: DatasetShardRoute; table: string; shardKeys: string[]; keysJSON: string }) =>
+    adminRequest<DatasetShardCoordinate>('/datasets/shard-route/preview', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

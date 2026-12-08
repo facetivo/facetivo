@@ -24,6 +24,11 @@ A question is a SELECT over a dataset, written as SQL:
 Use these rules when writing a statement:
 
 - from names a dataset, not a table: from "orders". A slug with a dash in it needs the quotes.
+- For a dataset with shardKeys, one equality per shard key in WHERE selects one physical table.
+  A sharded domain permits one dataset per statement and rejects every JOIN, including self-joins.
+  When shardFanout is true, a flat SELECT can span the published shards if every unfixed key is
+  included in DISTINCT, COUNT(DISTINCT key1, key2) or ordinary GROUP BY. Use the original key fields.
+  Each complete group can use any supported aggregate. Grouping sets and windows require one shard.
 - Reference a published measure directly by its name from dataset_describe, such as revenue.
   In a JOIN, use o.revenue to bind its inputs to source o. The measure already aggregates at the
   current SELECT level. If the compiler says a legacy measure cannot bind in a JOIN, compute it
@@ -77,8 +82,9 @@ Use these rules when writing a statement:
   ordinary fields. For example, count(i.item.sku) counts non-NULL values and
   count(distinct i.item.sku) counts distinct non-NULL values. Sum, average, minimum, maximum
   and percentile still check aggregate.
-- When a statement reads multiple distinct datasets, supply the selected domainId. Every dataset
-  must be accessible and belong to that domain. You may read a standalone dataset multiple times in one statement.
+- When a statement reads multiple distinct datasets, supply the selected single-connection
+  domainId. Every dataset must be accessible and belong to that domain. You may read a standalone
+  dataset multiple times in one statement.
 - * is the columns the dataset declares. A column that may not be shown makes * fail, which answers
   "which columns may I print" rather than inviting a guess: name what you need.
 - group by takes a column, or its position in the select list. A column that is grouped and not

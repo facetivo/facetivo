@@ -29,19 +29,27 @@ func (s *DatasetService) executeChecked(ctx context.Context, actor *domain.User,
 	if plan.local {
 		return s.localQuery(ctx, actor, plan, origin)
 	}
+	if plan.shards != nil {
+		return s.executeShardQuery(ctx, actor, plan, origin, limits)
+	}
 	statement, err := plan.statement()
 	if err != nil {
 		return nil, err
 	}
-	opened, db, err := s.sources.OpenDataset(ctx, actor, plan.source.Slug)
+	if limits.Timeout == 0 {
+		limits.Timeout = plan.read.Timeout()
+	}
+	return s.executeDatasetStatement(ctx, actor, plan, plan.source, origin, statement, limits)
+}
+
+func (s *DatasetService) executeDatasetStatement(ctx context.Context, actor *domain.User, plan *askedQuestion,
+	source *domain.DataSource, origin, statement string, limits datasource.Limits) (*domain.QueryResult, error) {
+	opened, db, err := s.sources.OpenDataset(ctx, actor, source.Slug)
 	if err != nil {
 		return nil, err
 	}
-	if opened.ID != plan.source.ID || opened.Version != plan.source.Version {
+	if opened.ID != source.ID || opened.Version != source.Version {
 		return nil, httpx.NewError(http.StatusConflict, "query_binding_changed", "The connection changed after this query was checked; ask again.")
-	}
-	if limits.Timeout == 0 {
-		limits.Timeout = plan.read.Timeout()
 	}
 	record := domain.Query{ActorID: actor.ID, DataSourceID: opened.ID, DataSourceSlug: opened.Slug, Source: origin, Statement: statement}
 	plan.read.RecordDatasets(&record)

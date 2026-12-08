@@ -45,6 +45,42 @@ func TestQueryDomainAndTimeoutAreIndependentOfSourceOrder(t *testing.T) {
 	}
 }
 
+func TestShardedDomainRejectsAssociationsAcrossTheQueryTree(t *testing.T) {
+	sets := map[string]*domain.Dataset{
+		"orders": {ID: "orders-id", Slug: "orders", DomainID: "sales", DomainKind: domain.DatasetDomainSharded},
+		"labels": {ID: "labels-id", Slug: "labels", DomainID: "sales", DomainKind: domain.DatasetDomainSharded, Kind: domain.DatasetTable},
+	}
+	orders := domain.Source{Dataset: "orders"}
+	labels := domain.Source{Dataset: "labels"}
+	ordersRead := &domain.Question{From: orders}
+	ordersJoin := &domain.Question{From: orders, Joins: []domain.Join{{Source: orders}}}
+	for _, test := range []struct {
+		name     string
+		question *domain.Question
+		message  string
+	}{
+		{"one dataset", ordersRead, ""},
+		{"single-source CTE", &domain.Question{With: []domain.NamedQuestion{{Name: "o", Query: ordersRead}}, From: domain.Source{CTE: "o"}}, ""},
+		{"self-join", ordersJoin, "do not support JOIN"},
+		{"local table self-join", &domain.Question{From: labels, Joins: []domain.Join{{Source: labels}}}, "do not support JOIN"},
+		{"derived join", &domain.Question{From: domain.Source{Query: ordersJoin}}, "do not support JOIN"},
+		{"CTE aliases", &domain.Question{With: []domain.NamedQuestion{{Name: "o", Query: ordersRead}}, From: domain.Source{CTE: "o"},
+			Joins: []domain.Join{{Source: domain.Source{CTE: "o"}}}}, "do not support JOIN"},
+		{"union of distinct datasets", &domain.Question{UnionAll: []*domain.Question{ordersRead, {From: labels}}}, "one dataset at a time"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			scope, fields := Bind(test.question, sets)
+			if len(fields) != 0 {
+				t.Fatal(fields)
+			}
+			_, message := scope.Connection("sales")
+			if test.message == "" && message != "" || !strings.Contains(message, test.message) {
+				t.Fatalf("expected %q, got %q", test.message, message)
+			}
+		})
+	}
+}
+
 // The strictest dataset a question read decides the lifetime: a join against a table allowed to be a
 // minute stale cannot make the answer outlive the one that may not be stale at all.
 func TestScopeTTLIsTheStrictestDataset(t *testing.T) {

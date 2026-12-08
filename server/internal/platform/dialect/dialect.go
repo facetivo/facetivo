@@ -74,14 +74,24 @@ func standardCall(name string, args []string) (string, bool) {
 	}
 }
 
-func (d Dialect) CountDistinctSQL(argument string) (string, bool) {
+func (d Dialect) CountDistinctSQL(args ...string) (string, bool) {
+	arguments := strings.Join(args, ", ")
 	switch d.Name {
 	case "local":
 		return "", false
 	case "clickhouse":
-		return "uniqExact(" + argument + ")", true
+		return "uniqExact(" + arguments + ")", true
+	case "postgresql":
+		if len(args) > 1 {
+			present := make([]string, len(args))
+			for i, arg := range args {
+				present[i] = "(" + arg + ") IS NOT NULL"
+			}
+			return "count(distinct (" + arguments + ")) FILTER (WHERE " + strings.Join(present, " AND ") + ")", true
+		}
+		fallthrough
 	default:
-		return "count(distinct " + argument + ")", true
+		return "count(distinct " + arguments + ")", true
 	}
 }
 

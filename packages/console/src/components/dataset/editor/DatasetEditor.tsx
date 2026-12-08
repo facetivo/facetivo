@@ -39,6 +39,7 @@ const SOURCE_FIELDS = [
   'domainId',
   'kind',
   'table',
+  'shardKeys',
   'schema',
   'catalog',
   'statement',
@@ -140,6 +141,9 @@ export function DatasetEditor({
   const [schema, setSchema] = useState('')
   const [catalog, setCatalog] = useState('')
   const [table, setTable] = useState('')
+  const sharding = selectedDomain?.sharding
+  const routed = kind === 'physical' && sharding !== undefined
+  const logicalTables = Object.keys(sharding?.tables ?? {}).sort()
   const [statement, setStatement] = useState('')
   const [editingStatement, setEditingStatement] = useState(false)
   const [description, setDescription] = useState('')
@@ -171,7 +175,7 @@ export function DatasetEditor({
   const catalogOverride = supportsCatalog && kind === 'physical' ? catalog.trim() : ''
   const hasDefaultSchema = !catalogOverride && origin?.engine !== 'postgresql' && Boolean(origin?.database)
   const hasTableSchema = Boolean(schema) || hasDefaultSchema
-  const browseSource = open && editorIdentity === identity && kind === 'physical' && canReadSource && Boolean(origin?.slug)
+  const browseSource = open && editorIdentity === identity && kind === 'physical' && !routed && canReadSource && Boolean(origin?.slug)
   const catalogQuery = useQuery({
     queryKey: ['datasource-catalogs', origin?.slug],
     queryFn: () => api.dataSourceCatalogs(origin!.slug),
@@ -294,16 +298,26 @@ export function DatasetEditor({
   })
   const formDisabled = !canWrite || saving || reading || Boolean(dataset && !detailQuery.data)
   const accessDisabled = formDisabled || Boolean(dataset && restricted && !grantQuery.data)
-  const columnSource = kind === 'physical' && table ? {
+  const firstShardTable = routed && Object.hasOwn(sharding.tables ?? {}, table) ? sharding.tables?.[table]?.[0] : undefined
+  const columnSource = firstShardTable ? {
+    dataSourceId: firstShardTable.dataSourceId, kind, catalog: firstShardTable.catalog,
+    schema: firstShardTable.schema || firstShardTable.database, table: firstShardTable.table,
+  } : kind === 'physical' && !routed && table ? {
     dataSourceId, kind, catalog: catalogOverride || undefined, schema, table,
   } : kind === 'virtual' && statement.trim() ? { dataSourceId, kind, statement } : null
   const published = detailQuery.data?.dataset
   const sourceChanged = !dataset || Boolean(published && (
-    published.kind !== kind || published.dataSourceId !== dataSourceId ||
-    (kind === 'physical' && ((published.catalog ?? '') !== catalogOverride || published.schema !== schema || published.table !== table)) ||
+    published.kind !== kind || (routed ? (
+      published.shardRoute?.tables[0]?.dataSourceId !== firstShardTable?.dataSourceId ||
+      published.shardRoute?.tables[0]?.database !== firstShardTable?.database ||
+      published.shardRoute?.tables[0]?.schema !== firstShardTable?.schema ||
+      published.shardRoute?.tables[0]?.catalog !== firstShardTable?.catalog ||
+      published.shardRoute?.tables[0]?.table !== firstShardTable?.table
+    ) : published.dataSourceId !== dataSourceId || Boolean(published.shardRoute)) ||
+    (kind === 'physical' && !routed && ((published.catalog ?? '') !== catalogOverride || published.schema !== schema || published.table !== table)) ||
     (kind === 'virtual' && published.statement.trim() !== statement.trim())
   ))
-  const canDescribe = canReadSource && Boolean(origin && columnSource)
+  const canDescribe = canReadSource && Boolean(columnSource && (firstShardTable || origin))
   const autoDescribe = open && editorIdentity === identity && canWrite && canDescribe && sourceChanged &&
     (kind !== 'virtual' || tab !== 'source' || !editingStatement)
   const autoColumns = useQuery({
@@ -456,7 +470,7 @@ export function DatasetEditor({
   }
 
   const runPreview = async () => {
-    if (!canReadSource || previewing || savingRef.current) return
+    if (!canReadSource || previewing || savingRef.current || routed) return
     const session = sessionRef.current
     press('dataset.preview')
     setPreviewing(true)
@@ -535,11 +549,11 @@ export function DatasetEditor({
     const payload = {
       slug,
       name,
-      dataSourceId: kind === 'table' ? '' : dataSourceId,
+      dataSourceId: kind === 'table' || routed ? '' : dataSourceId,
       domainId,
       kind,
-      catalog: catalogOverride,
-      schema: kind === 'physical' ? schema : '',
+      catalog: routed ? '' : catalogOverride,
+      schema: kind === 'physical' && !routed ? schema : '',
       table: kind === 'physical' ? table : '',
       statement: kind === 'virtual' ? statement : '',
       // Rows travel with the definition: a table dataset is its columns and its content, and a save
@@ -579,7 +593,7 @@ export function DatasetEditor({
       if (err instanceof ApiError && Object.keys(err.fields).length > 0) {
         setFields(fieldText(err))
         const wrong = Object.keys(err.fields)
-        if (wrong.some((key) => SOURCE_FIELDS.includes(key))) setTab('source')
+        if (wrong.some((key) => SOURCE_FIELDS.includes(key) || key.startsWith('shardRoute'))) setTab('source')
         if (wrong.some((key) => key === 'columns' || key.startsWith('columns['))) setTab('columns')
         if (wrong.some((key) => key === 'measures' || key.startsWith('measures['))) setTab('measures')
         if (wrong.includes('grants')) setTab('access')
@@ -677,11 +691,12 @@ export function DatasetEditor({
                 <Select id="dataset-domain" value={domainId} disabled={formDisabled} onChange={(event) => {
                   const next = domains.find((one) => one.id === event.target.value)
                   if (!next) setDataSourceId(dataSourceId)
-                  if (next && next.dataSourceId !== dataSourceId) {
+                  if (next && next.dataSourceId !== dataSourceId || next?.kind === 'sharded' || routed) {
                     setCatalog('')
                     setSchema('')
                     setTable('')
                   }
+                  if (next?.kind === 'sharded' && kind === 'virtual') setKind('physical')
                   setDomainId(event.target.value)
                 }}>
                   <option value="">{t('datasets.standalone')}</option>
@@ -689,22 +704,26 @@ export function DatasetEditor({
                 </Select>
               </Field> : null}
               <div className="form-row">
-                {/* Kind comes first, and the connection slot never leaves: a table dataset has no
-                    connection to pick, so the select is replaced by a sentence of the same size. The
-                    row keeps its shape as the choice changes, instead of a field vanishing under the
-                    pointer and everything after it moving up. */}
                 <Field label={t('datasets.kind')} htmlFor="dataset-kind" error={fields.kind}>
                   <Select disabled={formDisabled}
                     id="dataset-kind"
                     value={kind}
-                    onChange={(event) => setKind(event.target.value as DatasetKind)}
+                    onChange={event => setKind(event.target.value as DatasetKind)}
                   >
                     <option value="physical">{t('datasets.kindPhysical')}</option>
-                    <option value="virtual">{t('datasets.kindVirtual')}</option>
+                    <option value="virtual" disabled={selectedDomain?.kind === 'sharded'}>{t('datasets.kindVirtual')}</option>
                     <option value="table">{t('datasets.kindTable')}</option>
                   </Select>
                 </Field>
-                <Field
+                {routed ? <Field label={t('datasets.shardLogicalTable')} htmlFor="dataset-table"
+                  error={fields.table || fields['shardRoute.tables'] || fields['shardRoute.script']}>
+                  <Select id="dataset-table" value={table} disabled={formDisabled}
+                    onChange={event => setTable(event.target.value)}>
+                    <option value="">{t('datasets.shardSelectLogicalTable')}</option>
+                    {logicalTables.map(name => <option key={name} value={name}>{name}</option>)}
+                  </Select>
+                </Field> : null}
+                {!routed ? <Field
                   label={t('datasets.dataSource')}
                   htmlFor="dataset-source"
                   error={kind === 'table' ? undefined : fields.dataSourceId}
@@ -725,6 +744,7 @@ export function DatasetEditor({
                         setTable('')
                       }}
                     >
+                      {!dataSourceId ? <option value="">{t('datasets.shardSelectSource')}</option> : null}
                       {sources.map((source) => (
                         <option key={source.id} value={source.id}>
                           {source.name}
@@ -732,10 +752,10 @@ export function DatasetEditor({
                       ))}
                     </Select>
                   )}
-                </Field>
+                </Field> : null}
               </div>
 
-              {kind === 'physical' && supportsCatalog ? (
+              {kind === 'physical' && !routed && supportsCatalog ? (
                 <Field label={t('datasource.catalog')} htmlFor="dataset-catalog"
                   error={fields.catalog || (catalogQuery.isError ? errorText(catalogQuery.error) : undefined)}
                   hint={catalogQuery.isLoading ? t('datasets.catalogLoading') : undefined}>
@@ -752,7 +772,7 @@ export function DatasetEditor({
                 </Field>
               ) : null}
 
-              {kind === 'physical' ? (
+              {routed ? null : kind === 'physical' ? (
                 <div className="form-row">
                   <Field label={t('datasets.schema')} htmlFor="dataset-schema"
                     error={fields.schema || (schemaQuery.isError ? errorText(schemaQuery.error) : undefined)}
@@ -857,6 +877,11 @@ export function DatasetEditor({
                 </div>
               )}
 
+              {routed ? <Field label={t('datasets.shardKeys')}
+                error={fields.shardKeys} hint={t('datasets.shardInherited')}>
+                <code>{sharding.keys.join(', ')}</code>
+              </Field> : null}
+
               {/* The bounds sit by the preview rather than by the name: they are what running the
                   query costs, and the preview is where that cost is discovered. A local table costs
                   nothing to read — it issues no query — so it sets none of them. */}
@@ -915,7 +940,9 @@ export function DatasetEditor({
 
               {/* Preview runs the dataset on its connection. A local table has none, so there is
                   nothing to run it on until it is saved and read back through a question. */}
-              {kind === 'table' ? null : (
+              {kind === 'table' ? null : routed ? (
+                <p className="field-hint">{t('datasets.shardKeysPreview')}</p>
+              ) : (
                 <div>
                   <Button
                     variant="primary"

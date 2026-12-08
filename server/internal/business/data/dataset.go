@@ -27,7 +27,12 @@ const datasetColumns = `d.id, d.slug, d.name, d.datasource_id, d.kind, d.schema_
 	(SELECT COUNT(1) FROM dataset_columns c WHERE c.dataset_id = d.id),
 	(SELECT COUNT(1) FROM dataset_measures m WHERE m.dataset_id = d.id)`
 
-const datasetDomainColumns = `, COALESCE(d.domain_id::text, ''), COALESCE(dd.name, ''), d.catalog_name, d.result_mode`
+const datasetDomainColumns = `, COALESCE(d.domain_id::text, ''), COALESCE(dd.name, ''), d.catalog_name, d.result_mode,
+	CASE WHEN d.kind = 'physical' THEN COALESCE(dd.sharding->'keys', '[]'::jsonb) ELSE '[]'::jsonb END,
+	CASE WHEN d.kind = 'physical' AND dd.sharding IS NOT NULL THEN
+		jsonb_build_object('script', dd.sharding->'script', 'engine', dd.sharding->'engine',
+			'allowFanout', dd.sharding->'allowFanout', 'tables', dd.sharding->'tables'->d.table_name) END,
+	CASE WHEN dd.sharding IS NOT NULL THEN 'sharded' WHEN dd.id IS NOT NULL THEN 'single' ELSE '' END`
 const datasetFrom = ` FROM datasets d LEFT JOIN datasources s ON s.id = d.datasource_id
 	LEFT JOIN dataset_domains dd ON dd.id = d.domain_id `
 const datasetMetadataColumns = datasetColumns + `, '[]'::jsonb AS content` + datasetDomainColumns
@@ -36,17 +41,20 @@ const datasetContentColumns = datasetColumns + `, d.content` + datasetDomainColu
 // DatasetWrite is the whole desired state of one dataset, children included. The service resolves
 // every optional field first, so the store never has to guess what "absent" meant.
 type DatasetWrite struct {
-	ResultMode   domain.DatasetResultMode
-	DomainID     string
-	Slug         string
-	Name         string
-	DataSourceID string
-	Catalog      string
-	Kind         domain.DatasetKind
-	Schema       string
-	Table        string
-	Statement    string
-	Description  string
+	ResultMode    domain.DatasetResultMode
+	DomainID      string
+	Slug          string
+	Name          string
+	DataSourceID  string
+	Catalog       string
+	Kind          domain.DatasetKind
+	Schema        string
+	Table         string
+	Statement     string
+	ShardKeys     []string
+	ShardRoute    *domain.DatasetShardRoute
+	DomainVersion int64
+	Description   string
 	// DefaultLocale is the language the columns' labels are written in. The service settles it, so
 	// the store only writes what it is given.
 	DefaultLocale string
@@ -120,6 +128,9 @@ func (r *Repo) CreateDataset(ctx context.Context, in DatasetWrite) (*domain.Data
 	if platformLocale != "" {
 		in.DefaultLocale = platformLocale
 	}
+	if err := lockDatasetDomain(ctx, tx, in); err != nil {
+		return nil, err
+	}
 
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO datasets (id, slug, name, datasource_id, kind, schema_name, table_name,
@@ -167,6 +178,9 @@ func (r *Repo) UpdateDataset(ctx context.Context, id string, in DatasetWrite,
 	}
 	if platformLocale != "" {
 		in.DefaultLocale = platformLocale
+	}
+	if err := lockDatasetDomain(ctx, tx, in); err != nil {
+		return nil, err
 	}
 
 	result, err := tx.ExecContext(ctx, `
@@ -306,7 +320,7 @@ func (r *Repo) datasetBySlug(ctx context.Context, slug string, content bool) (*d
 func scanDataset(row interface{ Scan(...any) error }) (*domain.Dataset, error) {
 	var item domain.Dataset
 	var timeout, ttl, refresh sql.NullInt64
-	var content []byte
+	var content, shardKeys, shardRoute []byte
 	// A table dataset keeps its own rows, so there is no connection: the column is NULL rather than
 	// an empty id, and reading it into a string would fail on the one kind that has none.
 	var datasource sql.NullString
@@ -317,7 +331,7 @@ func scanDataset(row interface{ Scan(...any) error }) (*domain.Dataset, error) {
 		&item.CreatedAt, &item.UpdatedAt,
 		&item.DataSourceSlug, &item.DataSourceName, &item.SourceEngine, &item.SourceCatalog,
 		&item.ColumnCount, &item.MeasureCount, &content, &item.DomainID, &item.DomainName, &item.Catalog,
-		&item.ResultMode)
+		&item.ResultMode, &shardKeys, &shardRoute, &item.DomainKind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, platformdb.ErrNotFound
 	}
@@ -325,6 +339,22 @@ func scanDataset(row interface{ Scan(...any) error }) (*domain.Dataset, error) {
 		return nil, fmt.Errorf("scan dataset: %w", err)
 	}
 	item.DataSourceID = datasource.String
+	var keys []string
+	if err := json.Unmarshal(shardKeys, &keys); err != nil {
+		return nil, fmt.Errorf("decode dataset shard keys: %w", err)
+	}
+	if len(keys) > 0 {
+		item.ShardKeys = keys
+	}
+	if len(shardRoute) > 0 {
+		if err := json.Unmarshal(shardRoute, &item.ShardRoute); err != nil {
+			return nil, fmt.Errorf("decode dataset shard route: %w", err)
+		}
+		if item.ShardRoute != nil {
+			item.SourceEngine = item.ShardRoute.Engine
+			item.Routed = true
+		}
+	}
 	if len(content) > 0 {
 		var rows [][]any
 		if err := json.Unmarshal(content, &rows); err != nil {

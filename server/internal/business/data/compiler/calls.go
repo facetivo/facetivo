@@ -23,8 +23,8 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 		}
 		return r.error(path, fmt.Sprintf("%q is not a function this build knows", e.Fn))
 	}
-	if e.Distinct && (!spec.Distinct || len(e.Args) != 1) {
-		return r.error(path, "COUNT(DISTINCT ...) requires one argument")
+	if e.Distinct && (!spec.Distinct || len(e.Args) == 0) {
+		return r.error(path, "COUNT(DISTINCT ...) requires at least one argument")
 	}
 	if e.Filter != nil && !spec.Filter {
 		return r.error(path, "FILTER requires a supported aggregate")
@@ -53,7 +53,7 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 	case querylang.AtZone:
 		return r.analyzeAtZone(e, path, inside)
 	}
-	if !spec.Accepts(len(e.Args)) {
+	if !e.Distinct && !spec.Accepts(len(e.Args)) {
 		return r.error(path, spec.ArityError(len(e.Args)))
 	}
 	if spec.Rule == querylang.CollectionLookup {
@@ -82,6 +82,12 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 		}
 	}
 	returns, valid := spec.ResolveTypes(types)
+	if e.Distinct && len(types) > 1 {
+		returns, valid = datasource.TypeNumber, true
+		for _, typ := range types {
+			valid = valid && querylang.IsScalar(typ)
+		}
+	}
 	if spec.Rule == querylang.ArrayContains && values[0].field != nil && values[0].field.column.Element != nil {
 		valid = valid && values[0].field.column.Element.DataType == types[1]
 	}
@@ -91,9 +97,11 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 	out.returns = returns
 	switch spec.Access {
 	case querylang.Presence:
-		if len(values) != 0 && !values[0].countable {
-			if message := r.expressionAccess(out.refs, "filter"); message != "" {
-				return r.error(path, message)
+		for _, value := range values {
+			if !value.countable {
+				if message := r.expressionAccess(value.refs, "filter"); message != "" {
+					return r.error(path, message)
+				}
 			}
 		}
 	case querylang.Keys:

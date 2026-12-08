@@ -35,7 +35,7 @@ func (s *DatasetService) PrepareDatasetSQL(ctx context.Context, actor *domain.Us
 	if err != nil {
 		return nil, err
 	}
-	if !plan.local {
+	if !plan.local && plan.shards == nil {
 		if err := s.sources.CheckDatasetSource(ctx, actor, plan.source); err != nil {
 			return nil, err
 		}
@@ -51,8 +51,9 @@ func (s *DatasetService) PrepareDatasetSQL(ctx context.Context, actor *domain.Us
 		SourceVersion int64
 		Engine        string
 		Versions      map[string]int64
+		ShardBinding  string `json:",omitempty"`
 	}{queryCompilerVersion, statement, groupID, domainID, plan.source.ID, plan.source.Version,
-		plan.written.Name, plan.read.Versions()})
+		plan.written.Name, plan.read.Versions(), plan.shardBinding()})
 	return &PreparedDatasetSQL{DomainID: domainID, SourceID: plan.source.ID, Engine: plan.source.Engine,
 		Binding: binding, Timeout: plan.read.ConfiguredTimeout(), plan: plan}, nil
 }

@@ -37,6 +37,7 @@ const (
 
 type askedQuestion struct {
 	source  *domain.DataSource
+	shards  *shardQuery
 	written dialect.Dialect
 	query   dialect.Asked
 	plan    queryplan.Bound
@@ -192,10 +193,29 @@ func (s *DatasetService) prepareResult(ctx context.Context, actor *domain.User, 
 	if message != "" {
 		return nil, httpx.ValidationError(map[string]string{"from.dataset": message})
 	}
-	local := sourceID == ""
+	item := scope.SingleDataset()
+	routed := item != nil && item.ShardRoute != nil
+	local := sourceID == "" && !routed
 	var source *domain.DataSource
 	var written dialect.Dialect
-	if local {
+	var resolver compiler.ShardResolver
+	var routeErr error
+	var merge compiler.ShardMerge
+	if routed {
+		written, routeErr = s.datasetDialect(ctx, item)
+		if routeErr != nil {
+			return nil, routeErr
+		}
+		resolver = func(dataset *domain.Dataset, predicates map[string]*queryplan.Expr, found compiler.ShardMerge) (queryplan.Base[*queryplan.Expr], error) {
+			merge = found
+			if merge != compiler.ShardSingle {
+				return queryplan.Base[*queryplan.Expr]{Table: "facetivo_shard"}, nil
+			}
+			var target domain.ShardTable
+			source, target, routeErr = s.routeShard(ctx, actor, dataset, predicates)
+			return queryplan.Base[*queryplan.Expr]{Catalog: target.Catalog, Schema: shardNamespace(target), Table: target.Table}, routeErr
+		}
+	} else if local {
 		// Rows the platform keeps are answered in this process: the statement is a select over values
 		// written into it, so there is no connection to open and nothing to send anywhere.
 		source = &domain.DataSource{}
@@ -219,11 +239,29 @@ func (s *DatasetService) prepareResult(ctx context.Context, actor *domain.User, 
 			}
 		}
 	}
-	plan, fields := prepareQueryPlan(&question, written.Name, scope.Datasets(), enumerating)
+	plan, fields := prepareQueryPlan(&question, written.Name, scope.Datasets(), enumerating, resolver)
+	if routeErr != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, httpx.NewError(422, "shard_route_failed", "The dataset's route could not select an available allowed table for these shard keys.")
+	}
 	if len(fields) != 0 {
 		return nil, httpx.ValidationError(fields)
 	}
+	var shards *shardQuery
+	if merge != compiler.ShardSingle {
+		var err error
+		shards, err = s.prepareShardQuery(ctx, actor, item, merge, &plan)
+		if err != nil {
+			return nil, err
+		}
+		source = &domain.DataSource{Engine: item.ShardRoute.Engine, Slug: item.Slug}
+	}
 	var asked dialect.Asked
+	if routed && source == nil {
+		return nil, httpx.NewError(422, "shard_route_failed", "The dataset has no resolved physical table.")
+	}
 	if local {
 		item := scope.SingleDataset()
 		if err := localquery.Validate(plan, item != nil && item.ResultMode == domain.DatasetResultAggregate); err != nil {
@@ -235,7 +273,7 @@ func (s *DatasetService) prepareResult(ctx context.Context, actor *domain.User, 
 			return nil, httpx.ValidationError(fields)
 		}
 	}
-	return &askedQuestion{source: source, written: written, query: asked, plan: plan,
+	return &askedQuestion{source: source, shards: shards, written: written, query: asked, plan: plan,
 		question: question, read: scope, local: local}, nil
 }
 
@@ -261,7 +299,8 @@ func (q *askedQuestion) answerKey() string {
 		SourceVersion int64
 		Engine        string
 		Versions      map[string]int64
-	}{queryCompilerVersion, q.question, q.source.ID, q.source.Version, q.written.Name, q.read.Versions()})
+		ShardBinding  string `json:",omitempty"`
+	}{queryCompilerVersion, q.question, q.source.ID, q.source.Version, q.written.Name, q.read.Versions(), q.shardBinding()})
 }
 
 func (s *DatasetService) remember(ctx context.Context, key string, answer *domain.QueryResult, ttl time.Duration) {
@@ -325,8 +364,8 @@ func datasetUnavailable() *httpx.Error {
 	return httpx.NewError(http.StatusForbidden, "dataset_unavailable", "This dataset is unavailable in the current workspace. Check its Access and group data admission.")
 }
 
-func prepareQueryPlan(question *domain.Question, engine string, datasets map[string]*domain.Dataset, enumerate bool) (queryplan.Bound, map[string]string) {
-	plan, fields := compiler.Bind(question, engine, datasets, enumerate)
+func prepareQueryPlan(question *domain.Question, engine string, datasets map[string]*domain.Dataset, enumerate bool, resolver compiler.ShardResolver) (queryplan.Bound, map[string]string) {
+	plan, fields := compiler.BindRouted(question, engine, datasets, enumerate, resolver)
 	if len(fields) == 0 {
 		fields = queryplan.RewriteTime(plan, time.Now())
 	}

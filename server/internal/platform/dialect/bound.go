@@ -153,7 +153,7 @@ func (l *lowerer) write(node *queryplan.Expr) (string, bool) {
 			args[0] = "CASE WHEN " + l.expression(node.Filter) + " THEN " + args[0] + " ELSE NULL END"
 		}
 		if node.Distinct {
-			return d.CountDistinctSQL(args[0])
+			return d.CountDistinctSQL(args...)
 		}
 		return d.Call(node.Name, args, node.Types)
 	case queryplan.Cast:

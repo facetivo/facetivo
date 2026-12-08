@@ -4,10 +4,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/facetivo/facetivo/server/internal/business/data/compiler"
 	"github.com/facetivo/facetivo/server/internal/business/data/testquery"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
+	"github.com/facetivo/facetivo/server/internal/platform/dialect"
+	"github.com/facetivo/facetivo/server/internal/platform/queryplan"
 	"github.com/facetivo/facetivo/server/internal/platform/sqlparse"
 )
 
@@ -74,5 +77,63 @@ func TestClickHouseAliasesCannotReplaceSourceFields(t *testing.T) {
 	question.Select = selectOne(call("sum", column("amount")), "total")
 	if _, fields := resolve(t, datasource.ClickHouse, question); len(fields) != 0 {
 		t.Fatalf("distinct statistic alias rejected: %v", fields)
+	}
+}
+
+func TestSQLRequiresEveryShardKeyAtTheTableRead(t *testing.T) {
+	for _, sample := range []struct {
+		name string
+		sql  string
+		want string
+	}{
+		{"two keys", `SELECT count(*) AS n FROM orders o WHERE o.id = 'tenant-1' AND o.amount = 42`, ""},
+		{"additional filtering", `SELECT count(*) AS n FROM orders WHERE id = 'tenant-1' AND (status = 'paid' OR status = 'open') AND amount = -42`, ""},
+		{"missing both", `SELECT count(*) AS n FROM orders`, "for id, amount"},
+		{"missing one", `SELECT count(*) AS n FROM orders WHERE id = 'tenant-1'`, "for amount"},
+		{"wrong literal type", `SELECT count(*) AS n FROM orders WHERE id = 42 AND amount = 1`, "for id"},
+		{"disjunction", `SELECT count(*) AS n FROM orders WHERE id = 'tenant-1' OR amount = 42`, "for id, amount"},
+		{"range", `SELECT count(*) AS n FROM orders WHERE id = 'tenant-1' AND amount > 42`, "for amount"},
+		{"null", `SELECT count(*) AS n FROM orders WHERE id = 'tenant-1' AND amount IS NULL`, "for amount"},
+		{"computed constant", `SELECT count(*) AS n FROM orders WHERE id = 'tenant-1' AND amount = 41 + 1`, "for amount"},
+		{"conflicting values", `SELECT count(*) AS n FROM orders WHERE id = 'tenant-1' AND amount = 42 AND amount = 43`, `single value for shard key "amount"`},
+		{"bound derived read", `SELECT count(*) AS n FROM (SELECT id FROM orders WHERE id = 'tenant-1' AND amount = 42) o`, ""},
+		{"outer filter", `SELECT count(*) AS n FROM (SELECT id FROM orders WHERE amount = 42) o WHERE o.id = 'tenant-1'`, "for id"},
+		{"two reads", `SELECT id FROM orders WHERE id = 'tenant-1' AND amount = 42 UNION ALL SELECT id FROM orders WHERE id = 'tenant-2' AND amount = 43`, "at most one sharded dataset source"},
+	} {
+		t.Run(sample.name, func(t *testing.T) {
+			items := testquery.Fixture()
+			items["orders"].ShardKeys = []string{"id", "amount"}
+			items["orders"].ShardRoute = &domain.DatasetShardRoute{}
+			parsed, err := sqlparse.Parse(sample.sql)
+			if err != nil {
+				t.Fatal(err)
+			}
+			question, err := sqlparse.ToQuestion(parsed, items)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, engine := range []datasource.Engine{datasource.MySQL, datasource.PostgreSQL} {
+				written, _ := dialect.For(engine)
+				plan, fields := compiler.BindRouted(question, written.Name, items, false,
+					func(_ *domain.Dataset, _ map[string]*queryplan.Expr, _ compiler.ShardMerge) (queryplan.Base[*queryplan.Expr], error) {
+						return queryplan.Base[*queryplan.Expr]{Table: "orders_shard"}, nil
+					})
+				if sample.want == "" {
+					if len(fields) != 0 {
+						t.Fatalf("%s rejected the routed query: %v", engine, fields)
+					}
+					asked, fields := dialect.Lower(plan, written)
+					statement, err := dialect.Render(asked, written)
+					if len(fields) != 0 || err != nil || !strings.Contains(testquery.Unquoted(statement), "id = 'tenant-1'") ||
+						!strings.Contains(testquery.Unquoted(statement), "orders_shard") {
+						t.Fatalf("%s did not lower the shard route with its filters: %s, %v, %v", engine, statement, fields, err)
+					}
+					continue
+				}
+				if !strings.Contains(strings.Join(mapValues(fields), "\n"), sample.want) {
+					t.Fatalf("%s expected %q, got %v", engine, sample.want, fields)
+				}
+			}
+		})
 	}
 }

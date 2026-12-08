@@ -51,15 +51,16 @@ func datasetListView[T any](result DatasetListResult, items []T, grouped bool) a
 // Hide physical bindings from the workspace projection while keeping the legacy wire format.
 type workbenchDataset struct {
 	*domain.Dataset
-	DataSourceID   string `json:"dataSourceId,omitempty"`
-	DataSourceName string `json:"dataSourceName,omitempty"`
-	DataSourceSlug string `json:"dataSourceSlug,omitempty"`
-	SourceEngine   string `json:"sourceEngine,omitempty"`
-	SourceCatalog  string `json:"sourceCatalog,omitempty"`
-	Catalog        string `json:"catalog,omitempty"`
-	Schema         string `json:"schema,omitempty"`
-	Table          string `json:"table,omitempty"`
-	Statement      string `json:"statement,omitempty"`
+	DataSourceID   string                    `json:"dataSourceId,omitempty"`
+	DataSourceName string                    `json:"dataSourceName,omitempty"`
+	DataSourceSlug string                    `json:"dataSourceSlug,omitempty"`
+	SourceEngine   string                    `json:"sourceEngine,omitempty"`
+	SourceCatalog  string                    `json:"sourceCatalog,omitempty"`
+	Catalog        string                    `json:"catalog,omitempty"`
+	Schema         string                    `json:"schema,omitempty"`
+	Table          string                    `json:"table,omitempty"`
+	Statement      string                    `json:"statement,omitempty"`
+	ShardRoute     *domain.DatasetShardRoute `json:"shardRoute,omitempty"`
 }
 
 func (h *Handler) ListDatasets(w http.ResponseWriter, r *http.Request) {
@@ -111,6 +112,9 @@ func (h *Handler) listDatasets(w http.ResponseWriter, r *http.Request, workbench
 		httpx.JSON(w, http.StatusOK, datasetListView(result, items, grouped))
 		return
 	}
+	for i := range result.Items {
+		result.Items[i].ShardRoute = nil
+	}
 	httpx.JSON(w, http.StatusOK, datasetListView(result, result.Items, grouped))
 }
 
@@ -134,6 +138,9 @@ func (h *Handler) getDataset(w http.ResponseWriter, r *http.Request, workbench b
 	if workbench {
 		httpx.JSON(w, http.StatusOK, map[string]any{"dataset": workbenchDataset{Dataset: item}})
 		return
+	}
+	if !management {
+		item.ShardRoute = nil
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{"dataset": item})
 }
@@ -312,6 +319,20 @@ func (h *Handler) PreviewDataset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.JSON(w, http.StatusOK, result)
+}
+
+func (h *Handler) PreviewDatasetShardRoute(w http.ResponseWriter, r *http.Request) {
+	var body ShardRoutePreviewInput
+	if err := httpx.DecodeJSON(r, &body); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	target, err := h.datasets.PreviewShardRoute(r.Context(), httpx.Actor(r.Context()), body)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, target)
 }
 
 func (h *Handler) ListDatasetGrants(w http.ResponseWriter, r *http.Request) {

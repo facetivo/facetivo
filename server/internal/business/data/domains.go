@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -16,10 +17,12 @@ import (
 )
 
 type datasetDomainInput struct {
-	Name            string `json:"name"`
-	Description     string `json:"description"`
-	DataSourceID    string `json:"dataSourceId"`
-	ExpectedVersion int64  `json:"expectedVersion"`
+	Name            string                   `json:"name"`
+	Description     string                   `json:"description"`
+	DataSourceID    string                   `json:"dataSourceId"`
+	ExpectedVersion int64                    `json:"expectedVersion"`
+	Sharding        json.RawMessage          `json:"sharding"`
+	Kind            domain.DatasetDomainKind `json:"kind"`
 }
 
 type datasetDomainList struct {
@@ -43,10 +46,11 @@ func (r *Repo) listDatasetDomains(ctx context.Context, p DatasetListParams, mana
 		WITH totals AS (
 			SELECT d.domain_id, count(*) AS total FROM datasets d `+clause+` GROUP BY d.domain_id
 		)
-		SELECT dd.id::text, dd.name, dd.description, dd.datasource_id::text, dd.version, COALESCE(t.total, 0)
+		SELECT dd.id::text, dd.name, dd.description, COALESCE(dd.datasource_id::text, ''), dd.version, COALESCE(t.total, 0),
+			CASE WHEN dd.sharding IS NULL THEN 'single' ELSE 'sharded' END, dd.sharding
 		FROM dataset_domains dd `+join+` totals t ON t.domain_id = dd.id `+where+`
 		UNION ALL
-		SELECT '', '', '', '', 0, total FROM totals WHERE domain_id IS NULL
+		SELECT '', '', '', '', 0, total, '', NULL FROM totals WHERE domain_id IS NULL
 		ORDER BY 2, 1`), args...)
 	result := datasetDomainList{Items: []domain.DatasetDomain{}}
 	if err != nil {
@@ -55,7 +59,8 @@ func (r *Repo) listDatasetDomains(ctx context.Context, p DatasetListParams, mana
 	defer rows.Close()
 	for rows.Next() {
 		var item domain.DatasetDomain
-		if err := rows.Scan(&item.ID, &item.Name, &item.Description, &item.DataSourceID, &item.Version, &item.DatasetCount); err != nil {
+		var sharding []byte
+		if err := rows.Scan(&item.ID, &item.Name, &item.Description, &item.DataSourceID, &item.Version, &item.DatasetCount, &item.Kind, &sharding); err != nil {
 			return result, err
 		}
 		if item.ID == "" {
@@ -64,16 +69,27 @@ func (r *Repo) listDatasetDomains(ctx context.Context, p DatasetListParams, mana
 		}
 		if !management {
 			item.DataSourceID, item.Version = "", 0
+		} else if len(sharding) > 0 {
+			if err := json.Unmarshal(sharding, &item.Sharding); err != nil {
+				return result, err
+			}
 		}
 		result.Items = append(result.Items, item)
 	}
 	return result, rows.Err()
 }
 
-func (s *DatasetService) domainConnection(ctx context.Context, id string) (string, error) {
-	var source string
-	err := s.repo.db.QueryRowContext(ctx, `SELECT datasource_id FROM dataset_domains WHERE id = $1`, id).Scan(&source)
-	return source, err
+func (s *DatasetService) datasetDomainBinding(ctx context.Context, id string) (domain.DatasetDomain, error) {
+	var item domain.DatasetDomain
+	var sharding []byte
+	err := s.repo.db.QueryRowContext(ctx, `
+		SELECT COALESCE(datasource_id::text, ''), version, sharding,
+			CASE WHEN sharding IS NULL THEN 'single' ELSE 'sharded' END FROM dataset_domains WHERE id = $1`, id).
+		Scan(&item.DataSourceID, &item.Version, &sharding, &item.Kind)
+	if err == nil && len(sharding) != 0 {
+		err = json.Unmarshal(sharding, &item.Sharding)
+	}
+	return item, err
 }
 
 func (s *DatasetService) saveDatasetDomain(ctx context.Context, actor *domain.User, id string, in datasetDomainInput) (domain.DatasetDomain, error) {
@@ -93,32 +109,7 @@ func (s *DatasetService) saveDatasetDomain(ctx context.Context, actor *domain.Us
 		return item, httpx.ValidationError(map[string]string{"description": "Keep the description under 2,000 characters."})
 	}
 
-	var row *sql.Row
-	if id == "" {
-		sourceID, err := uuid.Parse(strings.TrimSpace(in.DataSourceID))
-		if err != nil {
-			return item, httpx.ValidationError(map[string]string{"dataSourceId": "Select a connection."})
-		}
-		row = s.repo.db.QueryRowContext(ctx, `
-			INSERT INTO dataset_domains (id, name, description, datasource_id)
-			VALUES ($1, $2, $3, $4) RETURNING id, name, description, datasource_id, version, 0`,
-			platformdb.NewID(), name, description, sourceID.String())
-	} else {
-		if _, err := uuid.Parse(id); err != nil {
-			return item, httpx.ErrNotFound
-		}
-		if in.DataSourceID != "" {
-			return item, httpx.ValidationError(map[string]string{"dataSourceId": "A domain's connection is fixed at creation."})
-		}
-		row = s.repo.db.QueryRowContext(ctx, `
-			WITH edited AS (
-				UPDATE dataset_domains SET name = $2, description = $3, version = version + 1
-				WHERE id = $1 AND version = $4 RETURNING id, name, description, datasource_id, version
-			)
-			SELECT edited.*, (SELECT count(*) FROM datasets WHERE domain_id = edited.id) FROM edited`,
-			id, name, description, in.ExpectedVersion)
-	}
-	err := row.Scan(&item.ID, &item.Name, &item.Description, &item.DataSourceID, &item.Version, &item.DatasetCount)
+	item, err := s.writeDomainBinding(ctx, actor, id, name, description, in)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return item, httpx.ErrConflict

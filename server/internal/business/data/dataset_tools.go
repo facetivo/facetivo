@@ -108,6 +108,7 @@ func NewDatasetDescribeTool(datasets *DatasetService) tooling.Tool {
 			"in a condition, aggregated, read at a grain), its published measures, and any dataDefinitions "+
 			"available in the current personal or group workspace with their name, kind, expression and display labels. Read this "+
 			"before asking a dataset anything. Take every name in a question from here. "+
+			"When shardKeys is present, use literal equality for each key for normal reads. If shardFanout is true, flat DISTINCT, COUNT(DISTINCT key1, key2) and GROUP BY may read multiple shards when they determine the remaining shard keys. "+
 			"Fields, array elements and map values carry their own declarations. Use original field paths "+
 			"such as profile.spending.total, orders[1].amount or metrics['key'].amount. Array indices start at 1. "+
 			"Published array fields support row expansion on StarRocks, ClickHouse and PostgreSQL. "+
@@ -130,8 +131,9 @@ func NewDatasetDescribeTool(datasets *DatasetService) tooling.Tool {
 func NewDatasetAskTool(datasets *DatasetService) tooling.Tool {
 	return tooling.Define("dataset_ask",
 		"Run a SELECT over published datasets. When reading multiple distinct datasets, choose their shared "+
-			"domain from dataset_list, pass its domainId, and read each schema with dataset_describe. The statement is "+
-			"the platform's SQL, not the database's: from names a dataset, * means the columns the "+
+			"domain from dataset_list, pass its domainId, and read each schema with dataset_describe. "+
+			"Use literal equality in WHERE for every declared shard key for single-shard reads. If dataset_describe reports shardFanout, DISTINCT, COUNT(DISTINCT ...) and ordinary GROUP BY can cover any unfixed shard keys. "+
+			"The statement is the platform's SQL, not the database's: from names a dataset, * means the columns the "+
 			"dataset declares. Use @name for the current data definition; "+
 			"qualify it as o.@name when there are multiple sources. Reference published measures "+
 			"directly (revenue or o.revenue in a join), without aggregating them again. "+

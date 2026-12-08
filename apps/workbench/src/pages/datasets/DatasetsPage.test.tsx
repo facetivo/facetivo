@@ -69,7 +69,7 @@ function mockMixedCatalog() {
     { domainId: '', domainName: '', items: standalone },
   ]
   const forScope = (domainId?: string) => domainId === undefined ? sections : sections.filter((section) => section.domainId === domainId)
-  vi.mocked(api.listDatasetDomains).mockResolvedValue({ items: [{ id: 'commerce', name: 'Commerce', datasetCount: 10, description: '' }], standaloneCount: 5 })
+  vi.mocked(api.listDatasetDomains).mockResolvedValue({ items: [{ id: 'commerce', name: 'Commerce', datasetCount: 10, description: '', kind: 'single' }], standaloneCount: 5 })
   vi.mocked(api.listDatasetCatalog).mockImplementation(async ({ domainId }) => {
     const scoped = forScope(domainId)
     return { sections: scoped, total: scoped.reduce((total, section) => total + section.items.length, 0), page: 1, pageSize: 20 }
@@ -288,7 +288,7 @@ it.each([
 ])('opens SQL once with the visible dataset context at $width pixels', async ({ width, useDirectory, expected }) => {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: width })
   vi.mocked(api.dataset).mockResolvedValue({ dataset: { ...dataset, domainId: 'commerce', domainName: 'Commerce' } })
-  vi.mocked(api.listDatasetDomains).mockResolvedValue({ items: [{ id: 'commerce', name: 'Commerce', datasetCount: 1, description: '' }], standaloneCount: 1 })
+  vi.mocked(api.listDatasetDomains).mockResolvedValue({ items: [{ id: 'commerce', name: 'Commerce', datasetCount: 1, description: '', kind: 'single' }], standaloneCount: 1 })
   const router = mount('/s/team/datasets/orders')
   await screen.findByRole('heading', { name: 'Orders' })
   if (useDirectory) {
@@ -303,7 +303,7 @@ it.each([
 it('restores the sidebar search after SQL and the full directory filters after closing', async () => {
   vi.mocked(api.dataset).mockResolvedValue({ dataset: { ...dataset, domainId: 'commerce', domainName: 'Commerce' } })
   vi.mocked(api.datasetShape).mockResolvedValue({ dataset: { name: 'Orders', slug: 'orders', domainId: 'commerce', defaultLocale: 'en', columns: [], measures: [] } })
-  vi.mocked(api.listDatasetDomains).mockResolvedValue({ items: [{ id: 'commerce', name: 'Commerce', datasetCount: 1, description: '' }], standaloneCount: 1 })
+  vi.mocked(api.listDatasetDomains).mockResolvedValue({ items: [{ id: 'commerce', name: 'Commerce', datasetCount: 1, description: '', kind: 'single' }], standaloneCount: 1 })
   vi.mocked(api.listDatasetCatalog).mockImplementation(async ({ q }) => ({
     sections: q === 'today' ? [] : [{ domainId: 'commerce', domainName: 'Commerce', items: [{ ...dataset, domainId: 'commerce' }] }],
     total: q === 'today' ? 0 : 1,

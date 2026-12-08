@@ -423,17 +423,14 @@ func (p *parser) call(fn token) (Expr, error) {
 		if !spec.Distinct || fn.quoted {
 			return Expr{}, p.fail("DISTINCT inside an aggregate is only supported by COUNT")
 		}
-		inner, err := p.expr()
+		args, err := p.distinctArguments()
 		if err != nil {
 			return Expr{}, err
-		}
-		if p.eat(",") {
-			return Expr{}, p.fail("`count(distinct …)` counts one thing")
 		}
 		if err := p.want(")", "the argument of `count(distinct …)`"); err != nil {
 			return Expr{}, err
 		}
-		return p.callSuffix(Expr{Kind: domain.ExprCall, Fn: name, Distinct: true, Args: []Expr{inner}})
+		return p.callSuffix(Expr{Kind: domain.ExprCall, Fn: name, Distinct: true, Args: args})
 	}
 	args := make([]Expr, 0, 2)
 	if p.eat("*") {
@@ -460,6 +457,41 @@ func (p *parser) call(fn token) (Expr, error) {
 		return p.grainOf(fn, args)
 	}
 	return p.callSuffix(Expr{Kind: domain.ExprCall, Fn: name, Args: args})
+}
+
+func (p *parser) distinctArguments() ([]Expr, error) {
+	start := p.at
+	first, err := p.expr()
+	parenthesized := false
+	if err != nil {
+		// SQL also spells a distinct tuple as COUNT(DISTINCT (a, b)).
+		p.at = start
+		if !p.eat("(") {
+			return nil, err
+		}
+		first, err = p.expr()
+		if err != nil {
+			return nil, err
+		}
+		if !p.isPunct(",") {
+			return nil, p.fail("a distinct tuple requires comma-separated values")
+		}
+		parenthesized = true
+	}
+	args := []Expr{first}
+	for p.eat(",") {
+		one, err := p.expr()
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, one)
+	}
+	if parenthesized {
+		if err := p.want(")", "the distinct tuple"); err != nil {
+			return nil, err
+		}
+	}
+	return args, nil
 }
 
 // grainOf reads `date_trunc('day', ordered_on)` as that column read at that grain.

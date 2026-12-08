@@ -1,9 +1,12 @@
-import { useState } from 'react'
-import { Button, Field, Input, Modal, Select } from '@console/components/ui'
+import { useId, useState } from 'react'
+import { DatasetDomainShardRouting } from '@console/components/dataset/domains/DatasetDomainShardRouting'
+import { Button, Field, Input, Modal, Select, Tabs, Textarea } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { adminApi as api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
-import type { DataSource, DatasetDomain } from '@console/types'
+import type { DataSource, DatasetDomain, DatasetDomainKind, DatasetDomainSharding } from '@console/types'
+
+type DomainTab = 'general' | 'tables' | 'routing'
 
 export function DatasetDomainDialog({ domain, sources, onClose, onSaved }: {
   domain?: DatasetDomain
@@ -13,15 +16,57 @@ export function DatasetDomainDialog({ domain, sources, onClose, onSaved }: {
 }) {
   const { t, errorText, fieldText } = useI18n()
   const { can } = useAuth()
+  const id = useId()
   const [name, setName] = useState(domain?.name ?? '')
   const [description, setDescription] = useState(domain?.description ?? '')
   const [source, setSource] = useState(domain?.dataSourceId ?? '')
+  const [kind, setKind] = useState<DatasetDomainKind>(domain?.kind ?? 'single')
+  const sharded = kind === 'sharded'
+  const [tab, setTab] = useState<DomainTab>('general')
+  const [draft, setDraft] = useState<DatasetDomainSharding>(domain?.sharding ?? { keys: [] })
+  const [keyText, setKeyText] = useState(domain?.sharding?.keys.join(', ') ?? '')
+  const [sourceIds, setSourceIds] = useState(() => [...new Set(Object.values(domain?.sharding?.tables ?? {})
+    .flatMap(tables => tables.map(table => table.dataSourceId)))])
+  const sharding = { ...draft, keys: keyText.split(/[,，]/).map(key => key.trim()).filter(Boolean) }
+  const used = new Set(Object.values(sharding.tables ?? {}).flatMap(tables => tables.map(table => table.dataSourceId)))
   const [busy, setBusy] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [fields, setFields] = useState<Record<string, string>>({})
   const [error, setError] = useState('')
+
+  const clearField = (field: string) => {
+    setFields(current => {
+      if (!current[field]) return current
+      const next = { ...current }
+      delete next[field]
+      return next
+    })
+  }
+
+  const showErrors = (problems: Record<string, string>) => {
+    setFields(problems)
+    if (['name', 'description', 'kind', 'sharding', 'dataSourceId', 'shardKeys'].some(key => problems[key])) {
+      setTab('general')
+    } else if (problems['shardRoute.tables']) {
+      setTab('tables')
+    } else if (problems['shardRoute.script']) {
+      setTab('routing')
+    }
+  }
+
   const save = async () => {
     if (busy) return
+    if (!confirming) {
+      const invalid: Record<string, string> = {}
+      if (sharded && !sharding.keys.length) invalid.shardKeys = t('datasets.shardKeysMissing')
+      if (sharded && !sourceIds.length) invalid['shardRoute.tables'] = t('datasets.shardSourcesMissing')
+      else if (sharded && sourceIds.some(id => !used.has(id))) invalid['shardRoute.tables'] = t('datasets.shardSourceTablesMissing')
+      if (Object.keys(invalid).length) {
+        showErrors(invalid)
+        setError('')
+        return
+      }
+    }
     setBusy(true)
     setError('')
     setFields({})
@@ -30,40 +75,77 @@ export function DatasetDomainDialog({ domain, sources, onClose, onSaved }: {
         await api.deleteDatasetDomain(domain.id, domain.version!)
         onSaved(undefined)
       } else {
+        const input = { name, description, kind, dataSourceId: sharded ? undefined : source, sharding: sharded ? sharding : null }
         const result = domain
-          ? await api.updateDatasetDomain(domain.id, { name, description, expectedVersion: domain.version! })
-          : await api.createDatasetDomain({ name, description, dataSourceId: source })
+          ? await api.updateDatasetDomain(domain.id, { ...input, expectedVersion: domain.version! })
+          : await api.createDatasetDomain(input)
         onSaved(result.domain.id)
       }
     } catch (err) {
-      setError(errorText(err))
-      setFields(fieldText(err))
+      const problems = fieldText(err)
+      if (['name', 'description', 'kind', 'sharding', 'dataSourceId', 'shardKeys', 'shardRoute.tables', 'shardRoute.script'].some(key => problems[key])) {
+        showErrors(problems)
+      } else {
+        setError(errorText(err))
+      }
     } finally {
       setBusy(false)
     }
   }
 
-  return <Modal open size="sm" title={t(domain ? 'datasets.domainEdit' : 'datasets.domainNew')} onClose={() => { if (!busy) onClose() }}
+  return <Modal open size="lg" title={t(domain ? 'datasets.domainEdit' : 'datasets.domainNew')} onClose={() => { if (!busy) onClose() }}
     footer={<>
       {domain?.datasetCount === 0 && can('data:datasets:delete') && !confirming ? <Button variant="ghost" disabled={busy} onClick={() => setConfirming(true)}>{t('common.delete')}</Button> : null}
       <Button variant="ghost" disabled={busy} onClick={onClose}>{t('common.cancel')}</Button>
-      <Button variant={confirming ? 'danger' : 'primary'} loading={busy} disabled={!name.trim() || !source} onClick={() => void save()}>
+      <Button variant={confirming ? 'danger' : 'primary'} loading={busy} disabled={!confirming && (!name.trim() || !sharded && !source)} onClick={() => void save()}>
         {t(confirming ? 'common.delete' : 'common.save')}
       </Button>
     </>}>
-    {confirming ? <p>{domain?.name}</p> : <div className="form-stack">
-      <Field label={t('datasets.name')} htmlFor="dataset-domain-name" error={fields.name}>
-        <Input id="dataset-domain-name" required value={name} maxLength={100} onChange={(event) => setName(event.target.value)} />
-      </Field>
-      <Field label={t('datasets.description')} htmlFor="dataset-domain-description" error={fields.description}>
-        <textarea id="dataset-domain-description" className="input" value={description} maxLength={2000} onChange={(event) => setDescription(event.target.value)} />
-      </Field>
-      <Field label={t('datasets.dataSource')} htmlFor="dataset-domain-source" error={fields.dataSourceId}>
-        <Select id="dataset-domain-source" required value={source} disabled={Boolean(domain)} onChange={(event) => setSource(event.target.value)}>
-          <option value="">{t('datasets.dataSource')}</option>
-          {sources.map((one) => <option value={one.id} key={one.id}>{one.name}</option>)}
-        </Select>
-      </Field>
+    {confirming ? <p>{domain?.name}</p> : <div className="dataset-domain-form" data-sharded={sharded || undefined}>
+      {sharded ? <Tabs id={id} className="dataset-domain-form__tabs" label={t('datasets.domainEdit')} value={tab} onChange={setTab} items={[
+        { value: 'general', label: t('datasets.domainTabGeneral') },
+        { value: 'tables', label: t('datasets.domainTabTables') },
+        { value: 'routing', label: t('datasets.domainTabRouting') },
+      ]} /> : null}
+      <div className="form-stack" hidden={sharded && tab !== 'general'} id={`${id}-panel-general`}
+        role={sharded ? 'tabpanel' : undefined} aria-labelledby={sharded ? `${id}-tab-general` : undefined}>
+        <div className="form-row">
+          <Field label={t('datasets.name')} htmlFor="dataset-domain-name" error={fields.name}>
+            <Input id="dataset-domain-name" required value={name} maxLength={100} onChange={(event) => setName(event.target.value)} />
+          </Field>
+          <Field label={t('datasets.domainKind')} htmlFor="dataset-domain-kind" error={fields.kind || fields.sharding}
+            hint={sharded ? t('datasets.shardDomainQueryHint') : undefined}>
+            <Select id="dataset-domain-kind" value={kind} disabled={busy}
+              onChange={event => setKind(event.target.value === 'sharded' ? 'sharded' : 'single')}>
+              <option value="single">{t('datasets.domainKindSingle')}</option>
+              <option value="sharded">{t('datasets.domainKindSharded')}</option>
+            </Select>
+          </Field>
+        </div>
+        <Field label={t('datasets.description')} htmlFor="dataset-domain-description" error={fields.description}>
+          <Textarea id="dataset-domain-description" rows={2} value={description} maxLength={2000} onChange={(event) => setDescription(event.target.value)} />
+        </Field>
+        {!sharded ? <Field label={t('datasets.dataSource')} htmlFor="dataset-domain-source" error={fields.dataSourceId}>
+          <Select id="dataset-domain-source" required value={source} disabled={busy} onChange={(event) => setSource(event.target.value)}>
+            <option value="">{t('datasets.dataSource')}</option>
+            {sources.map((one) => <option value={one.id} key={one.id}>{one.name}</option>)}
+          </Select>
+        </Field> : fields.dataSourceId ? <p className="field-error" role="alert">{fields.dataSourceId}</p> : null}
+        {sharded ? <Field label={t('datasets.shardKeys')} htmlFor="dataset-domain-shard-keys" error={fields.shardKeys} help={t('datasets.shardKeysHelp')}>
+          <Input id="dataset-domain-shard-keys" value={keyText} disabled={busy} spellCheck={false} invalid={Boolean(fields.shardKeys)}
+            placeholder="tenant_id, order_month" onChange={event => { setKeyText(event.target.value); clearField('shardKeys') }} />
+        </Field> : null}
+        {sharded && domain && domain.datasetCount > 0 && domain.kind === 'single'
+          ? <p className="field-hint">{t('datasets.shardExistingDomain')}</p> : null}
+      </div>
+      {sharded ? <DatasetDomainShardRouting tab={tab} panelId={id} sources={sources} sharding={sharding} sourceIds={sourceIds}
+        errors={fields} disabled={busy} canBrowse={can('data:datasources:update')}
+        onChange={next => {
+          if (next.tables !== draft.tables) clearField('shardRoute.tables')
+          if (next.script !== draft.script) clearField('shardRoute.script')
+          setDraft(next)
+        }}
+        onSourceIdsChange={next => { clearField('shardRoute.tables'); setSourceIds(next) }} /> : null}
     </div>}
     {error ? <p className="field-error" role="alert">{error}</p> : null}
   </Modal>

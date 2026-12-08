@@ -29,7 +29,7 @@ it('searches beyond the first page, marks draft additions, and saves only from t
   const user = userEvent.setup()
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(<QueryClientProvider client={client}><I18nProvider>
-    <DatasetDomainAccessDialog domain={{ id: 'retail', name: 'Retail', description: '', datasetCount: 3 }} onClose={close} />
+    <DatasetDomainAccessDialog domain={{ id: 'retail', name: 'Retail', description: '', datasetCount: 3, kind: 'single' }} onClose={close} />
   </I18nProvider></QueryClientProvider>)
   const dialog = within(screen.getByRole('dialog', { name: 'Domain access' }))
   const trigger = await dialog.findByRole('button', { name: 'Grant access to a person or group' })

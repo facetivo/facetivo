@@ -88,6 +88,7 @@ func (a *API) mountAdmin(routes surfaceRoutes) {
 	routes.handle("POST /datasets", a.requireAuth(a.dataHandler.CreateDataset))
 	routes.handle("POST /datasets/suggest", a.requireAuth(a.dataHandler.SuggestDataset))
 	routes.handle("POST /datasets/preview", a.requireAuth(a.dataHandler.PreviewDataset))
+	routes.handle("POST /datasets/shard-route/preview", a.requireAuth(a.dataHandler.PreviewDatasetShardRoute))
 	routes.handle("PATCH /datasets/{datasetID}", a.requireAuth(a.dataHandler.UpdateDataset))
 	routes.handle("DELETE /datasets/{datasetID}", a.requireAuth(a.dataHandler.DeleteDataset))
 	routes.handle("GET /datasets/{datasetID}/grants", a.requireAuth(a.dataHandler.ListDatasetGrants))

@@ -82,6 +82,8 @@ type queryCompiler struct {
 	engine      string
 	datasets    map[string]*domain.Dataset
 	enumerating bool
+	shardedRead bool
+	shardRoute  ShardResolver
 	ctes        map[string]compiledQuestion
 	withs       []queryplan.With[*queryplan.Expr]
 	legacy      map[string]string
@@ -93,7 +95,12 @@ const MaxDepth = 12
 // Bind resolves an already authorized question against a snapshot of dataset declarations.
 // For a value list, enumerate permits the caller's single-column DISTINCT query.
 func Bind(q *domain.Question, engine string, datasets map[string]*domain.Dataset, enumerate bool) (queryplan.Bound, map[string]string) {
-	c := &queryCompiler{engine: engine, datasets: datasets, enumerating: enumerate, ctes: map[string]compiledQuestion{}}
+	return BindRouted(q, engine, datasets, enumerate, nil)
+}
+
+// BindRouted resolves a routed dataset only after its WHERE predicates have been bound and checked.
+func BindRouted(q *domain.Question, engine string, datasets map[string]*domain.Dataset, enumerate bool, route ShardResolver) (queryplan.Bound, map[string]string) {
+	c := &queryCompiler{engine: engine, datasets: datasets, enumerating: enumerate, ctes: map[string]compiledQuestion{}, shardRoute: route}
 	bound, fields := c.question(q, 1)
 	return bound.plan, fields
 }
@@ -457,7 +464,7 @@ func (c *queryCompiler) question(q *domain.Question, depth int) (compiledQuestio
 		if alias != "" {
 			sql = queryplan.Ref("", alias)
 		}
-		out.plan.Order = append(out.plan.Order, queryplan.Sort[*queryplan.Expr]{Expression: sql, Desc: order.Desc, Nulls: order.Nulls})
+		out.plan.Order = append(out.plan.Order, queryplan.Sort[*queryplan.Expr]{Expression: sql, Desc: order.Desc, Nulls: order.Nulls, Returns: value.returns})
 	}
 	// Grouping validates SQL only; it never releases refs or synthesizes GROUP.
 	if grouped {
@@ -480,6 +487,17 @@ func (c *queryCompiler) question(q *domain.Question, depth int) (compiledQuestio
 	if depth == 1 {
 		// Include the names registered by every source, including those reached through JOIN.
 		out.plan.With = c.withs
+	}
+	if len(fields) == 0 {
+		flat := depth == 1 && len(q.With)+len(q.Joins) == 0
+		if err := c.checkShardRead(q.From, own, &out.plan, &out.plan.From, flat); err != nil {
+			return fail("where", err.Error())
+		}
+		for i, join := range q.Joins {
+			if err := c.checkShardRead(join.Source, strings.TrimSpace(join.As), &out.plan, out.plan.Joins[i].Base, false); err != nil {
+				return fail("where", err.Error())
+			}
+		}
 	}
 	return out, fields
 }

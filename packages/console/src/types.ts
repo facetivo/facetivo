@@ -1124,6 +1124,31 @@ export interface CreateConversationPayload {
 export type DatasetKind = 'physical' | 'virtual' | 'table'
 export type DatasetResultMode = 'detail' | 'aggregate'
 
+export interface DatasetShardCoordinate {
+  datasource: string
+  database: string
+  catalog?: string
+  schema?: string
+  table: string
+}
+
+export interface DatasetShardTable extends DatasetShardCoordinate {
+  dataSourceId: string
+}
+
+export interface DatasetShardRoute {
+  script: string
+  tables: DatasetShardTable[]
+  allowFanout?: boolean
+}
+
+export interface DatasetDomainSharding {
+  keys: string[]
+  script?: string
+  allowFanout?: boolean
+  tables?: Record<string, DatasetShardTable[]>
+}
+
 export type DataType =
   | 'text' | 'number' | 'boolean' | 'date' | 'time' | 'datetime' | 'instant'
   | 'struct' | 'array' | 'map' | 'json' | 'bitmap' | 'hll' | 'percentile' | 'other'
@@ -1268,13 +1293,17 @@ export interface Insights {
   failures: DatasetFailure[]
 }
 
+export type DatasetDomainKind = 'single' | 'sharded'
+
 export interface DatasetDomain {
   id: string
   name: string
   description: string
+  kind: DatasetDomainKind
   dataSourceId?: string
   version?: number
   datasetCount: number
+  sharding?: DatasetDomainSharding
 }
 
 export interface DatasetDomainList {
@@ -1316,6 +1345,7 @@ export interface DatasetCatalogPage<T> extends Omit<Paginated<T>, 'items'> {
 
 interface DatasetMetadata {
   resultMode?: DatasetResultMode
+  shardKeys?: string[]
   domainId?: string
   slug: string
   name: string
@@ -1389,6 +1419,8 @@ export interface Dataset extends DatasetMetadata {
   domainName?: string
   id: string
   dataSourceId: string
+  shardRoute?: DatasetShardRoute
+  routed?: boolean
   catalog?: string
   /** The rows of a table dataset, row-major and aligned to `columns`; empty for the other kinds. */
   rows?: unknown[][]
@@ -1429,7 +1461,7 @@ export interface Dataset extends DatasetMetadata {
 }
 
 export type WorkbenchDataset = Omit<Dataset,
-  'dataSourceId' | 'dataSourceName' | 'dataSourceSlug' | 'catalog' | 'schema' | 'table' | 'statement' | 'rows'>
+  'dataSourceId' | 'dataSourceName' | 'dataSourceSlug' | 'catalog' | 'schema' | 'table' | 'statement' | 'rows' | 'shardRoute'>
 
 /** What a dataset returns when it is looked at: columns, the first rows, and whether more existed. */
 export interface DatasetPreview {
@@ -1480,7 +1512,7 @@ export interface DatasetAnswer extends DatasetPreview {
   cached?: boolean
 }
 
-export interface DatasetPayload extends DatasetMetadata {
+export interface DatasetPayload extends Omit<DatasetMetadata, 'shardKeys'> {
   dataSourceId: string
   catalog?: string
   kind: DatasetKind
@@ -1553,6 +1585,7 @@ export interface DatasetDefinition extends DatasetDefinitionMetadata {
  * name each carries. It is what a panel's field list reads before it knows what to offer.
  */
 export interface DatasetShape extends DatasetMetadata {
+  shardFanout?: boolean
   mapLookup?: boolean
   defaultLocale: string
   columns: DatasetColumnShape[]

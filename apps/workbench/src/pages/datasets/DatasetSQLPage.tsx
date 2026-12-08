@@ -64,7 +64,8 @@ function DatasetSQL({ home, directory }: { home: string; directory: string }) {
   const seedDataset = seed.data?.dataset
   const domainId = requestedDomain ?? seedDataset?.domainId ?? ''
   const resolved = requestedDomain !== null || !slug || Boolean(seedDataset)
-  const scopeAvailable = resolved && (!domainId || Boolean(domains.data?.items.some((one) => one.id === domainId)))
+  const selectedDomain = domains.data?.items.find((one) => one.id === domainId)
+  const scopeAvailable = resolved && (!domainId || Boolean(selectedDomain))
   const missingDomain = Boolean(domainId && domains.data && !scopeAvailable)
   const scopeFailed = Boolean(domainId && !scopeAvailable && domains.isError)
   const seedUnavailable = Boolean(slug && requestedDomain === null && !seedDataset && seed.isError)
@@ -124,7 +125,8 @@ function DatasetSQL({ home, directory }: { home: string; directory: string }) {
       backLink={<Link to={back?.id ? `${directory}/${encodeURIComponent(back.id)}` : directory}
         state={back ? { datasetDirectory: back.directory } : undefined}
         className="icon-btn" aria-label={t('sql.backToDatasets')} title={t('sql.backToDatasets')}><ChevronLeftIcon size={16} /></Link>}
-      target={<Field label={t('sql.scope')}><Select ref={scopeSelect} value={scopeValue} aria-invalid={missingDomain || seedUnavailable || undefined}
+      target={<Field label={t('sql.scope')} hint={selectedDomain?.kind === 'sharded' ? t('datasets.shardDomainQueryHint') : undefined}>
+        <Select ref={scopeSelect} value={scopeValue} aria-invalid={missingDomain || seedUnavailable || undefined}
         onChange={(event) => chooseDomain(event.target.value)}>
           <option value="">{t('datasets.standaloneDatasets')}</option>
           {!resolved || unlistedDomain ? <option value={scopeValue} disabled>

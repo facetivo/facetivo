@@ -25,14 +25,38 @@ const (
 	DatasetTable DatasetKind = "table"
 )
 
-// DatasetDomain names a business query boundary bound to a single connection.
+type DatasetDomainKind string
+
+const (
+	DatasetDomainSingle  DatasetDomainKind = "single"
+	DatasetDomainSharded DatasetDomainKind = "sharded"
+)
+
+// DatasetDomain is the business query boundary for datasets with a connection or shared routing.
 type DatasetDomain struct {
-	ID           string `json:"id"`
-	Name         string `json:"name"`
-	Description  string `json:"description"`
-	DataSourceID string `json:"dataSourceId,omitempty"`
-	Version      int64  `json:"version,omitempty"`
-	DatasetCount int    `json:"datasetCount"`
+	ID           string            `json:"id"`
+	Name         string            `json:"name"`
+	Description  string            `json:"description"`
+	Kind         DatasetDomainKind `json:"kind"`
+	DataSourceID string            `json:"dataSourceId,omitempty"`
+	Version      int64             `json:"version,omitempty"`
+	DatasetCount int               `json:"datasetCount"`
+	Sharding     *DomainSharding   `json:"sharding,omitempty"`
+}
+
+type DomainSharding struct {
+	Keys        []string                `json:"keys"`
+	Script      string                  `json:"script,omitempty"`
+	Engine      string                  `json:"engine,omitempty"`
+	AllowFanout bool                    `json:"allowFanout,omitempty"`
+	Tables      map[string][]ShardTable `json:"tables,omitempty"`
+}
+
+func (s *DomainSharding) Route(table string) *DatasetShardRoute {
+	if s == nil || len(s.Tables[table]) == 0 {
+		return nil
+	}
+	return &DatasetShardRoute{Script: s.Script, Engine: s.Engine, AllowFanout: s.AllowFanout, Tables: s.Tables[table]}
 }
 
 // Dataset is one table, or one query, described well enough to be asked about.
@@ -47,6 +71,7 @@ type Dataset struct {
 	DataSourceID string            `json:"dataSourceId"`
 	DomainID     string            `json:"domainId,omitempty"`
 	DomainName   string            `json:"domainName,omitempty"`
+	DomainKind   DatasetDomainKind `json:"-"`
 	ResultMode   DatasetResultMode `json:"resultMode"`
 	// CreatedBy is who made it, which is worth knowing and never decides access on its own.
 	CreatedBy string `json:"createdBy,omitempty"`
@@ -72,6 +97,10 @@ type Dataset struct {
 	Schema    string `json:"schema"`
 	Table     string `json:"table"`
 	Statement string `json:"statement"`
+	// ShardKeys are the source columns whose values together route a read to one physical table.
+	ShardKeys  []string           `json:"shardKeys,omitempty"`
+	ShardRoute *DatasetShardRoute `json:"shardRoute,omitempty"`
+	Routed     bool               `json:"routed,omitempty"`
 	// Rows is the content of a table dataset, row-major and aligned to Columns. Empty for the other
 	// kinds, whose rows live in the engine.
 	Rows        [][]any `json:"rows,omitempty"`
@@ -113,6 +142,27 @@ type Dataset struct {
 
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// DatasetShardRoute binds a routing function to the physical tables it may select.
+type DatasetShardRoute struct {
+	Script      string       `json:"script"`
+	Tables      []ShardTable `json:"tables"`
+	Engine      string       `json:"engine,omitempty"`
+	AllowFanout bool         `json:"allowFanout,omitempty"`
+}
+
+type ShardTable struct {
+	DataSourceID string `json:"dataSourceId"`
+	ShardCoordinate
+}
+
+type ShardCoordinate struct {
+	DataSource string `json:"datasource"`
+	Catalog    string `json:"catalog,omitempty"`
+	Database   string `json:"database"`
+	Schema     string `json:"schema,omitempty"`
+	Table      string `json:"table"`
 }
 
 // DatasetColumn is one column's meaning.

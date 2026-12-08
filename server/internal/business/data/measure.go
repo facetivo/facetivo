@@ -15,7 +15,7 @@ import (
 // bindPublishedMeasures runs only on administrator writes. Unchanged legacy definitions remain
 // available to the queries they already served, even if an administrator edits other metadata.
 func (s *DatasetService) bindPublishedMeasures(ctx context.Context, write DatasetWrite, existing *domain.Dataset) error {
-	item := &domain.Dataset{Slug: write.Slug, Kind: write.Kind, DataSourceID: write.DataSourceID}
+	item := &domain.Dataset{Slug: write.Slug, Kind: write.Kind, DataSourceID: write.DataSourceID, ShardRoute: write.ShardRoute}
 	previous := map[string]domain.DatasetMeasure{}
 	if existing != nil {
 		item.Columns, item.Measures = existing.Columns, append([]domain.DatasetMeasure(nil), existing.Measures...)
@@ -43,6 +43,12 @@ func (s *DatasetService) bindPublishedMeasures(ctx context.Context, write Datase
 }
 
 func (s *DatasetService) datasetDialect(ctx context.Context, item *domain.Dataset) (dialect.Dialect, error) {
+	if item.ShardRoute != nil {
+		if written, ok := dialect.For(datasource.Engine(item.ShardRoute.Engine)); ok {
+			return written, nil
+		}
+		return dialect.Dialect{}, httpx.NewError(422, "dialect_unknown", "The shard route's engine is unavailable.")
+	}
 	if item.DataSourceID == "" {
 		return dialect.Local(), nil
 	}

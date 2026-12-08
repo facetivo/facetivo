@@ -22,6 +22,8 @@ type datasetShape struct {
 	DomainID        string                   `json:"domainId,omitempty"`
 	DomainName      string                   `json:"domainName,omitempty"`
 	ResultMode      domain.DatasetResultMode `json:"resultMode"`
+	ShardKeys       []string                 `json:"shardKeys,omitempty"`
+	ShardFanout     bool                     `json:"shardFanout,omitempty"`
 	Slug            string                   `json:"slug"`
 	Name            string                   `json:"name"`
 	Description     string                   `json:"description,omitempty"`
@@ -101,6 +103,8 @@ func shapeOf(item *domain.Dataset) datasetShape {
 		DomainID:      item.DomainID,
 		DomainName:    item.DomainName,
 		ResultMode:    effectiveResultMode(item.ResultMode),
+		ShardKeys:     item.ShardKeys,
+		ShardFanout:   item.ShardRoute != nil && item.ShardRoute.AllowFanout,
 		Slug:          item.Slug,
 		Name:          item.Name,
 		Description:   item.Description,

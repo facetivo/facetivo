@@ -439,7 +439,7 @@ func validateExpr(e Expr) error {
 		unused.Type, unused.Value = "", ""
 	case domain.ExprCall:
 		spec, _ := querylang.Function(e.Fn)
-		valid = e.Fn != "" && (!e.Distinct || spec.Distinct && len(e.Args) == 1)
+		valid = e.Fn != "" && (!e.Distinct || spec.Distinct && len(e.Args) > 0)
 		unused.Fn, unused.Args = "", nil
 		unused.Distinct = false
 		unused.Filter, unused.Window = nil, nil

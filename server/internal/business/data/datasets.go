@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -11,6 +12,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/business/data/sources"
 
 	"github.com/facetivo/facetivo/server/internal/business/data/schema"
+	"github.com/facetivo/facetivo/server/internal/business/data/sharding"
 
 	"github.com/facetivo/facetivo/server/internal/business/audit"
 
@@ -21,6 +23,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
 	"github.com/facetivo/facetivo/server/internal/platform/dialect"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
+	"github.com/facetivo/facetivo/server/internal/platform/querylang"
 	"github.com/google/uuid"
 )
 
@@ -33,10 +36,11 @@ var datasetSlugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,38}[a-z0-9]$
 
 // DatasetService owns published declarations, workspace access and governed queries.
 type DatasetService struct {
-	repo    *Repo
-	authz   authorization.Overrides
-	groups  groupScope
-	sources *sources.SourceService
+	repo         *Repo
+	authz        authorization.Overrides
+	groups       groupScope
+	sources      *sources.SourceService
+	shardScripts sharding.Scripts
 }
 
 func NewDatasets(repo *Repo, authz authorization.Overrides, groups groupScope,
@@ -65,6 +69,8 @@ type DatasetInput struct {
 	Schema       string             `json:"schema"`
 	Table        string             `json:"table"`
 	Statement    string             `json:"statement"`
+	ShardKeys    []string           `json:"shardKeys"`
+	ShardRoute   json.RawMessage    `json:"shardRoute"`
 	// Rows is the content of a table dataset: what a form edits and a question inlines.
 	Rows        [][]any `json:"rows"`
 	Description string  `json:"description"`
@@ -235,6 +241,12 @@ func (s *DatasetService) Create(ctx context.Context, actor *domain.User,
 	if err != nil {
 		return nil, err
 	}
+	if err := checkShardKeys(write.Kind, write.ShardKeys, *write.Columns); err != nil {
+		return nil, err
+	}
+	if err := s.bindShardRoute(ctx, actor, write, *write.Columns); err != nil {
+		return nil, err
+	}
 	write.CreatedBy = actor.ID
 	if err := s.bindConnection(ctx, write.DataSourceID, actor); err != nil {
 		return nil, err
@@ -252,6 +264,8 @@ func (s *DatasetService) Create(ctx context.Context, actor *domain.User,
 			audit.FieldChange{Field: "domainId", Before: "", After: item.DomainID},
 			audit.FieldChange{Field: "restricted", Before: false, After: item.Restricted},
 			audit.FieldChange{Field: "resultMode", Before: domain.DatasetResultDetail, After: item.ResultMode},
+			audit.FieldChange{Field: "shardKeys", Before: []string(nil), After: item.ShardKeys},
+			audit.FieldChange{Field: "shardRoute", Before: nil, After: item.ShardRoute},
 			audit.FieldChange{Field: "queryTimeoutSeconds", Before: nil, After: item.QueryTimeoutSeconds},
 			audit.FieldChange{Field: "answerTtlSeconds", Before: nil, After: item.AnswerTTLSeconds},
 			audit.FieldChange{Field: "refreshSeconds", Before: nil, After: item.RefreshSeconds},
@@ -285,6 +299,16 @@ func (s *DatasetService) Update(ctx context.Context, actor *domain.User, id stri
 	if err != nil {
 		return nil, err
 	}
+	columns := existing.Columns
+	if write.Columns != nil {
+		columns = *write.Columns
+	}
+	if err := checkShardKeys(write.Kind, write.ShardKeys, columns); err != nil {
+		return nil, err
+	}
+	if err := s.bindShardRoute(ctx, actor, write, columns); err != nil {
+		return nil, err
+	}
 	if err := s.bindConnection(ctx, write.DataSourceID, actor); err != nil {
 		return nil, err
 	}
@@ -311,6 +335,8 @@ func (s *DatasetService) Update(ctx context.Context, actor *domain.User, id stri
 			audit.FieldChange{Field: "enabled", Before: existing.Enabled, After: item.Enabled},
 			audit.FieldChange{Field: "restricted", Before: existing.Restricted, After: item.Restricted},
 			audit.FieldChange{Field: "resultMode", Before: existing.ResultMode, After: item.ResultMode},
+			audit.FieldChange{Field: "shardKeys", Before: existing.ShardKeys, After: item.ShardKeys},
+			audit.FieldChange{Field: "shardRoute", Before: existing.ShardRoute, After: item.ShardRoute},
 			audit.FieldChange{Field: "domainId", Before: existing.DomainID, After: item.DomainID},
 			audit.FieldChange{Field: "rows", Before: rowsSummary(existing.Rows), After: rowsSummary(item.Rows)},
 			audit.FieldChange{Field: "queryTimeoutSeconds", Before: existing.QueryTimeoutSeconds, After: item.QueryTimeoutSeconds},
@@ -445,6 +471,9 @@ func noZero(value *int) *int {
 // resolve checks one dataset's whole state and turns it into what the store writes.
 func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetWrite, error) {
 	fields := map[string]string{}
+	if len(in.ShardKeys) > 0 || len(in.ShardRoute) > 0 && string(in.ShardRoute) != "null" {
+		return DatasetWrite{}, shardRouteProblem("domainId", "Configure shard keys and routing on the data domain.")
+	}
 	slug := strings.TrimSpace(in.Slug)
 	if !datasetSlugPattern.MatchString(slug) {
 		fields["slug"] = "Three to forty characters: lowercase letters, digits, dots, dashes and underscores."
@@ -454,24 +483,40 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetW
 		fields["name"] = "Give it a name somebody would say out loud."
 	}
 	domainID := ""
+	var domainVersion int64
+	var route *domain.DatasetShardRoute
+	var shardKeys []string
 	if in.DomainID != nil && strings.TrimSpace(*in.DomainID) != "" {
 		id, err := uuid.Parse(strings.TrimSpace(*in.DomainID))
 		if err != nil {
 			return DatasetWrite{}, httpx.ValidationError(map[string]string{"domainId": "Select a dataset domain."})
 		}
 		domainID = id.String()
-		source, err := s.domainConnection(ctx, domainID)
+		binding, err := s.datasetDomainBinding(ctx, domainID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return DatasetWrite{}, httpx.ValidationError(map[string]string{"domainId": "That dataset domain no longer exists."})
 		}
 		if err != nil {
 			return DatasetWrite{}, err
 		}
-		if in.Kind != domain.DatasetTable {
-			if in.DataSourceID != "" && in.DataSourceID != source {
+		domainVersion = binding.Version
+		switch {
+		case in.Kind == domain.DatasetTable:
+		case binding.Kind == domain.DatasetDomainSharded:
+			if in.Kind != domain.DatasetPhysical {
+				return DatasetWrite{}, shardRouteProblem("kind", "Select a logical table from the sharded domain.")
+			}
+			route = binding.Sharding.Route(strings.TrimSpace(in.Table))
+			if route == nil {
+				return DatasetWrite{}, shardRouteProblem("table", "Select a logical table listed in the data domain.")
+			}
+			shardKeys = binding.Sharding.Keys
+			in.DataSourceID, in.Catalog, in.Schema = "", nil, ""
+		default:
+			if in.DataSourceID != "" && in.DataSourceID != binding.DataSourceID {
 				return DatasetWrite{}, httpx.ValidationError(map[string]string{"dataSourceId": "Use the dataset domain's connection."})
 			}
-			in.DataSourceID = source
+			in.DataSourceID = binding.DataSourceID
 		}
 	}
 	// The connection is read here for two reasons: to refuse an id that names nothing, and to know
@@ -479,7 +524,7 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetW
 	// empty and cover a whole cluster, and then every table it describes has to say which database it
 	// lives in — a statement with no qualifier on such a connection has nothing to resolve against.
 	var connection *domain.DataSource
-	if in.Kind == domain.DatasetTable {
+	if in.Kind == domain.DatasetTable || route != nil {
 		// Rows of its own: there is no connection to pick and nothing to resolve a table name against.
 	} else if strings.TrimSpace(in.DataSourceID) == "" {
 		fields["dataSourceId"] = "Pick the connection this dataset lives in."
@@ -494,19 +539,22 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetW
 	}
 
 	write := DatasetWrite{
-		ResultMode:   domain.DatasetResultDetail,
-		DomainID:     domainID,
-		Slug:         slug,
-		Name:         name,
-		DataSourceID: in.DataSourceID,
-		Kind:         in.Kind,
-		Schema:       strings.TrimSpace(in.Schema),
-		Table:        strings.TrimSpace(in.Table),
-		Statement:    strings.TrimSpace(in.Statement),
-		Rows:         in.Rows,
-		Description:  strings.TrimSpace(in.Description),
-		Enabled:      in.Enabled == nil || *in.Enabled,
-		Restricted:   in.Restricted,
+		ResultMode:    domain.DatasetResultDetail,
+		DomainID:      domainID,
+		DomainVersion: domainVersion,
+		Slug:          slug,
+		Name:          name,
+		DataSourceID:  in.DataSourceID,
+		Kind:          in.Kind,
+		Schema:        strings.TrimSpace(in.Schema),
+		Table:         strings.TrimSpace(in.Table),
+		Statement:     strings.TrimSpace(in.Statement),
+		Rows:          in.Rows,
+		ShardRoute:    route,
+		ShardKeys:     shardKeys,
+		Description:   strings.TrimSpace(in.Description),
+		Enabled:       in.Enabled == nil || *in.Enabled,
+		Restricted:    in.Restricted,
 
 		QueryTimeoutSeconds: noZero(in.QueryTimeoutSeconds),
 		AnswerTTLSeconds:    noZero(in.AnswerTTLSeconds),
@@ -547,6 +595,10 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetW
 
 	switch in.Kind {
 	case domain.DatasetPhysical:
+		write.Statement = ""
+		if route != nil {
+			break
+		}
 		if in.Catalog != nil {
 			write.Catalog = strings.TrimSpace(*in.Catalog)
 		}
@@ -561,7 +613,6 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetW
 		case write.Schema == "" && connection != nil && connection.Database == "":
 			fields["schema"] = "This connection has no default database, so the table has to say which one it lives in."
 		}
-		write.Statement = ""
 	case domain.DatasetVirtual:
 		if write.Statement == "" {
 			fields["statement"] = "A virtual dataset is a query: write it."
@@ -642,6 +693,31 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetW
 		write.Measures = &measures
 	}
 	return write, nil
+}
+
+func checkShardKeys(kind domain.DatasetKind, keys []string, columns []domain.DatasetColumn) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	problem := func(message string) error { return httpx.ValidationError(map[string]string{"shardKeys": message}) }
+	if kind != domain.DatasetPhysical {
+		return problem("Shard keys can only be configured for an existing table dataset.")
+	}
+	eligible := make(map[string]bool, len(columns))
+	for _, column := range columns {
+		eligible[column.Name] = column.Expression == "" && column.Filterable && querylang.IsScalar(column.DataType)
+	}
+	seen := make(map[string]bool, len(keys))
+	for _, key := range keys {
+		if !eligible[key] {
+			return problem(fmt.Sprintf("Shard key %q must be a declared scalar source column that allows filtering.", key))
+		}
+		if seen[key] {
+			return problem(fmt.Sprintf("List shard key %q only once.", key))
+		}
+		seen[key] = true
+	}
+	return nil
 }
 
 func catalogProblem(connection *domain.DataSource, catalog, schema string) string {

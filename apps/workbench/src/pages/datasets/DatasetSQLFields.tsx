@@ -41,6 +41,9 @@ export function DatasetSQLFields({ dataset, insertName }: {
       <span className="field-hint">{t('datasets.aggregateOnly')}</span>
       <InfoTip label={t('datasets.aggregateOnly')}>{t('datasets.aggregateOnlyHint')}</InfoTip>
     </div> : null}
+    {dataset.shardKeys?.length ? <div className="heading-with-info">
+      <span className="field-hint">{t(dataset.shardFanout ? 'datasets.shardKeysFanout' : 'datasets.shardKeysRequired', { keys: dataset.shardKeys.join(', ') })}</span>
+    </div> : null}
     <FieldCatalogFilter search={search} kind={filter} onSearch={setSearch} onKind={setFilter} />
 
     {showsColumns ? <DatasetFieldTree nodes={nodes} defaultLocale={dataset.defaultLocale} search={search} accept={acceptsColumn}

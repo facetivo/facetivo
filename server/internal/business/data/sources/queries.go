@@ -190,6 +190,17 @@ func (s *SourceService) TableColumnsInCatalog(ctx context.Context, actor *domain
 	return s.tableColumnsOn(ctx, actor, item, db, table)
 }
 
+// ShardTableColumns checks the publisher's connection grant while reading the target schema.
+func (s *SourceService) ShardTableColumns(ctx context.Context, actor *domain.User, source *domain.DataSource, catalog, table string) ([]datasource.Column, error) {
+	item, db, err := s.openFor(ctx, personOf(actor), source, true)
+	if err != nil {
+		return nil, err
+	}
+	namespace := *item
+	namespace.Catalog = catalog
+	return s.tableColumnsOn(ctx, actor, &namespace, db, table)
+}
+
 func (s *SourceService) tableColumnsOn(ctx context.Context, actor *domain.User, item *domain.DataSource, db *sql.DB, table string) ([]datasource.Column, error) {
 	statement, err := namespaceOf(item).Columns(datasource.Engine(item.Engine), table)
 	if err != nil {

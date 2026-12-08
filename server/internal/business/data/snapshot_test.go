@@ -539,7 +539,7 @@ func datasetSnapshotRowsFor(kind string, d *domain.Dataset) *datasetSnapshotRows
 			d.Enabled, d.Restricted, d.Version, int64(*d.QueryTimeoutSeconds), int64(*d.AnswerTTLSeconds), int64(*d.RefreshSeconds),
 			d.CreatedAt, d.UpdatedAt, d.DataSourceSlug, d.DataSourceName, d.SourceEngine, d.SourceCatalog,
 			int64(d.ColumnCount), int64(d.MeasureCount), []byte("[]"), d.DomainID, d.DomainName, d.Catalog,
-			string(d.ResultMode),
+			string(d.ResultMode), shardKeysJSON(d.ShardKeys), shardRouteJSON(d.ShardRoute), string(d.DomainKind),
 		}
 	case "columns":
 		column := d.Columns[0]

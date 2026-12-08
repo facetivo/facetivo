@@ -1,6 +1,7 @@
 package answers
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -29,7 +30,9 @@ func (r *Repo) CachedAnswer(ctx context.Context, key string) (*domain.QueryResul
 		return nil, fmt.Errorf("read cached answer: %w", err)
 	}
 	var answer domain.QueryResult
-	if err := json.Unmarshal(payload, &answer); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.UseNumber()
+	if err := decoder.Decode(&answer); err != nil {
 		return nil, nil
 	}
 	answer.ComputedAt = computedAt.UTC()

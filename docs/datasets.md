@@ -8,12 +8,15 @@ measures. A local table stores its rows in the platform. Other datasets read fro
 ## Data domains
 
 Data administrators publish either a **standalone dataset** or a dataset in a named data domain.
-Each domain binds to one data source. A data source can back multiple domains. Workbench and Agent
-show the business domain and the datasets the reader can access. Access is granted per dataset.
+A **single-connection domain** binds to one data source. A **sharded domain** defines shared
+sharding rules for its datasets. A data source can back multiple domains. Workbench and Agent
+show the business domain and the datasets the reader can access.
 
-A query over multiple distinct dataset IDs requires one shared, non-empty domain. This applies to
-JOINs, CTEs, subqueries and UNION ALL branches. Repeated references to the same standalone dataset are allowed. External
-data in a query must use one physical connection. An administrator can publish a standalone wide table,
+A query over multiple distinct dataset IDs requires one shared single-connection domain, including
+datasets read through CTEs, subqueries and UNION ALL branches. Sharded domains accept one dataset
+per statement and reject JOIN at every level, including self-joins. Repeated references to the same
+standalone dataset are allowed. External data in a query must use one physical connection.
+An administrator can publish a standalone wide table,
 view or virtual dataset with the business join logic already built in. For a physical dataset on
 StarRocks or Doris, an administrator can choose a catalog from the connection's visible catalogs,
 then select a database and a table. The connection default is also available. An external catalog and the
@@ -123,6 +126,86 @@ FROM datasets
 WHERE open_to_join
 ORDER BY slug;
 ```
+
+## Sharding
+
+In the Admin data domain editor, select **Sharded domain** and enter the shard keys shared by
+the domain. Every physical dataset in the domain must declare each key as a scalar source column
+with filtering enabled. With keys `tenant_id` and `order_month`, a single-shard query supplies
+`tenant_id = 42` and `order_month = '2026-12'` in its `WHERE`. Use one literal of the column's
+type per key. Every statement can read at most one sharded source.
+
+### Route directly to physical tables
+
+In the domain editor, add the participating data sources and
+logical tables. For each logical table, choose the allowed physical tables using the connection,
+catalog (where supported), and database or schema. Removing a connection removes its physical tables
+from every logical table's allowlist.
+
+When publishing a dataset, select the domain and one of its logical tables. All physical tables in
+the domain must use the same engine. Every physical table associated with a dataset must contain
+its declared source columns with compatible types. Publishing requires access to each selected
+connection.
+
+To switch an existing domain to Facetivo routing, add a logical table matching each physical
+dataset's current table name. The datasets keep their domain membership. Move virtual SQL datasets
+to a single-connection domain before switching because their SQL has no logical table binding.
+
+Provide a Starlark function using the data source slug as it appears in the allowlist.
+
+```python
+def route(table, keys):
+    bucket = keys["tenant_id"] % 16
+    source = {3: "orders-migrated-a"}.get(bucket, "orders-" + str(bucket))
+    return {
+        "datasource": source,
+        "database": "sales",
+        "table": table + "_" + keys["order_month"].replace("-", ""),
+    }
+```
+
+For PostgreSQL, `database` is the database selected by the connection and `schema` is required. For
+catalog-aware engines, include `catalog` when the allowed table uses one. Shard keys use Starlark
+integers for whole numbers, floats for fractional numbers, booleans for flags, and strings for text
+and temporal literals. Native Starlark built-ins include `hash()` for strings and bytes. Match the
+algorithm used to place the existing rows. The route runs with a step limit and has no imports or
+Facetivo host functions.
+
+Select a logical table and use **Test route** with values such as
+`{"tenant_id": 19, "order_month": "2026-12"}` to see the selected physical table. A change to the
+domain routing rules updates the affected datasets' revisions. Each single-shard query resolves
+one table allowed for its logical table and executes with the original filters. A route outside
+that allowlist or an unavailable connection causes the query to fail.
+
+### Read multiple shards
+
+Enable **Allow multi-shard queries** when the allowlist covers the published dataset and each distinct
+shard-key tuple lives in exactly one listed table. All listed tables must use consistent types and
+equality rules for shard keys. Keep this setting off while old and new shard tables both hold the
+same keys. The router still handles queries with a full literal key. Queries with remaining keys
+run on all allowed tables and retain their original filters.
+
+In a single flat `SELECT`, include every unfixed key in `DISTINCT`, `COUNT(DISTINCT ...)`, or ordinary
+`GROUP BY`. For keys `tenant_id, order_month`, the following queries can run across shards.
+
+```sql
+SELECT DISTINCT tenant_id, order_month FROM orders;
+SELECT COUNT(DISTINCT tenant_id, order_month) AS n FROM orders;
+SELECT tenant_id, order_month, SUM(amount) AS total, AVG(amount) AS average,
+       COUNT(DISTINCT user_id) AS buyers
+FROM orders GROUP BY tenant_id, order_month;
+SELECT tenant_id, SUM(amount) AS total FROM orders
+WHERE order_month = '2026-12' GROUP BY tenant_id;
+```
+
+Facetivo concatenates distinct rows and final groups, and sums shard counts for a global distinct
+count. `COUNT(DISTINCT a, b)` skips tuples with a NULL component. Each shard applies `HAVING` to its
+own complete groups. `ORDER BY`, `LIMIT`, and `OFFSET` apply to the combined result. Multi-shard text
+ordering uses UTF-8 byte order. Multi-shard queries reject `ROLLUP`, `CUBE`, `GROUPING SETS`, joins,
+and window functions. A failure on any required shard fails the whole query.
+
+When upgrading from the earlier middleware configuration, affected datasets are disabled.
+Configure the physical tables and Starlark route on their data domain before re-enabling them.
 
 ## Columns
 

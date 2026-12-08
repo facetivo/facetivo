@@ -49,6 +49,7 @@ type Sort[E any] struct {
 	Expression E
 	Desc       bool
 	Nulls      string
+	Returns    string `json:"Returns,omitempty"`
 }
 
 type With[E any] struct {

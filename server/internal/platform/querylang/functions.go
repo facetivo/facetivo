@@ -177,7 +177,7 @@ func Functions(engine string) []SQLCapability {
 				signature = entry.Name + "(*)"
 			}
 			if entry.AllowsDistinct(engine) {
-				signature += ", " + entry.Name + "(distinct value)"
+				signature += ", " + entry.Name + "(distinct value[, value, ...])"
 			}
 			out = append(out, SQLCapability{Name: entry.Name, Signature: signature})
 		}

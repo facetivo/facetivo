@@ -21,6 +21,7 @@ type Scope struct {
 	ttlSet     bool
 	refresh    time.Duration
 	refreshSet bool
+	hasJoin    bool
 }
 
 func newScope() *Scope {
@@ -43,6 +44,7 @@ func (s *Scope) bindSources(question *domain.Question, declared map[string]*doma
 	if question == nil || depth > compiler.MaxDepth {
 		return errors.New("this question is written out of too many others")
 	}
+	s.hasJoin = s.hasJoin || len(question.Joins) > 0
 	for _, named := range question.With {
 		if err := s.bindSources(named.Query, declared, depth+1); err != nil {
 			return err
@@ -84,6 +86,14 @@ func (s *Scope) Connection(expectedDomain string) (string, string) {
 	connections := map[string]struct{}{}
 	sourceID := ""
 	for _, item := range s.datasets {
+		if item.DomainKind == domain.DatasetDomainSharded || item.ShardRoute != nil {
+			if s.hasJoin {
+				return "", "Sharded domains do not support JOIN, including self-joins."
+			}
+			if len(s.versions) > 1 {
+				return "", "Query one dataset at a time in a sharded domain."
+			}
+		}
 		domains[item.DomainID] = struct{}{}
 		if item.DataSourceID != "" {
 			connections[item.DataSourceID] = struct{}{}
