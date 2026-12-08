@@ -125,6 +125,12 @@ func TestRoutineToolProposesCanonicalSchedule(t *testing.T) {
 			"15 9 * * MON,FRI", "Asia/Shanghai", "2026-12-11T09:15:00+08:00"},
 		{"time zone skips the missing DST minute", "2026-03-08T05:00:00Z", `"frequency":"weekly","localTime":"02:30","daysOfWeek":["SUN"],"timeZone":"America/New_York"`,
 			"30 2 * * SUN", "America/New_York", "2026-03-15T02:30:00-04:00"},
+		{"hourly cron strictly after the current minute", "2026-12-07T01:00:00Z", `"cron":"0 * * * *"`,
+			"0 * * * *", "Asia/Shanghai", "2026-12-07T10:00:00+08:00"},
+		{"cron with work hours, minute steps, and time zone", "2026-12-07T17:02:30Z", `"cron":"*/15 9-17 * * MON-FRI","timeZone":"UTC"`,
+			"*/15 9-17 * * MON-FRI", "UTC", "2026-12-07T17:15:00Z"},
+		{"monthly cron with unused fields left blank", "2026-12-07T01:00:00Z", `"cron":"0 9 1 * *","frequency":"","localTime":""`,
+			"0 9 1 * *", "Asia/Shanghai", "2027-01-01T09:00:00+08:00"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			now, err := time.Parse(time.RFC3339, tt.now)
@@ -170,7 +176,13 @@ func TestRoutineToolRejectsInvalidTimingBeforeProposing(t *testing.T) {
 		{"weekdays with explicit empty days", `{"localTime":"09:00","frequency":"weekdays","daysOfWeek":[]}`, "only when frequency is weekly"},
 		{"invalid zone", `{"localTime":"09:00","frequency":"daily","timeZone":"Somewhere"}`, "IANA time zone"},
 		{"server zone unsupported", `{"localTime":"09:00","frequency":"daily","timeZone":"Local"}`, "IANA time zone"},
-		{"raw cron field unsupported", `{"localTime":"09:00","frequency":"daily","cron":"* * * * *"}`, "unknown field"},
+		{"missing schedule", `{"cron":""}`, "Provide a five-field cron expression"},
+		{"cron conflicts with the preset", `{"localTime":"09:00","frequency":"daily","cron":"0 * * * *"}`, "omit frequency, localTime, and daysOfWeek"},
+		{"cron conflicts with days", `{"cron":"0 * * * *","daysOfWeek":["MON"]}`, "omit frequency, localTime, and daysOfWeek"},
+		{"cron does not take a seconds field", `{"cron":"0 0 * * * *"}`, "five crontab fields"},
+		{"cron minute outside its range", `{"cron":"60 * * * *"}`, "invalid crontab minute"},
+		{"cron has no matching date", `{"cron":"0 9 30 2 *"}`, "No upcoming time matches this expression"},
+		{"cron has an invalid zone", `{"cron":"0 * * * *","timeZone":"Somewhere"}`, "IANA time zone"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			tool := NewRoutineTool(nil, func(context.Context, schedule.Spec, string) (string, error) {
@@ -196,7 +208,10 @@ func TestRoutineToolContractAndFailedProposal(t *testing.T) {
 	required := schema["required"].([]string)
 	properties := schema["properties"].(map[string]any)
 	frequency := properties["frequency"].(map[string]any)
-	if !slices.Equal(required, []string{"task", "frequency", "localTime"}) ||
+	forms := schema["oneOf"].([]map[string]any)
+	if !slices.Equal(required, []string{"task"}) || len(forms) != 2 || properties["cron"].(map[string]any)["type"] != "string" ||
+		!slices.Equal(forms[0]["required"].([]string), []string{"cron"}) ||
+		!slices.Equal(forms[1]["required"].([]string), []string{"frequency", "localTime"}) ||
 		!slices.Equal(frequency["enum"].([]string), []string{"daily", "weekdays", "weekly"}) {
 		t.Fatalf("unexpected recurrence schema %+v", schema)
 	}

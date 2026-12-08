@@ -27,7 +27,7 @@ If a delivery acknowledgement is missing, the bot leaves delivery unconfirmed an
 
 With replies enabled, group members can ask the bot for recurring tasks.
 
-1. In a group where the bot is installed, mention it and ask for a routine, such as “Check East China inventory here at 9 a.m. every weekday.” Choose daily, Monday through Friday, or specific days of the week. Local times default to **Asia/Shanghai**. You can specify a different time zone.
+1. In a group where the bot is installed, mention it and ask for a routine, such as “At the start of each hour, query the previous full hour’s order count and post it here.” You can include a five-field cron expression (minute, hour, day of month, month, weekday). For example, `0 * * * *` runs at the start of each hour. You can also specify a daily, weekday, or weekly schedule. The time zone defaults to **Asia/Shanghai** and can be specified in your message.
 2. Within 15 minutes, the requester mentions the bot in the same group and sends the exact `/facetivo routine confirm <id>` command from the proposal. The task starts after confirmation.
 3. In the same group, the requester can mention the bot and send `/facetivo routine list` to view their tasks. Use `/facetivo routine pause <id>`, `/facetivo routine resume <id>`, or `/facetivo routine cancel <id>` to manage one.
 

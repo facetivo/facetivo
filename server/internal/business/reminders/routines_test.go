@@ -141,6 +141,45 @@ func TestRoutineRequiresConfirmationAndKeepsOriginalConversation(t *testing.T) {
 	}
 }
 
+func TestHourlyRoutineMaterializesConsecutiveSlots(t *testing.T) {
+	pool, _, turn, origin := reminderFixture(t)
+	ctx := store.WithTurnLease(context.Background(), turn)
+	svc := New(pool, nil, nil)
+	spec := schedule.Spec{Mode: "cron", Timezone: "UTC", Cron: "0 * * * *"}
+	id, err := reminderTransaction(t, ctx, pool, func(tx *sql.Tx) (string, error) {
+		return svc.ProposeRoutine(ctx, tx, origin, spec)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	active, err := reminderTransaction(t, ctx, pool, func(tx *sql.Tx) (Routine, error) {
+		return svc.ManageRoutine(ctx, tx, "confirm", id)
+	})
+	if err != nil || active.NextAt == nil || active.Schedule != spec {
+		t.Fatalf("could not activate hourly routine: %+v, %v", active, err)
+	}
+	first := active.NextAt.UTC()
+	if first.Hour() == 23 {
+		first = first.Add(time.Hour)
+	}
+	second := first.Add(time.Hour)
+	for _, at := range []time.Time{first, second, second, second.Add(2*time.Hour + time.Minute)} {
+		if err := svc.materializeRoutines(ctx, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var count int
+	var earliest, latest, next time.Time
+	if err := pool.QueryRowContext(ctx, `SELECT count(*),min(due_at),max(due_at) FROM conversation_reminders WHERE routine_id=$1`, id).
+		Scan(&count, &earliest, &latest); err != nil || count != 2 || !earliest.Equal(first) || !latest.Equal(second) {
+		t.Fatalf("want exactly %s and %s, got %d occurrences from %s to %s: %v", first, second, count, earliest, latest, err)
+	}
+	if err := pool.QueryRowContext(ctx, `SELECT next_at FROM conversation_reminder_series WHERE id=$1`, id).
+		Scan(&next); err != nil || !next.Equal(second.Add(3*time.Hour)) {
+		t.Fatalf("unexpected next slot after downtime: %s, %v", next, err)
+	}
+}
+
 func TestRoutineConfirmationDoesNotOutliveItsProposal(t *testing.T) {
 	pool, _, turn, origin := reminderFixture(t)
 	ctx := context.Background()

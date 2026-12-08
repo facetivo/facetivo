@@ -50,8 +50,9 @@ func TestWeComRoutineThroughGroupWebSocket(t *testing.T) {
 		nextRequest = "继续处理下一条"
 		nextAnswer  = "这条已处理。"
 	)
-	timeOfDay := time.Now().UTC().Add(6 * time.Hour).Format("15:04")
-	request := "每天 UTC " + timeOfDay + " 重新查华东库存并发到本群。"
+	// Leave time for confirmation before forcing the first slot to be due.
+	cron := fmt.Sprintf("%d * * * *", time.Now().UTC().Add(6*time.Minute).Minute())
+	request := "按 UTC 的 " + cron + " 每小时重新查华东库存并发到本群。"
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
 			Messages []provider.ChatMessage
@@ -63,16 +64,21 @@ func TestWeComRoutineThroughGroupWebSocket(t *testing.T) {
 			return
 		}
 		last := input.Messages[len(input.Messages)-1]
-		hasRoutineTool := slices.ContainsFunc(input.Tools, func(tool struct{ Function domain.ToolSpec }) bool {
+		routineTool := slices.IndexFunc(input.Tools, func(tool struct{ Function domain.ToolSpec }) bool {
 			return tool.Function.Name == recurTool
 		})
 		w.Header().Set("Content-Type", "text/event-stream")
 		switch {
 		case last.Role == "user" && last.Content == request:
-			if !hasRoutineTool {
+			if routineTool < 0 {
 				t.Error("live group callback was not offered the recurring tool")
+			} else {
+				var schema struct{ Properties map[string]json.RawMessage }
+				if err := json.Unmarshal(input.Tools[routineTool].Function.Parameters, &schema); err != nil || schema.Properties["cron"] == nil {
+					t.Errorf("recurring tool schema did not offer cron: %s, %v", input.Tools[routineTool].Function.Parameters, err)
+				}
 			}
-			args := fmt.Sprintf(`{"task":%q,"frequency":"daily","localTime":%q,"timeZone":"UTC"}`, task, timeOfDay)
+			args := fmt.Sprintf(`{"task":%q,"cron":%q,"timeZone":"UTC"}`, task, cron)
 			fmt.Fprintf(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"proposal","type":"function","function":{"name":%q,"arguments":%q}}]}}]}`+"\n\n", recurTool, args)
 		case last.Role == "tool":
 			var result struct{ ConfirmationCommand string }
@@ -81,7 +87,7 @@ func TestWeComRoutineThroughGroupWebSocket(t *testing.T) {
 			}
 			fmt.Fprintf(w, `data: {"choices":[{"delta":{"content":%q}}]}`+"\n\n", "待确认。请发送 "+result.ConfirmationCommand)
 		case last.Role == "user" && last.Content == task:
-			if hasRoutineTool || !slices.ContainsFunc(input.Messages, func(message provider.ChatMessage) bool {
+			if routineTool >= 0 || !slices.ContainsFunc(input.Messages, func(message provider.ChatMessage) bool {
 				return message.Role == "user" && message.Content == request
 			}) {
 				t.Error("scheduled model turn lost the original conversation or could schedule another routine")
@@ -217,13 +223,14 @@ func TestWeComRoutineThroughGroupWebSocket(t *testing.T) {
 	}
 	callback("propose", sender, request)
 	proposal := response("propose")
-	var routineID, originConversation, status string
-	if err := pool.QueryRowContext(ctx, `SELECT id::text,conversation_id::text,status FROM conversation_reminder_series`).Scan(&routineID, &originConversation, &status); err != nil {
+	var routineID, originConversation, status, savedCron string
+	if err := pool.QueryRowContext(ctx, `SELECT id::text,conversation_id::text,status,schedule->>'cron' FROM conversation_reminder_series`).
+		Scan(&routineID, &originConversation, &status, &savedCron); err != nil {
 		t.Fatal(err)
 	}
 	confirm := "/facetivo routine confirm " + routineID
-	if status != "pending_confirmation" || !strings.Contains(proposal, confirm) {
-		t.Fatalf("unexpected proposal %q, status %s", proposal, status)
+	if status != "pending_confirmation" || savedCron != cron || !strings.Contains(proposal, confirm) {
+		t.Fatalf("unexpected proposal %q, status %s, cron %q", proposal, status, savedCron)
 	}
 	callback("wrong-sender", "another-group-member", confirm)
 	if got := response("wrong-sender"); !strings.Contains(got, "不可操作") {

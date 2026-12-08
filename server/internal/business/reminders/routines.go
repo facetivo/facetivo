@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strings"
 	"time"
 
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
@@ -56,13 +55,15 @@ func (s *Service) ProposeRoutine(ctx context.Context, tx *sql.Tx, origin Reminde
 }
 
 func compileRoutine(spec schedule.Spec) (schedule.Plan, error) {
+	if spec.Mode != "cron" || spec.RunAt != nil {
+		return schedule.Plan{}, reminderInvalid("schedule", "Choose a recurring cron schedule.")
+	}
 	plan, err := schedule.Compile(spec)
 	if err != nil {
-		return plan, httpx.ValidationError(map[string]string{"schedule": err.Error()})
-	}
-	fields := strings.Fields(spec.Cron)
-	if spec.Mode != "cron" || spec.RunAt != nil || len(fields) != 5 || fields[2] != "*" || fields[3] != "*" || !plan.HasSingleTimeOfDay() {
-		return plan, httpx.ValidationError(map[string]string{"schedule": "Choose a daily, weekday, or weekly recurrence at one local time."})
+		if plan.Location() == nil {
+			return plan, reminderInvalid("timeZone", "Choose a valid IANA time zone.")
+		}
+		return plan, reminderInvalid("cron", err.Error()+". Use five fields (minute, hour, day of month, month, weekday), e.g. 0 * * * * for every hour.")
 	}
 	return plan, nil
 }
@@ -181,12 +182,20 @@ func nextRoutineStatus(routine Routine, action string, now time.Time) (string, e
 }
 
 func nextRoutineTime(plan schedule.Plan, after, previous time.Time) *time.Time {
+	// Preserve a single run per local day for schedules with one wall-clock time,
+	// including when the DST transition repeats that time.
+	if !plan.HasSingleTimeOfDay() || previous.IsZero() {
+		next := plan.Next(after, 1)
+		if len(next) == 0 {
+			return nil
+		}
+		return &next[0]
+	}
 	location := plan.Location()
-	previousYear, previousDay := previous.In(location).Year(), previous.In(location).YearDay()
+	last := previous.In(location)
 	for _, next := range plan.Next(after, 2) {
-		// A routine runs at most once per local day, including a repeated DST hour.
 		local := next.In(location)
-		if local.YearDay() != previousDay || local.Year() != previousYear {
+		if local.YearDay() != last.YearDay() || local.Year() != last.Year() {
 			return &next
 		}
 	}

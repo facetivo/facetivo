@@ -130,8 +130,10 @@ bot leaves it unconfirmed and does not resend. Check the original chat for the m
 
 With WeCom replies enabled, a member of a group where the bot is installed can mention it and
 ask for a recurring task such as “Check East China inventory here at 9 a.m. every weekday.”
-Choose daily, Monday through Friday, or specific days of the week. The
-schedule uses an IANA time zone and defaults to **Asia/Shanghai**.
+Choose daily, Monday through Friday, specific days of the week, or a five-field cron expression
+(minute, hour, day of month, month, weekday). For an hourly report, ask “At the start of each hour,
+query the previous full hour’s order count and post it here” (`0 * * * *`). The schedule uses an
+IANA time zone and defaults to **Asia/Shanghai**.
 
 To activate the proposal, the requester must mention the bot in the same group and send the exact
 `/facetivo routine confirm <id>` command within 15 minutes. In that group, the requester can mention

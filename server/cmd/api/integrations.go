@@ -170,7 +170,7 @@ func wireIntegrations(threads *conversations.Service, conns *connectors.Connecto
 				in.Instructions += "\n\nFollow the conditions for channel_reply when scheduling a reminder or proposing a routine. Use channel_reply to send the saved reminder's confirmation or the routine proposal to this chat."
 			}
 			if message.ChatType == "group" {
-				in.Instructions += "\n\nFor an explicitly requested recurring task, call schedule_routine before answering. Tell the requester to mention the bot in this group and send the returned confirmation command."
+				in.Instructions += "\n\nFor an explicitly requested recurring task, call schedule_routine before answering. Use the requested five-field cron expression, or use 0 * * * * for a report every hour on the hour. Tell the requester to mention the bot in this group and send the returned confirmation command."
 			}
 			turnTools = weComConversationTools(reminderService, conns, peer, func(ctx context.Context) error {
 				if err := conns.AuthorizeInbound(ctx, message); err != nil {
