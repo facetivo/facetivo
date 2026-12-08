@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect } from 'react'
 import type { ReactNode } from 'react'
 import { Navigate, Route, Routes, useParams, useLocation, useNavigate } from 'react-router-dom'
-import { Spinner } from '@console/components/ui'
+import { SessionLoading, Spinner } from '@console/components/ui'
 import { useAuth } from '@console/state/auth'
 import { FirstPasswordPage } from './pages/FirstPassword'
 import { LoginPage } from './pages/Login'
@@ -82,7 +82,7 @@ export function App() {
     if (target && location.pathname !== mcpConsentPage) void navigate(target, { replace: true })
   }, [ready, user, location.pathname, navigate])
 
-  if (!ready) return <div className="boot" />
+  if (!ready) return <SessionLoading />
 
   // Handed a password by somebody else: nothing behind this door opens until it
   // is replaced, so the form is the whole app for now.

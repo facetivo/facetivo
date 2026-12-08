@@ -15,7 +15,7 @@ import { ProvidersPage } from './pages/ProvidersPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { UsersPage } from './pages/people/UsersPage'
 import { useAuth } from '@console/state/auth'
-import { Spinner } from '@console/components/ui'
+import { SessionLoading, Spinner } from '@console/components/ui'
 import { authDestination } from './lib/auth-navigation'
 
 const DataSourceSQLPage = lazy(() => import('./pages/datasources/DataSourceSQLPage').then((module) => ({ default: module.DataSourceSQLPage })))
@@ -27,13 +27,7 @@ function RequireAuth() {
   const { user, ready, config } = useAuth()
   const location = useLocation()
 
-  if (!ready) {
-    return (
-      <div className="boot-screen">
-        <Spinner size={20} />
-      </div>
-    )
-  }
+  if (!ready) return <SessionLoading />
   if (!user) {
     return <Navigate to={authDestination('/login', location)} replace />
   }

@@ -659,6 +659,13 @@ export function Spinner({ size = 16 }: { size?: number }) {
   return <span className="spinner" style={{ width: size, height: size }} aria-hidden="true" />
 }
 
+export function SessionLoading() {
+  const { t } = useI18n()
+  return <main className="boot-screen">
+    <p role="status"><Spinner />{t('auth.checkingSession')}</p>
+  </main>
+}
+
 export function EmptyState({
   title,
   description,

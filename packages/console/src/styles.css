@@ -567,8 +567,16 @@ select:focus-visible {
 .boot-screen {
   display: grid;
   place-items: center;
-  height: 100vh;
+  height: 100dvh;
   color: var(--cui-color-text-muted);
+}
+
+.boot-screen > p {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  margin: 0;
+  font-size: 0.875rem;
 }
 
 .section {

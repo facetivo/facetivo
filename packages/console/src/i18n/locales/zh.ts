@@ -1785,6 +1785,7 @@ export const zh: Record<MessageKey, string> = {
   'auth.password': '密码',
   'auth.continue': '继续',
   'auth.externalMissing': '请向管理员索取登录入口。',
+  'auth.checkingSession': '正在检查登录状态…',
   'auth.configFailed': '连不上 API，无法确认这个部署的登录方式。',
 
   'password.title': '修改密码',

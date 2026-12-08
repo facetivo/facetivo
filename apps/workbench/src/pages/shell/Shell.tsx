@@ -3,6 +3,7 @@ import type { ReactNode, RefObject } from 'react'
 import { Link, Navigate, Outlet, useLocation } from 'react-router-dom'
 import { useI18n } from '@console/i18n'
 import { useAuth } from '@console/state/auth'
+import { SessionLoading } from '@console/components/ui'
 import { UserGuideLink } from '@console/components/UserGuideLink'
 import {
   BookOpenIcon, ConnectorIcon, DashboardIcon, NotePenIcon, PanelLeftIcon,
@@ -103,7 +104,7 @@ export function safeReturnTo(search: string, fallback: string): string {
 export function RequireUser() {
   const { user, ready } = useAuth()
   const location = useLocation()
-  if (!ready) return <div className="boot" />
+  if (!ready) return <SessionLoading />
   if (!user) return <Navigate to={`/login?${new URLSearchParams({ returnTo: location.pathname + location.search + location.hash })}`} replace />
   return <Outlet key={user.id} />
 }
