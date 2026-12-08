@@ -7,6 +7,7 @@ import { ApiError, adminApi as api } from '@console/lib/api'
 import { useToast } from '@console/state/toast'
 import type { Group, UpdateGroupPayload, User } from '@console/types'
 import { AdminLoadError, AdminLoading } from '../AdminQueryFeedback'
+import { useDraftDismissal } from '../useDraftDismissal'
 
 type Tab = 'members' | 'details'
 
@@ -88,6 +89,7 @@ export function GroupDialog({
     everyone !== (group?.everyone ?? false) ||
     instructions.trim() !== (group?.instructions ?? '')
   const membersDirty = pendingAdds.length > 0 || pendingRemoves.size > 0
+  const dismissal = useDraftDismissal(open && (detailsDirty || membersDirty), saving, onClose)
   const canSave = name.trim().length > 0 && (!group || detailsDirty || membersDirty)
 
   const nameIssue = Array.from(name.trim()).length > 60 ? t('validation.maxLength', { count: 60 }) : undefined
@@ -135,16 +137,17 @@ export function GroupDialog({
     }
   }
 
-  return (
+  return (<>
     <Modal
       open={open}
-      onClose={onClose}
+      busy={saving}
+      onClose={dismissal.requestClose}
       size="lg"
       title={group ? t('access.editGroup') : t('access.createGroup')}
       description={group ? group.name : undefined}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose} disabled={saving}>
+          <Button variant="ghost" onClick={dismissal.requestClose} disabled={saving}>
             {t('common.cancel')}
           </Button>
           <Button variant="primary" loading={saving} disabled={!canSave || Boolean(nameIssue || descriptionIssue)} onClick={save}>
@@ -357,5 +360,6 @@ export function GroupDialog({
         ) : null}
       </div>
     </Modal>
-  )
+    {dismissal.confirmation}
+  </>)
 }
