@@ -357,7 +357,7 @@ func TestWecomSocketStreamReplyKeepsReqID(t *testing.T) {
 		}
 		return nil
 	})
-	service.dispatch(ctx, connector, client, callback.Headers.ReqID, msg)
+	service.dispatch(ctx, connector, client, wecomCallback{reqID: callback.Headers.ReqID, msg: msg})
 	var frame wecomFrame
 	select {
 	case frame = <-frames:

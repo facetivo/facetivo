@@ -120,7 +120,9 @@ func wireIntegrations(threads *conversations.Service, conns *connectors.Connecto
 		in.ConversationKey = domain.WeComThreadKey(actor.ID, in.AgentID, message.GroupID,
 			message.ConnectorID, in.BindingID, message.ChatType, message.ChatID)
 		in.Instructions = binding.Instructions
-		in.OnTurn = func(turnID string) { connectors.DebugWeComTurn(ctx, turnID) }
+		in.OnTurn = func(turnID string, cancel func(context.Context) (bool, error)) {
+			message.RegisterTurn(ctx, turnID, cancel)
+		}
 		mode := binding.WeComReplyMode()
 		connectors.DebugWeComEvent(ctx, connectors.WeComDebugEvent{Stage: "reply_mode", Outcome: string(mode)})
 		checkReply := func(ctx context.Context) error {
@@ -227,6 +229,9 @@ func wireIntegrations(threads *conversations.Service, conns *connectors.Connecto
 				result, err := runInbound(turnTools...)
 				if err != nil {
 					return "", "", err
+				}
+				if result.Turn.Status == domain.TurnCancelled {
+					return "", "已停止处理这条消息。", nil
 				}
 				if result.Turn.Status != domain.TurnCompleted {
 					return "", "回复未完成，请重试。", nil

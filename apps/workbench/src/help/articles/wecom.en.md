@@ -35,6 +35,8 @@ Each run uses the original WeCom conversation as context, including when normal 
 
 ## Diagnose missing replies
 
+If your message stays on “Working,” mention the bot in the same group and send `/facetivo stop`. In a direct chat, send the command by itself. The bot requests cancellation of the turn you started. Queued messages continue, and you can resend the original request to run it again. Saved reminders stay scheduled.
+
 Check the connection status, trigger conditions, and reply mode. In a group, check that the bot is installed and that the message mentions it. A **Test trigger** run checks the Agent with sample input while skipping external delivery. Real chat content stays outside ordinary conversation and run history.
 
 If the same Agent uses a tool in Workbench but cannot call it from WeCom, check whether it requires [personal OAuth](./external-tools). Inbound runs exclude those tools.

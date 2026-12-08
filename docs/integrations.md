@@ -100,6 +100,10 @@ installed, mention it with the request. A matching mention starts the trigger an
 configured reply mode. Each chat's messages run in order, while separate chats can run
 independently.
 
+Send `/facetivo stop` in the same chat, mentioning the bot in a group, to stop your current turn.
+The command runs ahead of queued messages. The chat continues with the next message once the
+stopped turn settles. Saved reminders stay scheduled.
+
 Temporary disconnects retry automatically. If credentials are rejected, check the Bot ID and
 Bot Secret and save the connection. If another WebSocket client has taken over the same bot,
 disconnect that client before saving to reconnect.

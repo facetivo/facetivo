@@ -33,7 +33,7 @@ type InboundTurnInput struct {
 	ReplyWithAssistant             bool
 	OnAccepted                     func()
 	OnAnswerDelta                  func(string)
-	OnTurn                         func(string)
+	OnTurn                         func(string, func(context.Context) (bool, error))
 	BindConversation               func(context.Context, *domain.Turn) error
 }
 
@@ -168,7 +168,14 @@ func (s *Service) RunChannelInbound(ctx context.Context, actor *domain.User, in 
 		if in.Test {
 			tools = nil
 		} else if in.OnTurn != nil {
-			in.OnTurn(turn.ID)
+			accepted := turn
+			in.OnTurn(accepted.ID, func(ctx context.Context) (bool, error) {
+				current, err := s.repo.CancelTurn(ctx, accepted)
+				if err != nil {
+					return false, turnError(err)
+				}
+				return current.CancelRequestedAt != nil, nil
+			})
 		}
 		if !in.Test && in.ReplyWithAssistant {
 			if in.OnAccepted != nil {

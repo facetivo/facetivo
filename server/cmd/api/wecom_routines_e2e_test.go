@@ -46,6 +46,9 @@ func TestWeComRoutineThroughGroupWebSocket(t *testing.T) {
 		task        = "重新查询华东库存并向本群报告。"
 		finalAnswer = "本次查询结果：华东库存 37 件。"
 		recurTool   = "schedule_routine"
+		slowRequest = "等待模型回复"
+		nextRequest = "继续处理下一条"
+		nextAnswer  = "这条已处理。"
 	)
 	timeOfDay := time.Now().UTC().Add(6 * time.Hour).Format("15:04")
 	request := "每天 UTC " + timeOfDay + " 重新查华东库存并发到本群。"
@@ -84,6 +87,13 @@ func TestWeComRoutineThroughGroupWebSocket(t *testing.T) {
 				t.Error("scheduled model turn lost the original conversation or could schedule another routine")
 			}
 			fmt.Fprintf(w, `data: {"choices":[{"delta":{"content":%q}}]}`+"\n\n", finalAnswer)
+		case last.Role == "user" && last.Content == slowRequest:
+			w.WriteHeader(http.StatusOK)
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+			return
+		case last.Role == "user" && last.Content == nextRequest:
+			fmt.Fprintf(w, `data: {"choices":[{"delta":{"content":%q}}]}`+"\n\n", nextAnswer)
 		default:
 			t.Errorf("unexpected last model message: %s %q", last.Role, last.Content)
 		}
@@ -171,16 +181,20 @@ func TestWeComRoutineThroughGroupWebSocket(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("WeCom bot never connected to the fixture")
 	}
-	callback := func(reqID, userID, text string) {
+	callbackIn := func(reqID, room, userID, text string) {
 		t.Helper()
 		err := send(socket, weComRoutineTestFrame{
 			Cmd: "aibot_msg_callback", Headers: map[string]string{"req_id": reqID},
-			Body: map[string]any{"msgid": reqID, "aibotid": botID, "chattype": "group", "chatid": chatID,
+			Body: map[string]any{"msgid": reqID, "aibotid": botID, "chattype": "group", "chatid": room,
 				"from": map[string]string{"userid": userID}, "msgtype": "text", "text": map[string]string{"content": "@Routine bot\u2005" + text}},
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
+	}
+	callback := func(reqID, userID, text string) {
+		t.Helper()
+		callbackIn(reqID, chatID, userID, text)
 	}
 	read := func(command, reqID string, finished bool) weComRoutineTestFrame {
 		t.Helper()
@@ -262,6 +276,47 @@ func TestWeComRoutineThroughGroupWebSocket(t *testing.T) {
 	}
 	if err := pool.QueryRowContext(ctx, `SELECT status FROM conversation_reminder_series WHERE id=$1`, routineID).Scan(&status); err != nil || status != "canceled" {
 		t.Fatalf("disabling recurring reminders left the routine %q: %v", status, err)
+	}
+
+	callback("slow-reply", sender, slowRequest)
+	open := read("aibot_respond_msg", "slow-reply", false).Body["stream"].(map[string]any)
+	if open["finish"] != false || open["content"] != "正在处理…" {
+		t.Fatalf("the blocked model did not open a processing reply: %+v", open)
+	}
+	callback("queued-reply", sender, nextRequest)
+	callback("other-sender-stop", "another-group-member", "/facetivo stop")
+	if got := response("other-sender-stop"); !strings.Contains(got, "没有你发起的") {
+		t.Fatalf("another sender could stop the waiting turn: %q", got)
+	}
+	callbackIn("other-group-stop", "another-group", sender, "/facetivo stop")
+	if got := response("other-group-stop"); !strings.Contains(got, "没有你发起的") {
+		t.Fatalf("a stop in another group affected the waiting turn: %q", got)
+	}
+	callback("owner-stop", sender, "/facetivo stop")
+	want := map[string]string{
+		"owner-stop":   "已请求停止",
+		"slow-reply":   "已停止处理这条消息。",
+		"queued-reply": nextAnswer,
+	}
+	for len(want) > 0 {
+		frame := read("aibot_respond_msg", "", true)
+		id := frame.Headers["req_id"]
+		stream := frame.Body["stream"].(map[string]any)
+		body := stream["content"].(string)
+		if want[id] == "" || !strings.Contains(body, want[id]) {
+			t.Fatalf("unexpected final WeCom reply for %s: %q", id, body)
+		}
+		if id == "slow-reply" && stream["id"] != open["id"] {
+			t.Fatalf("cancellation did not close the original reply: %+v", stream)
+		}
+		delete(want, id)
+	}
+	if err := pool.QueryRowContext(ctx, `SELECT status FROM conversation_turns WHERE source->>'eventId'='slow-reply'`).Scan(&status); err != nil || status != "cancelled" {
+		t.Fatalf("stopped turn has status %q: %v", status, err)
+	}
+	callback("idle-stop", sender, "/facetivo stop")
+	if got := response("idle-stop"); !strings.Contains(got, "没有你发起的") {
+		t.Fatalf("idle stop reported a cancellation: %q", got)
 	}
 }
 

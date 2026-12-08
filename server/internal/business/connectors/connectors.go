@@ -58,7 +58,17 @@ type Inbound struct {
 	UserID        string
 	Content       string
 	QuotedContent string
-	revision      time.Time
+
+	revision       time.Time
+	registerCancel func(func(context.Context) (bool, error))
+}
+
+// RegisterTurn associates this callback's accepted turn with its sender's stop command.
+func (in Inbound) RegisterTurn(ctx context.Context, id string, cancel func(context.Context) (bool, error)) {
+	if in.registerCancel != nil {
+		in.registerCancel(cancel)
+	}
+	DebugWeComTurn(ctx, id)
 }
 
 // Reply updates one message on the original callback with its full text so far.
@@ -605,7 +615,7 @@ func (s *ConnectorService) connect(ctx context.Context, c domain.Connector, botS
 	authenticated()
 	go s.drainSocketDeliveries(ctx, c, w)
 	go w.keepAlive(ctx, s.heartbeatInterval, cancelSocket)
-	inbox := wecomInbox{service: s, connector: c, socket: w, pending: make(map[wecomPeer][]wecomCallback)}
+	inbox := wecomInbox{service: s, connector: c, socket: w, chats: make(map[wecomPeer]*wecomChatQueue)}
 	slog.Info("WeCom WebSocket receiver started", "connector_id", c.ID)
 	for ctx.Err() == nil {
 		var frame wecomFrame
@@ -679,13 +689,15 @@ func (s *ConnectorService) releaseUnacknowledged(id, msgID string) {
 // dispatch hands an inbound message to the registered handler. The connector
 // has already observed the chat and deduplicated the message.
 func (s *ConnectorService) dispatch(ctx context.Context, c domain.Connector, w *wecomSocket,
-	reqID string, msg wecomMessage) {
+	callback wecomCallback) {
 	ctx = workspace.WithGroup(ctx, c.GroupID)
+	reqID, msg := callback.reqID, callback.msg
 	in := Inbound{
 		ConnectorID: c.ID, ConnectorName: c.Name, OwnerID: c.OwnerID, GroupID: c.GroupID,
 		BotID: msg.BotID, MsgID: msg.MsgID, ReqID: reqID,
 		ChatType: msg.ChatType, ChatID: msg.ChatID, UserID: msg.From.UserID,
 		Content: msg.Text.Content, QuotedContent: msg.QuotedContent, revision: c.UpdatedAt,
+		registerCancel: callback.registerCancel,
 	}
 	streamID := uuid.NewString()
 	reply := func(callCtx context.Context, content string, finish bool) error {
@@ -719,6 +731,10 @@ func (s *ConnectorService) dispatch(ctx context.Context, c domain.Connector, w *
 		}
 		DebugWeComEvent(ctx, event)
 		return err
+	}
+	if in.Content == wecomStopCommand {
+		s.stopWeComTurn(ctx, in, callback.cancelTurn, reply)
+		return
 	}
 	if s.handleDebugCommand(ctx, in, reply) {
 		return
