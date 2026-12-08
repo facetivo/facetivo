@@ -25,6 +25,8 @@ interface Props {
   items: DocumentNode[]
   loading: boolean
   error?: string
+  onRetry?: () => void
+  nextPageError?: string
   /** Another page of branches is on its way. */
   fetching: boolean
   hasMore: boolean
@@ -75,6 +77,8 @@ export default function DocumentsPanel({
   items,
   loading,
   error,
+  onRetry,
+  nextPageError,
   fetching,
   hasMore,
   onLoadMore,
@@ -446,8 +450,10 @@ export default function DocumentsPanel({
           )
         : null}
       <div className="wb-pane-scroll wb-directory-scroll">
-        {loading ? <p className="wb-pane-empty">{t('docs.loading')}</p> : null}
-        {error ? <p role="alert" className="wb-pane-empty">{error}</p> : null}
+        {loading ? <p className="wb-pane-empty" role="status">{t('docs.loading')}</p> : null}
+        {error ? <div role="alert" className="wb-pane-empty">{error}{' '}
+          {onRetry ? <Button size="sm" onClick={onRetry}>{t('common.retry')}</Button> : null}
+        </div> : null}
         {!loading && !error && items.length === 0 ? (
           <p className="wb-pane-empty">{t('docs.empty')}</p>
         ) : null}
@@ -455,7 +461,9 @@ export default function DocumentsPanel({
         {!loading ? (
           <div className="doc-tree">
             {draw(null, 0)}
-            {hasMore ? <LoadMore fetching={fetching} onReach={onLoadMore} /> : null}
+            {nextPageError ? <div role="alert" className="wb-pane-empty">{nextPageError}{' '}
+              <Button size="sm" loading={fetching} onClick={onLoadMore}>{t('common.retry')}</Button>
+            </div> : hasMore ? <LoadMore fetching={fetching} onReach={onLoadMore} /> : null}
           </div>
         ) : null}
       </div>

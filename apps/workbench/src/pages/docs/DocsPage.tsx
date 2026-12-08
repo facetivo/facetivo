@@ -168,7 +168,9 @@ export function DocsPage() {
     indexSearch={id ? undefined : search}
     items={items}
     loading={documentsQuery.isPending}
-    error={outline && documentsQuery.isError ? errorText(documentsQuery.error) : undefined}
+    error={documentsQuery.isError && !documentsQuery.isFetchNextPageError ? errorText(documentsQuery.error) : undefined}
+    onRetry={() => void documentsQuery.refetch()}
+    nextPageError={documentsQuery.isFetchNextPageError ? errorText(documentsQuery.error) : undefined}
     creating={creating}
     fetching={documentsQuery.isFetchingNextPage}
     hasMore={Boolean(documentsQuery.hasNextPage)}
@@ -199,7 +201,6 @@ export function DocsPage() {
       headSlot={head}
       head={id ? null : <h1 className="wb-page-title">{t('docs.title')}</h1>}
       listAction={<>
-        {outline && documentsQuery.isError ? <Button size="sm" onClick={() => void documentsQuery.refetch()}>{t('docs.reload')}</Button> : null}
         {!readOnly ? <Menu label={t('docs.new')} panelWidth={180} items={documentCreateItems(t, creating, (format) => void createDocument(null, format))}
           trigger={<Button variant={id ? 'secondary' : 'primary'} size="sm" loading={creating} iconLabel={t('docs.new')} icon={<PlusIcon size={16} />} />} /> : null}
       </>}
