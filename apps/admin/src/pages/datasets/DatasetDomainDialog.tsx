@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { DatasetDomainShardRouting } from '@console/components/dataset/domains/DatasetDomainShardRouting'
 import { Button, Field, Input, Modal, Select, Tabs, Textarea } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
@@ -17,6 +17,8 @@ export function DatasetDomainDialog({ domain, sources, onClose, onSaved }: {
   const { t, errorText, fieldText } = useI18n()
   const { can } = useAuth()
   const id = useId()
+  const form = useRef<HTMLDivElement>(null)
+  const focusError = useRef(false)
   const [name, setName] = useState(domain?.name ?? '')
   const [description, setDescription] = useState(domain?.description ?? '')
   const [source, setSource] = useState(domain?.dataSourceId ?? '')
@@ -34,6 +36,17 @@ export function DatasetDomainDialog({ domain, sources, onClose, onSaved }: {
   const [fields, setFields] = useState<Record<string, string>>({})
   const [error, setError] = useState('')
 
+  useLayoutEffect(() => {
+    if (!focusError.current || busy || !form.current) return
+    focusError.current = false
+    const invalid = [...form.current.querySelectorAll<HTMLElement>('[aria-invalid="true"]')]
+      .find((control) => !control.closest('[hidden]'))
+    const panel = document.getElementById(`${id}-panel-${tab}`)
+    const alert = invalid ?? panel?.querySelector<HTMLElement>('[role="alert"]')
+    if (!invalid && alert) alert.tabIndex = -1
+    alert?.focus()
+  }, [busy, fields, id, tab])
+
   const clearField = (field: string) => {
     setFields(current => {
       if (!current[field]) return current
@@ -44,6 +57,7 @@ export function DatasetDomainDialog({ domain, sources, onClose, onSaved }: {
   }
 
   const showErrors = (problems: Record<string, string>) => {
+    focusError.current = true
     setFields(problems)
     if (['name', 'description', 'kind', 'sharding', 'dataSourceId', 'shardKeys'].some(key => problems[key])) {
       setTab('general')
@@ -58,6 +72,8 @@ export function DatasetDomainDialog({ domain, sources, onClose, onSaved }: {
     if (busy) return
     if (!confirming) {
       const invalid: Record<string, string> = {}
+      if (!name.trim()) invalid.name = t('validation.required')
+      if (!sharded && !source) invalid.dataSourceId = t('validation.required')
       if (sharded && !sharding.keys.length) invalid.shardKeys = t('datasets.shardKeysMissing')
       if (sharded && !sourceIds.length) invalid['shardRoute.tables'] = t('datasets.shardSourcesMissing')
       else if (sharded && sourceIds.some(id => !used.has(id))) invalid['shardRoute.tables'] = t('datasets.shardSourceTablesMissing')
@@ -97,11 +113,11 @@ export function DatasetDomainDialog({ domain, sources, onClose, onSaved }: {
     footer={<>
       {domain?.datasetCount === 0 && can('data:datasets:delete') && !confirming ? <Button variant="ghost" disabled={busy} onClick={() => setConfirming(true)}>{t('common.delete')}</Button> : null}
       <Button variant="ghost" disabled={busy} onClick={onClose}>{t('common.cancel')}</Button>
-      <Button variant={confirming ? 'danger' : 'primary'} loading={busy} disabled={!confirming && (!name.trim() || !sharded && !source)} onClick={() => void save()}>
+      <Button variant={confirming ? 'danger' : 'primary'} loading={busy} onClick={() => void save()}>
         {t(confirming ? 'common.delete' : 'common.save')}
       </Button>
     </>}>
-    {confirming ? <p>{domain?.name}</p> : <div className="dataset-domain-form" data-sharded={sharded || undefined}>
+    {confirming ? <p>{domain?.name}</p> : <div ref={form} className="dataset-domain-form" data-sharded={sharded || undefined}>
       {sharded ? <Tabs id={id} className="dataset-domain-form__tabs" label={t('datasets.domainEdit')} value={tab} onChange={setTab} items={[
         { value: 'general', label: t('datasets.domainTabGeneral') },
         { value: 'tables', label: t('datasets.domainTabTables') },
@@ -111,22 +127,30 @@ export function DatasetDomainDialog({ domain, sources, onClose, onSaved }: {
         role={sharded ? 'tabpanel' : undefined} aria-labelledby={sharded ? `${id}-tab-general` : undefined}>
         <div className="form-row">
           <Field label={t('datasets.name')} htmlFor="dataset-domain-name" error={fields.name}>
-            <Input id="dataset-domain-name" required value={name} maxLength={100} onChange={(event) => setName(event.target.value)} />
+            <Input id="dataset-domain-name" name="name" required value={name} maxLength={100} autoComplete="off"
+              onChange={(event) => { setName(event.target.value); clearField('name') }} />
           </Field>
           <Field label={t('datasets.domainKind')} htmlFor="dataset-domain-kind" error={fields.kind || fields.sharding}
             hint={sharded ? t('datasets.shardDomainQueryHint') : undefined}>
             <Select id="dataset-domain-kind" value={kind} disabled={busy}
-              onChange={event => setKind(event.target.value === 'sharded' ? 'sharded' : 'single')}>
+              onChange={event => {
+                setKind(event.target.value === 'sharded' ? 'sharded' : 'single')
+                clearField('kind')
+                clearField('sharding')
+                clearField('dataSourceId')
+              }}>
               <option value="single">{t('datasets.domainKindSingle')}</option>
               <option value="sharded">{t('datasets.domainKindSharded')}</option>
             </Select>
           </Field>
         </div>
         <Field label={t('datasets.description')} htmlFor="dataset-domain-description" error={fields.description}>
-          <Textarea id="dataset-domain-description" rows={2} value={description} maxLength={2000} onChange={(event) => setDescription(event.target.value)} />
+          <Textarea id="dataset-domain-description" name="description" rows={2} value={description} maxLength={2000}
+            onChange={(event) => { setDescription(event.target.value); clearField('description') }} />
         </Field>
         {!sharded ? <Field label={t('datasets.dataSource')} htmlFor="dataset-domain-source" error={fields.dataSourceId}>
-          <Select id="dataset-domain-source" required value={source} disabled={busy} onChange={(event) => setSource(event.target.value)}>
+          <Select id="dataset-domain-source" name="dataSourceId" required value={source} disabled={busy}
+            onChange={(event) => { setSource(event.target.value); clearField('dataSourceId') }}>
             <option value="">{t('datasets.dataSource')}</option>
             {sources.map((one) => <option value={one.id} key={one.id}>{one.name}</option>)}
           </Select>
