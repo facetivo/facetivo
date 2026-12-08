@@ -76,7 +76,7 @@ const fieldLocations = [
   { field: 'visibility', section: 'settings', control: 'ag-visibility' },
 ] as const
 type FieldLocation = typeof fieldLocations[number]
-type AgentTab = 'configuration' | 'tools' | 'settings'
+export type AgentTab = 'configuration' | 'tools' | 'settings'
 
 // The content languages are the interface languages: a language the editor cannot show is not a
 // language an author can write. `locales` comes from the i18n catalog, which is the other half of
@@ -140,6 +140,8 @@ interface Props {
   onBack: () => void
   /** The page's title row, where this editor is one surface of a page rather than the page. */
   headSlot?: HTMLElement | null
+  selectedTab?: AgentTab
+  onTabChange?: (tab: AgentTab) => void
   outboundLinked?: boolean
   onCloseOutboundLink?: () => void
 }
@@ -260,6 +262,8 @@ export default function AgentEditor({
   onStartChat,
   onBack,
   headSlot,
+  selectedTab,
+  onTabChange,
   outboundLinked,
   onCloseOutboundLink,
 }: Props) {
@@ -298,7 +302,9 @@ export default function AgentEditor({
   const [metricPatternsOpen, setMetricPatternsOpen] = useState(false)
   const [handbookOpen, setHandbookOpen] = useState(false)
   const [outboundOpen, setOutboundOpen] = useState(false)
-  const [activeTab, setActiveTab] = useState<AgentTab>(outboundLinked ? 'settings' : 'configuration')
+  const [localTab, setLocalTab] = useState<AgentTab>('configuration')
+  const activeTab = outboundLinked ? 'settings' : selectedTab ?? localTab
+  const setActiveTab = onTabChange ?? setLocalTab
   const tabId = useId()
   const scrollArea = useRef<HTMLDivElement>(null)
   const starterList = useRef<HTMLDivElement>(null)

@@ -10,7 +10,7 @@ import { PlusIcon } from '@console/components/icons'
 import { DiscardChangesDialog } from '../../components/DiscardChangesDialog'
 import { ResourceDirectory, ResourceDirectoryLink } from '../../components/ResourceDirectory'
 import LoadMore from '../../components/LoadMore'
-import AgentEditor from '../../components/agents/AgentEditor'
+import AgentEditor, { type AgentTab } from '../../components/agents/AgentEditor'
 import AgentGlyph from '../../components/agents/AgentGlyph'
 import '../configuration.css'
 import { useDirectoryQuery, nextPage, useLoaded } from '../../paging'
@@ -21,6 +21,16 @@ import './agent-directory.css'
 
 const PAGE_SIZE = 20
 
+function changesEditor(current: { pathname: string; search: string }, next: { pathname: string; search: string }) {
+  const editorSearch = (search: string) => {
+    const params = new URLSearchParams(search)
+    params.delete('tab')
+    params.delete('settings')
+    return params.toString()
+  }
+  return current.pathname !== next.pathname || editorSearch(current.search) !== editorSearch(next.search)
+}
+
 export function AgentsPage() {
   const { t, locale, errorText } = useI18n()
   const agentId = workspaceRouteID(useParams().agentId)
@@ -28,7 +38,7 @@ export function AgentsPage() {
   const [params, setParams] = useSearchParams()
   const space = useSpace()
   const [dirty, setDirty] = useState(false)
-  const navigation = useUnsavedNavigation(dirty)
+  const navigation = useUnsavedNavigation(dirty, changesEditor)
   const [open, setOpen] = usePaneOpen('agents')
   const head = useHeadSlot()
   const homeKey = space.personal ? '' : space.key
@@ -54,6 +64,14 @@ export function AgentsPage() {
   const nextPageError = agentsQuery.isFetchNextPageError
   const homeName = space.personal ? t('spaces.personal') : space.group?.name || space.key
   const creating = agentId === 'new'
+  const requestedTab = params.get('tab')
+  const selectedTab = requestedTab === 'tools' || requestedTab === 'settings' ? requestedTab : 'configuration'
+  const changeTab = (tab: AgentTab) => setParams((previous) => {
+    const next = new URLSearchParams(previous)
+    if (tab === 'configuration') next.delete('tab')
+    else next.set('tab', tab)
+    return next
+  }, { preventScrollReset: true })
   const listHref = space.href('/agents')
   const showList = () => navigate(listHref)
   const openNewAgent = () => { if (!creating) navigate(space.href('/agents/new')) }
@@ -110,10 +128,13 @@ export function AgentsPage() {
             home={homeKey}
             homeName={homeName}
             headSlot={head.node}
+            selectedTab={selectedTab}
+            onTabChange={changeTab}
             outboundLinked={params.get('settings') === 'outbound'}
             onCloseOutboundLink={() => setParams((previous) => {
               const next = new URLSearchParams(previous)
               next.delete('settings')
+              next.set('tab', 'settings')
               return next
             }, { replace: true })}
             onDirtyChange={setDirty}
