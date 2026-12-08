@@ -5,6 +5,7 @@ import { useI18n } from '@console/i18n'
 import { adminApi as api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
 import type { DataSource, DatasetDomain, DatasetDomainKind, DatasetDomainSharding } from '@console/types'
+import { useDraftDismissal } from '../../components/useDraftDismissal'
 
 type DomainTab = 'general' | 'tables' | 'routing'
 
@@ -27,14 +28,21 @@ export function DatasetDomainDialog({ domain, sources, onClose, onSaved }: {
   const [tab, setTab] = useState<DomainTab>('general')
   const [draft, setDraft] = useState<DatasetDomainSharding>(domain?.sharding ?? { keys: [] })
   const [keyText, setKeyText] = useState(domain?.sharding?.keys.join(', ') ?? '')
-  const [sourceIds, setSourceIds] = useState(() => [...new Set(Object.values(domain?.sharding?.tables ?? {})
+  const [initialSources] = useState(() => [...new Set(Object.values(domain?.sharding?.tables ?? {})
     .flatMap(tables => tables.map(table => table.dataSourceId)))])
+  const [sourceIds, setSourceIds] = useState(initialSources)
   const sharding = { ...draft, keys: keyText.split(/[,，]/).map(key => key.trim()).filter(Boolean) }
   const used = new Set(Object.values(sharding.tables ?? {}).flatMap(tables => tables.map(table => table.dataSourceId)))
   const [busy, setBusy] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [fields, setFields] = useState<Record<string, string>>({})
   const [error, setError] = useState('')
+  const dirty = name !== (domain?.name ?? '') || description !== (domain?.description ?? '') ||
+    source !== (domain?.dataSourceId ?? '') || kind !== (domain?.kind ?? 'single') ||
+    keyText !== (domain?.sharding?.keys.join(', ') ?? '') ||
+    JSON.stringify(draft) !== JSON.stringify(domain?.sharding ?? { keys: [] }) ||
+    sourceIds.length !== initialSources.length || sourceIds.some((one) => !initialSources.includes(one))
+  const dismissal = useDraftDismissal(dirty, busy, onClose)
 
   useLayoutEffect(() => {
     if (!focusError.current || busy || !form.current) return
@@ -109,10 +117,16 @@ export function DatasetDomainDialog({ domain, sources, onClose, onSaved }: {
     }
   }
 
-  return <Modal open size="lg" title={t(domain ? 'datasets.domainEdit' : 'datasets.domainNew')} onClose={() => { if (!busy) onClose() }}
+  const close = () => {
+    if (busy) return
+    if (confirming) setConfirming(false)
+    else dismissal.requestClose()
+  }
+
+  return <><Modal open busy={busy} size="lg" title={t(domain ? 'datasets.domainEdit' : 'datasets.domainNew')} onClose={close}
     footer={<>
       {domain?.datasetCount === 0 && can('data:datasets:delete') && !confirming ? <Button variant="ghost" disabled={busy} onClick={() => setConfirming(true)}>{t('common.delete')}</Button> : null}
-      <Button variant="ghost" disabled={busy} onClick={onClose}>{t('common.cancel')}</Button>
+      <Button variant="ghost" disabled={busy} onClick={close}>{t('common.cancel')}</Button>
       <Button variant={confirming ? 'danger' : 'primary'} loading={busy} onClick={() => void save()}>
         {t(confirming ? 'common.delete' : 'common.save')}
       </Button>
@@ -172,5 +186,5 @@ export function DatasetDomainDialog({ domain, sources, onClose, onSaved }: {
         onSourceIdsChange={next => { clearField('shardRoute.tables'); setSourceIds(next) }} /> : null}
     </div>}
     {error ? <p className="field-error" role="alert">{error}</p> : null}
-  </Modal>
+  </Modal>{dismissal.confirmation}</>
 }
