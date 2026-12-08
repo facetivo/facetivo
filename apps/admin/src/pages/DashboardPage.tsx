@@ -37,7 +37,7 @@ export function DashboardPage() {
   ]
 
   return (
-    <>
+    <div className="admin-overview">
       <div className="kpi-strip">
         {kpis.map((kpi) => (
           <div className={`kpi${kpi.tone ? ` kpi-${kpi.tone}` : ''}`} key={kpi.key}>
@@ -188,6 +188,6 @@ export function DashboardPage() {
           />
         )}
       </Card>
-    </>
+    </div>
   )
 }

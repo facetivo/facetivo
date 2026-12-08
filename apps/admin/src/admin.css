@@ -9,3 +9,19 @@
 .admin-skip-link:focus-visible {
   translate: none;
 }
+
+.admin-overview {
+  display: grid;
+  min-width: 0;
+  gap: 0.75rem;
+}
+
+.admin-overview .kpi-label {
+  white-space: normal;
+}
+
+@media (max-width: 480px) {
+  .admin-overview .kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
