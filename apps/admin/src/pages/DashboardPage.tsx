@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { Avatar, Card, EmptyState, Spinner, StatusBadge } from '@console/components/ui'
+import { Avatar, Card, EmptyState, StatusBadge } from '@console/components/ui'
+import { AdminLoadError, AdminLoading } from '../components/AdminQueryFeedback'
 import { RoleBadge } from '../components/RoleBadge'
 import { ArrowUpRightIcon, PlusIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
@@ -40,12 +41,13 @@ export function DashboardPage() {
 
   return (
     <div className="admin-overview">
-      <div className="kpi-strip">
+      {overview.isError ? <AdminLoadError error={overview.error} retrying={overview.isFetching} retry={() => void overview.refetch()} /> : null}
+      <div className="kpi-strip" aria-busy={overview.isPending || undefined}>
         {kpis.map((kpi) => (
           <div className={`kpi${kpi.tone ? ` kpi-${kpi.tone}` : ''}`} key={kpi.key}>
             <span className="kpi-label">{t(kpi.key)}</span>
             <span className="kpi-value">
-              {overview.isPending ? <span className="skeleton-bar skeleton-stat" /> : (kpi.value ?? 0)}
+              {overview.isPending ? <span className="skeleton-bar skeleton-stat" /> : kpi.value === undefined ? '—' : kpi.value}
             </span>
           </div>
         ))}
@@ -61,11 +63,7 @@ export function DashboardPage() {
               </Link>
             </div>
 
-            {overview.isPending ? (
-              <div className="panel-loading">
-                <Spinner />
-              </div>
-            ) : (
+            {overview.isPending ? <AdminLoading /> : data ? (
               <div className="role-bars">
                 {(data?.roleBreakdown ?? []).map((role) => {
                   const share = total === 0 ? 0 : Math.round((role.memberCount / total) * 100)
@@ -86,7 +84,7 @@ export function DashboardPage() {
                   )
                 })}
               </div>
-            )}
+            ) : null}
           </section>
 
           <section className="snapshot-side">
@@ -137,11 +135,7 @@ export function DashboardPage() {
           </div>
         </div>
 
-        {overview.isPending ? (
-          <div className="panel-loading">
-            <Spinner />
-          </div>
-        ) : data && data.recentUsers.length > 0 ? (
+        {overview.isPending ? <AdminLoading /> : data && data.recentUsers.length > 0 ? (
           <div className="table-scroll">
             <table className="table">
               <thead>
@@ -179,12 +173,12 @@ export function DashboardPage() {
               </tbody>
             </table>
           </div>
-        ) : (
+        ) : data ? (
           <EmptyState
             title={t('users.emptyTitle')}
             description={t('users.emptyDescription')}
           />
-        )}
+        ) : null}
       </Card>
     </div>
   )

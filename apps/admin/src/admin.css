@@ -32,6 +32,18 @@
   text-decoration: underline;
 }
 
+.admin-query-feedback {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.admin-query-feedback > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 480px) {
   .admin-overview .kpi-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
