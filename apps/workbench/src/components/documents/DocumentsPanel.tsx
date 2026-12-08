@@ -12,7 +12,7 @@ import {
   TrashIcon,
   UsersIcon,
 } from '@console/components/icons'
-import { Button, Menu, Modal } from '@console/components/ui'
+import { Button, Combobox, Field, Menu, Modal } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import type { DocumentFormat, DocumentNode } from '@console/types'
 import LoadMore from '../LoadMore'
@@ -44,7 +44,7 @@ interface Props {
   creating?: boolean
   hrefFor: (id: string) => string
   onNew: (parentId: string | null, format: DocumentFormat) => void
-  onMove: (id: string, parentId: string | null, beforeId: string | null) => void
+  onMove: (id: string, parentId: string | null, beforeId: string | null) => void | Promise<void>
   /** A page changing home: into a group, or back to the person's own tree (nil). */
   onMoveHome: (id: string, groupId: string | null) => Promise<void>
   onDelete: (node: DocumentNode) => Promise<void>
@@ -52,9 +52,7 @@ interface Props {
 
 type Zone = 'before' | 'inside' | 'after'
 
-// Where a drop lands: the top and bottom edges of a row mean "beside it", the middle means
-// "inside it". One gesture, three answers — the alternative is a separate reorder mode, and a tree
-// that needs modes is a tree nobody reorders.
+// The edges of a row place the page among siblings. The middle nests it under the row.
 const EDGE = 0.3
 
 export function documentCreateItems(
@@ -115,6 +113,10 @@ export default function DocumentsPanel({
     side: 'above' | 'below'
   } | null>(null)
   const [drop, setDrop] = useState<{ id: string; zone: Zone } | null>(null)
+  const [reorder, setReorder] = useState<{ node: DocumentNode; parentId: string; beforeId: string } | null>(null)
+  const reordering = useRef(false)
+  const [reorderBusy, setReorderBusy] = useState(false)
+  const [reorderError, setReorderError] = useState('')
   // Deleting is the one thing here that cannot be undone, and the row it starts from is 30px tall:
   // so it asks in a dialog that can also say how much goes with it.
   const [deleting, setDeleting] = useState<{ node: DocumentNode; inside: number } | null>(null)
@@ -184,10 +186,8 @@ export default function DocumentsPanel({
 
   // A page may not land inside itself: the server refuses it, and the tree refuses to even show
   // that it would, because an outline that says "drop here" and then errors is worse than no line.
-  const forbidden = (target: DocumentNode): boolean => {
-    const source = dragged.current
-    if (!source) return false
-    for (let node: DocumentNode | undefined = target; node; ) {
+  const insideBranch = (source: DocumentNode, target: DocumentNode) => {
+    for (let node: DocumentNode | undefined = target; node;) {
       if (node.id === source.id) return true
       node = node.parentId ? byID.get(node.parentId) : undefined
     }
@@ -202,21 +202,46 @@ export default function DocumentsPanel({
     return 'inside'
   }
 
-  const commit = (target: DocumentNode, zone: Zone) => {
+  const commitDrop = async (target: DocumentNode, zone: Zone) => {
     const source = dragged.current
-    if (!canMove || !source || forbidden(target)) return
-    if (zone === 'inside') {
-      onMove(source.id, target.id, null)
-      return
-    }
+    if (!canMove || !source || insideBranch(source, target)) return
     const siblings = children.get(siblingsOf(target.parentId)) ?? []
-    if (zone === 'before') {
-      onMove(source.id, target.parentId, target.id)
-      return
-    }
-    // After a row means in front of whatever follows it, or last in the group.
     const next = siblings[siblings.findIndex((one) => one.id === target.id) + 1]
-    onMove(source.id, target.parentId, next?.id ?? null)
+    if (zone === 'after' && next?.id === source.id) return
+    try {
+      await onMove(source.id, zone === 'inside' ? target.id : target.parentId,
+        zone === 'inside' ? null : zone === 'before' ? target.id : next?.id ?? null)
+    } catch (failure) {
+      setReorderError(errorText(failure))
+    }
+  }
+
+  const openReorder = (node: DocumentNode) => {
+    const siblings = children.get(siblingsOf(node.parentId)) ?? []
+    const after = siblings[siblings.findIndex((item) => item.id === node.id) + 1]
+    setReorderError('')
+    setReorder({ node, parentId: node.parentId ?? '', beforeId: after?.id ?? '' })
+  }
+
+  const moveInOutline = async () => {
+    if (!reorder || reordering.current) return
+    reordering.current = true
+    setReorderBusy(true)
+    setReorderError('')
+    try {
+      await onMove(reorder.node.id, reorder.parentId || null, reorder.beforeId || null)
+      setClosed((previous) => {
+        const next = new Set(previous)
+        next.delete(reorder.parentId)
+        return next
+      })
+      setReorder(null)
+    } catch (failure) {
+      setReorderError(errorText(failure))
+    } finally {
+      reordering.current = false
+      setReorderBusy(false)
+    }
   }
 
   // How many pages a delete would take with it. It is the tree's own answer, and the dialog has to
@@ -278,7 +303,7 @@ export default function DocumentsPanel({
     return nodes.map((node) => {
       const kids = (children.get(siblingsOf(node.id)) ?? []).filter((child) => !visible || visible.has(child.id))
       const shut = !query && closed.has(node.id)
-      const mark = canMove && drop?.id === node.id && !forbidden(node) ? drop.zone : null
+      const mark = canMove && drop?.id === node.id && dragged.current && !insideBranch(dragged.current, node) ? drop.zone : null
       return (
         <div key={node.id}>
           <div
@@ -302,7 +327,7 @@ export default function DocumentsPanel({
               setDrop(null)
             }}
             onDragOver={(event) => {
-              if (!canMove || !dragged.current || dragged.current.id === node.id) return
+              if (!canMove || !dragged.current || insideBranch(dragged.current, node)) return
               event.preventDefault()
               event.dataTransfer.dropEffect = 'move'
               const zone = zoneOf(event)
@@ -315,7 +340,8 @@ export default function DocumentsPanel({
               event.preventDefault()
               const zone = zoneOf(event)
               setDrop(null)
-              commit(node, zone)
+              setReorderError('')
+              void commitDrop(node, zone)
             }}
           >
             {kids.length > 0 ? (
@@ -380,6 +406,7 @@ export default function DocumentsPanel({
               side="right"
               items={[
                 ...documentCreateItems(t, creating, (format) => onNew(node.id, format)),
+                { label: t('docs.moveInOutline'), onSelect: () => openReorder(node) },
                 ...homeMenu(node),
                 // Ending a page is its owner's decision, the same as taking it out of a group:
                 // writing one is the group's, and that is not the same thing.
@@ -432,6 +459,39 @@ export default function DocumentsPanel({
           </div>
         ) : null}
       </div>
+      {!reorder && reorderError ? <p role="alert" className="wb-pane-empty">{reorderError}</p> : null}
+      {reorder && !readOnly ? <Modal open size="sm" title={t('docs.moveInOutline')}
+        onClose={() => { if (!reordering.current) { setReorder(null); setReorderError('') } }}
+        footer={<>
+          <Button variant="ghost" disabled={reorderBusy} onClick={() => { setReorder(null); setReorderError('') }}>{t('common.cancel')}</Button>
+          <Button loading={reorderBusy} onClick={() => void moveInOutline()}>{t('docs.moveConfirm')}</Button>
+        </>}>
+        <div className="dialog-stack">
+          <p className="doc-move-legend">{reorder.node.title || t('docs.untitled')}</p>
+          <Field label={t('docs.outlineParent')}>
+            <Combobox value={reorder.parentId} disabled={reorderBusy}
+              onChange={(parentId) => setReorder({ ...reorder, parentId, beforeId: '' })}
+              options={[{ value: '', label: t('docs.outlineRoot') }, ...items.filter((node) => !insideBranch(reorder.node, node)).map((node) => {
+                const path = [node.title || t('docs.untitled')]
+                for (let parent = node.parentId; parent;) {
+                  const page = byID.get(parent)
+                  if (!page) break
+                  path.unshift(page.title || t('docs.untitled'))
+                  parent = page.parentId
+                }
+                return { value: node.id, label: path.join(' / ') }
+              })]} />
+          </Field>
+          <Field label={t('docs.outlinePosition')}>
+            <Combobox value={reorder.beforeId} disabled={reorderBusy}
+              onChange={(beforeId) => setReorder({ ...reorder, beforeId })}
+              options={[...(children.get(reorder.parentId) ?? []).filter((node) => node.id !== reorder.node.id)
+                .map((node) => ({ value: node.id, label: t('docs.outlineBefore', { title: node.title || t('docs.untitled') }) })),
+                { value: '', label: t('docs.outlineEnd') }]} />
+          </Field>
+          {reorderError ? <p role="alert" className="field-error">{reorderError}</p> : null}
+        </div>
+      </Modal> : null}
       <Modal
         open={!readOnly && moving !== null}
         onClose={() => { if (!movingBusy) setMoving(null) }}

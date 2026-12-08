@@ -104,13 +104,9 @@ export function DocsPage() {
   // siblings it left and the ones it joined, and guessing that locally is how a tree drifts.
   const moveDocument = async (target: string, parentId: string | null, beforeId: string | null) => {
     if (readOnly) return
-    try {
-      await api.moveDocument(target, { parentId, beforeId })
-      void client.invalidateQueries({ queryKey: ['documents'] })
-      void client.invalidateQueries({ queryKey: ['document', target] })
-    } catch (failure) {
-      push('error', t('docs.move'), errorText(failure))
-    }
+    await api.moveDocument(target, { parentId, beforeId })
+    void client.invalidateQueries({ queryKey: ['documents'] })
+    void client.invalidateQueries({ queryKey: ['document', target] })
   }
 
   // The other kind of move: another home, which is another answer to who may read it. An empty
@@ -186,7 +182,7 @@ export function DocsPage() {
     onRetryGroups={space.retryGroups}
     hrefFor={(id) => space.href(`/doc/${encodeURIComponent(id)}`)}
     onNew={(parentId, format) => void createDocument(parentId, format)}
-    onMove={(target, parentId, beforeId) => void moveDocument(target, parentId, beforeId)}
+    onMove={moveDocument}
     onMoveHome={moveDocumentHome}
     viewerId={user?.id ?? null}
     onDelete={deleteDocument}
