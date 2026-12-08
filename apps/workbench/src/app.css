@@ -4351,20 +4351,19 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
   cursor: pointer;
-  transition: background-color 150ms ease, box-shadow 150ms ease;
+  transition: background-color 150ms ease;
 }
 
 .wb-option-row + .wb-option-row {
   border-top: 1px solid rgb(var(--border-light));
 }
 
-.wb-option-list:is([data-state='ready'], [data-state='rejected']):not([aria-busy='true']) .wb-option-row:not(:has(.wb-option-choice:disabled)):hover {
+.wb-option-list:is([data-state='ready'], [data-state='rejected']):not([aria-busy='true']) .wb-option-row:not(:has(.wb-option-choice:is(:checked, :disabled))):hover {
   background: rgb(var(--surface-secondary));
 }
 
 .wb-option-row:has(.wb-option-choice:checked) {
-  background: rgb(var(--link) / 0.08);
-  box-shadow: inset 2px 0 0 rgb(var(--link));
+  background: rgb(var(--surface-nav-selected));
 }
 
 .wb-option-row:has(.wb-option-choice:focus-visible) {
