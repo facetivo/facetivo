@@ -16,6 +16,7 @@ export function DashboardPage() {
 
   const data = overview.data
   const total = data?.totalUsers ?? 0
+  const status = health.isError ? 'dashboard.unreachable' : health.isPending ? 'app.connecting' : 'dashboard.healthy'
 
   const uptime = (seconds: number) => {
     if (seconds < 60) return t('time.seconds', { n: seconds })
@@ -91,9 +92,9 @@ export function DashboardPage() {
           <section className="snapshot-side">
             <div className="panel-header">
               <h2 className="panel-title">{t('dashboard.runtime')}</h2>
-              <span className={`status status-${health.isError ? 'suspended' : 'active'}`}>
+              <span className={`status${health.isError ? ' status-suspended' : health.isPending ? '' : ' status-active'}`} role="status">
                 <span className="status-dot" />
-                {health.isError ? t('dashboard.unreachable') : t('dashboard.healthy')}
+                {t(status)}
               </span>
             </div>
 

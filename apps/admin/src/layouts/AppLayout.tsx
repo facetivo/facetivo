@@ -291,9 +291,9 @@ export function AppLayout() {
             <h1 className="topbar-title">{title}</h1>
           </div>
           <div className="topbar-right">
-            <span className="env-pill" title={t('app.apiStatus')}>
-              <span className={cn('env-dot', health.isError && 'env-dot-down')} />
-              {health.data ? health.data.env : t('app.connecting')}
+            <span className="env-pill" title={t('app.apiStatus')} role="status">
+              <span className={cn('env-dot', health.isError && 'env-dot-down', health.isPending && 'env-dot-pending')} aria-hidden="true" />
+              {health.isError ? t('dashboard.unreachable') : health.data?.env ?? t('app.connecting')}
             </span>
             <RoleBadge role={user.role} />
             <button

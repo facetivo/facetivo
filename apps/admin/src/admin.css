@@ -10,6 +10,10 @@
   translate: none;
 }
 
+.env-dot-pending {
+  background-color: var(--cui-color-text-muted);
+}
+
 .admin-overview {
   display: grid;
   min-width: 0;
