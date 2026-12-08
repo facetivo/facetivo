@@ -737,17 +737,53 @@ a.integration-related-row {
   text-overflow: ellipsis;
 }
 
-.run-history-page .run-time-full {
+.run-history-page :is(.run-time-full, .run-delivery-label) {
   display: none;
 }
 
 @container (max-width: 599px) {
-  .run-history-page[data-directory-index] .resource-directory-row :is(.resource-directory-meta, .resource-directory-tag) {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
+  .run-history-page[data-directory-index] .resource-directory-list .resource-directory-row {
+    display: grid;
+    grid-template-columns: 1rem minmax(0, 1fr) minmax(5.75rem, 0.72fr);
+    align-items: start;
+    gap: 0.125rem 0.5rem;
+    padding-block: 0.5rem;
+  }
+
+  .run-history-page .resource-directory-name {
+    flex-wrap: wrap;
+    gap: 0 0.375rem;
+  }
+
+  .run-history-page .resource-directory-name .wb-row-name {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .run-history-page .resource-directory-time {
+    max-width: none;
+    text-align: end;
+  }
+
+  .run-history-page .resource-directory-row :is(.resource-directory-detail, .resource-directory-meta) {
+    display: block;
+    max-width: none;
+    font-size: var(--font-size-xs);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .run-history-page .resource-directory-detail {
+    grid-column: 2;
+  }
+
+  .run-history-page .resource-directory-meta {
+    text-align: end;
+  }
+
+  .run-history-page .run-delivery-label {
+    display: block;
+    font-weight: 400;
   }
 }
 

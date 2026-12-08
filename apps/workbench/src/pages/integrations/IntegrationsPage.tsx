@@ -301,7 +301,8 @@ function Runs({ id, sections }: { id?: string; sections: DirectorySection }) {
             tag={run.test ? t('integrations.dryRun') : undefined} time={<time dateTime={run.createdAt}>
               <span className="run-time-full">{when}</span><span className="run-time-compact">{compactDate.format(created)}</span>
             </time>}
-            meta={t(deliveryState(run.test ? 'test' : run.deliveryStatus))} title={`${run.name} · ${when}`} />
+            meta={<><span className="run-delivery-label">{t('integrations.delivery')}</span>
+              {t(deliveryState(run.test ? 'test' : run.deliveryStatus))}</>} title={`${run.name} · ${when}`} />
         })}
         {settled && history.hasNextPage && <LoadMore fetching={history.isFetchingNextPage} onReach={() => void history.fetchNextPage()} />}
       </ResourceDirectory>}>{null}</WorkPane>
