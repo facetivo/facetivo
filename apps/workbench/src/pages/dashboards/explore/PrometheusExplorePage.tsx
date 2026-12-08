@@ -160,7 +160,10 @@ function PrometheusExploreEditor({ dashboard, draftVersion, editing, target }: {
       setQueries((items) => [...items, query])
       setActive(query.id)
     }
-    if (compact) setCompactTab('preview')
+    if (compact && compactTab === 'metrics') {
+      document.getElementById(`${compactTabsId}-tab-preview`)?.focus({ preventScroll: true })
+      setCompactTab('preview')
+    }
   }
   const updateQuery = (id: string, patch: Partial<DashboardPrometheusQuery>) => {
     setQueries((items) => items.map((query) => query.id === id ? { ...query, ...patch } : query))
