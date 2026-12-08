@@ -6,6 +6,8 @@ import { adminApi } from '@console/lib/api'
 import { httpURL, utf8Length } from '@console/lib/validation'
 import { useAuth } from '@console/state/auth'
 import type { PrometheusAuthMode, PrometheusConnection, PrometheusConnectionInput } from '@console/types'
+import { useDraftDismissal } from '../../components/useDraftDismissal'
+import { principalKey } from '../datasets/DatasetDomainPrincipalPicker'
 
 import { ConnectionAccess } from './ConnectionAccess'
 
@@ -108,10 +110,17 @@ export function ConnectionDialog({ source, close, saved, initialTab = 'connectio
     if (save.status !== 'idle') save.reset()
   }
   const busy = save.isPending || test.isPending
+  const originalGrants = new Set((source?.grants ?? []).map(principalKey))
+  const dirty = name !== (source?.name ?? '') || baseUrl !== (source?.baseUrl ?? '') || mode !== (source?.auth.mode ?? 'none') ||
+    username !== (source?.auth.username ?? '') || region !== (source?.auth.region ?? '') || service !== (source?.auth.service ?? 'aps') ||
+    credentials !== (source?.auth.credentials ?? 'default') || Boolean(password || token || accessKeyId || secretAccessKey || sessionToken) ||
+    allowPersonal !== (source?.allowPersonal ?? false) || restricted !== (source?.restricted ?? false) ||
+    grants.length !== originalGrants.size || grants.some((grant) => !originalGrants.has(principalKey(grant)))
+  const dismissal = useDraftDismissal(maySave && dirty, busy, close)
   const secretHint = keepSecret ? t('prometheus.secretSaved') : undefined
   const secretPlaceholder = keepSecret ? t('prometheus.replaceSecret') : undefined
   return (
-    <Modal open onClose={busy ? () => undefined : close}
+    <><Modal open busy={busy} onClose={dismissal.requestClose}
       title={source?.name ?? t('prometheus.newConnection')} size="md"
       footer={<>
         {mayTest && tab === 'connection' ? <Button disabled={busy} onClick={() => {
@@ -119,7 +128,7 @@ export function ConnectionDialog({ source, close, saved, initialTab = 'connectio
           save.reset()
           test.mutate({ ...payload(), name: name.trim() || t('prometheus.connection') })
         }}>{test.isPending ? t('prometheus.testing') : t('datasource.test')}</Button> : null}
-        <Button onClick={close} disabled={busy}>{t('common.cancel')}</Button>
+        <Button onClick={dismissal.requestClose} disabled={busy}>{t('common.cancel')}</Button>
         {maySave ? <Button variant="primary" type="submit" form="prometheus-connection-form" disabled={busy}>
           {save.isPending ? t('prometheus.saving') : t('common.save')}
         </Button> : null}
@@ -207,6 +216,6 @@ export function ConnectionDialog({ source, close, saved, initialTab = 'connectio
         {error && (!Object.keys(serverErrors).length || serverErrors.version || serverErrors.body) ? <p className="field-error" role="alert">{errorText(error)}</p> : null}
         {test.isSuccess && tab === 'connection' ? <p className="prometheus-success" role="status">{t('prometheus.connectionOK')}</p> : null}
       </form>
-    </Modal>
+    </Modal>{dismissal.confirmation}</>
   )
 }
