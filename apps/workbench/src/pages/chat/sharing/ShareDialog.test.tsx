@@ -8,6 +8,7 @@ import { ShareDialog } from './ShareDialog'
 
 vi.mock('@console/i18n', () => ({ useI18n: () => ({
   t: (key: string, params?: Record<string, unknown>) => `${key}${params ? ` ${Object.values(params).join(' ')}` : ''}`,
+  date: (value: string) => value.slice(0, 10),
   errorText: (error: Error) => error.message,
 }) }))
 const message = { id: 'm', role: 'assistant', content: 'Answer' } as ChatMessage

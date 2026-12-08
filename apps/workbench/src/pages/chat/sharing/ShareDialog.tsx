@@ -4,12 +4,13 @@ import { workbenchApi as api } from '@console/lib/api'
 import type { ChatMessage } from '@console/types'
 import { useI18n } from '@console/i18n'
 import { Button, Modal, Spinner } from '@console/components/ui'
+import './share-dialog.css'
 
 export function ShareDialog({ conversationId, scope, messages, sqlBlocks = 0, onClose, onSelectMessages }: {
   conversationId: string; scope: string; messages: ChatMessage[]; sqlBlocks?: number; onClose: (published: boolean) => void
   onSelectMessages?: () => void
 }) {
-  const { t, errorText } = useI18n()
+  const { t, date, errorText } = useI18n()
   const client = useQueryClient()
   const key = ['conversation-shares', conversationId, scope]
   const shares = useQuery({ queryKey: key, queryFn: () => api.conversationShares(conversationId) })
@@ -45,7 +46,7 @@ export function ShareDialog({ conversationId, scope, messages, sqlBlocks = 0, on
       if (!mounted.current) return
       const summary = [
         t(share.items.length === 1 ? 'shared.oneMessage' : 'shared.manyMessages', { count: share.items.length }),
-        t('shared.expiresOn', { date: share.expiresAt.slice(0, 10) }),
+        t('shared.expiresOn', { date: date(share.expiresAt) }),
         t(includeTools ? 'shared.withTools' : 'shared.withoutTools'),
         includeImages ? t('shared.withPictures') : null,
       ].filter(Boolean).join(' · ')
@@ -115,15 +116,20 @@ export function ShareDialog({ conversationId, scope, messages, sqlBlocks = 0, on
       {messages.some((one) => /^\s*(?:`{3,}|~{3,})\s*chart\b/m.test(one.content))
         ? <p className="wb-field-hint">{t('shared.chartSnapshotUnavailable')}</p> : null}
       <h2 className="wb-field-label">{t('shared.existingLinks')}</h2>
-      {shares.isPending ? <Spinner /> : shares.isError ? <div role="alert">{errorText(shares.error)}
-        <button type="button" onClick={() => void shares.refetch()}>{t('workbench.loadRetry')}</button></div>
-        : shares.data.shares.length ? shares.data.shares.map((one) => <div key={one.token} className="wb-share-term">
-          <input className="wb-search-input" readOnly value={linkOf(one.token)} aria-label={`${t('shared.link')} ${one.title}`}
-            onFocus={(event) => event.currentTarget.select()} />
-          <span className="wb-field-hint">{t('shared.expiresOn', { date: one.expiresAt.slice(0, 10) })}</span>
-          <Button variant="ghost" disabled={revoking.has(one.token)} loading={revoking.has(one.token)}
-            onClick={() => void revoke(one.token)}>{t('shared.revoke')}</Button>
-        </div>) : <p className="wb-field-hint">{t('shared.noLinks')}</p>}
+      {shares.isPending ? <div role="status"><Spinner /></div> : shares.isError ? <div className="wb-share-load-error" role="alert">{errorText(shares.error)}
+        <Button size="sm" onClick={() => void shares.refetch()}>{t('workbench.loadRetry')}</Button></div>
+        : shares.data.shares.length ? <ul className="wb-published-links">{shares.data.shares.map((one) => <li key={one.token}>
+          <div className="wb-published-link-heading">
+            {one.title ? <strong>{one.title}</strong> : null}
+            <time className="wb-field-hint" dateTime={one.expiresAt}>{t('shared.expiresOn', { date: date(one.expiresAt) })}</time>
+          </div>
+          <div className="wb-published-link-controls">
+            <input className="wb-search-input" readOnly value={linkOf(one.token)} aria-label={`${t('shared.link')} ${one.title}`}
+              onFocus={(event) => event.currentTarget.select()} />
+            <Button variant="ghost" disabled={revoking.has(one.token)} loading={revoking.has(one.token)}
+              onClick={() => void revoke(one.token)}>{t('shared.revoke')}</Button>
+          </div>
+        </li>)}</ul> : <p className="wb-field-hint">{t('shared.noLinks')}</p>}
       {failure ? <span className="wb-settings-error" role="alert">{failure}</span> : null}
     </div>
   </Modal>
