@@ -217,7 +217,7 @@ export default function DocumentEditor({
 
   // A callback ref, not an effect: the first render is the loading shell, and a `useEffect` would
   // have attached the watcher to a node that is replaced the moment the page arrives — leaving the
-  // layout stuck on whatever it guessed. Whichever `<main>` is on screen is watched.
+  // layout stuck on whatever it guessed. Watch the currently mounted document body.
   const attachRoot = useCallback((node: HTMLElement | null) => {
     rootElement.current = node
     watch.current?.disconnect()
@@ -728,13 +728,13 @@ export default function DocumentEditor({
         : t('docs.stylesNotice')
       : null
 
-  if (page.isPending) return <main className="wb-doc wb-document-editor" ref={attachRoot} aria-busy="true"><p role="status">{t('docs.loading')}</p></main>
+  if (page.isPending) return <div className="wb-doc wb-document-editor" ref={attachRoot} aria-busy="true"><p role="status">{t('docs.loading')}</p></div>
   if (!page.data) {
     return (
-      <main className="wb-doc wb-document-editor" ref={attachRoot}>
+      <div className="wb-doc wb-document-editor" ref={attachRoot}>
         <p className="wb-doc-missing" role="alert">{errorText(page.error)}</p>
         <Button onClick={() => void page.refetch()}>{t('docs.reload')}</Button>
-      </main>
+      </div>
     )
   }
 
@@ -839,7 +839,7 @@ export default function DocumentEditor({
   return (
     <>
       {headSlot ? createPortal(head, headSlot) : null}
-      <main className="wb-doc wb-document-editor" data-variant={variant} data-reading-phone={readOnly || undefined} ref={attachRoot}>
+      <div className="wb-doc wb-document-editor" data-variant={variant} data-reading-phone={readOnly || undefined} ref={attachRoot}>
         {headSlot ? null : head}
         {!reading ? <div className="wb-document-toolbar">
           <div className="wb-document-views" role="group" aria-label={t('docs.views')}>
@@ -1103,7 +1103,7 @@ export default function DocumentEditor({
         {problem ? <p role="alert">{problem}</p> : null}
       </Modal>
 
-    </main>
+    </div>
     </>
   )
 }
