@@ -203,6 +203,11 @@ export function AppLayout() {
 
   return (
     <div className="app-shell">
+      <a className="btn btn-primary admin-skip-link" href="#admin-main" inert={mobileNavOpen}
+        onClick={(event) => {
+          event.preventDefault()
+          document.getElementById('admin-main')?.focus()
+        }}>{t('workbench.skipToContent')}</a>
       <aside
         id="admin-navigation"
         ref={navRef}
@@ -338,7 +343,7 @@ export function AppLayout() {
           </div>
         </header>
 
-        <main className="content">
+        <main id="admin-main" className="content" tabIndex={-1}>
           <Outlet />
         </main>
       </div>

@@ -1,0 +1,11 @@
+.admin-skip-link {
+  position: fixed;
+  z-index: 70;
+  inset-block-start: 0.5rem;
+  inset-inline-start: 0.5rem;
+  translate: 0 calc(-100% - 0.5rem);
+}
+
+.admin-skip-link:focus-visible {
+  translate: none;
+}

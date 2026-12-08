@@ -10,6 +10,7 @@ import { ContentLanguageProvider } from '@console/state/contentLanguage'
 import { RolesProvider } from './state/roles'
 import { ToastProvider } from '@console/state/toast'
 import '@console/styles.css'
+import './admin.css'
 
 const queryClient = new QueryClient({
   defaultOptions: {
