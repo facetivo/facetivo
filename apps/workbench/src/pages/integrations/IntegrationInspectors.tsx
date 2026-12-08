@@ -2,8 +2,8 @@ import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Drawer, Field, IconButton, InfoTip, Menu, Modal, Select, Spinner, Textarea } from '@console/components/ui'
-import { ArrowUpRightIcon, ChevronDownIcon, ChevronRightIcon, ClockIcon, PencilIcon, PlayIcon, RobotIcon, TrashIcon, WebhookIcon, WeComIcon } from '@console/components/icons'
+import { Button, Drawer, Field, IconButton, Menu, Modal, Select, Spinner, Textarea } from '@console/components/ui'
+import { ArrowUpRightIcon, ChevronDownIcon, ChevronRightIcon, PencilIcon, PlayIcon, RobotIcon, TrashIcon } from '@console/components/icons'
 import { CodeField } from '@console/components/editor/CodeField'
 import { workbenchApi as api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
@@ -11,9 +11,10 @@ import type { MessageKey } from '@console/i18n/locales'
 import type { ChannelBinding, ChannelRun, Connector, IntegrationEndpoint } from '@console/types'
 import { spaceHref, useSpace } from '../../state/space'
 import type { BindingTarget } from './BindingEditor'
-import { deliveryState, integrationKeys, integrationPath, runState, triggerConnectionState, wecomChatFilter, wecomReplyLabels, wecomReplyMode } from './integrationsModel'
+import { deliveryState, integrationKeys, integrationPath, runState, triggerConnectionState, variableLabels, wecomChatFilter, wecomReplyLabels, wecomReplyMode } from './integrationsModel'
 import { formatScheduleDate, ScheduleRunList } from './ScheduleFields'
 import { scheduleDraft } from './schedule'
+import { TriggerValue } from './TriggerValue'
 
 function Readout({ label, children }: { label: string; children: React.ReactNode }) {
   return <div className="integration-fact"><dt>{label}</dt><dd>{children}</dd></div>
@@ -43,19 +44,22 @@ function TriggerSchedule({ schedule, nextRuns = [], enabled }: {
   const weekday = new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone: 'UTC' })
   const weekdays = new Intl.ListFormat(locale).format([1, 2, 3, 4, 5, 6, 0]
     .filter((day) => days.includes(day)).map((day) => weekday.format(new Date(Date.UTC(2000, 0, 2 + day)))))
-  const rule = frequency === 'daily' ? t('integrations.scheduleDailyAt', { time: timeLabel })
-    : frequency === 'weekly' ? t('integrations.scheduleWeeklyAt', { days: weekdays, time: timeLabel })
-      : frequency === 'monthly' ? t('integrations.scheduleMonthlyAt', { day: dayOfMonth, time: timeLabel })
-        : frequency === 'once' && schedule.runAt ? formatScheduleDate(schedule.runAt, locale, schedule.timezone) : undefined
   const showRuns = frequency !== 'once' && nextRuns.length > 0
-  return <>
-    <p className="trigger-schedule-rule">{rule ?? (frequency === 'cron' ? <code>{schedule.cron}</code> : t('integrations.once'))}</p>
-    <p className="trigger-timezone">{schedule.timezone}</p>
-    {showRuns && <div className="trigger-upcoming">
+  return <div className="integration-form-grid">
+    <TriggerValue label={t('integrations.frequency')}>{t(`integrations.${frequency}`)}</TriggerValue>
+    <TriggerValue label={t('integrations.timezone')}>{schedule.timezone}</TriggerValue>
+    {frequency === 'weekly' && <TriggerValue label={t('integrations.weekdays')} wide>{weekdays}</TriggerValue>}
+    {frequency === 'monthly' && <TriggerValue label={t('integrations.monthDay')}>{dayOfMonth}</TriggerValue>}
+    {['daily', 'weekly', 'monthly'].includes(frequency) && <TriggerValue label={t('integrations.runTime')}>{timeLabel}</TriggerValue>}
+    {frequency === 'once' && <TriggerValue label={t('integrations.runAt')}>
+      {schedule.runAt ? formatScheduleDate(schedule.runAt, locale, schedule.timezone) : undefined}
+    </TriggerValue>}
+    {frequency === 'cron' && <TriggerValue label={t('integrations.cron')} wide><code>{schedule.cron}</code></TriggerValue>}
+    {showRuns && <div className="trigger-upcoming integration-span">
       <h3>{t(enabled ? 'integrations.nextRuns' : 'integrations.schedulePreview')}</h3>
       <ScheduleRunList runs={nextRuns} timezone={schedule.timezone} />
     </div>}
-  </>
+  </div>
 }
 
 export function TriggerReader({ owner, ownerHref, binding, connectors, endpoints, actions, onEdit, onTest, onDelete }: {
@@ -75,9 +79,14 @@ export function TriggerReader({ owner, ownerHref, binding, connectors, endpoints
   const testBlocked = connectionState === 'integrations.connectionMissing' || chatFilter === 'integrations.invalidChatType'
   const schedule = binding.schedule
   const agentTrigger = binding.ownerType === 'agent'
-  const SourceIcon = binding.kind === 'schedule' ? ClockIcon : binding.kind === 'wecom' ? WeComIcon : WebhookIcon
   const replyMode = wecomReplyMode(binding)
-  const targetName = <><RobotIcon size={15} /><span>{owner.name}</span></>
+  const targetName = <><RobotIcon size={15} aria-hidden="true" /><span>{owner.name}</span></>
+  const condition = binding.condition
+  const variableLabel = condition && binding.kind !== 'webhook' && Object.hasOwn(variableLabels, condition.field)
+    ? variableLabels[condition.field as keyof typeof variableLabels] : undefined
+  const contextLabel = binding.kind === 'wecom'
+    ? t(binding.context === 'external' ? 'integrations.wecomContinue' : 'integrations.wecomFresh')
+    : t(binding.context === 'continuous' ? 'integrations.scheduleContinue' : 'integrations.scheduleFresh')
   return <>
     {canManage && actions && createPortal(<>
         {agentTrigger && <IconButton label={t('integrations.editBinding')} onClick={onEdit}><PencilIcon size={16} /></IconButton>}
@@ -88,42 +97,47 @@ export function TriggerReader({ owner, ownerHref, binding, connectors, endpoints
           tone: 'danger', onSelect: () => { setError(''); setConfirm(true) } }]} />
     </>, actions)}
     <article className="trigger-reader">
-      <section className="trigger-read-section trigger-read-source">
-        <div className="trigger-overview">
-          <h2 className="trigger-source"><SourceIcon size={16} aria-hidden="true" />{t(`integrations.${binding.kind}`)}</h2>
-          <TriggerStatus state={connectionState} />
+      <section className="trigger-section">
+        <div className="integration-form-grid">
+          <TriggerValue label={t('integrations.triggerNameLabel')} wide>{binding.name}</TriggerValue>
+          <TriggerValue label={t('integrations.triggerType')}>{t(`integrations.${binding.kind}`)}</TriggerValue>
+          <TriggerValue label={t('drawer.status')}><TriggerStatus state={connectionState} /></TriggerValue>
         </div>
+      </section>
+      <section className="trigger-section">
+        <h2>{t('integrations.source')}</h2>
         {schedule && <TriggerSchedule schedule={schedule} nextRuns={binding.nextRuns} enabled={binding.enabled} />}
-        {connection && <Link className="trigger-resource" title={connection.name} to={integrationPath(group, 'connections', connection.id)}>
-          <span>{connection.name}</span><ChevronRightIcon size={14} aria-hidden="true" />
-        </Link>}
-        {(binding.kind === 'wecom' || binding.kind === 'webhook') && !connection &&
-          <p className="trigger-timezone">{t('integrations.inboundConnectionUnavailable')}</p>}
-        {binding.condition && <dl className="trigger-fields"><Readout label={t(chatFilter ? 'integrations.testChatType' : 'integrations.filter')}>
-          {chatFilter ? t(chatFilter) : <code>{binding.condition.field} = {JSON.stringify(binding.condition.equals)}</code>}
-        </Readout></dl>}
+        {(binding.kind === 'wecom' || binding.kind === 'webhook') && <TriggerValue label={t('integrations.connection')}>
+          {connection ? <Link className="trigger-resource" to={integrationPath(group, 'connections', connection.id)}>
+            <span>{connection.name}</span><ChevronRightIcon size={14} aria-hidden="true" />
+          </Link> : t('integrations.inboundConnectionUnavailable')}
+        </TriggerValue>}
+        <div className="trigger-filter-status">
+          <span>{t('integrations.filter')}</span>
+          <span className="field-hint">{t(condition ? 'integrations.active' : 'integrations.anyEvent')}</span>
+        </div>
+        {condition && <div className="integration-form-grid">
+          <TriggerValue label={t('integrations.filterPath')}>{variableLabel ? t(variableLabel) : condition.field}</TriggerValue>
+          <TriggerValue label={t(chatFilter ? 'integrations.testChatType' : binding.kind === 'webhook' ? 'integrations.filterValueJSON' : 'integrations.filterValue')}>
+            {chatFilter ? t(chatFilter) : binding.kind === 'webhook' ? <code>{JSON.stringify(condition.equals)}</code> : String(condition.equals ?? '')}
+          </TriggerValue>
+        </div>}
       </section>
-      <section className="trigger-read-section">
-        <div className="heading-with-info"><h2>{t(agentTrigger ? 'integrations.target.agent' : 'integrations.target')}</h2>
-          <InfoTip label={t('externalTools.agentTitle')}>{t('externalTools.triggerNotice')}</InfoTip></div>
-        {ownerHref ? <Link className="trigger-resource" title={owner.name} to={ownerHref}>{targetName}<ChevronRightIcon size={14} aria-hidden="true" /></Link>
-          : <span className="trigger-resource" title={owner.name}>{targetName}</span>}
-        {!agentTrigger ? <p className="trigger-timezone">{t('integrations.agentRequired')}</p> : binding.kind === 'wecom' &&
-          <p className="trigger-timezone">{t(binding.context === 'external' ? 'integrations.wecomContinue' : 'integrations.wecomFresh')}</p>}
-        {agentTrigger && binding.kind === 'schedule' && <p className="trigger-timezone">
-          {t(binding.context === 'continuous' ? 'integrations.scheduleContinue' : 'integrations.scheduleFresh')}
-        </p>}
-        {(binding.input || binding.instructions) && <dl className="trigger-fields">
-          {binding.input && <Readout label={t('integrations.input')}>{binding.input}</Readout>}
-          {binding.instructions && <Readout label={t('integrations.instructions')}>{binding.instructions}</Readout>}
-        </dl>}
+      <section className="trigger-section">
+        <h2>{t('integrations.agentInput')}</h2>
+        <TriggerValue label={t(`integrations.target.${owner.ownerType}`)} help={t('externalTools.triggerNotice')}>
+          {ownerHref ? <Link className="trigger-resource" to={ownerHref}>{targetName}<ChevronRightIcon size={14} aria-hidden="true" /></Link>
+            : <span className="trigger-resource">{targetName}</span>}
+        </TriggerValue>
+        {!agentTrigger ? <p className="field-hint">{t('integrations.agentRequired')}</p>
+          : (binding.kind === 'wecom' || binding.kind === 'schedule') && <TriggerValue label={t('integrations.context')}>{contextLabel}</TriggerValue>}
+        <TriggerValue label={t('integrations.input')} multiline>{binding.input || undefined}</TriggerValue>
+        <TriggerValue label={t('integrations.instructions')} multiline>{binding.instructions || undefined}</TriggerValue>
       </section>
-      {binding.kind === 'wecom' && <section className="trigger-read-section">
+      {binding.kind === 'wecom' && <section className="trigger-section">
         <h2>{t('integrations.reply')}</h2>
-        <p>{t(wecomReplyLabels[replyMode])}</p>
-        {replyMode === 'tool' && binding.outboundInstructions && <dl className="trigger-fields">
-          <Readout label={t('integrations.replyInstructions')}>{binding.outboundInstructions}</Readout>
-        </dl>}
+        <TriggerValue label={t('integrations.replyMode')}>{t(wecomReplyLabels[replyMode])}</TriggerValue>
+        {replyMode === 'tool' && <TriggerValue label={t('integrations.replyInstructions')} multiline>{binding.outboundInstructions || undefined}</TriggerValue>}
       </section>}
     </article>
     <Modal open={confirm} size="sm" title={t('integrations.deleteTrigger')} description={t('integrations.deleteTriggerConfirm', { name: binding.name })}

@@ -57,7 +57,7 @@ func TestWeComConversationKeepsItsRouteAndRecordsEachInboundSender(t *testing.T)
 		}
 	}
 	exec(`INSERT INTO integration_bindings(id,created_by,owner_type,owner_id,kind,name,enabled,connection_id,config)
-		VALUES($1,$2,'agent',$3,'wecom','Test binding',true,$4,'{"replyMode":"assistant","allowRecurringReminders":true}')`,
+		VALUES($1,$2,'agent',$3,'wecom','Test binding',true,$4,'{"replyMode":"assistant"}')`,
 		peer.BindingID, peer.ActorID, peer.AgentID, peer.ConnectorID)
 
 	conversations := store.NewRepo(pool)

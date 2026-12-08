@@ -269,16 +269,3 @@ func retireRoutineOccurrences(ctx context.Context, tx *sql.Tx, ids []string) err
 	  AND (t.id=r.turn_id OR r.turn_id IS NULL AND t.source->>'reminderId'=r.id::text)`, platformdb.UUIDArray(ids))
 	return err
 }
-
-// RevokeRoutines cancels the caller's selected series and prevents any pending executions.
-func RevokeRoutines(ctx context.Context, tx *sql.Tx, ids []string) error {
-	if len(ids) == 0 {
-		return nil
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE conversation_reminder_series SET status='canceled',next_at=NULL,
-		generation=generation+1,updated_at=clock_timestamp()
-		WHERE id=ANY($1::uuid[]) AND status IN ('pending_confirmation','active','paused')`, platformdb.UUIDArray(ids)); err != nil {
-		return err
-	}
-	return retireRoutineOccurrences(ctx, tx, ids)
-}

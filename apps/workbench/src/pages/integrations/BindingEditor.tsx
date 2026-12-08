@@ -8,10 +8,11 @@ import { Button, Combobox, Field, IconButton, Input, Select, Textarea } from '@c
 import type { ChannelBinding, ChannelBindingInput, ChannelContext, ChannelKind, Connector, ConnectorDestination, IntegrationEndpoint } from '@console/types'
 import { useSpace } from '../../state/space'
 import { ConfigurationModal } from '../../components/ConfigurationDrawer'
-import { integrationKeys, integrationPath, outboundConnectionState, wecomReplyLabels, wecomReplyMode } from './integrationsModel'
-import { ArrowUpRightIcon, RefreshIcon } from '@console/components/icons'
+import { integrationKeys, integrationPath, outboundConnectionState, variableLabels, wecomReplyLabels, wecomReplyMode } from './integrationsModel'
+import { ArrowUpRightIcon, RefreshIcon, RobotIcon } from '@console/components/icons'
 import { ScheduleFields } from './ScheduleFields'
 import { scheduleDraft, toSchedule } from './schedule'
+import { TriggerValue } from './TriggerValue'
 
 const allKinds: readonly ChannelKind[] = ['schedule', 'wecom', 'webhook', 'send']
 const bindingFields = new Set(['name', 'kind', 'connectionId', 'schedule', 'condition', 'conditionValue',
@@ -23,11 +24,6 @@ const sourceVariables = {
   wecom: ['text', 'chatType'],
   webhook: [],
   send: [],
-} as const
-const variableLabels = {
-  scheduledAt: 'integrations.variableScheduledAt',
-  text: 'integrations.variableText',
-  chatType: 'integrations.variableChatType',
 } as const
 function variableToken(name: keyof typeof variableLabels) {
   return `{{${name}}}`
@@ -87,7 +83,6 @@ export function BindingEditor({ owner, binding, connectors, endpoints, kinds = a
   const onSavingChange = trigger?.onSavingChange
   const triggerEditor = Boolean(trigger)
   const formId = useId()
-  const recurringHelpId = useId()
   useEffect(() => { onDirtyChange?.(dirty) }, [dirty, onDirtyChange])
   useEffect(() => { onSavingChange?.(saving) }, [saving, onSavingChange])
   useEffect(() => () => { onDirtyChange?.(false); onSavingChange?.(false) }, [onDirtyChange, onSavingChange])
@@ -148,10 +143,7 @@ export function BindingEditor({ owner, binding, connectors, endpoints, kinds = a
       input.recipient = fixedDestination ? (binding ?? override)?.recipient
         : recipient ? { chatType: recipient.chatType, chatId: recipient.chatId } : undefined
     }
-    if (kind === 'wecom') {
-      input.replyMode = replyMode
-      input.allowRecurringReminders = replyMode !== 'off' && draft.allowRecurringReminders === true
-    }
+    if (kind === 'wecom') input.replyMode = replyMode
     if (kind !== 'send') {
       input.context = context
       input.input = draft.input
@@ -205,80 +197,86 @@ export function BindingEditor({ owner, binding, connectors, endpoints, kinds = a
   }
   const tooLong = (value: string | undefined, count: number) =>
     utf8Length(value ?? '') > count ? t('validation.maxBytes', { count }) : undefined
-  const targetLabel = useId()
   const canCreateOutbound = !outboundOnly || fixedDestination || Boolean(draft.name.trim() && selectedConnector)
   const canSave = canCreateOutbound && !selectedOccupied && !missingConnection && (fixedDestination || !bot || Boolean(recipient))
   const saveLabel = t(binding ? 'common.saveChanges' : 'common.save')
+  const nameField = <Field label={t(outboundOnly ? 'integrations.name' : 'integrations.triggerNameLabel')} error={fields.name} validation={tooLong(draft.name.trim(), 240)}>
+    <Input ref={nameInput} value={draft.name} onChange={(e) => update('name', e.target.value)} maxLength={120} required />
+  </Field>
+  const enabledField = <label className={outboundOnly ? 'wb-checkbox integration-span' : 'wb-checkbox trigger-checkbox'}>
+    <input type="checkbox" checked={draft.enabled} onChange={(e) => update('enabled', e.target.checked)} />
+    {t(outboundOnly ? 'integrations.enabled' : 'integrations.enableTrigger')}
+  </label>
+  const sourceField = draft.kind === 'schedule' ? <ScheduleFields value={schedule} change={setSchedule} error={fields.schedule} />
+    : fixedDestination ? <dl className="outbound-fixed-destination">
+      <div>
+        <dt>{t('integrations.connection')}</dt>
+        <dd>{selectedConnector ? <a className="outbound-connection-link" href={integrationPath(group, 'connections', selectedConnector.id)}
+          target="_blank" rel="noreferrer">{selectedConnector.name}<ArrowUpRightIcon size={13} aria-hidden="true" /></a>
+          : t('integrations.connectionMissing')}</dd>
+        {status && <dd className="field-hint">{t(status)}</dd>}
+        {fields.connectionId && <dd className="field-error">{fields.connectionId}</dd>}
+      </div>
+      {draft.recipient && <div>
+        <dt>{t('integrations.recipient')}</dt>
+        <dd>{t(draft.recipient.chatType === 'group' ? 'integrations.groupRecipient' : 'integrations.singleRecipient', { name: draft.recipient.chatId })}</dd>
+        {fields.recipient && <dd className="field-error">{fields.recipient}</dd>}
+      </div>}
+    </dl> : <Field label={t('integrations.connection')}
+      help={usesInboundConnection ? t('integrations.inboundConnectionLimit') : undefined}
+      error={fields.connectionId || (selectedOccupied ? t('integrations.inboundConnectionConflict') : undefined)}>
+      <Select value={draft.connectionId ?? ''} required onChange={(e) => {
+        const connectionId = e.target.value
+        setDraft((current) => ({ ...current, connectionId, recipient: undefined }))
+        setFields((current) => ({ ...current, connectionId: '' }))
+      }}>
+        <option value="">{t('integrations.selectConnection')}</option>
+        {missingConnection && <option value={draft.connectionId} disabled>{t('integrations.connectionMissing')}</option>}
+        {connections.map((connection) => {
+          const reason = occupied.has(connection.id) ? t('integrations.inboundConnectionOccupied')
+            : 'enabled' in connection && !connection.enabled ? t('integrations.connectionDisabled')
+              : 'kind' in connection && connection.kind === 'wecom' && connection.status !== 'connected'
+                ? t(`connector.status.${connection.status}`) : undefined
+          return <option key={connection.id} value={connection.id} disabled={occupied.has(connection.id)}>
+            {reason ? `${connection.name} · ${reason}` : connection.name}
+          </option>
+        })}
+      </Select>
+      {inboundStatus && <p className="field-hint">{t('integrations.inboundConnectionWarning', { status: inboundStatus })}
+        {' '}<a href={integrationPath(group, 'connections', selectedConnector?.id)} target="_blank" rel="noreferrer">{t('integrations.openConnection')}</a></p>}
+      {!connections.length && connectionHelp}
+      {draft.kind === 'send' && selectedConnector && <a className="outbound-connection-link"
+        href={integrationPath(group, 'connections', selectedConnector.id)} target="_blank" rel="noreferrer">
+        {t('integrations.openSelectedConnection')}<ArrowUpRightIcon size={13} /></a>}
+      {occupiedConnections.length > 0 && <details className="integration-bound-connections">
+        <summary>{t('integrations.occupiedInboundConnections')}</summary>
+        <ul>{occupiedConnections.map((connection) => {
+          const existing = inbound?.bindings.find((item) => item.kind === draft.kind && item.connectionId === connection.id)
+          return <li key={connection.id}>
+            <span title={connection.name}>{connection.name}</span>
+            {existing ? <a href={integrationPath(group, 'triggers', existing.id)} target="_blank" rel="noreferrer"
+              title={t('integrations.manageInboundTrigger', { name: existing.name })}>{t('integrations.manageInboundTrigger', { name: existing.name })}</a>
+              : <span>{t('integrations.inboundConnectionOccupied')}</span>}
+          </li>
+        })}</ul>
+      </details>}
+    </Field>
   const fieldsContent = <fieldset className="integration-editor" data-outbound-only={outboundOnly || undefined} disabled={saving}>
-        {!outboundOnly && <div className="integration-selected-target" aria-labelledby={targetLabel}>
-          <div><span id={targetLabel}>{t(`integrations.target.${owner.ownerType}`)}</span><strong title={owner.name}>{owner.name}</strong></div>
-          {onChangeTarget && <Button type="button" variant="ghost" size="sm" onClick={onChangeTarget}>{t('integrations.changeTarget')}</Button>}
-        </div>}
-        {!outboundOnly ? <p className="field-hint integration-authorization-note">{t('externalTools.triggerNotice')}</p> : null}
-        <div className="integration-form-grid" data-outbound-only={outboundOnly || undefined}>
-          <Field label={t(outboundOnly ? 'integrations.name' : 'integrations.triggerNameLabel')} error={fields.name} validation={tooLong(draft.name.trim(), 240)}>
-            <Input ref={nameInput} value={draft.name} onChange={(e) => update('name', e.target.value)} maxLength={120} required />
-          </Field>
-          {!outboundOnly && !binding && <Field label={t('integrations.triggerType')} error={fields.kind}><Select value={draft.kind} onChange={(e) => changeKind(e.target.value as ChannelKind)}>
-            {kinds.map((kind) => <option key={kind} value={kind}>{t(`integrations.${kind}`)}</option>)}
-          </Select></Field>}
-          <label className="wb-checkbox integration-span"><input type="checkbox" checked={draft.enabled} onChange={(e) => update('enabled', e.target.checked)} />{t(outboundOnly ? 'integrations.enabled' : 'integrations.enableTrigger')}</label>
-        </div>
-        {draft.kind === 'schedule' ? <section className="integration-editor-section">
-          <h2>{t('integrations.schedule')}</h2><ScheduleFields value={schedule} change={setSchedule} error={fields.schedule} />
-        </section> : fixedDestination ? <dl className="outbound-fixed-destination">
-          <div>
-            <dt>{t('integrations.connection')}</dt>
-            <dd>{selectedConnector ? <a className="outbound-connection-link" href={integrationPath(group, 'connections', selectedConnector.id)}
-              target="_blank" rel="noreferrer">{selectedConnector.name}<ArrowUpRightIcon size={13} aria-hidden="true" /></a>
-              : t('integrations.connectionMissing')}</dd>
-            {status && <dd className="field-hint">{t(status)}</dd>}
-            {fields.connectionId && <dd className="field-error">{fields.connectionId}</dd>}
-          </div>
-          {draft.recipient && <div>
-            <dt>{t('integrations.recipient')}</dt>
-            <dd>{t(draft.recipient.chatType === 'group' ? 'integrations.groupRecipient' : 'integrations.singleRecipient', { name: draft.recipient.chatId })}</dd>
-            {fields.recipient && <dd className="field-error">{fields.recipient}</dd>}
-          </div>}
-        </dl> : <Field label={t('integrations.connection')}
-          help={usesInboundConnection ? t('integrations.inboundConnectionLimit') : undefined}
-          error={fields.connectionId || (selectedOccupied ? t('integrations.inboundConnectionConflict') : undefined)}>
-          <Select value={draft.connectionId ?? ''} required onChange={(e) => {
-            const connectionId = e.target.value
-            setDraft((current) => ({ ...current, connectionId, recipient: undefined }))
-            setFields((current) => ({ ...current, connectionId: '' }))
-          }}>
-            <option value="">{t('integrations.selectConnection')}</option>
-            {missingConnection && <option value={draft.connectionId} disabled>{t('integrations.connectionMissing')}</option>}
-            {connections.map((connection) => {
-              const reason = occupied.has(connection.id) ? t('integrations.inboundConnectionOccupied')
-                : 'enabled' in connection && !connection.enabled ? t('integrations.connectionDisabled')
-                  : 'kind' in connection && connection.kind === 'wecom' && connection.status !== 'connected'
-                    ? t(`connector.status.${connection.status}`) : undefined
-              return <option key={connection.id} value={connection.id} disabled={occupied.has(connection.id)}>
-                {reason ? `${connection.name} · ${reason}` : connection.name}
-              </option>
-            })}
-          </Select>
-          {inboundStatus && <p className="field-hint">{t('integrations.inboundConnectionWarning', { status: inboundStatus })}
-            {' '}<a href={integrationPath(group, 'connections', selectedConnector?.id)} target="_blank" rel="noreferrer">{t('integrations.openConnection')}</a></p>}
-          {!connections.length && connectionHelp}
-          {draft.kind === 'send' && selectedConnector && <a className="outbound-connection-link"
-            href={integrationPath(group, 'connections', selectedConnector.id)} target="_blank" rel="noreferrer">
-            {t('integrations.openSelectedConnection')}<ArrowUpRightIcon size={13} /></a>}
-          {occupiedConnections.length > 0 && <details className="integration-bound-connections">
-            <summary>{t('integrations.occupiedInboundConnections')}</summary>
-            <ul>{occupiedConnections.map((connection) => {
-              const existing = inbound?.bindings.find((item) => item.kind === draft.kind && item.connectionId === connection.id)
-              return <li key={connection.id}>
-                <span title={connection.name}>{connection.name}</span>
-                {existing ? <a href={integrationPath(group, 'triggers', existing.id)} target="_blank" rel="noreferrer"
-                  title={t('integrations.manageInboundTrigger', { name: existing.name })}>{t('integrations.manageInboundTrigger', { name: existing.name })}</a>
-                  : <span>{t('integrations.inboundConnectionOccupied')}</span>}
-              </li>
-            })}</ul>
-          </details>}
-        </Field>}
+        {outboundOnly ? <div className="integration-form-grid" data-outbound-only>{nameField}{enabledField}</div>
+          : <section className="trigger-section">
+            <div className="integration-form-grid">
+              <div className="integration-span">{nameField}</div>
+              {binding ? <TriggerValue label={t('integrations.triggerType')}>{t(`integrations.${draft.kind}`)}</TriggerValue>
+                : <Field label={t('integrations.triggerType')} error={fields.kind}><Select value={draft.kind} onChange={(e) => changeKind(e.target.value as ChannelKind)}>
+                  {kinds.map((kind) => <option key={kind} value={kind}>{t(`integrations.${kind}`)}</option>)}
+                </Select></Field>}
+              <div className="field">
+                <span className="field-label">{t('drawer.status')}</span>
+                {enabledField}
+              </div>
+            </div>
+          </section>}
+        {draft.kind === 'send' && sourceField}
         {bot && !fixedDestination && <Field label={t('integrations.recipient')} error={fields.recipient || (destinations.error ? errorText(destinations.error) : undefined)}>
           <div className="outbound-recipient-picker">
             <Combobox value={recipientKey(draft.recipient)} disabled={destinations.isPending}
@@ -294,8 +292,10 @@ export function BindingEditor({ owner, binding, connectors, endpoints, kinds = a
           </div>
         </Field>}
         {draft.kind !== 'send' && <>
-          <section className="integration-editor-section">
-            <label className="wb-checkbox"><input type="checkbox" checked={filter} onChange={(e) => setFilter(e.target.checked)} />{t('integrations.filter')}</label>
+          <section className="trigger-section">
+            <h2>{t('integrations.source')}</h2>
+            {sourceField}
+            <label className="wb-checkbox trigger-checkbox"><input type="checkbox" checked={filter} onChange={(e) => setFilter(e.target.checked)} />{t('integrations.filter')}</label>
             {filter && <div className="integration-form-grid">
               <Field label={t('integrations.filterPath')} error={fields.condition}>
                 {variables.length ? <Select required value={draft.condition?.field ?? ''}
@@ -316,10 +316,21 @@ export function BindingEditor({ owner, binding, connectors, endpoints, kinds = a
                   onChange={(e) => setConditionValue(e.target.value)} />}</Field>
             </div>}
           </section>
-          <section className="integration-editor-section">
+          <section className="trigger-section">
             <h2>{t('integrations.agentInput')}</h2>
+            <TriggerValue label={t(`integrations.target.${owner.ownerType}`)} help={t('externalTools.triggerNotice')}>
+              <span className="trigger-resource"><RobotIcon size={15} aria-hidden="true" /><span>{owner.name}</span></span>
+              {onChangeTarget && <Button type="button" variant="ghost" size="sm" onClick={onChangeTarget}>{t('integrations.changeTarget')}</Button>}
+            </TriggerValue>
+            {(wecom || scheduled) && <Field label={t('integrations.context')} error={fields.context}
+              help={context === 'continuous' ? t('integrations.scheduleContextHelp') : context === 'external' ? t('integrations.wecomContextHelp') : undefined}>
+              <Select value={context} onChange={(event) => update('context', event.target.value as ChannelContext)}>
+                <option value="fresh">{t(scheduled ? 'integrations.scheduleFresh' : 'integrations.wecomFresh')}</option>
+                <option value={scheduled ? 'continuous' : 'external'}>{t(scheduled ? 'integrations.scheduleContinue' : 'integrations.wecomContinue')}</option>
+              </Select>
+            </Field>}
             <Field label={t('integrations.input')} help={t(draft.kind === 'webhook' ? 'integrations.webhookInputHelp' : 'integrations.inputHelp')} error={fields.input} validation={tooLong(draft.input, 8000)}>
-              <Textarea ref={template} rows={3} value={draft.input ?? ''} onChange={(e) => update('input', e.target.value)} />
+              <Textarea ref={template} rows={2} value={draft.input ?? ''} onChange={(e) => update('input', e.target.value)} />
               {variables.length > 0 && <div className="integration-template-variables" role="group" aria-label={t('integrations.templateVariables')}>
                 {variables.map((name) => {
                   const label = t('integrations.insertVariable', { label: t(variableLabels[name]) })
@@ -332,16 +343,9 @@ export function BindingEditor({ owner, binding, connectors, endpoints, kinds = a
             <Field label={t('integrations.instructions')} error={fields.instructions} validation={tooLong(draft.instructions, 8000)}>
               <Textarea rows={2} value={draft.instructions ?? ''} onChange={(e) => update('instructions', e.target.value)} />
             </Field>
-            {(wecom || scheduled) && <Field label={t('integrations.context')} error={fields.context}
-              help={context === 'continuous' ? t('integrations.scheduleContextHelp') : context === 'external' ? t('integrations.wecomContextHelp') : undefined}>
-              <Select value={context} onChange={(event) => update('context', event.target.value as ChannelContext)}>
-                <option value="fresh">{t(scheduled ? 'integrations.scheduleFresh' : 'integrations.wecomFresh')}</option>
-                <option value={scheduled ? 'continuous' : 'external'}>{t(scheduled ? 'integrations.scheduleContinue' : 'integrations.wecomContinue')}</option>
-              </Select>
-            </Field>}
           </section>
         </>}
-        {(draft.kind === 'wecom' || draft.kind === 'send') && <section className={outboundOnly ? undefined : 'integration-editor-section'}>
+        {(draft.kind === 'wecom' || draft.kind === 'send') && <section className={outboundOnly ? undefined : 'trigger-section'}>
           {!outboundOnly && <h2>{t(draft.kind === 'wecom' ? 'integrations.reply' : 'integrations.send')}</h2>}
           {draft.kind === 'wecom' && <Field label={t('integrations.replyMode')} error={fields.replyMode}>
             <Select value={replyMode} onChange={(e) => update('replyMode', e.target.value as keyof typeof wecomReplyLabels)}>
@@ -350,16 +354,8 @@ export function BindingEditor({ owner, binding, connectors, endpoints, kinds = a
           </Field>}
           {(draft.kind === 'send' || (draft.kind === 'wecom' && replyMode === 'tool')) && <Field label={t(draft.kind === 'wecom' ? 'integrations.replyInstructions' : 'integrations.sendInstructions')}
             help={t(draft.kind === 'wecom' ? 'integrations.replyHelp' : 'integrations.sendHelp')} error={fields.outboundInstructions} validation={tooLong(draft.outboundInstructions?.trim(), 4000)}>
-            <Textarea rows={3} maxLength={4000} value={draft.outboundInstructions ?? ''} onChange={(e) => update('outboundInstructions', e.target.value)} />
+            <Textarea rows={outboundOnly ? 3 : 2} maxLength={4000} value={draft.outboundInstructions ?? ''} onChange={(e) => update('outboundInstructions', e.target.value)} />
           </Field>}
-          {wecom && replyMode !== 'off' && <div>
-            <label className="wb-checkbox">
-              <input type="checkbox" checked={draft.allowRecurringReminders === true} aria-describedby={recurringHelpId}
-                onChange={(event) => update('allowRecurringReminders', event.target.checked)} />
-              {t('integrations.allowRecurringReminders')}
-            </label>
-            <p className="field-hint" id={recurringHelpId}>{t('integrations.recurringRemindersHelp')}</p>
-          </div>}
         </section>}
         {error && <p role="alert" className="field-error">{error}</p>}
       </fieldset>

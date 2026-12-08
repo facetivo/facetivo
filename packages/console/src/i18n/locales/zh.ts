@@ -616,8 +616,6 @@ export const zh: Record<MessageKey, string> = {
   'integrations.replyOff': '不回复',
   'integrations.replyTool': '仅在 Agent 调用回复工具时发送',
   'integrations.replyAssistant': '直接发送助手最终回答',
-  'integrations.allowRecurringReminders': '允许群成员设置例行任务',
-  'integrations.recurringRemindersHelp': '发起人确认后，任务会沿用原对话并发回群内。关闭会取消已有任务。',
   'integrations.sendInstructions': '发送条件',
   'integrations.sendHelp': 'Agent 在决定是否调用发送工具时看到这段说明。',
   'integrations.addOutbound': '添加出站渠道',

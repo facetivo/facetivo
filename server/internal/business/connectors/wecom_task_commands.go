@@ -168,23 +168,6 @@ func (s *ConnectorService) ListRoutinesInWeComConversation(ctx context.Context, 
 	return service.ListRoutines(ctx, tx, ids)
 }
 
-// RevokeWeComConversationRoutines applies a binding edit before its transaction commits.
-func RevokeWeComConversationRoutines(ctx context.Context, tx *sql.Tx, bindingID string) error {
-	ids, err := weComRoutineIDs(ctx, tx, `SELECT r.id FROM conversation_reminder_series r
- JOIN conversation_channel_routes p ON p.conversation_id=r.conversation_id
- JOIN conversation_channel_participants sender ON sender.turn_id=r.origin_turn_id
- JOIN connectors channel ON channel.id=p.connector_id AND channel.kind='wecom'
- JOIN integration_bindings b ON b.id=p.binding_id
- WHERE b.id=$1 AND b.kind='wecom' AND r.status IN ('pending_confirmation','active','paused')
- AND (NOT b.enabled OR b.config->'allowRecurringReminders' IS DISTINCT FROM 'true'::jsonb
-      OR `+wecomBindingCanReply+` IS DISTINCT FROM true OR p.actor_id<>b.created_by OR p.agent_id<>b.owner_id
-      OR p.group_id IS DISTINCT FROM b.group_id OR p.connector_id IS DISTINCT FROM b.connection_id) FOR UPDATE OF r`, bindingID)
-	if err != nil {
-		return err
-	}
-	return reminders.RevokeRoutines(ctx, tx, ids)
-}
-
 func weComRoutineIDs(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {

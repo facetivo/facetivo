@@ -13,6 +13,12 @@ export const wecomReplyLabels = {
   assistant: 'integrations.replyAssistant',
 } as const
 
+export const variableLabels = {
+  scheduledAt: 'integrations.variableScheduledAt',
+  text: 'integrations.variableText',
+  chatType: 'integrations.variableChatType',
+} as const
+
 export function wecomReplyMode(binding: Pick<ChannelBinding, 'outboundEnabled' | 'replyMode'>): keyof typeof wecomReplyLabels {
   return binding.replyMode ?? (binding.outboundEnabled ? 'tool' : 'off')
 }

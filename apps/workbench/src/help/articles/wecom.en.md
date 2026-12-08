@@ -25,13 +25,13 @@ If a delivery acknowledgement is missing, the bot leaves delivery unconfirmed an
 
 ## Schedule recurring tasks in a WeCom group
 
-In the Workbench WeCom trigger, a workspace manager can enable **Let group members schedule recurring tasks** after choosing a reply mode that sends replies. The setting is off by default.
+With replies enabled, group members can ask the bot for recurring tasks.
 
 1. In a group where the bot is installed, mention it and ask for a routine, such as “Check East China inventory here at 9 a.m. every weekday.” Choose daily, Monday through Friday, or specific days of the week. Local times default to **Asia/Shanghai**. You can specify a different time zone.
 2. Within 15 minutes, the requester mentions the bot in the same group and sends the exact `/facetivo routine confirm <id>` command from the proposal. The task starts after confirmation.
-3. Mention the bot and send `/facetivo routine list` to see your tasks in this group. Use `/facetivo routine pause <id>`, `/facetivo routine resume <id>`, or `/facetivo routine cancel <id>` to manage one.
+3. In the same group, the requester can mention the bot and send `/facetivo routine list` to view their tasks. Use `/facetivo routine pause <id>`, `/facetivo routine resume <id>`, or `/facetivo routine cancel <id>` to manage one.
 
-Each run uses the original WeCom conversation as context, including when normal incoming messages start fresh conversations. The bot queries again when the task requires current data, then posts to the same group through the existing connection. Skipped runs are not backfilled. Turning the setting off cancels existing routines. To use a routine again after re-enabling the setting, request and confirm a new one.
+Each run uses the original WeCom conversation as context, including when normal incoming messages start fresh conversations. The bot queries again when the task requires current data, then posts to the same group through the existing connection. Skipped runs are not backfilled.
 
 ## Diagnose missing replies
 

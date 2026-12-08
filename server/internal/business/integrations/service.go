@@ -59,8 +59,6 @@ type Binding struct {
 	OwnerName             string            `json:"ownerName,omitempty"`
 	OwnerNames            map[string]string `json:"ownerNames,omitempty"`
 	OwnerGroupID          string            `json:"ownerGroupId,omitempty"`
-
-	AllowRecurringReminders bool `json:"allowRecurringReminders,omitempty"`
 }
 
 func (b Binding) WeComReplyMode() WeComReplyMode {
@@ -209,7 +207,6 @@ func (s *Service) SaveBinding(ctx context.Context, actor, id string, b Binding) 
 		b.ReplyMode = b.WeComReplyMode()
 		b.OutboundEnabled = b.ReplyMode != WeComReplyOff
 	}
-	b.AllowRecurringReminders = b.Kind == "wecom" && b.OutboundEnabled && b.AllowRecurringReminders
 	if len(b.Input) > 8000 || len(b.Instructions) > 8000 {
 		return b, httpx.ValidationError(map[string]string{"input": "The input template and instructions are too long."})
 	}
@@ -336,11 +333,6 @@ func (s *Service) SaveBinding(ctx context.Context, actor, id string, b Binding) 
 			}
 		}
 		return b, translate(err)
-	}
-	if id != "" && b.Kind == "wecom" {
-		if err := connectors.RevokeWeComConversationRoutines(ctx, tx, b.ID); err != nil {
-			return b, translate(err)
-		}
 	}
 	if err = tx.Commit(); err != nil {
 		return b, translate(err)

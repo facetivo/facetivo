@@ -157,7 +157,7 @@ func TestWeComRoutineThroughGroupWebSocket(t *testing.T) {
 	manager := workspace.WithAccess(ctx, groupID, true)
 	binding, err := channels.SaveBinding(manager, actor.ID, "", integrations.Binding{
 		OwnerType: "agent", OwnerID: agentID, Kind: "wecom", Name: "Routine trigger", Enabled: true, ConnectionID: connectorID,
-		ReplyMode: integrations.WeComReplyAssistant, Context: "fresh", Input: "{{text}}", AllowRecurringReminders: true,
+		ReplyMode: integrations.WeComReplyAssistant, Context: "fresh", Input: "{{text}}",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -270,12 +270,20 @@ func TestWeComRoutineThroughGroupWebSocket(t *testing.T) {
 		case <-ticker.C:
 		}
 	}
-	binding.AllowRecurringReminders = false
+	binding.Enabled = false
 	if _, err := channels.SaveBinding(manager, actor.ID, binding.ID, binding); err != nil {
 		t.Fatal(err)
 	}
-	if err := pool.QueryRowContext(ctx, `SELECT status FROM conversation_reminder_series WHERE id=$1`, routineID).Scan(&status); err != nil || status != "canceled" {
-		t.Fatalf("disabling recurring reminders left the routine %q: %v", status, err)
+	if err := pool.QueryRowContext(ctx, `SELECT status FROM conversation_reminder_series WHERE id=$1`, routineID).Scan(&status); err != nil || status != "active" {
+		t.Fatalf("disabling the inbound trigger changed the routine to %q: %v", status, err)
+	}
+	binding.Enabled = true
+	if _, err := channels.SaveBinding(manager, actor.ID, binding.ID, binding); err != nil {
+		t.Fatal(err)
+	}
+	callback("cancel-routine", sender, "/facetivo routine cancel "+routineID)
+	if got := response("cancel-routine"); !strings.Contains(got, "已取消") {
+		t.Fatalf("original sender could not cancel the routine: %q", got)
 	}
 
 	callback("slow-reply", sender, slowRequest)

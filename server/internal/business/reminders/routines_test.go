@@ -127,22 +127,17 @@ func TestRoutineRequiresConfirmationAndKeepsOriginalConversation(t *testing.T) {
 	if err := svc.AuthorizeConversation(ctx, firstID, origin.ConversationID); !errors.Is(err, httpx.ErrForbidden) {
 		t.Fatalf("a previous generation could be delivered after resume: %v", err)
 	}
-	_, err = reminderTransaction(t, ctx, pool, func(tx *sql.Tx) (struct{}, error) {
-		return struct{}{}, RevokeRoutines(ctx, tx, []string{id})
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	manage("cancel", "canceled")
 	var publish bool
 	if err := pool.QueryRowContext(ctx, `SELECT publish_reply FROM conversation_turns WHERE id=$1`, origin.OriginTurnID).Scan(&publish); err != nil || publish {
-		t.Fatalf("revoked task left its reply publishable: %v, %v", publish, err)
+		t.Fatalf("canceled task left its reply publishable: %v, %v", publish, err)
 	}
 	if routines := list([]string{id}); len(routines) != 0 {
-		t.Fatalf("revoked routine still listed: %+v", routines)
+		t.Fatalf("canceled routine still listed: %+v", routines)
 	}
 	manage("cancel", "canceled")
 	if _, err := update("resume"); !errors.Is(err, httpx.ErrConflict) {
-		t.Fatalf("revoked routine reactivated: %v", err)
+		t.Fatalf("canceled routine reactivated: %v", err)
 	}
 }
 

@@ -128,23 +128,20 @@ bot leaves it unconfirmed and does not resend. Check the original chat for the m
 
 ## Recurring tasks in WeCom groups
 
-A workspace manager can enable **Let group members schedule recurring tasks** in a WeCom trigger
-with replies enabled. This setting is off by default. In a group where the bot is installed, a
-member can mention it and ask for a recurring task such as “Check East China inventory here at
-9 a.m. every weekday.” Choose daily, Monday through Friday, or specific days of the week. The
+With WeCom replies enabled, a member of a group where the bot is installed can mention it and
+ask for a recurring task such as “Check East China inventory here at 9 a.m. every weekday.”
+Choose daily, Monday through Friday, or specific days of the week. The
 schedule uses an IANA time zone and defaults to **Asia/Shanghai**.
 
 To activate the proposal, the requester must mention the bot in the same group and send the exact
-`/facetivo routine confirm <id>` command within 15 minutes. To view your routines in that group,
-mention the bot and send `/facetivo routine list`. Use `/facetivo routine pause <id>`,
-`/facetivo routine resume <id>`, or `/facetivo routine cancel <id>` to manage a routine you requested.
+`/facetivo routine confirm <id>` command within 15 minutes. In that group, the requester can mention
+the bot and send `/facetivo routine list` to view their routines. Use `/facetivo routine pause <id>`,
+`/facetivo routine resume <id>`, or `/facetivo routine cancel <id>` to manage one.
 
 Each run reads the original private WeCom conversation as context, including when the inbound
 trigger starts a fresh conversation for each new message. The Agent uses its current tools and
 permissions to run any requested query again and posts to the original group through the existing
 connection. The routine needs no outbound binding. Skipped occurrences are not backfilled.
-Turning the setting off cancels existing routines. To run one again after re-enabling the setting,
-request and confirm a new routine.
 
 ## Debug a WeCom chat
 

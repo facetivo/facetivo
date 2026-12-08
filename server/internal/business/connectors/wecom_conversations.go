@@ -65,12 +65,12 @@ func authorizeWeComConversationPeer(ctx context.Context, tx *sql.Tx, peer WeComC
  JOIN im_connectors im ON im.connector_id=c.id AND im.bot_id=$6
  JOIN im_destinations dest ON dest.connector_id=c.id AND dest.chat_type=$7 AND dest.chat_id=$8
  WHERE b.id=$1 AND u.id=$2 AND a.id=$3 AND b.group_id IS NOT DISTINCT FROM NULLIF($5,'')::uuid
- AND b.kind='wecom' AND b.enabled AND (NOT $10 OR b.config->'allowRecurringReminders'='true'::jsonb)
+ AND b.kind='wecom' AND b.enabled
  AND ($9 IS NOT NULL OR `+wecomBindingCanReply+`)
  AND (b.group_id IS NULL AND c.owner_id=u.id AND a.owner_id=u.id OR b.group_id IS NOT NULL AND EXISTS (
       SELECT 1 FROM groups g WHERE g.id=b.group_id AND
         (g.everyone OR EXISTS (SELECT 1 FROM group_members m WHERE m.group_id=g.id AND m.user_id=u.id))))
- FOR SHARE OF b`, append(peer.routeArgs(), callbackRevision, recurring)...).Scan(&bindingID)
+ FOR SHARE OF b`, append(peer.routeArgs(), callbackRevision)...).Scan(&bindingID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return httpx.ErrForbidden
 	}

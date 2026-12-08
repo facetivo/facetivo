@@ -620,8 +620,6 @@ export const en = {
   'integrations.replyOff': 'No reply',
   'integrations.replyTool': 'Only when the Agent calls the reply tool',
   'integrations.replyAssistant': 'Send the final assistant answer',
-  'integrations.allowRecurringReminders': 'Let group members schedule recurring tasks',
-  'integrations.recurringRemindersHelp': 'Once confirmed by the requester, each run continues the original conversation and posts to its group. Turning this off cancels existing tasks.',
   'integrations.sendInstructions': 'When to send',
   'integrations.sendHelp': 'The Agent sees this when choosing whether to call the send tool.',
   'integrations.addOutbound': 'Add outbound channel',

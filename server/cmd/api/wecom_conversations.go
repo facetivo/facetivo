@@ -18,7 +18,7 @@ import (
 )
 
 func weComConversationTools(service *reminders.Service, conns *connectors.ConnectorService, peer connectors.WeComConversationPeer,
-	allowRecurring bool, authorize func(context.Context) error) []tooling.Tool {
+	authorize func(context.Context) error) []tooling.Tool {
 	currentOrigin := func(ctx context.Context, task string) (reminders.Reminder, error) {
 		runtime, hasRuntime := tooling.RuntimeFrom(ctx)
 		lease, hasLease := platformdb.LeaseOf(ctx)
@@ -40,7 +40,7 @@ func weComConversationTools(service *reminders.Service, conns *connectors.Connec
 		origin.DueAt = due
 		return conns.ScheduleInWeComConversation(ctx, service, peer, origin)
 	})}
-	if allowRecurring && peer.ChatType == "group" {
+	if peer.ChatType == "group" {
 		tools = append(tools, reminders.NewRoutineTool(time.Now, func(ctx context.Context, spec schedule.Spec, task string) (string, error) {
 			origin, err := currentOrigin(ctx, task)
 			if err != nil {

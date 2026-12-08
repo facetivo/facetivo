@@ -142,7 +142,7 @@ func wireIntegrations(threads *conversations.Service, conns *connectors.Connecto
 			ConnectorID: message.ConnectorID, BotID: message.BotID, ChatType: message.ChatType, ChatID: message.ChatID, SenderID: message.UserID,
 		}
 		if cmd, recognized := parseWeComRoutineCommand(message.Content); recognized && reminderService != nil && message.ChatType == "group" {
-			if mode == integrations.WeComReplyOff || !binding.AllowRecurringReminders {
+			if mode == integrations.WeComReplyOff {
 				return nil
 			}
 			if err := checkReply(ctx); err != nil {
@@ -165,13 +165,14 @@ func wireIntegrations(threads *conversations.Service, conns *connectors.Connecto
 		}
 		var turnTools []tooling.Tool
 		if reminderService != nil && mode != integrations.WeComReplyOff && strings.TrimSpace(message.Content) != "" {
+			in.Instructions += "\n\nThe platform can schedule a future response to this conversation. When the current message explicitly requests a one-time future reminder or reply, call schedule_reminder before starting the final answer. The saved task runs at the requested time and the system sends the response here without another user message."
 			if mode == integrations.WeComReplyTool {
-				in.Instructions += "\n\nFollow the conditions for channel_reply when scheduling a reminder, since the reminder will send to this chat. Use channel_reply to confirm the time after the reminder is saved."
+				in.Instructions += "\n\nFollow the conditions for channel_reply when scheduling a reminder or proposing a routine. Use channel_reply to send the saved reminder's confirmation or the routine proposal to this chat."
 			}
-			if binding.AllowRecurringReminders && message.ChatType == "group" {
-				in.Instructions += "\n\nWhen proposing a routine, tell the requester to mention the bot in this group and send the returned confirmation command."
+			if message.ChatType == "group" {
+				in.Instructions += "\n\nFor an explicitly requested recurring task, call schedule_routine before answering. Tell the requester to mention the bot in this group and send the returned confirmation command."
 			}
-			turnTools = weComConversationTools(reminderService, conns, peer, binding.AllowRecurringReminders, func(ctx context.Context) error {
+			turnTools = weComConversationTools(reminderService, conns, peer, func(ctx context.Context) error {
 				if err := conns.AuthorizeInbound(ctx, message); err != nil {
 					return err
 				}

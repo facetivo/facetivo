@@ -1722,7 +1722,6 @@ export interface ChannelBindingInput {
   context?: ChannelContext
   outboundEnabled?: boolean
   replyMode?: 'off' | 'tool' | 'assistant'
-  allowRecurringReminders?: boolean
   outboundInstructions?: string
   recipient?: Pick<ConnectorDestination, 'chatType' | 'chatId'>
 }
