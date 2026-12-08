@@ -14,6 +14,7 @@ interface AuthContextValue {
   // Whether that answer never came. A page that draws a sign-in it cannot perform is worse than one
   // that says the API is unreachable.
   configFailed: boolean
+  retryConfig: () => void
   login: (identifier: string, password: string) => Promise<void>
   logout: () => Promise<void>
   refresh: () => Promise<void>
@@ -31,6 +32,7 @@ export function AuthProvider({ api, children, onIdentityChange }: {
   const [user, setUser] = useState<User | null>(null)
   const [config, setConfig] = useState<AuthConfig | null>(null)
   const [configFailed, setConfigFailed] = useState(false)
+  const [configAttempt, setConfigAttempt] = useState(0)
   const [ready, setReady] = useState(false)
   const client = useQueryClient()
   const identity = useRef<string | null>(null)
@@ -54,6 +56,11 @@ export function AuthProvider({ api, children, onIdentityChange }: {
     }
   }, [api, adopt])
 
+  const retryConfig = useCallback(() => {
+    setConfigFailed(false)
+    setConfigAttempt((attempt) => attempt + 1)
+  }, [])
+
   useEffect(() => {
     let active = true
     api
@@ -64,6 +71,13 @@ export function AuthProvider({ api, children, onIdentityChange }: {
       .catch(() => {
         if (active) setConfigFailed(true)
       })
+    return () => {
+      active = false
+    }
+  }, [api, configAttempt])
+
+  useEffect(() => {
+    let active = true
     api
       .me()
       .then((session) => {
@@ -111,8 +125,8 @@ export function AuthProvider({ api, children, onIdentityChange }: {
   )
 
   const value = useMemo(
-    () => ({ user, ready, config, configFailed, login, logout, refresh, applyUser, can }),
-    [user, ready, config, configFailed, login, logout, refresh, applyUser, can],
+    () => ({ user, ready, config, configFailed, retryConfig, login, logout, refresh, applyUser, can }),
+    [user, ready, config, configFailed, retryConfig, login, logout, refresh, applyUser, can],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

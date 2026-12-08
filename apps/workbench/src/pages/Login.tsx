@@ -10,7 +10,7 @@ import { rememberMCPConsent } from '../routing/mcpConsent'
 // Two doors: this deployment's own form, or the one it points at.
 export function LoginPage() {
   const { t, errorText } = useI18n()
-  const { config, configFailed, login } = useAuth()
+  const { config, configFailed, retryConfig, login } = useAuth()
   const location = useLocation()
   const [identifier, setIdentifier] = useState('')
   const [password, setPassword] = useState('')
@@ -36,11 +36,10 @@ export function LoginPage() {
   if (!config) {
     return (
       <AccountPage title={t('auth.signIn')}>
-        {configFailed ? (
+        {configFailed ? <>
           <p className="login-hint" role="alert">{t('auth.configFailed')}</p>
-        ) : (
-          <Spinner />
-        )}
+          <Button onClick={retryConfig}>{t('common.retry')}</Button>
+        </> : <Spinner />}
       </AccountPage>
     )
   }

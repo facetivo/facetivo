@@ -13,7 +13,7 @@ import { adminReturnTo } from '../../lib/auth-navigation'
 // Which of the two doors to draw is the deployment's decision, not this page's:
 // a standalone process owns the form, an external one only says where it is.
 export function LoginPage() {
-  const { user, ready, config, configFailed, login } = useAuth()
+  const { user, ready, config, configFailed, retryConfig, login } = useAuth()
   const { theme, toggle } = useTheme()
   const { t, errorText, fieldText } = useI18n()
   const navigate = useNavigate()
@@ -46,11 +46,11 @@ export function LoginPage() {
               <span className="brand-sub">{t('auth.brandSub')}</span>
             </span>
           </div>
-          {configFailed ? (
-            <p className="auth-subtitle">{t('auth.configFailed')}</p>
-          ) : (
-            <Spinner />
-          )}
+          <h1 className="auth-title">{t('auth.signIn')}</h1>
+          {configFailed ? <div className="auth-form">
+            <p className="auth-subtitle" role="alert">{t('auth.configFailed')}</p>
+            <Button onClick={retryConfig}>{t('common.retry')}</Button>
+          </div> : <Spinner />}
         </div>
       </div>
     )
