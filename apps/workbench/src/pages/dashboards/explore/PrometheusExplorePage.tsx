@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useId, useRef, useState, type CSSProperties } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ApiError, workbenchApi as api } from '@console/lib/api'
@@ -104,6 +104,8 @@ function PrometheusExploreEditor({ dashboard, draftVersion, editing, target }: {
   const metricList = useRef<HTMLDivElement>(null)
   const [settingsTab, setSettingsTab] = useState<'chart' | 'style'>('chart')
   const [compactTab, setCompactTab] = useState<'metrics' | 'preview' | 'settings'>('preview')
+  const compactTabsId = useId()
+  const settingsTabsId = useId()
   const [problem, setProblem] = useState('')
   const { ref, width } = useContainerWidth<HTMLElement>()
   const compact = width < 900
@@ -207,6 +209,12 @@ function PrometheusExploreEditor({ dashboard, draftVersion, editing, target }: {
   const metricsVisible = !compact || compactTab === 'metrics'
   const settingsVisible = !compact || compactTab === 'settings'
   const previewVisible = !compact || compactTab === 'preview'
+  const compactPanel = (value: typeof compactTab) => compact ? ({
+    role: 'tabpanel',
+    id: `${compactTabsId}-panel-${value}`,
+    'aria-labelledby': `${compactTabsId}-tab-${value}`,
+  }) : undefined
+  const inactiveSettingsTab = settingsTab === 'chart' ? 'style' : 'chart'
 
   return <main ref={ref} className="wb-main wb-explore wb-explore-content wb-prometheus-explore"
     data-resizing={left.resizing || right.resizing || undefined}
@@ -230,13 +238,13 @@ function PrometheusExploreEditor({ dashboard, draftVersion, editing, target }: {
       title={t('dashboards.unsavedTitle')} description={t('dashboards.unsavedHint')}
       footer={<><Button onClick={navigation.cancel}>{t('dashboards.keepEditing')}</Button>
         <Button variant="primary" onClick={navigation.discard}>{t('dashboards.leaveDraft')}</Button></>}><span /></Modal>
-    {compact ? <div className="wb-prometheus-compact-tabs"><Tabs value={compactTab} onChange={setCompactTab}
+    {compact ? <div className="wb-prometheus-compact-tabs"><Tabs id={compactTabsId} value={compactTab} onChange={setCompactTab}
       label={t('prometheus.editPanel')} items={[
         { value: 'metrics', label: t('prometheus.metrics') }, { value: 'preview', label: t('prometheus.preview') },
         { value: 'settings', label: t('nav.settings') },
       ]} /></div> : null}
     <div className="wb-explore-body" data-mobile-tab={compact ? compactTab : undefined}>
-      <aside className="wb-explore-fields" aria-label={t('prometheus.metrics')} hidden={!metricsVisible}>
+      <aside className="wb-explore-fields" {...compactPanel('metrics')} aria-label={compact ? undefined : t('prometheus.metrics')} hidden={!metricsVisible}>
         <div className="wb-explore-search">
           <PanelSearch placeholder={t('prometheus.searchMetric')} value={search} onChange={setSearch} icon={<SearchIcon size={14} />} />
         </div>
@@ -260,7 +268,7 @@ function PrometheusExploreEditor({ dashboard, draftVersion, editing, target }: {
         {!searching ? <PrometheusMetricPager metrics={metrics} /> : null}
       </aside>
       {!compact ? <PanelResize resize={left} label={t('prometheus.metrics')} /> : null}
-      <section className="wb-explore-canvas wb-prometheus-canvas" hidden={!previewVisible}>
+      <section className="wb-explore-canvas wb-prometheus-canvas" {...compactPanel('preview')} hidden={!previewVisible}>
         <div className="wb-prometheus-toolbar">
           <Select aria-label={t('prometheus.panelRange')} value={range} disabled={mode === 'instant'}
             onChange={(event) => setRange(Number(event.target.value))}>
@@ -331,11 +339,13 @@ function PrometheusExploreEditor({ dashboard, draftVersion, editing, target }: {
         </div>
       </section>
       {!compact ? <PanelResize resize={right} label={t('dashboards.mobileConfig')} /> : null}
-      <aside className="wb-explore-config" aria-label={t('dashboards.mobileConfig')} hidden={!settingsVisible}>
-        <Tabs className="wb-explore-tabs" value={settingsTab} onChange={setSettingsTab} label={t('dashboards.mobileConfig')} items={[
+      <aside className="wb-explore-config" {...compactPanel('settings')} aria-label={compact ? undefined : t('dashboards.mobileConfig')} hidden={!settingsVisible}>
+        <Tabs id={settingsTabsId} className="wb-explore-tabs" value={settingsTab} onChange={setSettingsTab} label={t('dashboards.mobileConfig')} items={[
           { value: 'chart', label: t('dashboards.tabChart') }, { value: 'style', label: t('dashboards.tabStyle') },
         ]} />
-        <div id="wb-explore-config-panel">
+        <div id={`${settingsTabsId}-panel-${inactiveSettingsTab}`} aria-labelledby={`${settingsTabsId}-tab-${inactiveSettingsTab}`} role="tabpanel" hidden />
+        <div className="wb-prometheus-settings-panel" id={`${settingsTabsId}-panel-${settingsTab}`}
+          aria-labelledby={`${settingsTabsId}-tab-${settingsTab}`} role="tabpanel">
           {settingsTab === 'chart' ? <>
             <LocalizedTextField label={t('dashboards.panelTitle')} value={title} onChange={setTitle} tabs maxLength={120} />
             <ChartTypes selected={viz.kind} kinds={['line', 'bar', 'area', 'table']} fits={() => true} onSelect={setKind} />

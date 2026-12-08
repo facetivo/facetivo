@@ -784,7 +784,7 @@
   gap: 0.5rem;
 }
 
-.wb-explore-content #wb-explore-config-panel {
+.wb-explore-content :is(#wb-explore-config-panel, .wb-prometheus-settings-panel) {
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -796,11 +796,11 @@
   scrollbar-width: thin;
 }
 
-.wb-explore-content #wb-explore-config-panel > :is(.wb-set-group, .wb-explore-chart-types, .localized-text) {
+.wb-explore-content :is(#wb-explore-config-panel, .wb-prometheus-settings-panel) > :is(.wb-set-group, .wb-explore-chart-types, .localized-text) {
   flex: none;
 }
 
-.wb-explore-content #wb-explore-config-panel > .wb-set-group:not(:first-child) {
+.wb-explore-content :is(#wb-explore-config-panel, .wb-prometheus-settings-panel) > .wb-set-group:not(:first-child) {
   padding-top: 0.75rem;
   border-top: 1px solid rgb(var(--border-light));
 }
