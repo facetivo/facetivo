@@ -29,12 +29,16 @@ export default function HtmlPane({
   text,
   running,
   onFailure,
+  frameTitle,
+  queryGroupId,
 }: {
   text: string
   /** The frame may run this body: it was allowed, or its author is writing it here. */
   running: boolean
   /** A refusal the pane above should show, or `null` once there is nothing to show. */
   onFailure?: (failure: AskFailure | null) => void
+  frameTitle?: string
+  queryGroupId?: string
 }) {
   const { t } = useI18n()
   const { choice } = useTheme()
@@ -48,9 +52,10 @@ export default function HtmlPane({
     return (
       <ScriptedDocument
         text={text}
-        title={t('docs.scriptsFrame')}
+        title={frameTitle ?? t('docs.scriptsFrame')}
         theme={choice}
         onFailure={onFailure}
+        queryGroupId={queryGroupId}
       />
     )
   }

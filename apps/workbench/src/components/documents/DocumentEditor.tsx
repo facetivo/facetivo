@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, workbenchApi as api } from '@console/lib/api'
@@ -39,6 +39,30 @@ const SourceEditor = lazy(() => import('./SourceEditor'))
 // never asks for it, so it arrives with the first page declared as markup. The pane comes with it:
 // what to do with markup — and whether to run it — is that pane's business, not the editor's.
 const HtmlPane = lazy(() => import('./HtmlPane'))
+
+function HistoricalHtmlPreview({ version, body, groupId }: { version: number; body: string; groupId: string }) {
+  const { t } = useI18n()
+  const hintId = useId()
+  const [running, setRunning] = useState(false)
+  const [failure, setFailure] = useState<AskFailure | null>(null)
+
+  return <>
+    <div className="wb-doc-history-controls">
+      <p id={hintId}>{t('history.runHtmlHint')}</p>
+      <Button size="sm" aria-describedby={hintId} onClick={() => {
+        setFailure(null)
+        setRunning(!running)
+      }}>{t(running ? 'history.staticHtml' : 'history.runHtml')}</Button>
+    </div>
+    {running && failure ? <p className="field-error" role="status">{failure.label
+      ? t('docs.askFailedAt', { label: failure.label, code: failure.code })
+      : t('docs.askFailed', { code: failure.code })}</p> : null}
+    <Suspense fallback={<p role="status">{t('history.loadingPreview')}</p>}>
+      <HtmlPane text={body} running={running} onFailure={setFailure}
+        frameTitle={t('history.htmlFrame', { version })} queryGroupId={groupId} />
+    </Suspense>
+  </>
+}
 
 type SaveState = 'clean' | 'saving' | 'conflict' | 'failed'
 
@@ -851,16 +875,17 @@ export default function DocumentEditor({
             <dt>{t('docs.visibility')}</dt><dd>{audience}</dd>
           </dl>}
         </Modal>
-        {historyOpen && published?.canEdit ? <VersionHistory<DocumentVersionSummary, DocumentVersion>
+        {historyOpen && published?.canEdit ? <VersionHistory<DocumentVersionSummary, DocumentVersion> key={`${account}:${id}`}
           kind="document" id={id} currentVersion={published.version}
           canRestore={writable && state !== 'saving'} blockedByDraft={Boolean(draft || hasDraft || unsaved || state === 'conflict')}
           titleOf={(item) => item.title} listVersions={(before) => api.documentVersions(id, before)}
           getVersion={(revision) => api.documentVersion(id, revision)} onClose={() => setHistoryOpen(false)}
           onRefresh={() => page.refetch()} onRestore={restoreVersion}
           sourceLabel="history.source" source={(item) => item.body}
-          renderPreview={(item) => item.body ? <Suspense fallback={null}>
-            {item.format === 'html' ? <HtmlPane text={item.body} running={false} /> : <Markdown text={item.body} charts={false} />}
-          </Suspense> : <p>{t('history.emptyContent')}</p>}
+          renderPreview={(item) => item.body.trim() ? (
+            item.format === 'html' ? <HistoricalHtmlPreview key={`${item.version}:${published.groupId ?? ''}`}
+              version={item.version} body={item.body} groupId={published.groupId ?? ''} /> : <Markdown text={item.body} charts={false} />
+          ) : <p>{t('history.emptyContent')}</p>}
         /> : null}
 
       {/* The pane's notice band: everything the application has to say about this page, above the
@@ -1007,7 +1032,7 @@ export default function DocumentEditor({
       )}
 
       <RunDocumentDialog
-        open={askOpen}
+        open={askOpen && !(historyOpen && published?.canEdit)}
         key={`${account}:${id}:${digest}`}
         pending={documentTrust.pending}
         error={documentTrust.error ? errorText(documentTrust.error) : undefined}

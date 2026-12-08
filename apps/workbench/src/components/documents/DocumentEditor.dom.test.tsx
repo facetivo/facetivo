@@ -19,7 +19,9 @@ vi.mock('@console/state/auth', () => ({ useAuth: () => ({ user: { id: 'account-a
 vi.mock('@console/state/theme', () => ({ useTheme: () => ({ choice: 'light' }) }))
 vi.mock('../../state/space', () => ({ useSpaceOrNull: () => null }))
 vi.mock('../content/Markdown', () => ({ default: ({ text }: { text: string }) => <div>{text}</div> }))
-vi.mock('./HtmlPane', () => ({ default: ({ running }: { running: boolean }) => <div>{running ? 'Running' : 'Static'}</div> }))
+vi.mock('./HtmlPane', () => ({ default: ({ running, text }: { running: boolean; text: string }) =>
+  <div data-html-source={text}>{running ? 'Running' : 'Static'}</div>,
+}))
 vi.mock('./SourceEditor', () => ({ default: ({ value, onChange, label }: { value: string; onChange: (value: string) => void; label: string }) =>
   <textarea aria-label={label} value={value} onChange={(event) => onChange(event.target.value)} />,
 }))
@@ -109,6 +111,55 @@ it('previews published document history and restores after confirmation', async 
   await waitFor(() => expect(restore).toHaveBeenCalledExactlyOnceWith('doc', 1, 3))
   expect(await screen.findByRole('heading', { name: first.title })).toBeVisible()
   expect(screen.queryByRole('dialog', { name: 'history.title' })).toBeNull()
+})
+
+it('runs only the selected historical HTML with a fresh opt-in after leaving its preview', async () => {
+  const first = { version: 1, title: 'First HTML', createdAt: published.createdAt, format: 'html' as const,
+    body: '<p>First report</p><script>document.body.dataset.report = "first"</script>' }
+  const second = { version: 2, title: 'Second HTML', createdAt: published.createdAt, format: 'html' as const,
+    body: '<style>p { color: red }</style><p>Second report</p>' }
+  const newest = { version: 3, title: published.title, createdAt: published.updatedAt, format: published.format, body: published.body }
+  const versions = [newest, second, first]
+  vi.spyOn(api, 'getDocument').mockResolvedValue({ document: { ...published, version: 3 }, draft: null })
+  vi.spyOn(api, 'documentVersions').mockResolvedValue({ items: versions.map(({ body: _body, ...version }) => version), currentVersion: 3 })
+  vi.spyOn(api, 'documentVersion').mockImplementation(async (_id, revision) => ({ version: versions.find((version) => version.version === revision)! }))
+  const setTrust = vi.spyOn(api, 'setDocumentTrust')
+  allow('account-a', 'doc', published.bodySha256)
+  await openEditor()
+
+  pageAction('history.title')
+  let history = within(screen.getByRole('dialog', { name: 'history.title' }))
+  expect(await history.findByText(newest.body)).toBeVisible()
+  expect(history.queryByRole('button', { name: 'history.runHtml' })).toBeNull()
+  fireEvent.click(history.getByRole('button', { name: /First HTML/ }))
+  expect(await history.findByText('Static')).toHaveAttribute('data-html-source', first.body)
+  expect(history.queryByText('Running')).toBeNull()
+  fireEvent.click(history.getByRole('button', { name: 'history.runHtml' }))
+  expect(history.getByText('Running')).toHaveAttribute('data-html-source', first.body)
+
+  fireEvent.click(history.getByRole('button', { name: 'history.source' }))
+  expect(history.getByText(first.body)).toBeVisible()
+  expect(history.queryByText('Running')).toBeNull()
+  fireEvent.click(history.getByRole('button', { name: 'history.preview' }))
+  expect(await history.findByText('Static')).toBeVisible()
+  fireEvent.click(history.getByRole('button', { name: 'history.runHtml' }))
+  expect(history.getByText('Running')).toBeVisible()
+
+  fireEvent.click(history.getByRole('button', { name: /Second HTML/ }))
+  expect(await history.findByText('Static')).toHaveAttribute('data-html-source', second.body)
+  expect(history.queryByText('Running')).toBeNull()
+  fireEvent.click(history.getByRole('button', { name: /First HTML/ }))
+  expect(await history.findByText('Static')).toHaveAttribute('data-html-source', first.body)
+  fireEvent.click(history.getByRole('button', { name: 'history.runHtml' }))
+  fireEvent.click(history.getAllByRole('button', { name: 'common.close' })[0])
+
+  pageAction('history.title')
+  history = within(screen.getByRole('dialog', { name: 'history.title' }))
+  fireEvent.click(await history.findByRole('button', { name: /First HTML/ }))
+  expect(await history.findByText('Static')).toBeVisible()
+  expect(history.queryByText('Running')).toBeNull()
+  expect(allowedBy('account-a', 'doc')).toEqual([published.bodySha256])
+  expect(setTrust).not.toHaveBeenCalled()
 })
 
 it('shows document history with a draft and leaves its unsaved text in place', async () => {

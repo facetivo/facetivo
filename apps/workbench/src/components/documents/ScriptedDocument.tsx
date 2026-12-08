@@ -197,12 +197,14 @@ export default function ScriptedDocument({
   title,
   theme,
   onFailure,
+  queryGroupId,
 }: {
   text: string
   title: string
   theme: ThemeChoice
   /** A refusal the pane should show — or `null`, once there is nothing to show. */
   onFailure?: (failure: AskFailure | null) => void
+  queryGroupId?: string
 }) {
   const { homeKey } = useSpace()
   const frame = useRef<HTMLIFrameElement>(null)
@@ -259,7 +261,7 @@ export default function ScriptedDocument({
             try {
               // The page writes a statement; it names the dataset it reads itself, so nothing is
               // assembled here.
-              const answer = await api.askStatement(sql, homeKey, domainId)
+              const answer = await api.askStatement(sql, queryGroupId ?? homeKey, domainId)
               settleNotice(null)
               return {
                 columns: answer.columns,
