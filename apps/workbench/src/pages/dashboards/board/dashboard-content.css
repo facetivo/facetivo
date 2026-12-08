@@ -68,6 +68,21 @@
   visibility: visible;
 }
 
+.wb-dashboard-directory-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding-block: 0.5rem;
+  color: rgb(var(--text-destructive));
+  font-size: var(--font-size-sm);
+}
+
+.wb-dashboard-directory-notice p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .wb-dashboard-flow {
   container: dashboard-canvas / inline-size;
   flex: 1;

@@ -25,6 +25,7 @@ export default function DashboardsPanel({
   folders,
   loading,
   error,
+  onRetry,
   createSlot,
   fetching,
   hasMore,
@@ -44,6 +45,7 @@ export default function DashboardsPanel({
   folders: DashboardFolder[]
   loading: boolean
   error?: unknown
+  onRetry: () => void
   createSlot: HTMLElement | null
   fetching: boolean
   hasMore: boolean
@@ -261,11 +263,14 @@ export default function DashboardsPanel({
       ) : null}
       {!readOnly && pending ? <p className="field-hint" role="status">{t('dashboards.saving')}</p> : null}
       {!readOnly && problem && !naming && !deleting && !moving ? <p className="field-error" role="alert">{problem}</p> : null}
-      {error ? <div className="content"><p className="field-error">{error instanceof Error ? error.message : String(error)}</p></div> : loading ? (
-        <div className="panel-loading">
+      {error ? <div className="wb-dashboard-directory-notice" role="alert">
+        <p>{errorText(error)}</p><Button size="sm" onClick={onRetry}>{t('common.retry')}</Button>
+      </div> : null}
+      {loading ? (
+        <div className="panel-loading" role="status">
           <Spinner />
         </div>
-      ) : !items.length && (!folders.length || filtered) ? (
+      ) : !items.length && (!folders.length || filtered) ? !error && (
         <EmptyState title={t(filtered ? 'common.nothingMatches' : 'dashboards.emptyTitle')}
           description={filtered ? t('dashboards.emptyFilteredHint') : readOnly ? '' : t('dashboards.emptyHint')} />
       ) : (

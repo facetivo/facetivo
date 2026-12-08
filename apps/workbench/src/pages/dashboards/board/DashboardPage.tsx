@@ -952,9 +952,14 @@ function DashboardBoard({ id, embedded }: { id: string; embedded: boolean }) {
       folders={foldersQuery.data?.items ?? []}
       loading={listQuery.isPending || foldersQuery.isPending}
       error={listQuery.error ?? foldersQuery.error}
+      onRetry={() => {
+        if (listQuery.isFetchNextPageError) void listQuery.fetchNextPage()
+        else if (listQuery.isError) void listQuery.refetch()
+        if (foldersQuery.isError) void foldersQuery.refetch()
+      }}
       createSlot={createSlot.node}
       fetching={listQuery.isFetchingNextPage}
-      hasMore={Boolean(listQuery.hasNextPage)}
+      hasMore={Boolean(listQuery.hasNextPage) && !listQuery.isError}
       onLoadMore={() => void listQuery.fetchNextPage()}
       activeId={id === '' ? null : id}
       href={(next) => space.href(`/dashboard/${encodeURIComponent(next)}`)}
@@ -964,13 +969,7 @@ function DashboardBoard({ id, embedded }: { id: string; embedded: boolean }) {
       onMove={moveDashboard}
     />
   )
-  const listAction = <>
-    {listQuery.isError || foldersQuery.isError ? <Button size="sm" onClick={() => {
-      if (listQuery.isError) void listQuery.refetch()
-      if (foldersQuery.isError) void foldersQuery.refetch()
-    }}>{t('common.retry')}</Button> : null}
-    {!phone && !editingLayout ? <div ref={createSlot.ref} /> : null}
-  </>
+  const listAction = !phone && !editingLayout ? <div ref={createSlot.ref} /> : null
 
   const index = id === ''
   const paneProps = {
