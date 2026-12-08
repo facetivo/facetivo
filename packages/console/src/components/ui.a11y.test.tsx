@@ -192,6 +192,20 @@ describe('shared overlays', () => {
     expect(trigger).toHaveFocus()
   })
 
+  it('wraps focus at the visible edge of a dialog with a collapsed disclosure', async () => {
+    const user = userEvent.setup()
+    render(<Modal open title="Preferences" onClose={() => {}} footer={<Button disabled>Save</Button>}>
+      <details><summary>Change password</summary><Input aria-label="New password" /></details>
+    </Modal>)
+    const close = screen.getByRole('button', { name: 'Close' })
+    const summary = screen.getByText('Change password')
+    close.focus()
+    await user.tab({ shift: true })
+    expect(summary).toHaveFocus()
+    await user.tab()
+    expect(close).toHaveFocus()
+  })
+
   it('nested Modals close only the top layer and preserve outer scroll locks and focus', async () => {
     const user = userEvent.setup()
     function Nested() {

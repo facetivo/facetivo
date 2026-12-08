@@ -701,10 +701,16 @@ let backgroundObserver: MutationObserver | undefined
 const focusableSelector = 'button, a[href], input, select, textarea, summary, [tabindex], [contenteditable="true"]'
 
 function focusableElements(root: HTMLElement) {
-  return Array.from(root.querySelectorAll<HTMLElement>(focusableSelector)).filter((element) =>
-    element.tabIndex >= 0 && !element.matches(':disabled, [aria-disabled="true"]') &&
-    !element.closest('[hidden], [inert]') && getComputedStyle(element).display !== 'none' &&
-    getComputedStyle(element).visibility !== 'hidden')
+  return Array.from(root.querySelectorAll<HTMLElement>(focusableSelector)).filter((element) => {
+    if (element.tabIndex < 0 || element.matches(':disabled, [aria-disabled="true"]') || element.closest('[hidden], [inert]')) return false
+    for (let details = element.closest('details:not([open])'); details;
+      details = details.parentElement?.closest('details:not([open])') ?? null) {
+      if (!details.querySelector(':scope > summary')?.contains(element)) return false
+    }
+    if (typeof element.checkVisibility === 'function') return element.checkVisibility({ checkVisibilityCSS: true })
+    const style = getComputedStyle(element)
+    return style.display !== 'none' && style.visibility !== 'hidden'
+  })
 }
 
 function activeDialog() {
