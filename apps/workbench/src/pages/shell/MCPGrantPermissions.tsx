@@ -37,12 +37,15 @@ export function MCPGrantPermissions({ userId, grantId, clientName, onClose, onMi
   return <Modal open size="xl" title={t('mcp.editPermissions')} description={t('mcp.consentSummary', { name: clientName })}
     onClose={close} busy={save.isPending} footer={missing
       ? <Button onClick={close}>{t('common.close')}</Button>
-      : <>
-        <Button variant="ghost" disabled={save.isPending} onClick={close}>{t('common.cancel')}</Button>
-        <Button variant="primary" disabled={granted.length === 0} loading={save.isPending} onClick={() => save.mutate(granted)}>
-          {t('common.saveChanges')}
-        </Button>
-      </>}>
+      : <div className="mcp-edit-footer">
+        {save.error && <p className="field-error" role="alert">{errorText(save.error)}</p>}
+        <div className="dialog-actions">
+          <Button variant="ghost" disabled={save.isPending} onClick={close}>{t('common.cancel')}</Button>
+          <Button variant="primary" disabled={granted.length === 0} loading={save.isPending} onClick={() => save.mutate(granted)}>
+            {t('common.saveChanges')}
+          </Button>
+        </div>
+      </div>}>
     {missing ? <p className="field-error" role="alert">{t('mcp.missingGrant')}</p> : <div className="mcp-edit-content">
       {review.isPending && <div className="mcp-edit-loading" role="status"><Spinner />{t('mcp.loadingPermissions')}</div>}
       {review.error && <div className="mcp-management-error">
@@ -52,7 +55,6 @@ export function MCPGrantPermissions({ userId, grantId, clientName, onClose, onMi
       {review.data && <>
         <MCPWorkspacePicker workspaces={workspaces} selection={selection} onChange={setDraft} disabled={save.isPending} />
         {granted.length === 0 && <p className="field-hint" role="status">{t('mcp.editPermissionsEmpty')}</p>}
-        {save.error && <p className="field-error" role="alert">{errorText(save.error)}</p>}
       </>}
     </div>}
   </Modal>

@@ -4,6 +4,13 @@
   gap: 0.5rem;
 }
 
+.mcp-edit-footer {
+  display: grid;
+  width: 100%;
+  gap: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
 .mcp-endpoint {
   align-items: center;
 }
