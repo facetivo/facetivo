@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Avatar, Button, Field, Input, Modal, Pagination, Tabs, Toggle } from '@console/components/ui'
 import { useContentLanguage } from '@console/state/contentLanguage'
@@ -33,6 +32,7 @@ export function RoleDialog({
   const contentLocale = useContentLanguage()
   const { push } = useToast()
   const { can } = useAuth()
+  const canAssign = can('platform:users:update')
   const queryClient = useQueryClient()
 
   const [tab, setTab] = useState<Tab>('members')
@@ -43,9 +43,7 @@ export function RoleDialog({
   const [memberSearch, setMemberSearch] = useState('')
   const [debouncedMemberSearch, setDebouncedMemberSearch] = useState('')
   const [memberPage, setMemberPage] = useState(1)
-  const [comboOpen, setComboOpen] = useState(false)
-  const [comboAnchor, setComboAnchor] = useState<DOMRect | null>(null)
-  const comboRef = useRef<HTMLDivElement>(null)
+  const memberInput = useRef<HTMLInputElement>(null)
   const [fields, setFields] = useState<Record<string, string>>({})
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
@@ -66,7 +64,7 @@ export function RoleDialog({
   const candidates = useInfiniteQuery({
     queryKey: ['users', 'role-member-candidates', debouncedMemberSearch],
     queryFn: ({ pageParam }) => api.listUsers({ q: debouncedMemberSearch, page: pageParam, pageSize: 8 }),
-    enabled: open && tab === 'members' && debouncedMemberSearch.length > 0,
+    enabled: open && canAssign && tab === 'members' && debouncedMemberSearch.length > 0,
     initialPageParam: 1,
     getNextPageParam: (last) => last.page * last.pageSize < last.total ? last.page + 1 : undefined,
   })
@@ -98,28 +96,6 @@ export function RoleDialog({
     return () => window.clearTimeout(timer)
   }, [memberSearch])
 
-  // The bubble is portalled out of the dialog: .modal clips its overflow, so an
-  // absolutely positioned list would be cut at the dialog edge. It re-measures on
-  // scroll and resize for the same reason a dropdown inside a scroll box does.
-  useEffect(() => {
-    if (!comboOpen) {
-      setComboAnchor(null)
-      return
-    }
-    const measure = () => {
-      const rect = comboRef.current?.getBoundingClientRect()
-      if (rect) setComboAnchor(rect)
-    }
-    measure()
-    window.addEventListener('scroll', measure, true)
-    window.addEventListener('resize', measure)
-    return () => {
-      window.removeEventListener('scroll', measure, true)
-      window.removeEventListener('resize', measure)
-    }
-  }, [comboOpen])
-
-  const canAssign = can('platform:users:update')
   const memberIds = new Set((membersQuery.data?.items ?? []).map((member) => member.id))
   const matched = candidates.data?.pages.flatMap((page) => page.items) ?? []
   const suggestions = matched.filter(
@@ -135,6 +111,8 @@ export function RoleDialog({
     onSuccess: (_result, candidate) => {
       push('success', t('access.memberAssigned'), candidate.name)
       setMemberSearch('')
+      setDebouncedMemberSearch('')
+      memberInput.current?.focus()
       queryClient.invalidateQueries({ queryKey: ['role-members', role?.key] })
       queryClient.invalidateQueries({ queryKey: ['users'] })
       queryClient.invalidateQueries({ queryKey: ['overview'] })
@@ -292,24 +270,50 @@ export function RoleDialog({
                 means changing their role — the same write the user drawer does,
                 from the side an operator is already looking at. */}
             {canAssign ? (
-              <div className="search-box" ref={comboRef}>
+              <div className="search-box">
                 <input
+                  ref={memberInput}
                   className="search-input"
                   placeholder={t('access.addMember')}
                   value={memberSearch}
-                  onChange={(event) => {
-                    setMemberSearch(event.target.value)
-                    setComboOpen(true)
-                  }}
-                  onFocus={() => setComboOpen(true)}
-                  onBlur={() => window.setTimeout(() => setComboOpen(false), 150)}
+                  onChange={(event) => setMemberSearch(event.target.value)}
                   onKeyDown={(event) => {
-                    if (event.key === 'Escape') setComboOpen(false)
+                    if (event.key !== 'Escape' || !memberSearch) return
+                    event.preventDefault()
+                    setMemberSearch('')
+                    setDebouncedMemberSearch('')
                   }}
                   aria-label={t('access.addMember')}
                 />
               </div>
             ) : null}
+
+            {canAssign && memberSearch.trim() ? <div className="access-list">
+              {memberSearch.trim() !== debouncedMemberSearch || candidates.isPending ? (
+                <p className="field-hint" role="status">{t('access.searching')}</p>
+              ) : candidates.isError && !candidates.data ? (
+                <AdminLoadError error={candidates.error} retrying={candidates.isFetching}
+                  retry={() => void candidates.refetch()} />
+              ) : suggestions.length === 0 && !candidates.hasNextPage ? (
+                <p className="field-hint" role="status">{matched.length > 0 ? t('access.allMembers')
+                  : t('groups.noCandidates', { query: debouncedMemberSearch })}</p>
+              ) : suggestions.map((candidate) => (
+                <button key={candidate.id} type="button" className="access-pick" disabled={assignMutation.isPending}
+                  onClick={() => assignMutation.mutate(candidate)}>
+                  <Avatar name={candidate.name} size={22} />
+                  <span className="access-pick-name">{candidate.name}</span>
+                  <span className="cell-handle">@{candidate.username}</span>
+                  <PlusIcon size={13} />
+                </button>
+              ))}
+              {memberSearch.trim() === debouncedMemberSearch && (candidates.isFetchNextPageError ? (
+                <AdminLoadError error={candidates.error} retrying={candidates.isFetchingNextPage}
+                  retry={() => void candidates.fetchNextPage({ cancelRefetch: false })} />
+              ) : candidates.hasNextPage ? (
+                <Button type="button" size="sm" loading={candidates.isFetchingNextPage}
+                  onClick={() => void candidates.fetchNextPage({ cancelRefetch: false })}>{t('common.loadMore')}</Button>
+              ) : null)}
+            </div> : null}
 
             {membersQuery.isPending ? <AdminLoading /> : membersQuery.isError ? (
               <AdminLoadError error={membersQuery.error} retrying={membersQuery.isFetching}
@@ -345,57 +349,6 @@ export function RoleDialog({
                 ) : null}
               </>
             )}
-
-            {comboOpen && comboAnchor && debouncedMemberSearch && memberSearch.trim() === debouncedMemberSearch
-              ? createPortal(
-                  <div
-                    className="combo-popover"
-                    style={{
-                      top: comboAnchor.bottom + 4,
-                      left: comboAnchor.left,
-                      width: comboAnchor.width,
-                    }}
-                    role="listbox"
-                  >
-                    {candidates.isPending ? (
-                      <p className="combo-empty">{t('access.searching')}</p>
-                    ) : suggestions.length === 0 && !candidates.hasNextPage ? (
-                      <p className="combo-empty">
-                        {matched.length > 0
-                          ? t('access.allMembers')
-                          : t('groups.noCandidates', { query: memberSearch.trim() })}
-                      </p>
-                    ) : (
-                      suggestions.map((candidate) => (
-                        <button
-                          key={candidate.id}
-                          type="button"
-                          role="option"
-                          aria-selected={false}
-                          className="access-pick"
-                          disabled={assignMutation.isPending}
-                          // Keep focus in the input so the bubble does not close
-                          // before the click lands.
-                          onMouseDown={(event) => event.preventDefault()}
-                          onClick={() => {
-                            setComboOpen(false)
-                            assignMutation.mutate(candidate)
-                          }}
-                        >
-                          <Avatar name={candidate.name} size={22} />
-                          <span className="access-pick-name">{candidate.name}</span>
-                          <span className="cell-handle">@{candidate.username}</span>
-                          <PlusIcon size={13} />
-                        </button>
-                      ))
-                    )}
-                    {candidates.hasNextPage ? <Button type="button" size="sm"
-                      loading={candidates.isFetchingNextPage} onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => void candidates.fetchNextPage({ cancelRefetch: false })}>{t('common.loadMore')}</Button> : null}
-                  </div>,
-                  document.body,
-                )
-              : null}
 
           </>
         ) : null}
