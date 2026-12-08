@@ -1,11 +1,12 @@
 import { useState } from 'react'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { EmptyState, Modal, Spinner } from '@console/components/ui'
+import { useQuery } from '@tanstack/react-query'
+import { EmptyState, Modal } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { useAuth } from '@console/state/auth'
 import { useNavigate } from 'react-router-dom'
 import { adminApi as api } from '@console/lib/api'
 import { SessionTrail } from '../../components/SessionTrail'
+import { AdminLoadError, AdminLoading } from '../../components/AdminQueryFeedback'
 
 /** Seconds, because a page is read for seconds. */
 function seconds(milliseconds: number | null | undefined): string {
@@ -25,20 +26,20 @@ export function PersonPage({ actorId, name }: { actorId: string; name: string })
   const [session, setSession] = useState('')
   const from = new Date(Date.now() - 30 * 24 * 3600_000).toISOString()
 
+  const maySeePeople = can('analytics:people')
   const maySeeSessions = can('analytics:sessions')
   const detail = useQuery({
     queryKey: ['personDetail', actorId],
     queryFn: () => api.personDetail(actorId, { from }),
-    enabled: Boolean(actorId),
-    placeholderData: keepPreviousData,
+    enabled: Boolean(actorId) && maySeePeople,
   })
   const visits = useQuery({
     queryKey: ['personSessions', actorId],
     queryFn: () => api.sessions({ actor: actorId, from }),
-    enabled: Boolean(actorId) && maySeeSessions,
+    enabled: Boolean(actorId) && maySeePeople && maySeeSessions,
   })
 
-  if (!can('analytics:people')) {
+  if (!maySeePeople) {
     return <EmptyState title={t('insights.peopleDenied')} description={t('insights.peopleDeniedHint')} />
   }
 
@@ -59,7 +60,7 @@ export function PersonPage({ actorId, name }: { actorId: string; name: string })
         </div>
         <div className="insight-stat">
           <span className="insight-stat-label">{t('insights.visitsCount')}</span>
-          <span className="insight-stat-value">{facts?.sessions ?? 0}</span>
+          <span className="insight-stat-value">{facts?.sessions ?? '—'}</span>
           <span className="insight-stat-note">{t('insights.last30')}</span>
         </div>
         <div className="insight-stat">
@@ -68,14 +69,12 @@ export function PersonPage({ actorId, name }: { actorId: string; name: string })
         </div>
         <div className="insight-stat">
           <span className="insight-stat-label">{t('insights.views')}</span>
-          <span className="insight-stat-value">{facts?.views ?? 0}</span>
+          <span className="insight-stat-value">{facts?.views ?? '—'}</span>
         </div>
       </div>
 
-      {detail.isPending ? (
-        <div className="panel-loading">
-          <Spinner />
-        </div>
+      {detail.isPending ? <AdminLoading /> : detail.isError ? (
+        <AdminLoadError error={detail.error} retrying={detail.isFetching} retry={() => void detail.refetch()} />
       ) : entities.length === 0 ? (
         <EmptyState title={t('insights.noEntities')} description={t('insights.noEntitiesHint')} />
       ) : (
@@ -116,10 +115,8 @@ export function PersonPage({ actorId, name }: { actorId: string; name: string })
 
       {!maySeeSessions ? (
         <p className="insight-empty">{t('insights.sessionsDenied')}</p>
-      ) : visits.isPending ? (
-        <div className="panel-loading">
-          <Spinner />
-        </div>
+      ) : visits.isPending ? <AdminLoading /> : visits.isError ? (
+        <AdminLoadError error={visits.error} retrying={visits.isFetching} retry={() => void visits.refetch()} />
       ) : rows.length === 0 ? (
         <EmptyState title={t('insights.noVisits')} description={t('insights.noVisitsHint')} />
       ) : (

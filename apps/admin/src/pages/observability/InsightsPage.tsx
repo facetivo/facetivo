@@ -1,10 +1,11 @@
 import { useState } from 'react'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
-import { Combobox, EmptyState, Spinner } from '@console/components/ui'
+import { Combobox, EmptyState } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { useAuth } from '@console/state/auth'
 import { adminApi as api, ApiError } from '@console/lib/api'
+import { AdminLoadError, AdminLoading } from '../../components/AdminQueryFeedback'
 
 const RANGES = [7, 30, 90] as const
 type Range = (typeof RANGES)[number]
@@ -31,12 +32,11 @@ export function InsightsPage() {
   const insights = useQuery({
     queryKey: ['insights', range],
     queryFn: () => api.insights({ from }),
-    placeholderData: keepPreviousData,
   })
   const people = useQuery({
     queryKey: ['insightPeople', range],
     queryFn: () => api.people({ from }),
-    placeholderData: keepPreviousData,
+    enabled: maySeePeople,
   })
 
   // A 403 is an answer; a strip of zeroes would be a lie about the product having no users.
@@ -53,23 +53,21 @@ export function InsightsPage() {
 
   return (
     <div className="section">
-      <div className="insight-bar">
+      <div className="insight-bar" aria-busy={insights.isPending || undefined}>
         <div className="insight-stat">
           <span className="insight-stat-label">{t('insights.conversations')}</span>
-          <span className="insight-stat-value">{facts?.conversations ?? 0}</span>
-          <span className="insight-stat-note">
-            {facts?.withQueries ?? 0} {t('insights.withQueries')}
-          </span>
+          <span className="insight-stat-value">{facts?.conversations ?? '—'}</span>
+          {facts ? <span className="insight-stat-note">{facts.withQueries} {t('insights.withQueries')}</span> : null}
         </div>
         <div className="insight-stat">
           <span className="insight-stat-label">{t('insights.sqlPerConversation')}</span>
-          <span className="insight-stat-value">{(facts?.sqlPerConversation ?? 0).toFixed(1)}</span>
-          <span className="insight-stat-note">p90 {facts?.p90SqlPerConversation ?? 0}</span>
+          <span className="insight-stat-value">{facts?.sqlPerConversation.toFixed(1) ?? '—'}</span>
+          {facts ? <span className="insight-stat-note">p90 {facts.p90SqlPerConversation}</span> : null}
         </div>
         <div className="insight-stat">
           <span className="insight-stat-label">{t('insights.failed')}</span>
-          <span className="insight-stat-value">{facts?.failed ?? 0}</span>
-          <span className="insight-stat-note">{failedRate.toFixed(1)}%</span>
+          <span className="insight-stat-value">{facts?.failed ?? '—'}</span>
+          {facts ? <span className="insight-stat-note">{failedRate.toFixed(1)}%</span> : null}
         </div>
         <div className="insight-controls">
           {maySeePeople ? (
@@ -79,6 +77,7 @@ export function InsightsPage() {
               aria-label={t('insights.filterPerson')}
               placeholder={t('insights.filterPerson')}
               value=""
+              disabled={people.isPending || people.isError}
               onChange={(actorId) => {
                 const picked = (people.data?.items ?? []).find((one) => one.actorId === actorId)
                 if (picked) navigate(`/insights/person/${picked.actorId}?name=${encodeURIComponent(picked.name)}`)
@@ -106,10 +105,9 @@ export function InsightsPage() {
         </div>
       </div>
 
-      {insights.isPending ? (
-        <div className="panel-loading">
-          <Spinner />
-        </div>
+      {maySeePeople && people.isError ? <AdminLoadError error={people.error} retrying={people.isFetching} retry={() => void people.refetch()} /> : null}
+      {insights.isPending ? <AdminLoading /> : insights.isError ? (
+        <AdminLoadError error={insights.error} retrying={insights.isFetching} retry={() => void insights.refetch()} />
       ) : (
         <>
           {entities.length === 0 ? (
