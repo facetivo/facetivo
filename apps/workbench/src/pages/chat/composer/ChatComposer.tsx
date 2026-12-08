@@ -4,6 +4,7 @@ import RichComposer, { type RichComposerHandle } from './RichComposer'
 import ImageLightbox from '../../../components/content/ImageLightbox'
 import { BookOpenIcon, CloseIcon, PlayIcon, RolesIcon, SendIcon, StopIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
+import { Button, Spinner } from '@console/components/ui'
 import type { Agent, BriefSummary, ChatContext, HandbookDefaults, PendingQuestion, Preset, PresetKind, ReasoningEffort } from '@console/types'
 import ContextRing from './ContextRing'
 import ComposerMenu from './ComposerMenu'
@@ -24,6 +25,7 @@ export default function ChatComposer({
   context, choices, current, fallbackLabel, contextWindow, effort, pickerDisabled, onPickModel, onSubmit,
   agents, agent, onPickAgent, moreAgents,
   hasConversation, onAddImages, richRef, draft, descriptionId, landing = false, uploading = false, modelsLoading = false,
+  modelsError, onRetryModels,
 }: {
   onDraft: (value: string) => void
   landing?: boolean
@@ -33,6 +35,8 @@ export default function ChatComposer({
   draft: string
   uploading?: boolean
   modelsLoading?: boolean
+  modelsError?: string
+  onRetryModels: () => void
   pending: PendingQuestion | null
   busy: boolean
   inFlight: boolean
@@ -72,6 +76,9 @@ export default function ChatComposer({
   onAddImages: (files: File[]) => void
 }) {
   const { t } = useI18n()
+  const contentStatus = uploading ? t('workbench.uploadingPictures') : stopping || cancelRequested ? t('workbench.questionCancelling') : ''
+  const modelStatus = !running && !current && !agent ? modelsLoading ? t('workbench.loadingModels') : modelsError
+    ? t('workbench.modelsLoadFailed') : choices.length ? t('workbench.chooseModelToContinue') : t('workbench.noModels') : ''
   const boxRef = useRef<HTMLFormElement>(null)
   const [shown, setShown] = useState<string | null>(null)
   const [height, setHeight] = useState<number | null>(null)
@@ -175,9 +182,14 @@ export default function ChatComposer({
             </ComposerPrimitive.Send>}
         </div>
       </div>
-      {uploading || (!modelsLoading && !choices.length && !agent && !fallbackLabel) || stopping || cancelRequested ? <p className="wb-composer-info" role="status">
-        {uploading ? t('workbench.uploadingPictures') : stopping || cancelRequested ? t('workbench.questionCancelling') : t('workbench.noModels')}
-      </p> : null}
+      {contentStatus || modelStatus ? <div className="wb-composer-info">
+        <p role={modelsError && !contentStatus ? 'alert' : 'status'}>
+          {!contentStatus && modelsLoading ? <Spinner /> : null}
+          {contentStatus || modelStatus}
+        </p>
+        {!contentStatus && modelStatus && modelsError && !modelsLoading ? <Button size="sm" variant="ghost" title={modelsError}
+          onClick={onRetryModels}>{t('common.retry')}</Button> : null}
+      </div> : null}
     </ComposerPrimitive.Root>
   </>
 }

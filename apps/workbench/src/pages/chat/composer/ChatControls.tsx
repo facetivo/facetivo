@@ -146,7 +146,7 @@ export function ModelPicker({ choices, current, fallbackLabel, contextWindow, ef
   const groups = new Map<string, ModelChoice[]>()
   for (const choice of choices) groups.set(choice.providerId, [...(groups.get(choice.providerId) ?? []), choice])
   const model = current?.model
-  const label = model?.displayName || model?.id || fallbackLabel || t('workbench.noModels')
+  const label = model?.displayName || model?.id || fallbackLabel || t('workbench.chooseModel')
   const options = <>
     {[...groups].map(([id, items]) => <div className="wb-popover-group" key={id}>
       <div className="wb-popover-group-label">{items[0].providerName}</div>

@@ -379,6 +379,10 @@ function ConversationPage({ scope, activeId, store, state }: {
     }
     // An agent brings its own model, so a thread started from one needs no model picked by hand.
     if (!text || outboundOpen || linkedOutbound || inFlight || state.submission || (activeId && (!snapshot || state.connection !== 'connected'))) return
+    if (!current && !pickedAgent) {
+      if (!draftRef.current) setDraft(content)
+      return
+    }
     if (inlineTags(text).some((one) => one.tag === PICTURE_TAG) && !executionModel?.vision) {
       if (!draftRef.current) setDraft(text)
       push('error', t('workbench.picturesNeedVision'))
@@ -519,7 +523,7 @@ function ConversationPage({ scope, activeId, store, state }: {
   const runtime = useExternalStoreRuntime({
     messages: projected, convertMessage: convertProjectedMessage,
     isRunning: Boolean(running), isLoading: Boolean(activeId && !snapshot),
-    isSendDisabled: outboundOpen || linkedOutbound || uploading || state.busy || Boolean(state.submission) || inFlight || Boolean(activeId && (!snapshot || state.connection !== 'connected')),
+    isSendDisabled: outboundOpen || linkedOutbound || uploading || state.busy || Boolean(state.submission) || inFlight || (!current && !pickedAgent) || Boolean(activeId && (!snapshot || state.connection !== 'connected')),
     activeRunId: turn?.id,
     suggestions,
     onNew: async (message) => { await send(submissionText(message)) },
@@ -560,7 +564,9 @@ function ConversationPage({ scope, activeId, store, state }: {
     } : undefined}
     onPickAgent={(next) => setPickedAgent(next)}
     context={snapshot?.context} choices={choices} current={current} fallbackLabel={active?.modelId}
-    modelsLoading={providers.isPending}
+    modelsLoading={providers.isFetching && !providers.data}
+    modelsError={providers.isError && !providers.data ? errorText(providers.error) : undefined}
+    onRetryModels={() => void providers.refetch()}
     contextWindow={active?.contextWindow ?? draftContext} effort={active?.reasoningEffort ?? draftEffort}
     pickerDisabled={state.busy || inFlight || Boolean(state.submission) || Boolean(activeId && !snapshot)}
     onPickModel={(choice, context, effort) => void applyChoice(choice, context, effort)}
