@@ -26,8 +26,10 @@ export default function SpacePeoplePage() {
 function MemberIdentity({ user }: { user: User }) {
   return <span className="wb-member-identity" title={`${user.name} · @${user.username}`}>
     <Avatar name={user.name || user.username} size={26} plain />
-    <span className="wb-member-name">{user.name || user.username}</span>
-    {user.name && user.name !== user.username ? <span className="wb-member-meta">@{user.username}</span> : null}
+    <span className="wb-member-text">
+      <span className="wb-member-name">{user.name || user.username}</span>
+      {user.name && user.name !== user.username ? <span className="wb-member-meta">@{user.username}</span> : null}
+    </span>
   </span>
 }
 

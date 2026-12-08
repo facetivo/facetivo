@@ -89,6 +89,14 @@
 
 .wb-member-identity .avatar { flex: none; }
 
+.wb-member-text {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4375rem;
+  min-width: 0;
+  flex: 1;
+}
+
 .wb-member-name,
 .wb-member-meta {
   overflow: hidden;
@@ -127,14 +135,16 @@
 @container (max-width: 480px) {
   .wb-member-list .wb-member-role { width: 6.75rem; }
   .wb-member-list .wb-member-action { width: 2.25rem; }
-  .wb-member-meta { max-width: 42%; }
-}
 
-@container (max-width: 359px) {
-  .wb-member-list .wb-member-meta {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    clip-path: inset(50%);
+  .wb-member-text {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.125rem;
+  }
+
+  :is(.wb-member-name, .wb-member-meta) {
+    max-width: none;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
