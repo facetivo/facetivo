@@ -21,6 +21,7 @@ import { DatasetEditor } from '@console/components/dataset/editor/DatasetEditor'
 import { DatasetDomainPicker } from '@console/components/dataset/domains/DatasetDomainPicker'
 import { DatasetDomainDialog } from './DatasetDomainDialog'
 import { DatasetDomainAccessDialog } from './DatasetDomainAccessDialog'
+import { AdminLoadError, AdminLoading } from '../../components/AdminQueryFeedback'
 
 const PAGE_SIZE = 20
 
@@ -140,7 +141,8 @@ export function DatasetsPage() {
         <div className="dataset-domain-layout">
           <DatasetDomainPicker catalog={domainQuery.data} selected={domainId} onSelect={selectDomain} />
           <div className="dataset-domain-results">
-            {domainQuery.isError ? <p className="field-error" role="alert">{errorText(domainQuery.error)}</p> : null}
+            {domainQuery.isError ? <AdminLoadError error={domainQuery.error} retrying={domainQuery.isFetching}
+              retry={() => void domainQuery.refetch()} /> : null}
             {domain ? (
               <div className="dataset-domain-heading">
                 <div>
@@ -156,12 +158,8 @@ export function DatasetsPage() {
                 </div> : null}
               </div>
             ) : null}
-            {listQuery.isPending ? (
-              <div className="panel-loading">
-                <Spinner />
-              </div>
-            ) : listQuery.isError ? (
-              <p className="field-error" role="alert">{errorText(listQuery.error)}</p>
+            {listQuery.isPending ? <AdminLoading /> : listQuery.isError ? (
+              <AdminLoadError error={listQuery.error} retrying={listQuery.isFetching} retry={() => void listQuery.refetch()} />
             ) : sections.length === 0 ? (
               <EmptyState
                 title={debounced ? t('datasets.emptyFilteredTitle') : t('datasets.emptyTitle')}
