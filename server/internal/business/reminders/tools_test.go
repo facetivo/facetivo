@@ -17,8 +17,9 @@ func TestReminderToolSchedulesResolvedTime(t *testing.T) {
 		name, now, arguments, wantUTC, wantLocal, wantZone string
 	}{
 		{"ten elapsed minutes across Shanghai midnight", "2026-12-07T15:55:50Z", `"delayMinutes":10`, "2026-12-07T16:05:50Z", "2026-12-08T00:05:50+08:00", "Asia/Shanghai"},
+		{"one elapsed minute with blank time strings", "2026-12-07T15:59:50Z", `"delayMinutes":1,"runAt":"","localTime":"  "`, "2026-12-07T16:00:50Z", "2026-12-08T00:00:50+08:00", "Asia/Shanghai"},
 		{"explicit offset converted for display", "2026-12-07T15:55:50Z", `"runAt":"2026-12-08T09:00:00+09:00"`, "2026-12-08T00:00:00Z", "2026-12-08T08:00:00+08:00", "Asia/Shanghai"},
-		{"today uses local calendar date", "2026-12-07T17:00:00Z", `"localTime":"09:30","daysFromToday":0`, "2026-12-08T01:30:00Z", "2026-12-08T09:30:00+08:00", "Asia/Shanghai"},
+		{"today uses local calendar date", "2026-12-07T17:00:00Z", `"localTime":"09:30","daysFromToday":0,"runAt":" "`, "2026-12-08T01:30:00Z", "2026-12-08T09:30:00+08:00", "Asia/Shanghai"},
 		{"tomorrow uses chosen local calendar date", "2026-12-07T02:00:00Z", `"localTime":"09:30","daysFromToday":1,"timeZone":"America/New_York"`, "2026-12-07T14:30:00Z", "2026-12-07T09:30:00-05:00", "America/New_York"},
 		{"valid local time adjacent to DST gap", "2026-03-08T05:00:00Z", `"localTime":"03:30","daysFromToday":0,"timeZone":"America/New_York"`, "2026-03-08T07:30:00Z", "2026-03-08T03:30:00-04:00", "America/New_York"},
 		{"choose second DST occurrence by explicit offset", "2026-11-01T04:00:00Z", `"runAt":"2026-11-01T01:30:00-05:00","timeZone":"America/New_York"`, "2026-11-01T06:30:00Z", "2026-11-01T01:30:00-05:00", "America/New_York"},
@@ -55,7 +56,8 @@ func TestReminderRejectsInvalidTimingBeforeScheduling(t *testing.T) {
 		name, now, arguments, message string
 	}{
 		{"no time form", "", `{"task":"Check inventory"}`, "exactly one"},
-		{"multiple forms", "", `{"task":"Check inventory","runAt":"","delayMinutes":5}`, "exactly one"},
+		{"blank time fields are not a time", "", `{"task":"Check inventory","runAt":" ","localTime":""}`, "exactly one"},
+		{"relative mixed with an explicit timestamp", "", `{"task":"Check inventory","runAt":"2026-12-08T09:30:00+08:00","delayMinutes":5}`, "Conflicting time fields"},
 		{"relative mixed with local date", "", `{"task":"Check inventory","delayMinutes":5,"daysFromToday":0}`, "exactly one"},
 		{"fractional delay", "", `{"task":"Check inventory","delayMinutes":1.5}`, "do not match"},
 		{"zero delay", "", `{"task":"Check inventory","delayMinutes":0}`, "positive delay"},
