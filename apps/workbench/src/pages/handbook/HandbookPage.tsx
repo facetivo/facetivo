@@ -162,14 +162,17 @@ function HandbookWorkspace({ space }: { space: ReturnType<typeof useSpace> }) {
             </div> : undefined} />
           <DirectoryResults
             columns={tab === 'briefs' ? { name: t('presets.name'), detail: t('handbook.source'), meta: t('handbook.effectiveFrom') } : undefined}
-            pending={listing.isPending} error={listing.isError ? errorText(listing.error) : undefined}
+            pending={listing.isPending} error={listing.isError && !listing.isFetchNextPageError ? errorText(listing.error) : undefined}
             onRetry={() => void listing.refetch()} empty={empty ? t(query ? 'common.nothingMatches' : category.empty) : undefined}>
             {tab === 'briefs' ? briefItems.map((entry) => <ResourceDirectoryLink key={entry.id} href={rowHref(entry.id)} current={entry.id === id}
               icon={<RowIcon size={16} />} name={entry.title} tag={entry.published ? undefined : t('handbook.draft')}
               detail={entry.source || undefined} meta={entry.effectiveFrom ? <time dateTime={entry.effectiveFrom}>{entry.effectiveFrom}</time> : undefined} />)
               : presetItems.map((entry) => <ResourceDirectoryLink key={entry.id} href={rowHref(entry.id)} current={entry.id === id}
                 icon={<RowIcon size={16} />} name={entry.title} />)}
-            {listing.hasNextPage ? <LoadMore fetching={listing.isFetchingNextPage} onReach={() => void listing.fetchNextPage()} /> : null}
+            {listing.isFetchNextPageError ? <div className="wb-pane-empty" role="alert">
+              {errorText(listing.error)}{' '}
+              <Button size="sm" loading={listing.isFetchingNextPage} onClick={() => void listing.fetchNextPage()}>{t('common.retry')}</Button>
+            </div> : listing.hasNextPage ? <LoadMore fetching={listing.isFetchingNextPage} onReach={() => void listing.fetchNextPage()} /> : null}
           </DirectoryResults>
         </DirectorySectionContent>
       </div>}>
