@@ -26,6 +26,8 @@ export function DatasetDomainShardRouting({ tab, panelId, sources, sourceIds, sh
   const id = useId()
   const addTableButton = useRef<HTMLButtonElement>(null)
   const newTableInput = useRef<HTMLInputElement>(null)
+  const addSourceButton = useRef<HTMLButtonElement>(null)
+  const allowlistHeading = useRef<HTMLHeadingElement>(null)
   const [logicalTable, setLogicalTable] = useState('')
   const [newTable, setNewTable] = useState('')
   const [addingTable, setAddingTable] = useState(false)
@@ -44,6 +46,7 @@ export function DatasetDomainShardRouting({ tab, panelId, sources, sourceIds, sh
   const tableName = newTable.trim()
   const canAddTable = /^[\p{L}_][\p{L}\p{Nd}_ -]{0,63}$/u.test(tableName) && !Object.hasOwn(groups, tableName)
   const sourceOptions = remainingSources.map(source => ({ value: source.id, label: source.name, keywords: source.slug }))
+  const sourceChoiceId = `${id}-source`
 
   useEffect(() => {
     if (tab === 'tables' && addingTable) newTableInput.current?.focus()
@@ -55,7 +58,10 @@ export function DatasetDomainShardRouting({ tab, panelId, sources, sourceIds, sh
     setLogicalTable(tableName)
     setNewTable('')
     setAddingTable(false)
-    requestAnimationFrame(() => addTableButton.current?.focus())
+    requestAnimationFrame(() => {
+      const next = !sourceIds.length && canBrowse && remainingSources.length ? addSourceButton.current : allowlistHeading.current
+      next?.focus()
+    })
   }
 
   const cancelLogicalTable = () => {
@@ -80,6 +86,7 @@ export function DatasetDomainShardRouting({ tab, panelId, sources, sourceIds, sh
     onSourceIdsChange([...sourceIds, id])
     setAddingSource(false)
     setCollapsedSources(previous => previous.filter(sourceId => sourceId !== id))
+    requestAnimationFrame(() => document.getElementById(`${sourceChoiceId}-${id}`)?.focus())
   }
 
   const removeSource = (id: string) => {
@@ -134,8 +141,8 @@ export function DatasetDomainShardRouting({ tab, panelId, sources, sourceIds, sh
           <Field label={t('datasets.shardNewLogicalTable')} htmlFor={`${id}-new-table`}
             hint={t('datasets.shardCreateTableHelp')}
             validation={tableName && !canAddTable ? t('datasets.shardLogicalNameProblem') : undefined}>
-            <Input ref={newTableInput} id={`${id}-new-table`} placeholder="orders" value={newTable} disabled={disabled}
-              spellCheck={false} onChange={event => setNewTable(event.target.value)} />
+            <Input ref={newTableInput} id={`${id}-new-table`} name="logicalTable" placeholder="orders" value={newTable} disabled={disabled}
+              autoComplete="off" spellCheck={false} onChange={event => setNewTable(event.target.value)} />
           </Field>
           <div className="dataset-shard-add-table__actions">
             {hasTables ? <Button type="button" variant="ghost" onClick={cancelLogicalTable}>{t('common.cancel')}</Button> : null}
@@ -145,7 +152,7 @@ export function DatasetDomainShardRouting({ tab, panelId, sources, sourceIds, sh
       ) : <section className="dataset-shard-mappings__allowlist" aria-labelledby={`${id}-allowlist`}>
           <div className="dataset-shard-heading">
             <div>
-              <h3 id={`${id}-allowlist`}>{currentTable}</h3>
+              <h3 ref={allowlistHeading} tabIndex={-1} id={`${id}-allowlist`}>{currentTable}</h3>
               <p className="field-hint">{t('datasets.shardPhysicalTables')}</p>
             </div>
             <IconButton type="button" label={t('datasets.shardRemoveLogicalTable')} disabled={disabled} onClick={removeLogicalTable}>
@@ -154,12 +161,16 @@ export function DatasetDomainShardRouting({ tab, panelId, sources, sourceIds, sh
           </div>
           <div className="dataset-shard-heading">
             <h4>{t('datasets.shardSources')}</h4>
-            {canBrowse && (remainingSources.length > 0 || sourceIds.length === 0) ? <Button type="button" size="sm" variant="ghost"
+            {canBrowse && (remainingSources.length > 0 || sourceIds.length === 0) ? <Button ref={addSourceButton} type="button" size="sm" variant="ghost"
               icon={<PlusIcon size={14} />} disabled={disabled || !remainingSources.length} aria-expanded={addingSource}
-              onClick={() => setAddingSource(!addingSource)}>{t('datasets.shardAddSource')}</Button> : null}
+              aria-controls={addingSource ? sourceChoiceId : undefined}
+              onClick={() => {
+                setAddingSource(!addingSource)
+                if (!addingSource) requestAnimationFrame(() => document.getElementById(sourceChoiceId)?.focus())
+              }}>{t('datasets.shardAddSource')}</Button> : null}
           </div>
-          {addingSource ? <Field label={t('datasets.shardSelectSource')} hideLabel htmlFor={`${id}-source`}>
-            <Combobox id={`${id}-source`} value="" options={sourceOptions} disabled={disabled || !sourceOptions.length}
+          {addingSource ? <Field label={t('datasets.shardSelectSource')} hideLabel htmlFor={sourceChoiceId}>
+            <Combobox id={sourceChoiceId} value="" options={sourceOptions} disabled={disabled || !sourceOptions.length}
               placeholder={t('datasets.shardSelectSource')} onChange={addSource} />
           </Field> : null}
           {sourceIds.length ? <ul className="dataset-shard-sources">
@@ -185,7 +196,7 @@ export function DatasetDomainShardRouting({ tab, panelId, sources, sourceIds, sh
                     <span><strong>{name}</strong>{source?.slug && source.slug !== name ? <small>{source.slug}</small> : null}</span>
                   </button>
                   <span className="dataset-shard-count" aria-label={t('datasets.shardTableCount', { count: rows.length })}>{rows.length}</span>
-                  {canBrowse && source ? <Button type="button" size="sm" variant="secondary"
+                  {canBrowse && source ? <Button id={`${sourceChoiceId}-${sourceId}`} type="button" size="sm" variant="secondary"
                     aria-label={t('datasets.shardConfigureSourceNamed', { name })} disabled={disabled || !source.enabled}
                     onClick={() => setPickerSourceId(sourceId)}>{t('datasets.shardConfigureSource')}</Button> : null}
                   <IconButton type="button" label={t('datasets.shardRemoveSource', { name })} disabled={disabled}
