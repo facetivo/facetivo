@@ -5,8 +5,9 @@ import type { ChatMessage } from '@console/types'
 import { useI18n } from '@console/i18n'
 import { Button, Modal, Spinner } from '@console/components/ui'
 
-export function ShareDialog({ conversationId, scope, messages, sqlBlocks = 0, onClose }: {
-  conversationId: string; scope: string; messages: ChatMessage[]; sqlBlocks?: number; onClose: () => void
+export function ShareDialog({ conversationId, scope, messages, sqlBlocks = 0, onClose, onSelectMessages }: {
+  conversationId: string; scope: string; messages: ChatMessage[]; sqlBlocks?: number; onClose: (published: boolean) => void
+  onSelectMessages?: () => void
 }) {
   const { t, errorText } = useI18n()
   const client = useQueryClient()
@@ -77,7 +78,7 @@ export function ShareDialog({ conversationId, scope, messages, sqlBlocks = 0, on
       copyTimer.current = window.setTimeout(() => setCopied(false), 1400)
     } catch (error) { if (mounted.current) setFailure(errorText(error)) }
   }
-  const close = () => { if (!publishingRef.current && !revokingRef.current.size) onClose() }
+  const close = () => { if (!publishingRef.current && !revokingRef.current.size) onClose(Boolean(published)) }
   return <Modal open onClose={close} size="sm" title={t('shared.title')} footer={published ? <>
     <Button variant="ghost" loading={revoking.has(published.token)} disabled={revoking.has(published.token)}
       onClick={() => void revoke(published.token)}>{t('shared.revoke')}</Button>
@@ -86,7 +87,8 @@ export function ShareDialog({ conversationId, scope, messages, sqlBlocks = 0, on
   </> : <>
     <Button variant="ghost" disabled={publishing || revoking.size > 0} onClick={close}>{t('shared.cancel')}</Button>
     {messages.length ? <Button variant="primary" loading={publishing} disabled={publishing || carried.length === 0}
-      onClick={() => void publish()}>{t('shared.publish')}</Button> : null}
+      onClick={() => void publish()}>{t('shared.publish')}</Button> : onSelectMessages ? <Button variant="primary" disabled={revoking.size > 0}
+      onClick={onSelectMessages}>{t('shared.chooseMessages')}</Button> : null}
   </>}>
     <div className="wb-share-dialog-body">
       {published ? <>

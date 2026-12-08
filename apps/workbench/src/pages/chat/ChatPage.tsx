@@ -830,7 +830,11 @@ function ConversationPage({ scope, activeId, store, state }: {
         .reduce((total, one) => total + sqlBlockCount(one.content), 0)}
       messages={(snapshot?.items ?? [])
         .filter((one) => one.turnId && picked.has(`${one.role === 'user' ? 'q' : 'a'}:${one.turnId}`))}
-      onClose={() => { setShareOpen(false); setSelecting(false); setPicked(new Set()) }} /> : null}
+      onSelectMessages={selectableUnits.length ? () => { setShareOpen(false); setSelecting(true) } : undefined}
+      onClose={(published) => {
+        setShareOpen(false)
+        if (published) { setSelecting(false); setPicked(new Set()) }
+      }} /> : null}
     <ScratchpadDialog open={scratchOpen} onClose={() => setScratchOpen(false)} conversationId={activeId} initialScope={scratchScope} />
     {(outboundOpen || linkedOutbound) && (!activeId || (active && active.createdBy === user?.id)) && <OutboundChannels
       owner={{ ownerId: active?.id ?? '', ownerType: 'conversation', name: active?.title ?? '' }} onClose={closeOutbound}

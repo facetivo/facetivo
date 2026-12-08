@@ -894,6 +894,7 @@ export const en = {
   'shared.copy': 'Copy',
   'shared.copied': 'Copied',
   'shared.pickHint': 'Tick the questions or answers to publish, then continue.',
+  'shared.chooseMessages': 'Choose messages',
   'shared.next': 'Next',
   'shared.chosenOne': '1 message will be published',
   'shared.chosenOther': '{count} messages will be published',

@@ -889,6 +889,7 @@ export const zh: Record<MessageKey, string> = {
   'shared.copy': '复制',
   'shared.copied': '已复制',
   'shared.pickHint': '勾选要发布的提问或回答，然后继续。',
+  'shared.chooseMessages': '选择消息',
   'shared.next': '下一步',
   'shared.chosenOne': '将发布 1 条消息',
   'shared.chosenOther': '将发布 {count} 条消息',

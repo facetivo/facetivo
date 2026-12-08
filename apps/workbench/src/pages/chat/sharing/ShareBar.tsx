@@ -15,7 +15,7 @@ export function ShareBar({ count, total, onToggleAll, onCancel, onNext }: {
   const { t } = useI18n()
   return (
     <div className="wb-share-bar">
-      <span className="wb-share-count">{t('shared.selected', { count })}</span>
+      <span className="wb-share-count" role="status">{t('shared.selected', { count })}</span>
       <span className="wb-field-hint">{t('shared.pickHint')}</span>
       <span className="wb-header-spacer" />
       <Button variant="ghost" onClick={onToggleAll} disabled={total === 0}>
