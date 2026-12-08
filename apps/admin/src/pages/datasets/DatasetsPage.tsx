@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useSearchParams } from 'react-router-dom'
 import {
   Button,
   EmptyState,
@@ -34,28 +35,42 @@ export function DatasetsPage() {
   const [creating, setCreating] = useState(false)
   const [editTarget, setEditTarget] = useState<Dataset | null>(null)
 
-  const [domainId, setDomainId] = useState<string>()
+  const [params, setParams] = useSearchParams()
+  const domainId = params.get('domain') ?? undefined
   const [domainDialog, setDomainDialog] = useState<DatasetDomain | 'new'>()
   const [accessDomain, setAccessDomain] = useState<DatasetDomain>()
   const domainQuery = useQuery({ queryKey: ['dataset-domains', 'admin'], queryFn: api.listDatasetDomains })
   const canCreate = can('data:datasets:create')
   const canUpdate = can('data:datasets:update')
   const domain = domainQuery.data?.items.find((item) => item.id === domainId)
-  const [search, setSearch] = useState('')
-  const [debounced, setDebounced] = useState('')
-  const [page, setPage] = useState(1)
+  const search = params.get('q') ?? ''
+  const [debounced, setDebounced] = useState(search.trim())
+  const page = Math.max(1, Number.parseInt(params.get('page') ?? '', 10) || 1)
   const [deleteTarget, setDeleteTarget] = useState<Dataset | null>(null)
 
   const selectDomain = (id: string | undefined) => {
-    setDomainId(id)
-    setPage(1)
+    const next = new URLSearchParams(params)
+    if (id === undefined) next.delete('domain')
+    else next.set('domain', id)
+    next.delete('page')
+    setParams(next)
+  }
+  const setSearch = (value: string) => {
+    const next = new URLSearchParams(params)
+    if (value.trim()) next.set('q', value)
+    else next.delete('q')
+    next.delete('page')
+    setParams(next, { replace: true })
+  }
+  const setPage = (value: number) => {
+    const next = new URLSearchParams(params)
+    if (value > 1) next.set('page', String(value))
+    else next.delete('page')
+    setParams(next)
   }
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setDebounced(search.trim())
-      setPage(1)
-    }, 280)
+    const timer = window.setTimeout(() => setDebounced(search.trim()), 280)
     return () => window.clearTimeout(timer)
   }, [search])
 
