@@ -1231,6 +1231,7 @@ export const zh: Record<MessageKey, string> = {
   'workbench.linkedChannel': '关联渠道',
   'workbench.retrySubmission': '用原请求重试',
   'workbench.loadRetry': '重试加载',
+  'workbench.loadingConversation': '正在加载对话…',
   'workbench.waitingExecution': '等待执行…',
   'workbench.executionFailed': '执行失败',
   'workbench.executionInterrupted': '执行中断',

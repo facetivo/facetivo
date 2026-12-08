@@ -5,7 +5,7 @@ import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useStat
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { AssistantRuntimeProvider, SelectionToolbarPrimitive, SuggestionPrimitive, ThreadPrimitive, useExternalStoreRuntime } from '@assistant-ui/react'
-import { IconButton, InfoTip, Spinner } from '@console/components/ui'
+import { Button, IconButton, InfoTip, Spinner } from '@console/components/ui'
 import { ArrowUpRightIcon, ChevronDownIcon, ClockIcon, PanelRightIcon, PlusIcon, RobotIcon, ShareIcon, WorkbenchIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import type { Agent, BriefSummary, ChatMessage, Preset } from '@console/types'
@@ -711,7 +711,7 @@ function ConversationPage({ scope, activeId, store, state }: {
           aria-label={t('workbench.history')} title={t('workbench.history')}><ClockIcon size={16} /></Link>}
       panel={activeId ? <ConversationHistory activeId={activeId} /> : undefined}>
       <ThreadPrimitive.Root className="wb-conversation wb-content-chat wb-aui-thread aui-thread" data-new={!activeId || undefined} data-stream-paused={state.connection !== 'connected' || undefined} style={artifactOnly ? { display: 'none' } : undefined}>
-        {connectionLabel ? <div className="wb-connection-state aui-connection" data-state={state.connection} role="status">
+        {snapshot && connectionLabel ? <div className="wb-connection-state aui-connection" data-state={state.connection} role="status">
           {connectionLabel}{state.error ? <span>{errorText(state.error)}</span> : null}
           <button type="button" onClick={store.reconnect}>{t('workbench.reconnect')}</button>
         </div> : null}
@@ -724,8 +724,10 @@ function ConversationPage({ scope, activeId, store, state }: {
         <div style={{ position: 'relative', display: 'flex', flex: 1, minHeight: 0 }}>
         <ThreadPrimitive.Viewport className="wb-scroll wb-aui-viewport aui-viewport" autoScroll turnAnchor="bottom" scrollToBottomOnRunStart={false}>
           <div className={showThread ? 'wb-thread' : 'wb-landing'}>
-            {activeId && !snapshot ? <div className="wb-blank">{state.error ? <div role="alert">{errorText(state.error)}
-              <button type="button" onClick={store.reconnect}>{t('workbench.loadRetry')}</button></div> : <Spinner />}</div> : <>
+            {activeId && !snapshot ? <div className="wb-blank wb-conversation-load">{state.error ? <>
+              <p role="alert">{errorText(state.error)}</p>
+              <Button size="sm" onClick={store.reconnect}>{t('workbench.loadRetry')}</Button>
+            </> : <p role="status"><Spinner />{t('workbench.loadingConversation')}</p>}</div> : <>
               {!showThread ? <>
                 <header className="wb-landing-intro">
                   <h2 className="wb-landing-title">{t('workbench.homeTitle')}</h2>

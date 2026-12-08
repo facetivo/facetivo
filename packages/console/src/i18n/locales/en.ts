@@ -1235,6 +1235,7 @@ export const en = {
   'workbench.linkedChannel': 'Linked channel',
   'workbench.retrySubmission': 'Retry the same request',
   'workbench.loadRetry': 'Retry loading',
+  'workbench.loadingConversation': 'Loading conversation…',
   'workbench.waitingExecution': 'Waiting to start…',
   'workbench.executionFailed': 'Execution failed',
   'workbench.executionInterrupted': 'Execution interrupted',
