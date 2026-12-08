@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Field, Input, Modal, Select, Tabs, Toggle } from '@console/components/ui'
 import { CloseIcon } from '@console/components/icons'
@@ -17,6 +17,7 @@ import type {
 } from '@console/types'
 import { DataSourceProbeResult } from './DataSourceProbeResult'
 import { DatasetDomainPrincipalPicker, principalKey } from '../../pages/datasets/DatasetDomainPrincipalPicker'
+import { AdminLoadError, AdminLoading } from '../AdminQueryFeedback'
 
 export function DataSourceDialog({
   source,
@@ -53,8 +54,7 @@ export function DataSourceDialog({
   // nobody reads to the end.
   const [tab, setTab] = useState<'connection' | 'access'>('connection')
   const [restricted, setRestricted] = useState(source?.restricted ?? false)
-  const [grants, setGrants] = useState<DatasourceGrant[]>([])
-  const [grantsTouched, setGrantsTouched] = useState(false)
+  const [grantEdits, setGrantEdits] = useState<DatasourceGrant[]>()
   const [fields, setFields] = useState<Record<string, string>>({})
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
@@ -96,26 +96,13 @@ export function DataSourceDialog({
     queryFn: () => api.dataSourceGrants(source!.id),
     enabled: Boolean(source) && restricted,
   })
-  useEffect(() => {
-    if (!grantQuery.data) return
-    setGrants(grantQuery.data.grants)
-    setGrantsTouched(false)
-  }, [grantQuery.data])
-
+  const grants = grantEdits ?? grantQuery.data?.grants ?? []
   const granted = new Set(grants.map(principalKey))
   const addGrant = (grant: DatasourceGrant) => {
-    setGrants((current) => current.some((item) => principalKey(item) === principalKey(grant))
-      ? current : [...current, grant])
-    setGrantsTouched(true)
+    if (!granted.has(principalKey(grant))) setGrantEdits([...grants, grant])
   }
   const removeGrant = (drop: DatasourceGrant) => {
-    setGrants((current) =>
-      current.filter(
-        (grant) =>
-          !(grant.principalType === drop.principalType && grant.principalId === drop.principalId),
-      ),
-    )
-    setGrantsTouched(true)
+    setGrantEdits(grants.filter((grant) => principalKey(grant) !== principalKey(drop)))
   }
 
   const validation = {
@@ -158,7 +145,7 @@ export function DataSourceDialog({
         await api.updateDataSource(source.id, payload)
         // After the connection, and only if the list changed: a failed patch must not leave a
         // grant list behind that belongs to a switch nobody turned on.
-        if (grantsTouched) {
+        if (grantEdits) {
           await api.setDataSourceGrants(source.id, grants)
           // The list was read when this dialog opened, and this dialog does not unmount when it
           // closes — without this, reopening it shows what was there before the save.
@@ -427,7 +414,9 @@ export function DataSourceDialog({
         {restricted ? (
           <div className="detail-body">
             <p className="grant-note">{t('datasource.restrictedHint')}</p>
-            {source ? (
+            {source && grantQuery.isPending ? <AdminLoading /> : source && grantQuery.isError && !grantQuery.data ? (
+              <AdminLoadError error={grantQuery.error} retrying={grantQuery.isFetching} retry={() => void grantQuery.refetch()} />
+            ) : source ? (
               <ul className="grant-list">
                 {grants.map((grant) => (
                   <li key={`${grant.principalType}:${grant.principalId}`} className="grant-chip">
