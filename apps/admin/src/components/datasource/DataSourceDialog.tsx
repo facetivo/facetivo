@@ -18,6 +18,7 @@ import type {
 import { DataSourceProbeResult } from './DataSourceProbeResult'
 import { DatasetDomainPrincipalPicker, principalKey } from '../../pages/datasets/DatasetDomainPrincipalPicker'
 import { AdminLoadError, AdminLoading } from '../AdminQueryFeedback'
+import { useDraftDismissal } from '../useDraftDismissal'
 
 export function DataSourceDialog({
   source,
@@ -98,6 +99,14 @@ export function DataSourceDialog({
   })
   const grants = grantEdits ?? grantQuery.data?.grants ?? []
   const granted = new Set(grants.map(principalKey))
+  const grantsChanged = Boolean(grantEdits && grantQuery.data && (grantEdits.length !== grantQuery.data.grants.length ||
+    grantQuery.data.grants.some((grant) => !granted.has(principalKey(grant)))))
+  const dirty = name !== (source?.name ?? '') || slug !== (source?.slug ?? '') ||
+    engine !== (source?.engine ?? dialects[0]?.key ?? 'mysql') || host !== (source?.host ?? '') ||
+    port !== (source ? String(source.port) : '') || database !== (source?.database ?? '') || catalog !== (source?.catalog ?? '') ||
+    username !== (source?.username ?? '') || Boolean(password) || clearPassword || enabled !== (source?.enabled ?? true) ||
+    restricted !== (source?.restricted ?? false) || grantsChanged
+  const dismissal = useDraftDismissal(dirty, saving, onClose)
   const addGrant = (grant: DatasourceGrant) => {
     if (!granted.has(principalKey(grant))) setGrantEdits([...grants, grant])
   }
@@ -145,7 +154,7 @@ export function DataSourceDialog({
         await api.updateDataSource(source.id, payload)
         // After the connection, and only if the list changed: a failed patch must not leave a
         // grant list behind that belongs to a switch nobody turned on.
-        if (grantEdits) {
+        if (grantsChanged) {
           await api.setDataSourceGrants(source.id, grants)
           // The list was read when this dialog opened, and this dialog does not unmount when it
           // closes — without this, reopening it shows what was there before the save.
@@ -184,11 +193,11 @@ export function DataSourceDialog({
   }
 
   const canWrite = source ? can('data:datasources:update') : can('data:datasources:create')
-  return (
+  return (<>
     <Modal
       open
       busy={saving}
-      onClose={onClose}
+      onClose={dismissal.requestClose}
       size="lg"
       title={source ? source.name : t('datasources.new')}
       description={source ? source.slug : undefined}
@@ -201,7 +210,7 @@ export function DataSourceDialog({
           ) : (
             <span />
           )}
-          <Button variant="ghost" onClick={onClose} disabled={saving}>
+          <Button variant="ghost" onClick={dismissal.requestClose} disabled={saving}>
             {t('common.cancel')}
           </Button>
           <Button variant="primary" loading={saving} disabled={!canWrite} onClick={save}>
@@ -460,5 +469,6 @@ export function DataSourceDialog({
         ) : null}
       </div>
     </Modal>
-  )
+    {dismissal.confirmation}
+  </>)
 }
