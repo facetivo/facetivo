@@ -20,6 +20,14 @@
   white-space: normal;
 }
 
+.admin-overview .cell-user {
+  color: inherit;
+}
+
+.admin-overview .cell-user:hover .cell-name {
+  text-decoration: underline;
+}
+
 @media (max-width: 480px) {
   .admin-overview .kpi-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));

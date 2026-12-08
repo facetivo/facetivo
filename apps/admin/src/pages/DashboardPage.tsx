@@ -1,15 +1,16 @@
 import { useQuery } from '@tanstack/react-query'
-import { Link, useNavigate } from 'react-router-dom'
-import { Avatar, Button, Card, EmptyState, Spinner, StatusBadge } from '@console/components/ui'
+import { Link } from 'react-router-dom'
+import { Avatar, Card, EmptyState, Spinner, StatusBadge } from '@console/components/ui'
 import { RoleBadge } from '../components/RoleBadge'
 import { ArrowUpRightIcon, PlusIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { adminApi as api } from '@console/lib/api'
+import { useAuth } from '@console/state/auth'
 import type { MessageKey } from '@console/i18n/locales'
 
 export function DashboardPage() {
-  const navigate = useNavigate()
   const { t, date, relative } = useI18n()
+  const { can } = useAuth()
   const overview = useQuery({ queryKey: ['overview'], queryFn: api.overview })
   const health = useQuery({ queryKey: ['health'], queryFn: api.health, refetchInterval: 30_000 })
 
@@ -128,14 +129,10 @@ export function DashboardPage() {
             <Link className="link-quiet" to="/users">
               {t('dashboard.allAccounts')} <ArrowUpRightIcon size={12} />
             </Link>
-            <Button
-              size="sm"
-              variant="secondary"
-              icon={<PlusIcon size={13} />}
-              onClick={() => navigate('/users?new=1')}
-            >
+            {can('platform:users:create') ? <Link className="btn btn-secondary btn-sm" to="/users?new=1">
+              <PlusIcon size={13} aria-hidden="true" />
               {t('users.add')}
-            </Button>
+            </Link> : null}
           </div>
         </div>
 
@@ -159,12 +156,12 @@ export function DashboardPage() {
               </thead>
               <tbody>
                 {data.recentUsers.map((row) => (
-                  <tr key={row.id} className="row-clickable" onClick={() => navigate(`/users/${row.id}`)}>
+                  <tr key={row.id}>
                     <td>
-                      <span className="cell-user">
+                      <Link className="cell-user" to={`/users/${row.id}`}>
                         <Avatar name={row.name} size={22} />
                         <span className="cell-name">{row.name}</span>
-                      </span>
+                      </Link>
                     </td>
                     <td className="cell-handle">@{row.username}</td>
                     <td className="cell-muted">{row.email || '—'}</td>
