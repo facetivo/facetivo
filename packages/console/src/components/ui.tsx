@@ -1073,7 +1073,7 @@ export function Menu({
 
   // The panel is portaled to <body>: table cells clip overflow, which would
   // otherwise cut the menu off at the row boundary.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return
 
     // Placed from the panel's own height, not from a guess: a menu that grows (a setting
@@ -1084,20 +1084,20 @@ export function Menu({
       if (!rect) return
       const width = menuRef.current?.offsetWidth ?? panelWidth
       const height = menuRef.current?.offsetHeight ?? 160
+      const lastTop = window.innerHeight - 8 - height
+      const lastLeft = window.innerWidth - 8 - width
+      let preferredTop: number
+      let preferredLeft: number
       if (side === 'right') {
-        const left = rect.right + 6
-        const flip = left + width > window.innerWidth - 8
-        setPosition({
-          top: Math.max(8, Math.min(rect.top - 4, window.innerHeight - 8 - height)),
-          left: flip ? Math.max(8, rect.left - 6 - width) : left,
-        })
-        return
+        preferredTop = rect.top - 4
+        preferredLeft = rect.right + 6 <= lastLeft ? rect.right + 6 : rect.left - 6 - width
+      } else {
+        preferredTop = rect.bottom + 4 <= lastTop ? rect.bottom + 4 : rect.top - 4 - height
+        preferredLeft = align === 'start' ? rect.left : rect.right - width
       }
-      const below = rect.bottom + 4 + height <= window.innerHeight - 8
-      setPosition({
-        top: below ? rect.bottom + 4 : Math.max(8, rect.top - 4 - height),
-        left: Math.max(8, Math.min(align === 'start' ? rect.left : rect.right - width, window.innerWidth - 8 - width)),
-      })
+      const top = Math.max(8, Math.min(preferredTop, lastTop))
+      const left = Math.max(8, Math.min(preferredLeft, lastLeft))
+      setPosition((previous) => previous.top === top && previous.left === left ? previous : { top, left })
     }
     place()
     ;(entryFocus.current === 'last' ? menuButtons().at(-1) : menuButtons()[0])?.focus()
@@ -1110,10 +1110,13 @@ export function Menu({
     document.addEventListener('mousedown', onPointerDown)
     window.addEventListener('scroll', place, true)
     window.addEventListener('resize', place)
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(place)
+    if (menuRef.current) observer?.observe(menuRef.current)
     return () => {
       document.removeEventListener('mousedown', onPointerDown)
       window.removeEventListener('scroll', place, true)
       window.removeEventListener('resize', place)
+      observer?.disconnect()
     }
   }, [open, panelWidth, side, align])
 

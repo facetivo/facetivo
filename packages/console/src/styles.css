@@ -2315,7 +2315,10 @@ select:focus-visible {
   top: auto;
   right: auto;
   z-index: 70;
-  min-width: 11.5rem;
+  min-width: min(11.5rem, calc(100vw - 1rem));
+  max-height: calc(100dvh - 1rem);
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 
 .menu-item {
