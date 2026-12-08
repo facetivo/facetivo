@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Avatar, Button, Field, Input, Modal, Pagination, Spinner, Tabs, Toggle } from '@console/components/ui'
+import { Avatar, Button, Field, Input, Modal, Pagination, Tabs, Toggle } from '@console/components/ui'
 import { useContentLanguage } from '@console/state/contentLanguage'
 import { LocalizedContent } from '@console/components/LocalizedContent'
 import { roleText, roleTranslation } from '../../state/roles'
@@ -311,10 +311,9 @@ export function RoleDialog({
               </div>
             ) : null}
 
-            {membersQuery.isPending ? (
-              <div className="panel-loading">
-                <Spinner />
-              </div>
+            {membersQuery.isPending ? <AdminLoading /> : membersQuery.isError ? (
+              <AdminLoadError error={membersQuery.error} retrying={membersQuery.isFetching}
+                retry={() => void membersQuery.refetch()} />
             ) : (membersQuery.data?.items ?? []).length === 0 ? (
               <p className="field-hint">
                 {canAssign ? t('access.addMemberHint') : t('access.noMembers')}

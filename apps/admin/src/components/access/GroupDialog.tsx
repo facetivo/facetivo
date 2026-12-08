@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
-import { Avatar, Button, Field, Input, Modal, Spinner, Tabs } from '@console/components/ui'
+import { Avatar, Button, Field, Input, Modal, Tabs } from '@console/components/ui'
 import { PlusIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { ApiError, adminApi as api } from '@console/lib/api'
 import { useToast } from '@console/state/toast'
 import type { Group, UpdateGroupPayload, User } from '@console/types'
+import { AdminLoadError, AdminLoading } from '../AdminQueryFeedback'
 
 type Tab = 'members' | 'details'
 
@@ -286,10 +287,9 @@ export function GroupDialog({
               </div>
             ) : null}
 
-            {membersQuery.isPending ? (
-              <div className="panel-loading">
-                <Spinner />
-              </div>
+            {membersQuery.isPending ? <AdminLoading /> : membersQuery.isError && !membersQuery.data ? (
+              <AdminLoadError error={membersQuery.error} retrying={membersQuery.isFetching}
+                retry={() => void membersQuery.refetch()} />
             ) : members.length === 0 ? (
               <p className="field-hint">{t('access.noMembers')}</p>
             ) : (
@@ -341,7 +341,9 @@ export function GroupDialog({
                     )
                   })}
                 </div>
-                {membersQuery.hasNextPage ? <Button type="button" size="sm" loading={membersQuery.isFetchingNextPage}
+                {membersQuery.isFetchNextPageError ? <AdminLoadError error={membersQuery.error} retrying={membersQuery.isFetchingNextPage}
+                  retry={() => void membersQuery.fetchNextPage({ cancelRefetch: false })} />
+                  : membersQuery.hasNextPage ? <Button type="button" size="sm" loading={membersQuery.isFetchingNextPage}
                   onClick={() => void membersQuery.fetchNextPage({ cancelRefetch: false })}>{t('common.loadMore')}</Button> : null}
               </div>
             )}
