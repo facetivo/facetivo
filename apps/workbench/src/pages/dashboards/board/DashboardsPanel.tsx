@@ -2,7 +2,7 @@ import { useId, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useLocation } from 'react-router-dom'
 import { ChevronDownIcon, ChevronRightIcon, DashboardIcon, FolderIcon, PlusIcon } from '@console/components/icons'
-import { Button, EmptyState, Field, Input, Menu, Modal, Spinner } from '@console/components/ui'
+import { Button, EmptyState, Field, Input, Menu, Modal, Select, Spinner } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { useToast } from '@console/state/toast'
 import type { DashboardFolder, DashboardSummary } from '@console/types'
@@ -69,6 +69,7 @@ export default function DashboardsPanel({
   const [pending, setPending] = useState(false)
   const [problem, setProblem] = useState('')
   const [deleting, setDeleting] = useState<DashboardFolder | null>(null)
+  const [moving, setMoving] = useState<{ board: DashboardSummary; folderId: string } | null>(null)
   const run = async (action: () => Promise<void>, errorTitle?: string): Promise<boolean> => {
     if (pending) return false
     setPending(true)
@@ -87,6 +88,18 @@ export default function DashboardsPanel({
   const [over, setOver] = useState<string | 'top' | null>(null)
 
   const foldersById = new Map(folders.map((folder) => [folder.id, folder]))
+  const eligibleFolders = moving ? folders.filter((folder) => (folder.groupId ?? '') === (moving.board.groupId ?? '')) : []
+  const folderPath = (folder: DashboardFolder) => {
+    const names = [folder.name]
+    const seen = new Set([folder.id])
+    let parent = folder.parentId && foldersById.get(folder.parentId)
+    while (parent && !seen.has(parent.id)) {
+      names.unshift(parent.name)
+      seen.add(parent.id)
+      parent = parent.parentId && foldersById.get(parent.parentId)
+    }
+    return names.join(' / ')
+  }
   const ancestorsOf = (boards: DashboardSummary[]) => {
     const ancestors = new Set<string>()
     for (const board of boards) {
@@ -156,6 +169,12 @@ export default function DashboardsPanel({
         {index ? (one.published === false ? <span className="wb-directory-entry-meta">{t('dashboards.boardDraftStatus')}</span> :
           <time className="wb-directory-entry-meta" dateTime={one.updatedAt}>{new Date(one.updatedAt).toLocaleDateString(locale)}</time>) : null}
       </Link>
+      {!readOnly && folders.length > 0 ? <Menu label={t('dashboards.folderActions', { name: one.name })} triggerClassName="wb-dashboard-folder-action" items={[{
+        label: t('dashboards.moveDashboard'),
+        icon: <FolderIcon size={15} aria-hidden="true" />,
+        disabled: pending,
+        onSelect: () => { setProblem(''); setMoving({ board: one, folderId: one.folderId ?? '' }) },
+      }]} /> : null}
     </div>
   )
 
@@ -241,7 +260,7 @@ export default function DashboardsPanel({
         createSlot
       ) : null}
       {!readOnly && pending ? <p className="field-hint" role="status">{t('dashboards.saving')}</p> : null}
-      {!readOnly && problem && !naming && !deleting ? <p className="field-error" role="alert">{problem}</p> : null}
+      {!readOnly && problem && !naming && !deleting && !moving ? <p className="field-error" role="alert">{problem}</p> : null}
       {error ? <div className="content"><p className="field-error">{error instanceof Error ? error.message : String(error)}</p></div> : loading ? (
         <div className="panel-loading">
           <Spinner />
@@ -274,6 +293,33 @@ export default function DashboardsPanel({
         </div>
       )}
 
+      <Modal open={!readOnly && moving !== null} busy={pending} title={t('dashboards.moveDashboard')} description={moving?.board.name}
+        onClose={() => setMoving(null)} footer={<>
+          <Button variant="ghost" disabled={pending} onClick={() => setMoving(null)}>{t('common.cancel')}</Button>
+          <Button type="submit" form={`${directoryId}-move`} variant="primary" loading={pending}
+            disabled={!moving || moving.folderId === (moving.board.folderId ?? '')}>{t('dashboards.moveAction')}</Button>
+        </>}>
+        {moving ? <form id={`${directoryId}-move`} onSubmit={async (event) => {
+          event.preventDefault()
+          const { board, folderId } = moving
+          if (folderId === (board.folderId ?? '')) return
+          if (await run(() => onMove(board.id, folderId || null))) {
+            if (folderId) setFolderOpen(folderId, true)
+            setMoving(null)
+          }
+        }}>
+          <Field label={t('dashboards.moveDestination')}>
+            <Select name="folderId" value={moving.folderId} disabled={pending} onChange={(event) => {
+              setMoving({ ...moving, folderId: event.target.value })
+              setProblem('')
+            }}>
+              <option value="">{t('dashboards.rootFolder')}</option>
+              {eligibleFolders.map((folder) => <option key={folder.id} value={folder.id}>{folderPath(folder)}</option>)}
+            </Select>
+          </Field>
+          {problem ? <p className="field-error" role="alert">{problem}</p> : null}
+        </form> : null}
+      </Modal>
       <Modal
         open={!readOnly && naming !== null}
         onClose={() => { if (!pending) setNaming(null) }}

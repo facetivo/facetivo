@@ -64,6 +64,10 @@
   text-decoration: none;
 }
 
+.wb-dashboard-content .wb-row .wb-dashboard-folder-action {
+  visibility: visible;
+}
+
 .wb-dashboard-flow {
   container: dashboard-canvas / inline-size;
   flex: 1;
