@@ -86,35 +86,40 @@ export default function ChatComposer({
   const active = commands.length > 0 && !pending
   const handbookDisabled = busy || inFlight || Boolean(pending)
   const signature = commands.map((one) => one.key).join()
-  const dragEnd = useRef<(() => void) | null>(null)
-  useEffect(() => () => dragEnd.current?.(), [])
+  const drag = useRef<{ pointer: number; start: number; height: number; min: number; max: number } | null>(null)
   useEffect(() => setMatchIndex(0), [signature])
 
-  const changeHeight = (next: number) => {
+  const dimensions = () => {
     const box = boxRef.current
     const input = box?.querySelector<HTMLElement>('.wb-rich-input')
-    const minimum = Math.max(96, box && input ? (parseFloat(getComputedStyle(input).minHeight) || 0) + box.offsetHeight - input.offsetHeight : 96)
-    setHeight(Math.max(minimum, Math.min(window.innerHeight * 0.6, next)))
+    const min = Math.max(96, box && input ? (parseFloat(getComputedStyle(input).minHeight) || 0) + box.offsetHeight - input.offsetHeight : 96)
+    return { min, max: Math.max(min, Math.floor(window.innerHeight * 0.6)), height: box?.offsetHeight ?? 96 }
   }
 
-  const resize = (event: React.PointerEvent<HTMLDivElement>) => {
-    event.preventDefault()
-    dragEnd.current?.()
-    const start = event.clientY
-    const from = boxRef.current?.offsetHeight ?? 96
-    const move = (next: PointerEvent) => changeHeight(from + start - next.clientY)
-    const end = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', end); dragEnd.current = null }
-    dragEnd.current = end
-    window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', end)
+  const changeHeight = (next: number, { min, max }: ReturnType<typeof dimensions>) => {
+    setHeight(Math.max(min, Math.min(max, next)))
+  }
+  const endDrag = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (drag.current?.pointer === event.pointerId) drag.current = null
   }
   const choose = () => `/${commands[matchIndex]?.key ?? commands[0].key}`
   return <>
     <div className="wb-composer-handle" role="separator" aria-orientation="horizontal" aria-label={t('workbench.resizeComposer')}
-      tabIndex={0} onPointerDown={resize} onKeyDown={(event) => {
-        if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+      tabIndex={0} onPointerDown={(event) => {
+        if (!event.isPrimary || event.button !== 0 || drag.current) return
         event.preventDefault()
-        changeHeight((boxRef.current?.offsetHeight ?? 96) + (event.key === 'ArrowUp' ? 24 : -24))
+        event.currentTarget.setPointerCapture(event.pointerId)
+        drag.current = { pointer: event.pointerId, start: event.clientY, ...dimensions() }
+      }} onPointerMove={(event) => {
+        const activeDrag = drag.current
+        if (activeDrag?.pointer === event.pointerId) changeHeight(activeDrag.height + activeDrag.start - event.clientY, activeDrag)
+      }} onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag}
+      onKeyDown={(event) => {
+        if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
+        event.preventDefault()
+        const size = dimensions()
+        const next = event.key === 'Home' ? size.min : event.key === 'End' ? size.max : size.height + (event.key === 'ArrowUp' ? 24 : -24)
+        changeHeight(next, size)
       }} />
     <ComposerPrimitive.Root className="wb-composer wb-aui-composer aui-composer" ref={boxRef} style={height ? { height } : undefined}>
       <div className="wb-composer-references">
