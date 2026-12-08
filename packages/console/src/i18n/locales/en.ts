@@ -1417,6 +1417,7 @@ export const en = {
   'docs.outlineEnd': 'At the end',
   'agents.title': 'Agents',
   'agents.new': 'New agent',
+  'agents.create': 'Create agent',
   'agents.newTitle': 'New agent',
   'agents.editTitle': 'Edit agent',
   'agents.search': 'Search agents',

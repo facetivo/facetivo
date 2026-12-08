@@ -1409,6 +1409,7 @@ export const zh: Record<MessageKey, string> = {
   'docs.outlineEnd': '放在末尾',
   'agents.title': 'Agents',
   'agents.new': '新建 Agent',
+  'agents.create': '创建 Agent',
   'agents.newTitle': '新建 Agent',
   'agents.editTitle': '编辑 Agent',
   'agents.search': '搜索 Agent',

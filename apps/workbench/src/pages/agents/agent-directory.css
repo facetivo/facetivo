@@ -12,3 +12,7 @@
   block-size: var(--wb-control-height);
   border-radius: var(--theme-control-radius);
 }
+
+.agent-directory-onboarding .empty-mark {
+  display: none;
+}

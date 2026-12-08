@@ -5,10 +5,10 @@ import { workbenchApi as api } from '@console/lib/api'
 import { collectPages } from '@console/lib/pages'
 import { useI18n } from '@console/i18n'
 import { localizedText } from '@console/lib/text'
-import { Button } from '@console/components/ui'
+import { Button, EmptyState } from '@console/components/ui'
 import { PlusIcon } from '@console/components/icons'
 import { DiscardChangesDialog } from '../../components/DiscardChangesDialog'
-import { ResourceDirectory, ResourceDirectoryLink } from '../../components/ResourceDirectory'
+import { DirectoryResults, DirectoryToolbar, ResourceDirectoryLink } from '../../components/ResourceDirectory'
 import LoadMore from '../../components/LoadMore'
 import AgentEditor, { type AgentTab } from '../../components/agents/AgentEditor'
 import AgentGlyph from '../../components/agents/AgentGlyph'
@@ -62,6 +62,9 @@ export function AgentsPage() {
   })
   const agents = useLoaded(agentsQuery.data)
   const nextPageError = agentsQuery.isFetchNextPageError
+  const hasSearch = Boolean(search.trim() || query)
+  const emptyCatalog = agentsQuery.isSuccess && !agents.length && !hasSearch
+  const showDirectory = hasSearch || agents.length > 0
   const homeName = space.personal ? t('spaces.personal') : space.group?.name || space.key
   const creating = agentId === 'new'
   const requestedTab = params.get('tab')
@@ -91,15 +94,20 @@ export function AgentsPage() {
         onOpenChange={setOpen}
         headSlot={head}
         head={agentId ? null : <h1 className="wb-page-title">{t('agents.title')}</h1>}
-        panel={
-          <ResourceDirectory columns={{ name: t('agents.name'), detail: t('agents.description') }}
+        panel={<div className="resource-directory">
+          {showDirectory ? <DirectoryToolbar value={search} onChange={setSearch} placeholder={t('agents.search')}
             controls={!creating ? <Button className="agent-directory-create" variant={agentId ? 'secondary' : 'primary'} size="sm"
               iconLabel={t('agents.new')} icon={<PlusIcon size={16} />} onClick={openNewAgent} /> : null}
-            placeholder={t('agents.search')}
-            search={search} onSearch={setSearch} pending={agentsQuery.isPending}
+          /> : null}
+          <DirectoryResults columns={agents.length ? { name: t('agents.name'), detail: t('agents.description') } : undefined}
+            pending={agentsQuery.isPending}
             error={agentsQuery.isError && !nextPageError ? errorText(agentsQuery.error) : undefined}
             onRetry={() => void agentsQuery.refetch()}
-            empty={!agents.length ? t(query ? 'agents.emptyFiltered' : 'agents.emptyTitle') : undefined}>
+            empty={hasSearch && !agents.length ? t('agents.emptyFiltered') : undefined}>
+            {emptyCatalog && !agentId ? <div className="agent-directory-onboarding">
+              <EmptyState title={t('agents.emptyTitle')} description={t('agents.emptyDescription')}
+                action={<Button variant="primary" onClick={openNewAgent}>{t('agents.create')}</Button>} />
+            </div> : null}
             {agents.map((agent) => {
               const name = localizedText(agent.name, agent.defaultLocale, locale)
               const description = localizedText(agent.description, agent.defaultLocale, locale)
@@ -114,8 +122,8 @@ export function AgentsPage() {
               <Button size="sm" onClick={() => void agentsQuery.fetchNextPage()}>{t('common.retry')}</Button>
             </div> : agentsQuery.hasNextPage ? <LoadMore fetching={agentsQuery.isFetchingNextPage}
               onReach={() => void agentsQuery.fetchNextPage()} /> : null}
-          </ResourceDirectory>
-        }
+          </DirectoryResults>
+        </div>}
       >
         {agentId ? (
           <AgentEditor
