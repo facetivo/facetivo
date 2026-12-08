@@ -5117,7 +5117,6 @@
 .automation-connection { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; border-radius: 0.65rem; padding: 0.75rem 1rem; margin-bottom: 1.5rem; font-size: 0.84rem; background: rgb(var(--surface-secondary)); }
 .automation-connection-connected { color: rgb(var(--status-positive)); }
 .automation-connection-error { color: rgb(var(--text-destructive)); }
-.automation-warning { border-left: 3px solid rgb(var(--amber-500)); padding: 0.75rem 1rem; background: rgb(var(--surface-secondary)); border-radius: 0.2rem 0.65rem 0.65rem 0.2rem; font-size: 0.85rem; line-height: 1.5; }
 .automation-link { width: fit-content; color: rgb(var(--link)); font-size: 0.84rem; text-decoration: none; }
 .automation-link:hover { text-decoration: underline; }
 .connector-content .automation-heading { margin-bottom: 1.25rem; }
