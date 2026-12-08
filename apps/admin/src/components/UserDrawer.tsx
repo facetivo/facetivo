@@ -6,6 +6,7 @@ import { passwordProblem, validateFields } from '@console/lib/validation'
 import { useAuth } from '@console/state/auth'
 import { AlertIcon, TrashIcon } from '@console/components/icons'
 import { Avatar, Button, Drawer, Field, Input, Select, StatusBadge } from '@console/components/ui'
+import { useDraftDismissal } from './useDraftDismissal'
 import type {
   CreateUserPayload,
   RoleInfo,
@@ -54,11 +55,15 @@ export function UserDrawer({
   const [subject, setSubject] = useState(user?.subject ?? '')
   const [password, setPassword] = useState('')
   const [pickedRole, setRole] = useState<RoleKey | undefined>(user?.role)
-  const role = pickedRole ?? roles.find((item) => item.isDefault)?.key ?? 'member'
+  const initialRole = user?.role ?? roles.find((item) => item.isDefault)?.key ?? 'member'
+  const role = pickedRole ?? initialRole
   const [status, setStatus] = useState<UserStatus>(user?.status ?? 'active')
   const [fields, setFields] = useState<Record<string, string>>({})
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const dirty = name !== (user?.name ?? '') || username !== (user?.username ?? '') || email !== (user?.email ?? '') ||
+    subject !== (user?.subject ?? '') || Boolean(password) || role !== initialRole || status !== (user?.status ?? 'active')
+  const dismissal = useDraftDismissal(dirty, saving, onClose)
 
   const canGrantOwner = actorRole === 'owner'
   const isSelf = mode === 'edit' && user?.id === actorId
@@ -106,11 +111,11 @@ export function UserDrawer({
     }
   }
 
-  return (
+  return (<>
     <Drawer
       open
       busy={saving}
-      onClose={onClose}
+      onClose={dismissal.requestClose}
       title={mode === 'create' ? t('drawer.newTitle') : t('drawer.editTitle')}
       description={
         mode === 'create' ? t('drawer.newDescription') : `@${user?.username}`
@@ -131,7 +136,7 @@ export function UserDrawer({
             <span />
           )}
           <div className="footer-actions">
-            <Button variant="ghost" onClick={onClose} disabled={saving}>
+            <Button variant="ghost" onClick={dismissal.requestClose} disabled={saving}>
               {t('common.cancel')}
             </Button>
             <Button variant="primary" type="submit" form="user-form" loading={saving}>
@@ -319,5 +324,6 @@ export function UserDrawer({
         ) : null}
       </form>
     </Drawer>
-  )
+    {dismissal.confirmation}
+  </>)
 }
