@@ -3,10 +3,11 @@ import { useQuery } from '@tanstack/react-query'
 import { EmptyState, Modal } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { useAuth } from '@console/state/auth'
-import { useNavigate } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { adminApi as api } from '@console/lib/api'
 import { SessionTrail } from '../../components/SessionTrail'
 import { AdminLoadError, AdminLoading } from '../../components/AdminQueryFeedback'
+import { insightsRange } from '../observability/insightsRange'
 
 /** Seconds, because a page is read for seconds. */
 function seconds(milliseconds: number | null | undefined): string {
@@ -20,21 +21,23 @@ function seconds(milliseconds: number | null | undefined): string {
  * separately — without the heavier one the page still says how much, and why it stops there.
  */
 export function PersonPage({ actorId, name }: { actorId: string; name: string }) {
-  const { t, dateTime } = useI18n()
+  const { t, dateTime, locale } = useI18n()
   const { can } = useAuth()
-  const navigate = useNavigate()
+  const [params] = useSearchParams()
   const [session, setSession] = useState('')
-  const from = new Date(Date.now() - 30 * 24 * 3600_000).toISOString()
+  const range = insightsRange(params)
+  const from = new Date(Date.now() - range * 24 * 3600_000).toISOString()
+  const windowLabel = new Intl.NumberFormat(locale, { style: 'unit', unit: 'day', unitDisplay: 'long' }).format(range)
 
   const maySeePeople = can('analytics:people')
   const maySeeSessions = can('analytics:sessions')
   const detail = useQuery({
-    queryKey: ['personDetail', actorId],
+    queryKey: ['personDetail', actorId, range],
     queryFn: () => api.personDetail(actorId, { from }),
     enabled: Boolean(actorId) && maySeePeople,
   })
   const visits = useQuery({
-    queryKey: ['personSessions', actorId],
+    queryKey: ['personSessions', actorId, range],
     queryFn: () => api.sessions({ actor: actorId, from }),
     enabled: Boolean(actorId) && maySeePeople && maySeeSessions,
   })
@@ -50,9 +53,9 @@ export function PersonPage({ actorId, name }: { actorId: string; name: string })
 
   return (
     <div className="section">
-      <button type="button" className="insight-back" onClick={() => navigate('/insights')}>
+      <Link className="insight-back" to={range === 30 ? '/insights' : `/insights?days=${range}`}>
         ← {t('insights.backToOverview')}
-      </button>
+      </Link>
       <div className="insight-bar">
         <div className="insight-stat">
           <span className="insight-stat-label">{t('insights.who')}</span>
@@ -61,7 +64,7 @@ export function PersonPage({ actorId, name }: { actorId: string; name: string })
         <div className="insight-stat">
           <span className="insight-stat-label">{t('insights.visitsCount')}</span>
           <span className="insight-stat-value">{facts?.sessions ?? '—'}</span>
-          <span className="insight-stat-note">{t('insights.last30')}</span>
+          <span className="insight-stat-note">{windowLabel}</span>
         </div>
         <div className="insight-stat">
           <span className="insight-stat-label">{t('insights.read')}</span>

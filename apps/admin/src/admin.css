@@ -44,6 +44,15 @@
   overflow-wrap: anywhere;
 }
 
+.insight-range button {
+  min-height: 2rem;
+}
+
+.insight-range button[aria-pressed="true"] {
+  border-color: var(--cui-color-text-primary);
+  color: var(--cui-color-text-primary);
+}
+
 @media (max-width: 480px) {
   .admin-overview .kpi-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));

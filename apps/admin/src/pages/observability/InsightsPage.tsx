@@ -1,14 +1,11 @@
-import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Combobox, EmptyState } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { useAuth } from '@console/state/auth'
 import { adminApi as api, ApiError } from '@console/lib/api'
 import { AdminLoadError, AdminLoading } from '../../components/AdminQueryFeedback'
-
-const RANGES = [7, 30, 90] as const
-type Range = (typeof RANGES)[number]
+import { INSIGHTS_RANGES, insightsRange } from './insightsRange'
 
 /** Seconds, because a page is read for seconds and "12345ms" is not a duration anybody reads. */
 function seconds(milliseconds: number | null | undefined): string {
@@ -21,12 +18,14 @@ function seconds(milliseconds: number | null | undefined): string {
  * How the product is used, in aggregate. The page counts people; the filter is the way into one.
  */
 export function InsightsPage() {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const { can } = useAuth()
   const navigate = useNavigate()
   // A heavier grant than the aggregate: without it the picker is not drawn.
   const maySeePeople = can('analytics:people')
-  const [range, setRange] = useState<Range>(30)
+  const [params, setParams] = useSearchParams()
+  const range = insightsRange(params)
+  const labelDays = new Intl.NumberFormat(locale, { style: 'unit', unit: 'day', unitDisplay: 'long' })
 
   const from = new Date(Date.now() - range * 24 * 3600_000).toISOString()
   const insights = useQuery({
@@ -80,7 +79,7 @@ export function InsightsPage() {
               disabled={people.isPending || people.isError}
               onChange={(actorId) => {
                 const picked = (people.data?.items ?? []).find((one) => one.actorId === actorId)
-                if (picked) navigate(`/insights/person/${picked.actorId}?name=${encodeURIComponent(picked.name)}`)
+                if (picked) navigate(`/insights/person/${encodeURIComponent(picked.actorId)}?${new URLSearchParams({ name: picked.name, days: String(range) })}`)
               }}
               options={(people.data?.items ?? []).map((one) => ({
                 value: one.actorId,
@@ -90,13 +89,13 @@ export function InsightsPage() {
             />
           ) : null}
           <div className="insight-range">
-            {RANGES.map((days) => (
+            {INSIGHTS_RANGES.map((days) => (
               <button
                 key={days}
                 type="button"
+                aria-label={labelDays.format(days)}
                 aria-pressed={days === range}
-                className={days === range ? 'insight-range-on' : undefined}
-                onClick={() => setRange(days)}
+                onClick={() => setParams(days === 30 ? {} : { days: String(days) })}
               >
                 {days}d
               </button>
