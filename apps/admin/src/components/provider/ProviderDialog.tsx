@@ -9,6 +9,7 @@ import { ApiError, adminApi as api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
 import { YamlEditor } from './YamlEditor'
+import { useDraftDismissal } from '../useDraftDismissal'
 import type {
   Provider,
   ProviderKind,
@@ -95,6 +96,11 @@ export function ProviderDialog({
   const [fields, setFields] = useState<Record<string, string>>({})
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const dirty = slug !== (provider?.slug ?? '') || name !== (provider?.name ?? '') ||
+    kind !== (provider?.kind ?? 'openai') || reasoning !== (provider?.reasoning ?? '') || cache !== (provider?.cache ?? false) ||
+    region !== (provider?.region ?? '') || baseUrl !== (provider?.baseUrl ?? '') || Boolean(apiKey) || clearCredential ||
+    enabled !== (provider?.enabled ?? true) || Boolean(modelDraft) || JSON.stringify(models) !== JSON.stringify(provider?.models ?? [])
+  const dismissal = useDraftDismissal(dirty, saving, onClose)
 
   const testMutation = useMutation({ mutationFn: api.testProvider })
   const probe = testMutation.data
@@ -208,11 +214,11 @@ export function ProviderDialog({
   }
 
   const canWrite = provider ? can('ai:providers:update') : can('ai:providers:create')
-  return (
+  return (<>
     <Modal
       open
       busy={saving}
-      onClose={onClose}
+      onClose={dismissal.requestClose}
       size="lg"
       title={provider ? provider.name : t('providers.new')}
       description={provider ? provider.slug : undefined}
@@ -225,7 +231,7 @@ export function ProviderDialog({
           ) : (
             <span />
           )}
-          <Button variant="ghost" onClick={onClose} disabled={saving}>
+          <Button variant="ghost" onClick={dismissal.requestClose} disabled={saving}>
             {t('common.cancel')}
           </Button>
           <Button variant="primary" loading={saving} disabled={!canWrite || (matchesDiscovery && discoverMutation.isPending)} onClick={save}>
@@ -618,5 +624,6 @@ export function ProviderDialog({
         ) : null}
       </fieldset>
     </Modal>
-  )
+    {dismissal.confirmation}
+  </>)
 }
