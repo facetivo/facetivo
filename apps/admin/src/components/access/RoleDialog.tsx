@@ -12,6 +12,7 @@ import { useToast } from '@console/state/toast'
 import { useAuth } from '@console/state/auth'
 import type { RoleInfo, RoleTranslation, User } from '@console/types'
 import { AdminLoadError, AdminLoading } from '../AdminQueryFeedback'
+import { useDraftDismissal } from '../useDraftDismissal'
 
 type Tab = 'members' | 'details' | 'permissions'
 
@@ -136,7 +137,7 @@ export function RoleDialog({
   }))
   const hasName = contentLocale ? Boolean(translations[contentLocale]?.name.trim()) :
     Object.values(translations).some(({ name }) => name.trim())
-  const detailsDirty = Object.keys(changes).length > 0 || isDefault !== role?.isDefault
+  const detailsDirty = key !== (role?.key ?? '') || Object.keys(changes).length > 0 || isDefault !== (role?.isDefault ?? false)
   const originalPermissions = useMemo(
     () => new Set(rolePermissionsQuery.data?.items ?? []),
     [rolePermissionsQuery.data],
@@ -145,6 +146,7 @@ export function RoleDialog({
   const permissionsDirty =
     granted.size !== originalPermissions.size ||
     [...granted].some((item) => !originalPermissions.has(item))
+  const dismissal = useDraftDismissal(open && (detailsDirty || permissionsDirty), saving, onClose)
   const permissionsReady = permissionsQuery.isSuccess && rolePermissionsQuery.isSuccess
   const permissionFailure = permissionsQuery.isError ? permissionsQuery : rolePermissionsQuery.isError ? rolePermissionsQuery : undefined
 
@@ -225,16 +227,17 @@ export function RoleDialog({
       ? (role ? detailsDirty : Boolean(key.trim())) && (hasName || lockedIdentity)
       : permissionsReady && permissionsDirty && !lockedPermissions
 
-  return (
+  return (<>
     <Modal
       open={open}
-      onClose={onClose}
+      busy={saving}
+      onClose={dismissal.requestClose}
       size="lg"
       title={role ? t('access.editRole') : t('access.createRole')}
       description={role ? role.description || role.key : undefined}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose} disabled={saving}>
+          <Button variant="ghost" onClick={dismissal.requestClose} disabled={saving}>
             {t('common.cancel')}
           </Button>
           {tab === 'members' ? null : (
@@ -473,5 +476,6 @@ export function RoleDialog({
         {fields.permissions ? <p className="field-error">{fields.permissions}</p> : null}
       </div>
     </Modal>
-  )
+    {dismissal.confirmation}
+  </>)
 }
