@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { CodeField } from '@console/components/editor/CodeField'
 import { CheckIcon, ChevronDownIcon, DatabaseIcon, PlusIcon, SchemaIcon, SearchIcon, TrashIcon } from '@console/components/icons'
-import { Button, Combobox, Drawer, Field, IconButton, Input, Select, Toggle } from '@console/components/ui'
+import { Button, Combobox, Drawer, Field, IconButton, Input, Modal, Select, Toggle } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { ApiError, adminApi as api } from '@console/lib/api'
 import type { DataSource, DatasetDomainSharding, DatasetShardCoordinate, DatasetShardRoute, DatasetShardTable } from '@console/types'
@@ -32,6 +32,7 @@ export function DatasetDomainShardRouting({ tab, panelId, sources, sourceIds, sh
   const [newTable, setNewTable] = useState('')
   const [addingTable, setAddingTable] = useState(false)
   const [addingSource, setAddingSource] = useState(false)
+  const [pendingSourceRemoval, setPendingSourceRemoval] = useState<{ id: string; name: string; count: number }>()
   const [pickerSourceId, setPickerSourceId] = useState('')
   const [sample, setSample] = useState('')
   const [collapsedSources, setCollapsedSources] = useState<string[]>([])
@@ -93,6 +94,12 @@ export function DatasetDomainShardRouting({ tab, panelId, sources, sourceIds, sh
     onSourceIdsChange(sourceIds.filter(sourceId => sourceId !== id))
     onChange({ ...sharding, tables: Object.fromEntries(Object.entries(groups)
       .map(([name, rows]) => [name, rows.filter(table => table.dataSourceId !== id)])) })
+    setPendingSourceRemoval(undefined)
+    requestAnimationFrame(() => {
+      const button = addSourceButton.current
+      if (button && !button.disabled) button.focus()
+      else allowlistHeading.current?.focus()
+    })
   }
 
   const setTables = (tables: DatasetShardTable[]) =>
@@ -200,7 +207,11 @@ export function DatasetDomainShardRouting({ tab, panelId, sources, sourceIds, sh
                     aria-label={t('datasets.shardConfigureSourceNamed', { name })} disabled={disabled || !source.enabled}
                     onClick={() => setPickerSourceId(sourceId)}>{t('datasets.shardConfigureSource')}</Button> : null}
                   <IconButton type="button" label={t('datasets.shardRemoveSource', { name })} disabled={disabled}
-                    onClick={() => removeSource(sourceId)}><TrashIcon size={14} /></IconButton>
+                    onClick={() => {
+                      const count = allTables.filter(table => table.dataSourceId === sourceId).length
+                      if (count) setPendingSourceRemoval({ id: sourceId, name, count })
+                      else removeSource(sourceId)
+                    }}><TrashIcon size={14} /></IconButton>
                 </div>
                 <div id={bodyId} hidden={!expanded} className="dataset-shard-namespaces">
                   {rows.length ? [...namespaces].map(([namespace, tables]) => <div key={namespace} className="dataset-shard-namespace">
@@ -223,6 +234,14 @@ export function DatasetDomainShardRouting({ tab, panelId, sources, sourceIds, sh
               setCollapsedSources(previous => previous.filter(entry => entry !== pickerSource.id))
               setPickerSourceId('')
             }} onClose={() => setPickerSourceId('')} /> : null}
+          {pendingSourceRemoval ? <Modal open size="sm" title={t('datasets.shardRemoveSourceAction')}
+            description={t('datasets.shardRemoveSourceConfirm', pendingSourceRemoval)}
+            onClose={() => setPendingSourceRemoval(undefined)} footer={<>
+              <Button type="button" variant="ghost" onClick={() => setPendingSourceRemoval(undefined)}>{t('common.cancel')}</Button>
+              <Button type="button" variant="danger" onClick={() => removeSource(pendingSourceRemoval.id)}>
+                {t('datasets.shardRemoveSourceAction')}
+              </Button>
+            </>} /> : null}
         </section>}
     </div>
     <div role="tabpanel" hidden id={`${panelId}-panel-routing`} aria-labelledby={`${panelId}-tab-routing`} />

@@ -2215,6 +2215,8 @@ export const zh: Record<MessageKey, string> = {
   'datasets.shardConfigureSource': '选表',
   'datasets.shardConfigureSourceNamed': '配置 {name} 的物理表',
   'datasets.shardRemoveSource': '从本域移除数据源 {name} 及其物理表',
+  'datasets.shardRemoveSourceAction': '移除数据源',
+  'datasets.shardRemoveSourceConfirm': '将从整个数据域移除 {name} 并清除该数据源下选中的物理表（共 {count} 项）。保存数据域后生效。',
   'datasets.shardLogicalTable': '逻辑表',
   'datasets.shardSelectLogicalTable': '选择逻辑表',
   'datasets.shardNewLogicalTable': '逻辑表名',

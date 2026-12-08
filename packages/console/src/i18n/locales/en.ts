@@ -2238,6 +2238,8 @@ export const en = {
   'datasets.shardConfigureSource': 'Select tables',
   'datasets.shardConfigureSourceNamed': 'Configure tables for {name}',
   'datasets.shardRemoveSource': 'Remove data source {name} and its physical tables from this domain',
+  'datasets.shardRemoveSourceAction': 'Remove data source',
+  'datasets.shardRemoveSourceConfirm': 'Remove {name} from the entire domain and clear its physical-table selections ({count} total). Changes take effect when you save the domain.',
   'datasets.shardLogicalTable': 'Logical table',
   'datasets.shardSelectLogicalTable': 'Select a logical table',
   'datasets.shardNewLogicalTable': 'Logical table name',
