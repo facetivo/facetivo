@@ -16,7 +16,7 @@ import (
 const wecomTaskPeerLimit = 20
 
 func (s *ConnectorService) beginWeComTask(ctx context.Context, peer WeComConversationPeer, job *reminders.Reminder,
-	recurring bool) (_ *sql.Tx, err error) {
+	tool string) (_ *sql.Tx, err error) {
 	lease, fenced := platformdb.LeaseOf(ctx)
 	if job.OriginTurnID == "" {
 		job.OriginTurnID = lease.ID
@@ -39,12 +39,8 @@ func (s *ConnectorService) beginWeComTask(ctx context.Context, peer WeComConvers
 		peer.ConnectorID, peerKey); err != nil {
 		return nil, err
 	}
-	if err := authorizeWeComConversationPeer(ctx, tx, peer, nil, recurring); err != nil {
+	if err := authorizeWeComConversationPeer(ctx, tx, peer, nil, tool != "schedule_reminder"); err != nil {
 		return nil, err
-	}
-	tool := "schedule_reminder"
-	if recurring {
-		tool = "schedule_routine"
 	}
 	err = tx.QueryRowContext(ctx, `SELECT origin.locale FROM conversation_channel_routes p
  JOIN conversations c ON c.id=p.conversation_id AND c.created_by=p.actor_id AND c.agent_id=p.agent_id
@@ -69,7 +65,7 @@ func (s *ConnectorService) beginWeComTask(ctx context.Context, peer WeComConvers
 
 func (s *ConnectorService) ScheduleInWeComConversation(ctx context.Context, service *reminders.Service,
 	peer WeComConversationPeer, job reminders.Reminder) (reminders.Reminder, error) {
-	tx, err := s.beginWeComTask(ctx, peer, &job, false)
+	tx, err := s.beginWeComTask(ctx, peer, &job, "schedule_reminder")
 	if err != nil {
 		return reminders.Reminder{}, err
 	}
@@ -93,7 +89,7 @@ func (s *ConnectorService) ScheduleInWeComConversation(ctx context.Context, serv
 
 func (s *ConnectorService) ProposeRoutineInWeComConversation(ctx context.Context, service *reminders.Service,
 	peer WeComConversationPeer, job reminders.Reminder, spec schedule.Spec) (string, error) {
-	tx, err := s.beginWeComTask(ctx, peer, &job, true)
+	tx, err := s.beginWeComTask(ctx, peer, &job, "schedule_routine")
 	if err != nil {
 		return "", err
 	}
@@ -115,6 +111,26 @@ func (s *ConnectorService) ProposeRoutineInWeComConversation(ctx context.Context
 	return id, tx.Commit()
 }
 
+func (s *ConnectorService) ProposeRoutineEditInWeComConversation(ctx context.Context, service *reminders.Service,
+	peer WeComConversationPeer, job reminders.Reminder, routineID string) (reminders.RoutineEdit, error) {
+	if !validWeComID(routineID) {
+		return reminders.RoutineEdit{}, httpx.ErrNotFound
+	}
+	tx, err := s.beginWeComTask(ctx, peer, &job, reminders.RoutineEditToolName)
+	if err != nil {
+		return reminders.RoutineEdit{}, err
+	}
+	defer tx.Rollback()
+	if _, err := lockWeComRoutine(ctx, tx, peer, routineID, false); err != nil {
+		return reminders.RoutineEdit{}, err
+	}
+	edit, err := service.ProposeRoutineEdit(ctx, tx, job, routineID)
+	if err != nil {
+		return reminders.RoutineEdit{}, err
+	}
+	return edit, tx.Commit()
+}
+
 func (s *ConnectorService) ManageRoutineInWeComConversation(ctx context.Context, service *reminders.Service,
 	peer WeComConversationPeer, action, id string) (reminders.Routine, error) {
 	if !validWeComID(id) {
@@ -128,23 +144,38 @@ func (s *ConnectorService) ManageRoutineInWeComConversation(ctx context.Context,
 	if err := authorizeWeComConversationPeer(ctx, tx, peer, nil, true); err != nil {
 		return reminders.Routine{}, err
 	}
-	var matched string
-	err = tx.QueryRowContext(ctx, `SELECT r.id FROM conversation_reminder_series r
- JOIN conversation_channel_routes p ON p.conversation_id=r.conversation_id
- JOIN conversation_channel_participants sender ON sender.turn_id=r.origin_turn_id
- WHERE `+wecomConversationRouteMatch+` AND sender.sender_id=$9 AND r.id=$10 FOR UPDATE OF r`,
-		append(peer.senderArgs(), id)...).Scan(&matched)
-	if errors.Is(err, sql.ErrNoRows) {
-		return reminders.Routine{}, httpx.ErrNotFound
-	}
+	edit := action == "confirm-edit"
+	routineID, err := lockWeComRoutine(ctx, tx, peer, id, edit)
 	if err != nil {
 		return reminders.Routine{}, err
 	}
-	routine, err := service.ManageRoutine(ctx, tx, action, id)
+	var routine reminders.Routine
+	if edit {
+		routine, err = service.ConfirmRoutineEdit(ctx, tx, routineID, id)
+	} else {
+		routine, err = service.ManageRoutine(ctx, tx, action, routineID)
+	}
 	if err != nil {
 		return reminders.Routine{}, err
 	}
 	return routine, tx.Commit()
+}
+
+func lockWeComRoutine(ctx context.Context, tx *sql.Tx, peer WeComConversationPeer, id string, edit bool) (string, error) {
+	target := `r.id=$10`
+	if edit {
+		target = `r.id=(SELECT routine_id FROM conversation_routine_edits WHERE id=$10)`
+	}
+	var routineID string
+	err := tx.QueryRowContext(ctx, `SELECT r.id FROM conversation_reminder_series r
+ JOIN conversation_channel_routes p ON p.conversation_id=r.conversation_id
+ JOIN conversation_channel_participants sender ON sender.turn_id=r.origin_turn_id
+ WHERE `+wecomConversationRouteMatch+` AND sender.sender_id=$9 AND `+target+` FOR UPDATE OF r`,
+		append(peer.senderArgs(), id)...).Scan(&routineID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", httpx.ErrNotFound
+	}
+	return routineID, err
 }
 
 func (s *ConnectorService) ListRoutinesInWeComConversation(ctx context.Context, service *reminders.Service,

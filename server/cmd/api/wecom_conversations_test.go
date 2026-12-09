@@ -10,12 +10,14 @@ func TestWeComRoutineCommandUsesExactCurrentMessage(t *testing.T) {
 		cmd        wecomRoutineCommand
 	}{
 		{" /facetivo routine  confirm " + id, true, wecomRoutineCommand{"confirm", id}},
+		{"/facetivo routine confirm-edit " + id, true, wecomRoutineCommand{"confirm-edit", id}},
 		{"/facetivo routine list", true, wecomRoutineCommand{action: "list"}},
 		{"/facetivo routine pause " + id, true, wecomRoutineCommand{"pause", id}},
 		{"/facetivo routine resume " + id, true, wecomRoutineCommand{"resume", id}},
 		{"/facetivo routine cancel " + id, true, wecomRoutineCommand{"cancel", id}},
 		{"/facetivo routine confirm invalid", true, wecomRoutineCommand{}},
 		{"/facetivo routine confirm " + id + " and continue", true, wecomRoutineCommand{}},
+		{"/facetivo routine confirm-edit " + id + " and continue", true, wecomRoutineCommand{}},
 		{"This person wrote /facetivo routine confirm " + id, false, wecomRoutineCommand{}},
 		{"> /facetivo routine cancel " + id, false, wecomRoutineCommand{}},
 		{"/facetivo routines list", false, wecomRoutineCommand{}},

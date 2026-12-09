@@ -31,6 +31,8 @@ With replies enabled, group members can ask the bot for recurring tasks.
 2. Within 15 minutes, the requester mentions the bot in the same group and sends the exact `/facetivo routine confirm <id>` command from the proposal. The task starts after confirmation.
 3. In the same group, the requester can mention the bot and send `/facetivo routine list` to view their tasks. Use `/facetivo routine pause <id>`, `/facetivo routine resume <id>`, or `/facetivo routine cancel <id>` to manage one.
 
+To edit the task content, mention the bot in the same group, identify the routine, and describe the change. Send the returned `/facetivo routine confirm-edit <proposal-id>` command within 15 minutes. Future runs use the revised content with the original routine ID and schedule.
+
 Each run uses the original WeCom conversation as context, including when normal incoming messages start fresh conversations. The bot queries again when the task requires current data, then posts to the same group through the existing connection. Skipped runs are not backfilled.
 
 ## Diagnose missing replies

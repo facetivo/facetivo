@@ -31,6 +31,8 @@
 2. 发起人在 15 分钟内回到同一群，@机器人并原样发送提案里的 `/facetivo routine confirm <id>` 指令。任务在确认后启用。
 3. 发起人可在同一群 @机器人并发送 `/facetivo routine list`，查看自己在本群发起的任务。使用 `/facetivo routine pause <id>`、`/facetivo routine resume <id>` 或 `/facetivo routine cancel <id>` 暂停、恢复或取消。
 
+要修改任务内容，发起人在同一群 @机器人，说明要改哪条任务和新内容，例如「把每小时订单报表改为只统计华东订单」。在 15 分钟内发送机器人返回的 `/facetivo routine confirm-edit <提案ID>`。后续运行会使用新内容，沿用任务 ID 和执行时间。
+
 即使入站消息设为每次新建对话，例行任务每次也会沿用发起任务的企微对话作为上下文。需要当前数据时，机器人会重新查询，并通过现有连接将结果发回原群。错过的运行不会补跑。
 
 ## 没收到回复时

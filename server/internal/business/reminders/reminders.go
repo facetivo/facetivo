@@ -274,6 +274,9 @@ func (s *Service) expire(ctx context.Context) error {
 }
 
 func (s *Service) prune(ctx context.Context) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM conversation_routine_edits WHERE confirm_by<now()-interval '30 days'`); err != nil {
+		return err
+	}
 	_, err := s.db.ExecContext(ctx, `DELETE FROM conversation_reminders
 		WHERE status IN ('completed','failed') AND expires_at<now()-interval '30 days'`)
 	if err != nil {

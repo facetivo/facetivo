@@ -140,6 +140,10 @@ To activate the proposal, the requester must mention the bot in the same group a
 the bot and send `/facetivo routine list` to view their routines. Use `/facetivo routine pause <id>`,
 `/facetivo routine resume <id>`, or `/facetivo routine cancel <id>` to manage one.
 
+The requester can also identify an existing routine and ask the bot to change its task content.
+Sending the returned `/facetivo routine confirm-edit <proposal-id>` command within 15 minutes
+updates the task for future runs while keeping the original ID and schedule.
+
 Each run reads the original private WeCom conversation as context, including when the inbound
 trigger starts a fresh conversation for each new message. The Agent uses its current tools and
 permissions to run any requested query again and posts to the original group through the existing

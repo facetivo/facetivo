@@ -41,13 +41,27 @@ func weComConversationTools(service *reminders.Service, conns *connectors.Connec
 		return conns.ScheduleInWeComConversation(ctx, service, peer, origin)
 	})}
 	if peer.ChatType == "group" {
-		tools = append(tools, reminders.NewRoutineTool(time.Now, func(ctx context.Context, spec schedule.Spec, task string) (string, error) {
+		create := reminders.NewRoutineTool(time.Now, func(ctx context.Context, spec schedule.Spec, task string) (string, error) {
 			origin, err := currentOrigin(ctx, task)
 			if err != nil {
 				return "", err
 			}
 			return conns.ProposeRoutineInWeComConversation(ctx, service, peer, origin, spec)
-		}, func(id string) string { return "/facetivo routine confirm " + id }))
+		}, func(id string) string { return "/facetivo routine confirm " + id })
+		list := reminders.NewListRoutinesTool(func(ctx context.Context) ([]reminders.Routine, error) {
+			if err := authorize(ctx); err != nil {
+				return nil, err
+			}
+			return conns.ListRoutinesInWeComConversation(ctx, service, peer)
+		})
+		edit := reminders.NewRoutineEditTool(func(ctx context.Context, routineID, task string) (reminders.RoutineEdit, error) {
+			origin, err := currentOrigin(ctx, task)
+			if err != nil {
+				return reminders.RoutineEdit{}, err
+			}
+			return conns.ProposeRoutineEditInWeComConversation(ctx, service, peer, origin, routineID)
+		}, func(id string) string { return "/facetivo routine confirm-edit " + id })
+		tools = append(tools, create, list, edit)
 	}
 	return tools
 }
@@ -68,7 +82,7 @@ func parseWeComRoutineCommand(content string) (wecomRoutineCommand, bool) {
 	}
 	if len(args) == 4 {
 		switch args[2] {
-		case "confirm", "pause", "resume", "cancel":
+		case "confirm", "confirm-edit", "pause", "resume", "cancel":
 			if id, err := uuid.Parse(args[3]); err == nil && id.String() == args[3] {
 				return wecomRoutineCommand{action: args[2], id: args[3]}, true
 			}
@@ -79,7 +93,7 @@ func parseWeComRoutineCommand(content string) (wecomRoutineCommand, bool) {
 
 func replyWeComRoutineCommand(ctx context.Context, service *reminders.Service, conns *connectors.ConnectorService,
 	peer connectors.WeComConversationPeer, cmd wecomRoutineCommand, reply connectors.Reply) error {
-	const usage = "发送 `/facetivo routine list` 查看你在本群发起的例行任务。管理命令有 `confirm`、`pause`、`resume` 和 `cancel`，例如 `/facetivo routine pause 任务ID`。"
+	const usage = "发送 `/facetivo routine list` 查看你在本群发起的例行任务。可以直接告诉机器人要修改哪个任务及新内容。管理命令有 `confirm`、`confirm-edit`、`pause`、`resume` 和 `cancel`。"
 	var body string
 	var err error
 	switch cmd.action {
@@ -104,6 +118,9 @@ func replyWeComRoutineCommand(ctx context.Context, service *reminders.Service, c
 		item, err = conns.ManageRoutineInWeComConversation(ctx, service, peer, cmd.action, cmd.id)
 		if err == nil {
 			body = formatWeComRoutine(item)
+			if cmd.action == "confirm-edit" {
+				body = "已更新任务内容\n" + body
+			}
 		}
 	}
 	if err != nil {

@@ -203,3 +203,73 @@ func TestRoutineConfirmationDoesNotOutliveItsProposal(t *testing.T) {
 		}
 	}
 }
+
+func TestRoutineEditConfirmationAppliesOnlyCurrentProposal(t *testing.T) {
+	pool, repo, turn, origin := reminderFixture(t)
+	ctx := context.Background()
+	fenced := store.WithTurnLease(ctx, turn)
+	svc := New(pool, nil, nil)
+	id, err := reminderTransaction(t, fenced, pool, func(tx *sql.Tx) (string, error) {
+		return svc.ProposeRoutine(fenced, tx, origin, schedule.Spec{Mode: "cron", Timezone: "Asia/Shanghai", Cron: "0 * * * *"})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reminderTransaction(t, ctx, pool, func(tx *sql.Tx) (Routine, error) {
+		return svc.ManageRoutine(ctx, tx, "confirm", id)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	propose := func(request Reminder) RoutineEdit {
+		t.Helper()
+		edit, err := reminderTransaction(t, fenced, pool, func(tx *sql.Tx) (RoutineEdit, error) {
+			return svc.ProposeRoutineEdit(fenced, tx, request, id)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return edit
+	}
+	editRequest := func(task string) Reminder {
+		t.Helper()
+		call, err := repo.RecordToolCall(fenced, origin.ConversationID, RoutineEditToolName, "{}")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Reminder{ConversationID: origin.ConversationID, OriginTurnID: origin.OriginTurnID, ToolCallID: call.ID, Task: task}
+	}
+	confirm := func(edit RoutineEdit) (Routine, error) {
+		t.Helper()
+		return reminderTransaction(t, ctx, pool, func(tx *sql.Tx) (Routine, error) {
+			return svc.ConfirmRoutineEdit(ctx, tx, id, edit.ID)
+		})
+	}
+	firstRequest := editRequest("Report eastern region totals")
+	first := propose(firstRequest)
+	second := propose(editRequest("Report Shanghai totals"))
+	if retry := propose(firstRequest); retry.ID != first.ID || retry.Status != "superseded" {
+		t.Fatalf("replayed call replaced a newer proposal: %+v", retry)
+	}
+	assertUnavailable := func(edit RoutineEdit) {
+		t.Helper()
+		_, err := confirm(edit)
+		var failure *httpx.Error
+		if !errors.As(err, &failure) || failure.Status != http.StatusGone {
+			t.Fatalf("unavailable proposal %s was accepted: %v", edit.ID, err)
+		}
+	}
+	assertUnavailable(first)
+	reminderTestExec(t, pool)(`UPDATE conversation_routine_edits SET confirm_by=clock_timestamp()-interval '1 second' WHERE id=$1`, second.ID)
+	assertUnavailable(second)
+	third := propose(editRequest("Report Suzhou totals"))
+	if routine, err := confirm(third); err != nil || routine.Task != third.Task {
+		t.Fatalf("could not apply the current edit: %+v, %v", routine, err)
+	}
+	latest := propose(editRequest("Report Hangzhou totals"))
+	if routine, err := confirm(latest); err != nil || routine.Task != latest.Task {
+		t.Fatalf("could not apply the subsequent edit: %+v, %v", routine, err)
+	}
+	if routine, err := confirm(third); err != nil || routine.ID != id || routine.Task != latest.Task {
+		t.Fatalf("replayed confirmation changed the current task: %+v, %v", routine, err)
+	}
+}

@@ -170,7 +170,9 @@ func wireIntegrations(threads *conversations.Service, conns *connectors.Connecto
 				in.Instructions += "\n\nFollow the conditions for channel_reply when scheduling a reminder or proposing a routine. Use channel_reply to send the saved reminder's confirmation or the routine proposal to this chat."
 			}
 			if message.ChatType == "group" {
-				in.Instructions += "\n\nFor an explicitly requested recurring task, call schedule_routine before answering. Use the requested five-field cron expression, or use 0 * * * * for a report every hour on the hour. Tell the requester to mention the bot in this group and send the returned confirmation command."
+				in.Instructions += "\n\nUse schedule_routine only for an explicitly requested new routine. Use the requested five-field cron, or 0 * * * * for a report every hour on the hour. " +
+					"For changes to an existing routine, first use list_routines. If the requester has identified a single active or paused routine, call propose_routine_edit with its ID and the revised task content. If the target is unclear, ask the requester to choose. " +
+					"This edit keeps the existing schedule. If asked to change timing, explain that timing edits are unavailable. If a proposal returns a confirmation command, tell the requester to mention the bot in this group and send that command."
 			}
 			turnTools = weComConversationTools(reminderService, conns, peer, func(ctx context.Context) error {
 				if err := conns.AuthorizeInbound(ctx, message); err != nil {

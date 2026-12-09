@@ -28,6 +28,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/business/groups"
 	"github.com/facetivo/facetivo/server/internal/business/integrations"
 	"github.com/facetivo/facetivo/server/internal/business/providers"
+	"github.com/facetivo/facetivo/server/internal/business/reminders"
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/db"
 	"github.com/facetivo/facetivo/server/internal/platform/provider"
@@ -46,8 +47,11 @@ func TestWeComRoutineThroughGroupWebSocket(t *testing.T) {
 		chatID      = "routine-group"
 		sender      = "original-group-member"
 		task        = "重新查询华东库存并向本群报告。"
-		finalAnswer = "本次查询结果：华东库存 37 件。"
+		editRequest = "把每小时的华东库存报告改为只查上海库存。"
+		editedTask  = "重新查询上海库存并向本群报告。"
+		finalAnswer = "本次查询结果：上海库存 37 件。"
 		recurTool   = "schedule_routine"
+		listTool    = "list_routines"
 		slowRequest = "等待模型回复"
 		nextRequest = "继续处理下一条"
 		nextAnswer  = "这条已处理。"
@@ -80,12 +84,18 @@ func TestWeComRoutineThroughGroupWebSocket(t *testing.T) {
 			t.Error("WeCom model prompt is missing document instructions or the document chart example")
 		}
 		last := input.Messages[len(input.Messages)-1]
-		routineTool := slices.IndexFunc(input.Tools, func(tool struct{ Function domain.ToolSpec }) bool {
-			return tool.Function.Name == recurTool
-		})
+		toolIndex := func(name string) int {
+			return slices.IndexFunc(input.Tools, func(tool struct{ Function domain.ToolSpec }) bool {
+				return tool.Function.Name == name
+			})
+		}
+		toolCall := func(name, arguments string) {
+			fmt.Fprintf(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":%q,"type":"function","function":{"name":%q,"arguments":%q}}]}}]}`+"\n\n", name, name, arguments)
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		switch {
 		case last.Role == "user" && last.Content == request:
+			routineTool := toolIndex(recurTool)
 			if routineTool < 0 {
 				t.Error("live group callback was not offered the recurring tool")
 			} else {
@@ -94,16 +104,27 @@ func TestWeComRoutineThroughGroupWebSocket(t *testing.T) {
 					t.Errorf("recurring tool schema did not offer cron: %s, %v", input.Tools[routineTool].Function.Parameters, err)
 				}
 			}
-			args := fmt.Sprintf(`{"task":%q,"cron":%q,"timeZone":"UTC"}`, task, cron)
-			fmt.Fprintf(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"proposal","type":"function","function":{"name":%q,"arguments":%q}}]}}]}`+"\n\n", recurTool, args)
+			toolCall(recurTool, fmt.Sprintf(`{"task":%q,"cron":%q,"timeZone":"UTC"}`, task, cron))
+		case last.Role == "user" && last.Content == editRequest:
+			if toolIndex(listTool) < 0 || toolIndex(reminders.RoutineEditToolName) < 0 || !strings.Contains(system.Content, "If the target is unclear, ask the requester to choose") {
+				t.Error("live group callback cannot find and edit an existing routine")
+			}
+			toolCall(listTool, "{}")
+		case last.Role == "tool" && strings.HasPrefix(last.Content, "["):
+			var items []reminders.Routine
+			if err := json.Unmarshal([]byte(last.Content), &items); err != nil || len(items) != 1 || items[0].Task != task || items[0].Schedule.Cron != cron || items[0].ID == "" {
+				t.Errorf("editing did not discover the original routine: %s, %v", last.Content, err)
+				break
+			}
+			toolCall(reminders.RoutineEditToolName, fmt.Sprintf(`{"routineId":%q,"task":%q}`, items[0].ID, editedTask))
 		case last.Role == "tool":
 			var result struct{ ConfirmationCommand string }
 			if err := json.Unmarshal([]byte(last.Content), &result); err != nil || result.ConfirmationCommand == "" {
 				t.Errorf("proposal tool did not return a confirmation command: %s, %v", last.Content, err)
 			}
 			fmt.Fprintf(w, `data: {"choices":[{"delta":{"content":%q}}]}`+"\n\n", "待确认。请发送 "+result.ConfirmationCommand)
-		case last.Role == "user" && last.Content == task:
-			if routineTool >= 0 || !slices.ContainsFunc(input.Messages, func(message provider.ChatMessage) bool {
+		case last.Role == "user" && last.Content == editedTask:
+			if toolIndex(recurTool) >= 0 || toolIndex(reminders.RoutineEditToolName) >= 0 || !slices.ContainsFunc(input.Messages, func(message provider.ChatMessage) bool {
 				return message.Role == "user" && message.Content == request
 			}) {
 				t.Error("scheduled model turn lost the original conversation or could schedule another routine")
@@ -258,6 +279,44 @@ func TestWeComRoutineThroughGroupWebSocket(t *testing.T) {
 	callback("right-sender", sender, confirm)
 	if got := response("right-sender"); !strings.Contains(got, "已启用") {
 		t.Fatalf("original sender did not activate the routine: %q", got)
+	}
+	var oldNextAt time.Time
+	if err := pool.QueryRowContext(ctx, `SELECT next_at FROM conversation_reminder_series WHERE id=$1`, routineID).Scan(&oldNextAt); err != nil {
+		t.Fatal(err)
+	}
+	callback("propose-edit", sender, editRequest)
+	editReply := response("propose-edit")
+	var editID string
+	if err := pool.QueryRowContext(ctx, `SELECT id::text FROM conversation_routine_edits WHERE routine_id=$1 AND status='pending_confirmation' AND task=$2`,
+		routineID, editedTask).Scan(&editID); err != nil {
+		t.Fatalf("edit was not proposed: %q, %v", editReply, err)
+	}
+	confirmEdit := "/facetivo routine confirm-edit " + editID
+	if !strings.Contains(editReply, confirmEdit) {
+		t.Fatalf("edit proposal did not return the edit confirmation: %q", editReply)
+	}
+	callback("wrong-edit-sender", "another-group-member", confirmEdit)
+	if got := response("wrong-edit-sender"); !strings.Contains(got, "不可操作") {
+		t.Fatalf("another member could confirm the edit: %q", got)
+	}
+	callbackIn("wrong-edit-group", "another-group", sender, confirmEdit)
+	if got := response("wrong-edit-group"); !strings.Contains(got, "不可操作") {
+		t.Fatalf("the sender could confirm the edit in another group: %q", got)
+	}
+	var savedTask string
+	if err := pool.QueryRowContext(ctx, `SELECT task FROM conversation_reminder_series WHERE id=$1`, routineID).Scan(&savedTask); err != nil || savedTask != task {
+		t.Fatalf("the task changed before confirmation: %q, %v", savedTask, err)
+	}
+	callback("confirm-edit", sender, confirmEdit)
+	if got := response("confirm-edit"); !strings.Contains(got, "已更新任务内容") || !strings.Contains(got, routineID) || !strings.Contains(got, editedTask) {
+		t.Fatalf("original sender could not update the routine: %q", got)
+	}
+	var newNextAt time.Time
+	var count int
+	if err := pool.QueryRowContext(ctx, `SELECT task, next_at, schedule->>'cron', (SELECT count(*) FROM conversation_reminder_series)
+ FROM conversation_reminder_series WHERE id=$1`, routineID).Scan(&savedTask, &newNextAt, &savedCron, &count); err != nil ||
+		savedTask != editedTask || !newNextAt.Equal(oldNextAt) || savedCron != cron || count != 1 {
+		t.Fatalf("edit changed more than the task: %q, %s, %q, %d, %v", savedTask, newNextAt, savedCron, count, err)
 	}
 	// An occurrence is only materialized within its due minute. Keep the forced slot away from the boundary.
 	due := time.Now().Add(2 * time.Second)

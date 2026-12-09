@@ -17,10 +17,12 @@ const routineConfirmTTL = 15 * time.Minute
 
 // Routine is the persistent schedule for a conversation reminder.
 type Routine struct {
-	ID, Task, Status string
-	Schedule         schedule.Spec
-	NextAt           *time.Time
-	ConfirmBy        time.Time
+	ID        string        `json:"routineId"`
+	Task      string        `json:"task"`
+	Status    string        `json:"status"`
+	Schedule  schedule.Spec `json:"schedule"`
+	NextAt    *time.Time    `json:"nextAt,omitempty"`
+	ConfirmBy time.Time     `json:"-"`
 }
 
 // ProposeRoutine records a schedule awaiting confirmation in the caller's transaction.
@@ -83,6 +85,17 @@ func scanRoutine(row interface{ Scan(...any) error }) (Routine, error) {
 	return routine, json.Unmarshal(raw, &routine.Schedule)
 }
 
+func lockRoutine(ctx context.Context, tx *sql.Tx, id string) (Routine, error) {
+	if !validateID(id) {
+		return Routine{}, httpx.ErrNotFound
+	}
+	routine, err := scanRoutine(tx.QueryRowContext(ctx, `SELECT `+routineColumns+` FROM conversation_reminder_series WHERE id=$1 FOR UPDATE`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Routine{}, httpx.ErrNotFound
+	}
+	return routine, err
+}
+
 // ListRoutines reads the routines the caller has selected and authorized.
 func (s *Service) ListRoutines(ctx context.Context, tx *sql.Tx, ids []string) ([]Routine, error) {
 	routines := make([]Routine, 0, len(ids))
@@ -108,13 +121,7 @@ func (s *Service) ListRoutines(ctx context.Context, tx *sql.Tx, ids []string) ([
 
 // ManageRoutine updates a routine the caller has authorized in the same transaction.
 func (s *Service) ManageRoutine(ctx context.Context, tx *sql.Tx, action, id string) (Routine, error) {
-	if !validateID(id) {
-		return Routine{}, httpx.ErrNotFound
-	}
-	routine, err := scanRoutine(tx.QueryRowContext(ctx, `SELECT `+routineColumns+` FROM conversation_reminder_series WHERE id=$1 FOR UPDATE`, id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return Routine{}, httpx.ErrNotFound
-	}
+	routine, err := lockRoutine(ctx, tx, id)
 	if err != nil {
 		return Routine{}, err
 	}
