@@ -21,6 +21,7 @@ import type {
   DashboardVersionSummary,
 } from '@console/types'
 import { ConfigurationDrawer } from '../../../components/ConfigurationDrawer'
+import { MobileEditNotice } from '../../../components/MobileEditNotice'
 import ChartCard from '../../../chart-spec/render/ChartCard'
 import type { ChartChrome, ChartDisplayFilters } from '../../../chart-spec/render/ChartCard'
 import { BoardPalette } from '../../../chart-spec/render/palette'
@@ -122,7 +123,7 @@ function newID(): string {
   return Math.random().toString(36).slice(2, 10)
 }
 
-export function DashboardPage({ boardId, embedded = false }: { boardId?: string; embedded?: boolean } = {}) {
+export function DashboardPage({ boardId, embedded = false, fromExplore = false }: { boardId?: string; embedded?: boolean; fromExplore?: boolean } = {}) {
   const route = useParams().id
   const location = useLocation()
   const { phone } = useShell()
@@ -140,10 +141,10 @@ export function DashboardPage({ boardId, embedded = false }: { boardId?: string;
       {kind === 'prometheus' ? <PrometheusEditor source={source} /> : <DatasetEditor source={source} />}
     </Suspense>
   }
-  return <DashboardBoard id={id} embedded={embedded} />
+  return <DashboardBoard id={id} embedded={embedded} fromExplore={fromExplore} />
 }
 
-function DashboardBoard({ id, embedded }: { id: string; embedded: boolean }) {
+function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: boolean; fromExplore: boolean }) {
   const { t, locale, errorText, fieldText } = useI18n()
   const { push } = useToast()
   const { user } = useAuth()
@@ -1057,7 +1058,12 @@ function DashboardBoard({ id, embedded }: { id: string; embedded: boolean }) {
         onClick={() => setHistoryOpen(true)} /> : null}
       {readOnly ? <Button size="sm" variant="ghost" iconLabel={t('workbench.copyLink')} icon={<ShareIcon size={16} />}
         onClick={async () => {
-          const copied = await copyText(window.location.href)
+          const url = new URL(window.location.href)
+          if (fromExplore) {
+            url.pathname = space.href(`/dashboard/${encodeURIComponent(id)}`)
+            url.searchParams.delete(sectionKey)
+          }
+          const copied = await copyText(url.href)
           push(copied ? 'success' : 'error', t(copied ? 'workbench.copied' : 'workbench.copyLinkFailed'))
         }} /> : <Menu
         label={t('dashboards.more')}
@@ -1078,6 +1084,7 @@ function DashboardBoard({ id, embedded }: { id: string; embedded: boolean }) {
   )
 
   return boardPane(heading, actions, <>
+    {phone && fromExplore && canAccessDraft ? <MobileEditNotice /> : null}
       {historyOpen && canAccessVersions ? <VersionHistory<DashboardVersionSummary, DashboardVersion> key={id}
         kind="dashboard" id={id} currentVersion={dashboard.version}
         canRestore={!readOnly && sharedReady && !saving && !reloading} blockedByDraft={Boolean(dirty || shared || conflict || remote)}

@@ -58,17 +58,8 @@ function ScopedExternalToolsPage() {
 
 function DashboardExploreRoute({ prometheus = false }: { prometheus?: boolean }) {
   const { phone } = useShell()
-  const space = useSpace()
-  const { id = '' } = useParams()
-  const location = useLocation()
-  if (!phone) return page(prometheus ? <PrometheusExplorePage /> : <ExplorePage />)
-  const params = new URLSearchParams(location.search)
-  params.delete('section')
-  return <Navigate replace to={{
-    pathname: space.href(`/dashboard/${encodeURIComponent(id)}`),
-    search: params.size ? `?${params}` : '',
-    hash: location.hash,
-  }} />
+  if (phone) return page(<DashboardPage fromExplore />)
+  return page(prometheus ? <PrometheusExplorePage /> : <ExplorePage />)
 }
 
 export function App() {

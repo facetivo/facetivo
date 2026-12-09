@@ -18,6 +18,7 @@ import {
   NotePenIcon,
 } from '@console/components/icons'
 import Markdown from '../content/Markdown'
+import { MobileEditNotice } from '../MobileEditNotice'
 import { useTheme } from '@console/state/theme'
 import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
@@ -893,6 +894,7 @@ export default function DocumentEditor({
           the document, and reads as a state — which is what makes it distinguishable from what the
           page itself drew. */}
       <div className="wb-doc-notice">
+        {variant === 'page' && readOnly && initialEdit && published?.canEdit ? <MobileEditNotice /> : null}
         {!readOnly && state === 'conflict' ? (
           <button type="button" className="btn btn-ghost" onClick={() => setAskingReload(true)}>
             {t('docs.reload')}

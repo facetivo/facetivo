@@ -1087,6 +1087,8 @@ export const zh: Record<MessageKey, string> = {
   'workbench.copyCode': '复制',
   'workbench.copied': '已复制',
   'workbench.copyLink': '复制链接',
+  'workbench.copyEditLink': '复制编辑链接',
+  'workbench.editOnDesktop': '在大屏设备上打开此链接即可编辑。',
   'workbench.copyLinkFailed': '无法复制链接',
   'workbench.copyMessage': '复制这条回复',
   'workbench.copyInput': '复制这条消息',

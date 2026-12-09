@@ -1091,6 +1091,8 @@ export const en = {
   'workbench.copyCode': 'Copy',
   'workbench.copied': 'Copied',
   'workbench.copyLink': 'Copy link',
+  'workbench.copyEditLink': 'Copy edit link',
+  'workbench.editOnDesktop': 'Open this link on a larger screen to edit.',
   'workbench.copyLinkFailed': 'Could not copy the link',
   'workbench.copyMessage': 'Copy this reply',
   'workbench.copyInput': 'Copy this message',

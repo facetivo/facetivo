@@ -76,11 +76,9 @@ export function DocsPage() {
     const canonical = id && actual && canOpenHome && spaceKeyOf(actual.groupId) !== space.key
       ? spaceHref(spaceKeyOf(actual.groupId), `/doc/${encodeURIComponent(id)}`) : pathname
     const params = new URLSearchParams(locationSearch)
-    const removeEdit = readOnly && params.has('edit')
     const removeDraftsView = readOnly && !id && params.get('view') === 'drafts'
-    if (removeEdit) params.delete('edit')
     if (removeDraftsView) params.delete('view')
-    if (canonical === pathname && !removeEdit && !removeDraftsView) return
+    if (canonical === pathname && !removeDraftsView) return
     navigate({
       pathname: canonical,
       search: params.size ? `?${params}` : '',
