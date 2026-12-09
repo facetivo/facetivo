@@ -80,7 +80,7 @@ type TypeField struct {
 func ParseType(engine Engine, native string) (TypeShape, error) {
 	name := strings.TrimSpace(native)
 	parser := typeParser{engine: engine, input: name}
-	if engine != StarRocks && engine != Doris {
+	if engine != StarRocks {
 		return parser.conservative(name, 1)
 	}
 	token := parser.word()
@@ -441,7 +441,7 @@ func mapShapeOf(dataType string, depth int) (MapShape, bool) {
 // MapOf normalises an engine's own name for a map. The key must be a primitive: the engine permits
 // one, and we need to be able to write a literal in that kind for a lookup.
 func MapOf(engine Engine, native string) (MapShape, bool) {
-	if engine != StarRocks && engine != Doris {
+	if engine != StarRocks {
 		return MapShape{}, false
 	}
 	shape, err := ParseType(engine, native)
@@ -509,7 +509,7 @@ func classify(engine Engine, name string) string {
 		return postgresType(name)
 	case MySQL:
 		return mysqlType(name)
-	case StarRocks, Doris:
+	case StarRocks:
 		return starRocksType(name)
 	case ClickHouse:
 		return clickHouseType(name)
@@ -599,8 +599,7 @@ func mysqlType(name string) string {
 	return TypeOther
 }
 
-// starRocksType reads what the MySQL protocol reports for StarRocks and Doris, which use the same
-// driver and a different vocabulary: `largeint` is 128-bit, `string` is unbounded, and the three
+// starRocksType reads the StarRocks type names reported by the MySQL driver: `largeint` is 128-bit, `string` is unbounded, and the three
 // aggregate states exist only here and in ClickHouse.
 func starRocksType(name string) string {
 	if strings.HasPrefix(name, "array<") {

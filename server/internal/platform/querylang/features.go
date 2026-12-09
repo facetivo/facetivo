@@ -30,8 +30,8 @@ var syntax = []syntaxSpec{
 	{UnionAll, "SELECT ... UNION ALL SELECT ...", "!local"},
 	{SelectUnique, "SELECT DISTINCT value FROM dataset", ""},
 	{Rollup, "GROUP BY ROLLUP(key, ...)", "!local"},
-	{GroupingSets, "GROUP BY GROUPING SETS ((key), ())", "postgresql starrocks doris clickhouse"},
-	{ArrayUnnest, "CROSS JOIN UNNEST(dataset.array) AS alias(item)", "postgresql starrocks doris clickhouse"},
+	{GroupingSets, "GROUP BY GROUPING SETS ((key), ())", "postgresql starrocks clickhouse"},
+	{ArrayUnnest, "CROSS JOIN UNNEST(dataset.array) AS alias(item)", "postgresql starrocks clickhouse"},
 	{WindowOver, "OVER (PARTITION BY ... ORDER BY ... ROWS BETWEEN ... AND ...)", "!local"},
 	{FilterRows, "FILTER (WHERE row_condition)", "!local"},
 }

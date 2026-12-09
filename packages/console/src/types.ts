@@ -521,8 +521,7 @@ export interface DataSourceTable {
 
 /**
  * A datasource is a connection the server opens on someone's behalf. `engine`
- * is the dialect, not the driver: StarRocks and Doris are opened with the MySQL
- * driver but are not MySQL, and what differs between them lives server-side.
+ * is the dialect, not the driver: StarRocks uses the MySQL driver and its own SQL dialect.
  */
 export type PrometheusAuthMode = 'none' | 'basic' | 'bearer' | 'sigv4'
 

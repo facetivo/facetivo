@@ -52,7 +52,7 @@ func TestPanelAsksForHourlyBigIntPartitions(t *testing.T) {
 				t.Fatal(err)
 			}
 			question.From.Dataset = panel.Dataset
-			for _, engine := range []datasource.Engine{datasource.PostgreSQL, datasource.MySQL, datasource.StarRocks, datasource.Doris, datasource.ClickHouse} {
+			for _, engine := range []datasource.Engine{datasource.PostgreSQL, datasource.MySQL, datasource.StarRocks, datasource.ClickHouse} {
 				written, _ := dialect.For(engine)
 				plan, fields := compiler.Bind(&question, written.Name, map[string]*domain.Dataset{panel.Dataset: item}, false)
 				if len(fields) != 0 {

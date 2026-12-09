@@ -72,7 +72,7 @@ func prepareShardOrder(plan *queryplan.Bound, item *domain.Dataset) ([]shardSort
 				if order.Desc {
 					nulls = "first"
 				}
-			case string(datasource.MySQL), string(datasource.StarRocks), string(datasource.Doris):
+			case string(datasource.MySQL), string(datasource.StarRocks):
 				if !order.Desc {
 					nulls = "first"
 				}
@@ -116,7 +116,7 @@ func shardOrderedSQL(query dialect.Asked, written dialect.Dialect, orders []shar
 				key = "convert_to(CAST(" + key + " AS text), 'UTF8')"
 			case "mysql":
 				key = "CAST(CONVERT(" + key + " USING utf8mb4) AS BINARY)"
-			case "starrocks", "doris":
+			case "starrocks":
 				key = "CAST(" + key + " AS VARCHAR)"
 			case "clickhouse":
 				key = "toString(" + key + ")"

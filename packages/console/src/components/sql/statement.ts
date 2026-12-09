@@ -1,8 +1,8 @@
-export type SQLDialect = 'postgresql' | 'mysql' | 'clickhouse' | 'starrocks' | 'doris' | 'dataset'
+export type SQLDialect = 'postgresql' | 'mysql' | 'clickhouse' | 'starrocks' | 'dataset'
 
 /** Locate top-level statement separators while preserving the exact source sent to the engine. */
 export function statementAt(text: string, cursor: number, dialect: SQLDialect): { from: number; to: number } {
-  const mysql = dialect === 'mysql' || dialect === 'starrocks' || dialect === 'doris'
+  const mysql = dialect === 'mysql' || dialect === 'starrocks'
   let from = 0
   let previous: { from: number; to: number } | undefined
   let blockDepth = 0

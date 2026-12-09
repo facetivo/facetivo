@@ -27,7 +27,7 @@ func TestSQLLiteralInjectionRemainsOneValue(t *testing.T) {
 	if len(question.Where) != 1 || len(question.Select) != 1 {
 		t.Fatal("the SQL parser changed the literal into a second projection")
 	}
-	for _, engine := range []datasource.Engine{datasource.MySQL, datasource.StarRocks, datasource.Doris, datasource.ClickHouse} {
+	for _, engine := range []datasource.Engine{datasource.MySQL, datasource.StarRocks, datasource.ClickHouse} {
 		sql, fields := resolve(t, engine, *question)
 		if len(fields) != 0 {
 			t.Fatalf("%s refused valid literal: %v", engine, fields)

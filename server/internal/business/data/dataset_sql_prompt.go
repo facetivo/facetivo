@@ -62,7 +62,7 @@ Use these rules when writing a statement:
 - A dataset with resultMode=aggregate requires a selected aggregate or published measure.
   Group by showable dimensions. Time dimensions can be used directly or bucketed at a supported grain.
   Use a grouped subquery before applying windows to those results.
-- On StarRocks, Doris, ClickHouse and PostgreSQL, use UNNEST on an array field found in dataset_describe. For example:
+- On StarRocks, ClickHouse and PostgreSQL, use UNNEST on an array field found in dataset_describe. For example:
 
       SELECT i.tag AS tag, count(*) AS lines
       FROM orders AS o CROSS JOIN UNNEST(o.tags) AS i(tag)
@@ -186,8 +186,8 @@ Syntax forms (see dataset_describe for the specific engine):
   the left side is available after either join. Expression subqueries such as EXISTS and IN
   (SELECT ...) are unsupported.
 - GROUP BY can use declared showable keys without projecting them. ROLLUP produces subtotals
-  on StarRocks, Doris, ClickHouse, PostgreSQL and MySQL. The first four also accept arbitrary
-  GROUPING SETS. GROUPING(key) identifies a subtotal key. HAVING is evaluated before windows.
+  on StarRocks, ClickHouse, PostgreSQL and MySQL. StarRocks, ClickHouse and PostgreSQL also accept
+  arbitrary GROUPING SETS. GROUPING(key) identifies a subtotal key. HAVING is evaluated before windows.
 - For ranking, use row_number(), rank() or dense_rank() with OVER (PARTITION BY ... ORDER BY ...).
   For comparisons use lag() or lead(). For rolling results use a supported aggregate such as
   sum() with an explicit ROWS frame. Use only showable window partition and sort keys, or
@@ -198,7 +198,7 @@ Syntax forms (see dataset_describe for the specific engine):
   supports the target. A cast preserves the input's field permissions.
 - Use DATE or TIMESTAMP literals for temporal boundaries. The compiler writes a constant in the
   field's storage format. Keep the partition column as stored and use a time-ordered layout
-  for range filtering. Percentile on StarRocks and Doris is approximate.
+  for range filtering. StarRocks uses an approximate percentile.
 
 HAVING checks showable group values or approved statistics; SQL grouping is checked independently.
 JOIN reads a bare dataset or a subquery, supports multiple joins, and never invents grouping or

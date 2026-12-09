@@ -47,14 +47,6 @@ var localTypes = map[string]map[string]string{
 		datasource.TypeTime:    "VARCHAR(32)",
 		datasource.TypeInstant: "DATETIME",
 	},
-	"doris": {
-		datasource.TypeText:    "VARCHAR(65533)",
-		datasource.TypeNumber:  "DOUBLE",
-		datasource.TypeBoolean: "BOOLEAN",
-		datasource.TypeDate:    "DATE",
-		datasource.TypeTime:    "VARCHAR(32)",
-		datasource.TypeInstant: "DATETIME",
-	},
 	"clickhouse": {
 		datasource.TypeText:    "Nullable(String)",
 		datasource.TypeNumber:  "Nullable(Float64)",
@@ -67,7 +59,7 @@ var localTypes = map[string]map[string]string{
 
 // localRelation writes the table as a relation each engine accepts.
 //
-// There is no one spelling: Postgres, StarRocks and Doris read `(VALUES (...)) AS t(c)`, MySQL wants a
+// There is no one spelling: PostgreSQL and StarRocks read `(VALUES (...)) AS t(c)`, MySQL wants a
 // row constructor (`VALUES ROW(...)`), and ClickHouse refuses `VALUES` in FROM entirely, taking
 // `values('types', (...))` instead. The casts around the outer select are the same everywhere and are
 // the reason this is one function rather than three copies: without them an engine infers text from
@@ -157,26 +149,6 @@ func localRelation(table LocalTable, alias string, written Dialect) (string, err
 			rows[r] = "ROW(" + strings.Join(cells, ", ") + ")"
 		}
 		source = "(VALUES " + strings.Join(rows, ", ") + ") AS " + quoted + "(" + strings.Join(names, ", ") + ")"
-	case written.Name == "doris":
-		// Doris takes neither `VALUES (...)` nor `VALUES ROW(...)` in FROM — it answers "do not
-		// implemented" to both — so its rows arrive as a union of single-row selects.
-		rows := make([]string, len(table.Rows))
-		for r, row := range table.Rows {
-			cells := make([]string, len(table.Columns))
-			for i := range table.Columns {
-				var value any
-				if i < len(row) {
-					value = row[i]
-				}
-				cells[i] = localLiteral(table.Columns[i].Type, value, written)
-			}
-			named := make([]string, len(cells))
-			for i := range cells {
-				named[i] = cells[i] + " AS " + names[i]
-			}
-			rows[r] = "SELECT " + strings.Join(named, ", ")
-		}
-		source = "(" + strings.Join(rows, " UNION ALL ") + ") AS " + quoted
 	default: // Postgres, StarRocks
 		rows := make([]string, len(table.Rows))
 		for r, row := range table.Rows {

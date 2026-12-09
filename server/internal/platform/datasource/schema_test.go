@@ -21,7 +21,6 @@ func TestSchemaStatementSpeaksEachDialect(t *testing.T) {
 		{PostgreSQL, []string{"information_schema.tables", "pg_catalog"}},
 		{MySQL, []string{"information_schema.tables", "table_schema NOT IN"}},
 		{StarRocks, []string{"information_schema.tables", "table_schema NOT IN"}},
-		{Doris, []string{"information_schema.tables", "table_schema NOT IN"}},
 		{ClickHouse, []string{"system.tables", "database NOT IN"}},
 	}
 	for _, one := range cases {
@@ -40,7 +39,7 @@ func TestSchemaStatementSpeaksEachDialect(t *testing.T) {
 // A connection that names a database describes that database; one that names none describes
 // everything the credential reaches. Two different questions, and the answer has to differ.
 func TestAListingIsScopedToTheNamedDatabase(t *testing.T) {
-	for _, engine := range []Engine{MySQL, StarRocks, Doris} {
+	for _, engine := range []Engine{MySQL, StarRocks} {
 		scoped, err := SchemaStatement(engine, "shop", "")
 		if err != nil {
 			t.Fatalf("%s refused: %v", engine, err)
@@ -175,7 +174,6 @@ func TestDefinitionStatementNamesTheTableTheWayEachEngineReadsIt(t *testing.T) {
 		{StarRocks, "facetivo_demo", "dws_tag_bitmap", "SHOW CREATE TABLE `facetivo_demo`.`dws_tag_bitmap`"},
 		{StarRocks, "", "dws_tag_bitmap", "SHOW CREATE TABLE `dws_tag_bitmap`"},
 		{MySQL, "", "dws_tag_bitmap", "SHOW CREATE TABLE `dws_tag_bitmap`"},
-		{Doris, "demo", "bits", "SHOW CREATE TABLE `demo`.`bits`"},
 		{ClickHouse, "demo", "bits", "SHOW CREATE TABLE `demo`.`bits`"},
 	}
 	for _, one := range cases {
@@ -209,56 +207,54 @@ func TestDefinitionStatementNamesTheTableTheWayEachEngineReadsIt(t *testing.T) {
 }
 
 func TestSchemaStatementReadsCompleteNativeTypes(t *testing.T) {
-	for _, engine := range []Engine{StarRocks, Doris} {
-		statement, err := SchemaStatement(engine, "analytics", "Events")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(statement, "column_type AS data_type") ||
-			!strings.Contains(statement, "table_name = 'Events'") {
-			t.Fatalf("%s does not read full native types: %s", engine, statement)
-		}
+	const engine = StarRocks
+	statement, err := SchemaStatement(engine, "analytics", "Events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(statement, "column_type AS data_type") ||
+		!strings.Contains(statement, "table_name = 'Events'") {
+		t.Fatalf("%s does not read full native types: %s", engine, statement)
 	}
 }
 
 func TestDescribePreservesFullShapeAndNativeCase(t *testing.T) {
-	for _, engine := range []Engine{StarRocks, Doris} {
-		rows := &describeTypeRows{
-			names: []string{"Profile", "Tags", "Lookup", "UserID", "Opaque", "BareStruct", "BareArray", "BareMap"},
-			types: []string{
-				"STRUCT<UserID INT, Details STRUCT<DisplayName STRING>>",
-				"ARRAY<STRUCT<LocalName STRING>>",
-				"MAP<VARCHAR(32),ARRAY<STRUCT<Amount DECIMAL(18,2)>>>",
-				"BIGINT", "OpaqueType", "STRUCT", "ARRAY", "MAP",
-			},
-		}
-		connector := &describeTypeConnector{rows: rows}
-		db := sql.OpenDB(connector)
-		t.Cleanup(func() { db.Close() })
-		got, err := Describe(context.Background(), engine, db, " SELECT * FROM Events; ", 0)
+	const engine = StarRocks
+	rows := &describeTypeRows{
+		names: []string{"Profile", "Tags", "Lookup", "UserID", "Opaque", "BareStruct", "BareArray", "BareMap"},
+		types: []string{
+			"STRUCT<UserID INT, Details STRUCT<DisplayName STRING>>",
+			"ARRAY<STRUCT<LocalName STRING>>",
+			"MAP<VARCHAR(32),ARRAY<STRUCT<Amount DECIMAL(18,2)>>>",
+			"BIGINT", "OpaqueType", "STRUCT", "ARRAY", "MAP",
+		},
+	}
+	connector := &describeTypeConnector{rows: rows}
+	db := sql.OpenDB(connector)
+	t.Cleanup(func() { db.Close() })
+	got, err := Describe(context.Background(), engine, db, " SELECT * FROM Events; ", 0)
+	if err != nil {
+		t.Fatalf("%s: %v", engine, err)
+	}
+	if connector.statement != "SELECT * FROM (SELECT * FROM Events) AS described_row LIMIT 0" || !rows.closed {
+		t.Fatalf("statement = %q, rows closed = %v", connector.statement, rows.closed)
+	}
+	if len(got) != len(rows.names) {
+		t.Fatalf("columns = %+v", got)
+	}
+	for i, column := range got {
+		shape, err := ParseType(engine, rows.types[i])
 		if err != nil {
-			t.Fatalf("%s: %v", engine, err)
+			t.Fatal(err)
 		}
-		if connector.statement != "SELECT * FROM (SELECT * FROM Events) AS described_row LIMIT 0" || !rows.closed {
-			t.Fatalf("statement = %q, rows closed = %v", connector.statement, rows.closed)
+		want := Column{Name: rows.names[i], Type: rows.types[i], DataType: TypeOf(engine, rows.types[i]), Shape: &shape}
+		if !reflect.DeepEqual(column, want) {
+			t.Errorf("%s column %d: got %+v, want %+v", engine, i, column, want)
 		}
-		if len(got) != len(rows.names) {
-			t.Fatalf("columns = %+v", got)
-		}
-		for i, column := range got {
-			shape, err := ParseType(engine, rows.types[i])
-			if err != nil {
-				t.Fatal(err)
-			}
-			want := Column{Name: rows.names[i], Type: rows.types[i], DataType: TypeOf(engine, rows.types[i]), Shape: &shape}
-			if !reflect.DeepEqual(column, want) {
-				t.Errorf("%s column %d: got %+v, want %+v", engine, i, column, want)
-			}
-		}
-		if got[2].Shape.Kind != TypeMap || got[2].Shape.Value.Element.Fields[0].Name != "Amount" ||
-			got[0].Shape.Fields[1].Type.Fields[0].Name != "DisplayName" {
-			t.Fatalf("nested shapes were lost: %+v", got)
-		}
+	}
+	if got[2].Shape.Kind != TypeMap || got[2].Shape.Value.Element.Fields[0].Name != "Amount" ||
+		got[0].Shape.Fields[1].Type.Fields[0].Name != "DisplayName" {
+		t.Fatalf("nested shapes were lost: %+v", got)
 	}
 }
 
@@ -274,7 +270,7 @@ func TestDescribeOnlyNormalizesKnownPostgresPrimitives(t *testing.T) {
 		{PostgreSQL, "OpaqueType", "OpaqueType", TypeOther},
 		{MySQL, "VARCHAR", "VARCHAR", TypeText}, {ClickHouse, "Map(String, UInt8)", "Map(String, UInt8)", TypeOther},
 		{ClickHouse, "map", "map", TypeOther}, {ClickHouse, "Array(OpaqueType)", "Array(OpaqueType)", TypeArray},
-		{StarRocks, "OpaqueType", "OpaqueType", TypeOther}, {Doris, "", "", TypeOther},
+		{StarRocks, "OpaqueType", "OpaqueType", TypeOther}, {StarRocks, "", "", TypeOther},
 	}
 	for _, one := range cases {
 		rows := &describeTypeRows{names: []string{"OriginalCase"}, types: []string{one.native}}
@@ -334,16 +330,15 @@ func TestDescribeReliableArrayElements(t *testing.T) {
 }
 
 func TestDescribeRejectsInvalidComplexNativeTypes(t *testing.T) {
-	for _, engine := range []Engine{StarRocks, Doris} {
-		for _, native := range []string{"STRUCT<UserID INT> junk", "ARRAY<>", "MAP<INT,STRUCT<Name STRING>"} {
-			rows := &describeTypeRows{names: []string{"Valid", "BadCase"}, types: []string{"INT", native}}
-			db := sql.OpenDB(&describeTypeConnector{rows: rows})
-			t.Cleanup(func() { db.Close() })
-			got, err := Describe(context.Background(), engine, db, "SELECT * FROM Events", 0)
-			if err == nil || got != nil || !strings.Contains(err.Error(), `column "BadCase"`) ||
-				!strings.Contains(err.Error(), "invalid native type") || !rows.closed {
-				t.Fatalf("%s %q: columns %+v, err %v, closed %v", engine, native, got, err, rows.closed)
-			}
+	const engine = StarRocks
+	for _, native := range []string{"STRUCT<UserID INT> junk", "ARRAY<>", "MAP<INT,STRUCT<Name STRING>"} {
+		rows := &describeTypeRows{names: []string{"Valid", "BadCase"}, types: []string{"INT", native}}
+		db := sql.OpenDB(&describeTypeConnector{rows: rows})
+		t.Cleanup(func() { db.Close() })
+		got, err := Describe(context.Background(), engine, db, "SELECT * FROM Events", 0)
+		if err == nil || got != nil || !strings.Contains(err.Error(), `column "BadCase"`) ||
+			!strings.Contains(err.Error(), "invalid native type") || !rows.closed {
+			t.Fatalf("%s %q: columns %+v, err %v, closed %v", engine, native, got, err, rows.closed)
 		}
 	}
 }

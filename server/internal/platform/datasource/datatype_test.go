@@ -54,7 +54,7 @@ func TestTypeOf(t *testing.T) {
 		{MySQL, "json", TypeJSON},
 		{MySQL, "blob", TypeOther},
 
-		// StarRocks and Doris share the MySQL protocol and their own vocabulary.
+		// StarRocks uses its own type vocabulary over the MySQL protocol.
 		{StarRocks, "largeint", TypeNumber},
 		{StarRocks, "decimal128(38,10)", TypeNumber},
 		{StarRocks, "date", TypeDate},
@@ -64,14 +64,13 @@ func TestTypeOf(t *testing.T) {
 		{StarRocks, "array<int>", TypeArray},
 		{StarRocks, "ARRAY<STRUCT<UserID INT>>", TypeArray},
 		{StarRocks, "STRUCT<UserID INT,Details STRUCT<Amount DECIMAL(18,2)>>", TypeStruct},
-		{Doris, "STRUCT<UserID:INT>", TypeStruct},
+		{StarRocks, "STRUCT<UserID:INT>", TypeStruct},
 		{StarRocks, "MAP<VARCHAR,STRUCT<UserID INT>>", "map<text,struct>"},
 		{ClickHouse, "map", TypeOther},
 		{ClickHouse, "STRUCT<UserID INT>", TypeOther},
 		{StarRocks, "bitmap", TypeBitmap},
 		{StarRocks, "hll", TypeHLL},
 		{StarRocks, "percentile", TypePercentile},
-		{Doris, "bitmap", TypeBitmap},
 
 		// ClickHouse: wrappers first, then the aggregate states, which are the only place the
 		// three states cannot be told apart by their outer type.
@@ -125,7 +124,7 @@ func TestMapNormalisation(t *testing.T) {
 		want   string
 	}{
 		{StarRocks, "map<varchar(65533),bigint(20)>", "map<text,number>"},
-		{Doris, "MAP<VARCHAR(32),DOUBLE>", "map<text,number>"},
+		{StarRocks, "MAP<VARCHAR(32),DOUBLE>", "map<text,number>"},
 		{StarRocks, "map<int,string>", "map<number,text>"},
 		{StarRocks, "map<date,decimal(18,2)>", "map<date,number>"},
 		{StarRocks, "map<varchar,array<int>>", "map<text,array>"},
@@ -195,14 +194,13 @@ func TestParseTypePreservesFullNestedShape(t *testing.T) {
 			}},
 		},
 	}
-	for _, engine := range []Engine{StarRocks, Doris} {
-		got, err := ParseType(engine, " \t"+native+"\n")
-		if err != nil {
-			t.Fatalf("%s: %v", engine, err)
-		}
-		if !reflect.DeepEqual(got, want) {
-			t.Errorf("%s: shape differs: got %+v, want %+v", engine, got, want)
-		}
+	const engine = StarRocks
+	got, err := ParseType(engine, " \t"+native+"\n")
+	if err != nil {
+		t.Fatalf("%s: %v", engine, err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("%s: shape differs: got %+v, want %+v", engine, got, want)
 	}
 }
 
@@ -215,37 +213,36 @@ func TestParseTypeAllContainerCombinations(t *testing.T) {
 		{TypeArray, func(inner string) string { return "ARRAY<" + inner + ">" }},
 		{TypeMap, func(inner string) string { return "MAP<VARCHAR(32)," + inner + ">" }},
 	}
-	for _, engine := range []Engine{StarRocks, Doris} {
-		for _, outer := range containers {
-			for _, middle := range containers {
-				for _, inner := range containers {
-					native := outer.wrap(middle.wrap(inner.wrap("DECIMAL(18,2)")))
-					got, err := ParseType(engine, native)
-					if err != nil {
-						t.Fatalf("%s %s: %v", engine, native, err)
+	const engine = StarRocks
+	for _, outer := range containers {
+		for _, middle := range containers {
+			for _, inner := range containers {
+				native := outer.wrap(middle.wrap(inner.wrap("DECIMAL(18,2)")))
+				got, err := ParseType(engine, native)
+				if err != nil {
+					t.Fatalf("%s %s: %v", engine, native, err)
+				}
+				for _, kind := range []string{outer.kind, middle.kind, inner.kind} {
+					if got.Kind != kind {
+						t.Fatalf("%s: kind = %q, want %q", native, got.Kind, kind)
 					}
-					for _, kind := range []string{outer.kind, middle.kind, inner.kind} {
-						if got.Kind != kind {
-							t.Fatalf("%s: kind = %q, want %q", native, got.Kind, kind)
+					switch kind {
+					case TypeStruct:
+						if len(got.Fields) != 1 || got.Fields[0].Name != "LocalName" {
+							t.Fatalf("local field changed: %+v", got)
 						}
-						switch kind {
-						case TypeStruct:
-							if len(got.Fields) != 1 || got.Fields[0].Name != "LocalName" {
-								t.Fatalf("local field changed: %+v", got)
-							}
-							got = got.Fields[0].Type
-						case TypeArray:
-							got = *got.Element
-						case TypeMap:
-							if got.Key.Kind != TypeText || got.Key.NativeType != "VARCHAR(32)" {
-								t.Fatalf("map key changed: %+v", got.Key)
-							}
-							got = *got.Value
+						got = got.Fields[0].Type
+					case TypeArray:
+						got = *got.Element
+					case TypeMap:
+						if got.Key.Kind != TypeText || got.Key.NativeType != "VARCHAR(32)" {
+							t.Fatalf("map key changed: %+v", got.Key)
 						}
+						got = *got.Value
 					}
-					if got.Kind != TypeNumber || got.NativeType != "DECIMAL(18,2)" {
-						t.Fatalf("leaf = %+v", got)
-					}
+				}
+				if got.Kind != TypeNumber || got.NativeType != "DECIMAL(18,2)" {
+					t.Fatalf("leaf = %+v", got)
 				}
 			}
 		}
@@ -253,31 +250,30 @@ func TestParseTypeAllContainerCombinations(t *testing.T) {
 }
 
 func TestParseTypeLocalIdentifiersAndCompositeKeys(t *testing.T) {
-	for _, engine := range []Engine{StarRocks, Doris} {
-		got, err := ParseType(engine, "sTrUcT < UserID : INT, `Display.Name` STRING, \"A\"\"B\":VARCHAR(12), `C``D` ARRAY<INT>, \u540d\u79f0 STRING, UserId OpaqueType >")
-		if err != nil {
-			t.Fatal(err)
-		}
-		var names []string
-		for _, field := range got.Fields {
-			names = append(names, field.Name)
-		}
-		if !reflect.DeepEqual(names, []string{"UserID", "Display.Name", "A\"B", "C`D", "\u540d\u79f0", "UserId"}) {
-			t.Fatalf("field names = %v", names)
-		}
-		if got.Fields[5].Type.Kind != TypeOther || got.Fields[5].Type.NativeType != "OpaqueType" {
-			t.Fatalf("unknown nested type = %+v", got.Fields[5])
-		}
-		for _, native := range []string{
-			"MAP<DECIMAL(18,2),DECIMAL(38,10)>",
-			"MAP<STRUCT<Key INT>,ARRAY<STRUCT<Value STRING>>>",
-			"MAP<MAP<INT,STRING>,ARRAY<INT>>",
-			"MAP<ARRAY<INT>,BIGINT>",
-		} {
-			shape, err := ParseType(engine, native)
-			if err != nil || shape.Kind != TypeMap || shape.Key == nil || shape.Value == nil {
-				t.Fatalf("%s: shape = %+v, err = %v", native, shape, err)
-			}
+	const engine = StarRocks
+	got, err := ParseType(engine, "sTrUcT < UserID : INT, `Display.Name` STRING, \"A\"\"B\":VARCHAR(12), `C``D` ARRAY<INT>, \u540d\u79f0 STRING, UserId OpaqueType >")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, field := range got.Fields {
+		names = append(names, field.Name)
+	}
+	if !reflect.DeepEqual(names, []string{"UserID", "Display.Name", "A\"B", "C`D", "\u540d\u79f0", "UserId"}) {
+		t.Fatalf("field names = %v", names)
+	}
+	if got.Fields[5].Type.Kind != TypeOther || got.Fields[5].Type.NativeType != "OpaqueType" {
+		t.Fatalf("unknown nested type = %+v", got.Fields[5])
+	}
+	for _, native := range []string{
+		"MAP<DECIMAL(18,2),DECIMAL(38,10)>",
+		"MAP<STRUCT<Key INT>,ARRAY<STRUCT<Value STRING>>>",
+		"MAP<MAP<INT,STRING>,ARRAY<INT>>",
+		"MAP<ARRAY<INT>,BIGINT>",
+	} {
+		shape, err := ParseType(engine, native)
+		if err != nil || shape.Kind != TypeMap || shape.Key == nil || shape.Value == nil {
+			t.Fatalf("%s: shape = %+v, err = %v", native, shape, err)
 		}
 	}
 }
@@ -296,55 +292,53 @@ func TestParseTypeRejectsMalformedComplexTypes(t *testing.T) {
 		"ARRAY<DECIMAL(,2)>", "ARRAY<DECIMAL()>", "ARRAY<INT junk>", "ARRAY<123>",
 		"ARRAY<MAP<INT,ARRAY<INT>>", "STRUCT<a MAP<INT,STRUCT<b INT>>,c ARRAY<>>",
 	}
-	for _, engine := range []Engine{StarRocks, Doris} {
-		for _, native := range cases {
-			if shape, err := ParseType(engine, native); err == nil {
-				t.Errorf("%s accepted %q as %+v", engine, native, shape)
-			}
-			if got := TypeOf(engine, native); got != TypeOther {
-				t.Errorf("%s TypeOf(%q) = %q", engine, native, got)
-			}
-			if _, ok := MapOf(engine, native); ok {
-				t.Errorf("%s MapOf accepted %q", engine, native)
-			}
+	const engine = StarRocks
+	for _, native := range cases {
+		if shape, err := ParseType(engine, native); err == nil {
+			t.Errorf("%s accepted %q as %+v", engine, native, shape)
+		}
+		if got := TypeOf(engine, native); got != TypeOther {
+			t.Errorf("%s TypeOf(%q) = %q", engine, native, got)
+		}
+		if _, ok := MapOf(engine, native); ok {
+			t.Errorf("%s MapOf accepted %q", engine, native)
 		}
 	}
 }
 
 func TestParseTypeResourceLimits(t *testing.T) {
-	for _, engine := range []Engine{StarRocks, Doris} {
-		for _, depth := range []int{64, 65} {
-			native := "INT"
-			for i := 1; i < depth; i++ {
-				switch i % 3 {
-				case 0:
-					native = "ARRAY<" + native + ">"
-				case 1:
-					native = "STRUCT<Local " + native + ">"
-				case 2:
-					native = "MAP<INT," + native + ">"
-				}
-			}
-			_, err := ParseType(engine, native)
-			if (err != nil) != (depth > 64) {
-				t.Fatalf("%s depth %d: %v", engine, depth, err)
-			}
-			if err != nil && !strings.Contains(err.Error(), "depth exceeds 64") {
-				t.Fatalf("unexpected depth error: %v", err)
+	const engine = StarRocks
+	for _, depth := range []int{64, 65} {
+		native := "INT"
+		for i := 1; i < depth; i++ {
+			switch i % 3 {
+			case 0:
+				native = "ARRAY<" + native + ">"
+			case 1:
+				native = "STRUCT<Local " + native + ">"
+			case 2:
+				native = "MAP<INT," + native + ">"
 			}
 		}
-		for _, nodes := range []int{4096, 4097} {
-			fields := make([]string, nodes-1)
-			for i := range fields {
-				fields[i] = fmt.Sprintf("Field%d INT", i)
-			}
-			_, err := ParseType(engine, "STRUCT<"+strings.Join(fields, ",")+">")
-			if (err != nil) != (nodes > 4096) {
-				t.Fatalf("%s nodes %d: %v", engine, nodes, err)
-			}
-			if err != nil && !strings.Contains(err.Error(), "node count exceeds 4096") {
-				t.Fatalf("unexpected node error: %v", err)
-			}
+		_, err := ParseType(engine, native)
+		if (err != nil) != (depth > 64) {
+			t.Fatalf("%s depth %d: %v", engine, depth, err)
+		}
+		if err != nil && !strings.Contains(err.Error(), "depth exceeds 64") {
+			t.Fatalf("unexpected depth error: %v", err)
+		}
+	}
+	for _, nodes := range []int{4096, 4097} {
+		fields := make([]string, nodes-1)
+		for i := range fields {
+			fields[i] = fmt.Sprintf("Field%d INT", i)
+		}
+		_, err := ParseType(engine, "STRUCT<"+strings.Join(fields, ",")+">")
+		if (err != nil) != (nodes > 4096) {
+			t.Fatalf("%s nodes %d: %v", engine, nodes, err)
+		}
+		if err != nil && !strings.Contains(err.Error(), "node count exceeds 4096") {
+			t.Fatalf("unexpected node error: %v", err)
 		}
 	}
 }
@@ -447,11 +441,11 @@ func TestParseTypeConservativeAndIncompleteNativeTypes(t *testing.T) {
 		native string
 		kind   string
 	}{
-		{StarRocks, "STRUCT", TypeStruct}, {Doris, "ARRAY", TypeArray}, {StarRocks, "MAP", TypeMap},
+		{StarRocks, "STRUCT", TypeStruct}, {StarRocks, "ARRAY", TypeArray}, {StarRocks, "MAP", TypeMap},
 		{PostgreSQL, "ARRAY", TypeArray}, {PostgreSQL, "_OpaqueType", TypeArray}, {PostgreSQL, "OpaqueType[]", TypeArray},
 		{PostgreSQL, "_timestampUnknown", TypeArray}, {PostgreSQL, "_int4(32)", TypeArray},
 		{PostgreSQL, "INT4", TypeNumber}, {PostgreSQL, "OpaqueType", TypeOther},
-		{MySQL, "OpaqueType", TypeOther}, {StarRocks, "OpaqueType", TypeOther}, {Doris, "", TypeOther},
+		{MySQL, "OpaqueType", TypeOther}, {StarRocks, "OpaqueType", TypeOther}, {StarRocks, "", TypeOther},
 		{ClickHouse, "map", TypeOther}, {ClickHouse, "Map(String, UInt8)", TypeOther},
 		{ClickHouse, "Array(OpaqueType)", TypeArray}, {ClickHouse, "Nullable(Map(String, UInt8))", TypeOther},
 		{ClickHouse, "Array(Map(String, UInt8))", TypeArray}, {ClickHouse, "Array(Tuple(UserID Int64))", TypeArray},

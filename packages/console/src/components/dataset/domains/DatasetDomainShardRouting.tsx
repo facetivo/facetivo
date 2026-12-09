@@ -260,7 +260,7 @@ function ShardTablePicker({ source, logicalTable, allowed, onApply, onClose }: {
   const [draft, setDraft] = useState(allowed)
   const first = allowed.find(table => table.dataSourceId === source.id)
   const postgres = source.engine === 'postgresql'
-  const catalogSupported = source.engine === 'starrocks' || source.engine === 'doris'
+  const catalogSupported = source.engine === 'starrocks'
   const [catalog, setCatalog] = useState(first?.catalog ?? source.catalog ?? '')
   const [namespace, setNamespace] = useState(first ? (postgres ? first.schema ?? '' : first.database) : '')
   const [search, setSearch] = useState('')

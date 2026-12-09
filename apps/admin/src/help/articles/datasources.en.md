@@ -4,7 +4,7 @@ A datasource stores a database connection and its credentials. Administrators us
 
 ## Create and test a connection
 
-1. Open **Datasources → New datasource**. Enter a name and slug, then select the engine. Available engines include MySQL, PostgreSQL, StarRocks, Doris, and ClickHouse.
+1. Open **Datasources → New datasource**. Enter a name and slug, then select the engine. The available engines are MySQL, PostgreSQL, StarRocks, and ClickHouse.
 2. Enter the host, port, database, and database account. Engines with catalog support can also take a connection default. The database and catalog defaults affect how native SQL resolves object names.
 3. In **Connection**, choose **Test connection**, review the result, then save. When editing an existing connection, leave the password blank to keep the stored password.
 

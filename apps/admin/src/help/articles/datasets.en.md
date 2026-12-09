@@ -5,7 +5,7 @@ A dataset publishes a source table, local table, or query for use in Workbench. 
 ## Choose a dataset source
 
 1. Open **Datasets → New dataset**. Enter the name and **Slug**. The name is used when browsing, and the slug identifies the dataset in Dataset SQL. Select a data domain or keep the dataset standalone.
-2. **Existing table** reads from a datasource. Choose the connection, database or schema, and table. Supported connections such as StarRocks and Doris let you select a catalog or use the connection default. Selecting the table loads its source columns.
+2. **Existing table** reads from a datasource. Choose the connection, database or schema, and table. On StarRocks, you can select a catalog or use the connection default. Selecting the table loads its source columns.
 3. **Query** uses one native statement as the data source. Enter the SQL and finish editing to load its output fields. Use this to publish a logical table with administrator-approved join logic.
 4. **Local table** stores its rows in Facetivo. Add columns and enter rows, or import a file. When there are no columns, the file’s first row can supply their names.
 

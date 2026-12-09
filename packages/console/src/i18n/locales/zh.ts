@@ -2561,7 +2561,6 @@ export const zh: Record<MessageKey, string> = {
 
   'dialect.mysql': 'MySQL',
   'dialect.starrocks': 'StarRocks',
-  'dialect.doris': 'Doris',
   'dialect.postgresql': 'PostgreSQL',
   'dialect.clickhouse': 'ClickHouse',
   'dashboards.title': '看板',

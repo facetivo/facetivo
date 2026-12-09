@@ -20,7 +20,6 @@ func TestCalendarNumberGroupsAsDateTime(t *testing.T) {
 		{datasource.PostgreSQL, "date_trunc('hour', to_timestamp(CAST(partition_time AS TEXT) || '0000+00:00', 'YYYYMMDDHH24MISSTZH:TZM') AT TIME ZONE 'UTC')"},
 		{datasource.MySQL, "date_format(str_to_date(concat(CAST(partition_time AS CHAR), '0000'), '%Y%m%d%H%i%s'), '%Y-%m-%d %H:00:00')"},
 		{datasource.StarRocks, "date_trunc('hour', str_to_date(concat(CAST(partition_time AS STRING), '0000'), '%Y%m%d%H%i%s'))"},
-		{datasource.Doris, "date_trunc('hour', str_to_date(concat(CAST(partition_time AS STRING), '0000'), '%Y%m%d%H%i%s'))"},
 		{datasource.ClickHouse, "toStartOfHour(parseDateTimeOrNull(concat(toString(partition_time), '0000'), '%Y%m%d%H%i%S', 'Asia/Shanghai'))"},
 	} {
 		t.Run(string(sample.engine), func(t *testing.T) {

@@ -35,7 +35,7 @@ Previews retain up to 2,000 rows and 2 MiB per result, with a total of 32 table 
 and 4 MiB per run. A statement error can still be viewed after the preview limit is reached.
 Connection administrators can set concurrency, queue timeout and execution timeout for the two
 workbenches. The default execution timeout is 30 seconds for PostgreSQL and MySQL and 30 minutes
-for StarRocks, ClickHouse and Doris. A tighter dataset timeout still applies. StarRocks 3.4 and
+for StarRocks and ClickHouse. A tighter dataset timeout still applies. StarRocks 3.4 and
 later support cancellation by query ID. A worker whose lease expires leaves the run interrupted
 and does not replay its SQL.
 
@@ -64,7 +64,7 @@ These callers share the synchronous execution path.
   the drivers agree on cancelling a context and disagree on everything else.
 - **The dialect.** `datasource_schema` answers "what tables are there" and "what columns does
   this one have" in whatever dialect is on the other end: `information_schema` for Postgres,
-  MySQL, StarRocks and Doris, `system.tables` and `system.columns` for ClickHouse. It belongs
+  MySQL and StarRocks, `system.tables` and `system.columns` for ClickHouse. It belongs
   here rather than in the prompt because a model left to write those queries from memory writes
   the wrong one, and a wrong guess costs a turn. A table name is checked against a shape and
   quoted, never concatenated as written.

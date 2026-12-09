@@ -1,4 +1,4 @@
-# Five engines, one dialect each, for testing what the platform can connect to.
+# Four engines, one dialect each, for testing what the platform can connect to.
 #
 # Every host port is deliberately far from the default: a developer machine
 # usually has its own PostgreSQL on 5432, and this file must be safe to start
@@ -6,11 +6,10 @@
 # verify.py read like any other connection.
 #
 #   docker compose up -d                     # postgres, mysql, clickhouse
-#   docker compose --profile olap up -d      # ... plus starrocks and doris
+#   docker compose --profile olap up -d      # ... plus starrocks
 #
-# StarRocks and Doris each start both a frontend and a backend in one container
-# and want a few gigabytes; that is why they sit behind a profile rather than
-# running on every laptop that clones this repository.
+# StarRocks starts its frontend and backend in one container and uses more memory,
+# so it runs under a separate profile.
 name: facetivo-datasources
 
 services:
@@ -78,21 +77,6 @@ services:
       - "${STARROCKS_HOST_PORT:-59030}:9030"
       - "${STARROCKS_HTTP_HOST_PORT:-58030}:8030"
       - "${STARROCKS_BE_HTTP_HOST_PORT:-58040}:8040"
-    mem_limit: 4g
-    healthcheck:
-      test: ["CMD-SHELL", "mysql -h127.0.0.1 -P9030 -uroot -e 'select 1' >/dev/null 2>&1"]
-      interval: 5s
-      timeout: 5s
-      retries: 60
-      start_period: 30s
-
-  doris:
-    image: apache/doris:all-in-one-4.1.3
-    profiles: ["olap"]
-    ports:
-      - "${DORIS_HOST_PORT:-59031}:9030"
-      - "${DORIS_HTTP_HOST_PORT:-58031}:8030"
-      - "${DORIS_BE_HTTP_HOST_PORT:-58041}:8040"
     mem_limit: 4g
     healthcheck:
       test: ["CMD-SHELL", "mysql -h127.0.0.1 -P9030 -uroot -e 'select 1' >/dev/null 2>&1"]

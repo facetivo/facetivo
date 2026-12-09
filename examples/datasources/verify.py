@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Register every engine in compose.yaml with the platform and probe it.
 
-This is the acceptance test for the data source layer: five rows, five dialects,
+This is the acceptance test for the data source layer: four rows, four dialects,
 three drivers. It talks to the admin API only — the same calls the console
 makes — so a green run here means the console works too.
 
@@ -71,9 +71,6 @@ ENGINES: list[Engine] = [
            59000, "analytics", "default", "facetivo", startup_budget=60),
     Engine("starrocks", "example-starrocks", "starrocks", "STARROCKS_HOST_PORT",
            59030, "analytics", "root", "", startup_budget=300,
-           seed_via_protocol=True, tags=("olap",)),
-    Engine("doris", "example-doris", "doris", "DORIS_HOST_PORT",
-           59031, "analytics", "root", "", startup_budget=300,
            seed_via_protocol=True, tags=("olap",)),
 ]
 
@@ -229,11 +226,10 @@ def wait_for_port(host: str, port: int, budget: int) -> tuple[bool, float]:
 
 
 def seed_olap(engine: Engine, quiet: bool, budget: int = 180) -> str:
-    """Create the sample schema on StarRocks/Doris over their MySQL port.
+    """Create the sample schema on StarRocks over its MySQL port.
 
     The SQL goes through a stock MySQL client container on the compose network
-    rather than the engine's own image: neither image is guaranteed to ship a
-    client on PATH, and pulling one more small image is cheaper than guessing.
+    so it does not depend on the StarRocks image's client binaries.
 
     Retried on purpose. A frontend starts listening on 9030 long before it can
     answer a statement — the socket is open while the catalog is still loading —
@@ -321,11 +317,11 @@ def main() -> int:
                         help="whose token to mint (default: APP_BOOTSTRAP_SUBJECT)")
     parser.add_argument("--host", default="127.0.0.1", help="where the containers are published")
     parser.add_argument("--engines", default=",".join(e.key for e in ENGINES),
-                        help="comma separated subset, default all five")
+                        help="comma separated subset, default all four")
     parser.add_argument("--draft", action="store_true",
                         help="probe through /datasources/test, saving nothing")
     parser.add_argument("--reset", action="store_true", help="delete the example rows and exit")
-    parser.add_argument("--no-seed", action="store_true", help="skip the StarRocks/Doris DDL")
+    parser.add_argument("--no-seed", action="store_true", help="skip the StarRocks DDL")
     parser.add_argument("--wait", type=int, default=None,
                         help="seconds to wait per engine (default: its own budget)")
     args = parser.parse_args()

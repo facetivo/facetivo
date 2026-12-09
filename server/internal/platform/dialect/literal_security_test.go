@@ -14,7 +14,7 @@ func TestLiteralBackslashIsData(t *testing.T) {
 		`\`, `ends\`, `\n`, `\%`, `\_`,
 		"O'Brien\\\u4e2d\u6587", "line\nwith\ttab\rand\x1a",
 	}
-	for _, engine := range []datasource.Engine{datasource.PostgreSQL, datasource.MySQL, datasource.StarRocks, datasource.Doris, datasource.ClickHouse} {
+	for _, engine := range []datasource.Engine{datasource.PostgreSQL, datasource.MySQL, datasource.StarRocks, datasource.ClickHouse} {
 		written, _ := For(engine)
 		for _, value := range values {
 			t.Run(string(engine)+"/"+hex.EncodeToString([]byte(value)), func(t *testing.T) {

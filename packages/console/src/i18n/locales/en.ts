@@ -2586,7 +2586,6 @@ export const en = {
 
   'dialect.mysql': 'MySQL',
   'dialect.starrocks': 'StarRocks',
-  'dialect.doris': 'Doris',
   'dialect.postgresql': 'PostgreSQL',
   'dialect.clickhouse': 'ClickHouse',
   'dashboards.title': 'Dashboards',

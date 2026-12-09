@@ -16,7 +16,7 @@ type DataSource struct {
 	Host     string `json:"host"`
 	Port     int    `json:"port"`
 	Database string `json:"database"`
-	// Catalog is where the tables live on the engines that have more than one: a StarRocks or Doris
+	// Catalog is where the tables live on engines that expose more than one catalog. A StarRocks
 	// cluster reads an Iceberg or Hive source as `catalog.database.table`. Empty is the engine's own.
 	Catalog  string `json:"catalog"`
 	Username string `json:"username"`
@@ -46,7 +46,7 @@ type DataSourceSummary struct {
 	Name     string `json:"name"`
 	Engine   string `json:"engine"`
 	Database string `json:"database"`
-	// Catalog is where the tables live on the engines that have more than one: a StarRocks or Doris
+	// Catalog is where the tables live on engines that expose more than one catalog. A StarRocks
 	// cluster reads an Iceberg or Hive source as `catalog.database.table`. Empty is the engine's own.
 	Catalog string `json:"catalog"`
 }

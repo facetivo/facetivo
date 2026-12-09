@@ -107,18 +107,6 @@ func TestEachEngineGetsTheRelationItAccepts(t *testing.T) {
 	if strings.Contains(ch, "VALUES (") {
 		t.Errorf("clickhouse was given a VALUES relation: %q", ch)
 	}
-
-	// Doris takes neither spelling: its rows arrive as a union of single-row selects.
-	doris, err := localRelation(table, "lookup", mustDialect(t, "doris"))
-	if err != nil {
-		t.Fatalf("doris: %v", err)
-	}
-	if !strings.Contains(doris, "(SELECT 'a' AS `code` UNION ALL SELECT 'b' AS `code`)") {
-		t.Errorf("doris rendered %q", doris)
-	}
-	if strings.Contains(doris, "VALUES") {
-		t.Errorf("doris was given a VALUES relation: %q", doris)
-	}
 }
 
 // The relation is a select of its own; the alias belongs to whoever reads it.

@@ -5,7 +5,7 @@ import "testing"
 // A database name is the connection in one engine and a default in the rest. Only the first may be
 // refused for being empty, and which one it is belongs in the registry rather than in a form.
 func TestANameIsRequiredOnlyWhereItIsTheConnection(t *testing.T) {
-	for _, engine := range []Engine{MySQL, StarRocks, Doris, ClickHouse} {
+	for _, engine := range []Engine{MySQL, StarRocks, ClickHouse} {
 		if RequiresDatabase(engine) {
 			t.Fatalf("%s was said to need a database name", engine)
 		}

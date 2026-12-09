@@ -153,7 +153,7 @@ func (d Dialect) TemporalLiteral(kind, value string) string {
 			return "toDateTime64(" + value + ", 6)"
 		}
 		return value // Older ClickHouse versions have no standalone time-of-day type.
-	case "mysql", "starrocks", "doris":
+	case "mysql", "starrocks":
 		return "CAST(" + value + " AS " + strings.ToUpper(kind) + ")"
 	default:
 		if kind == datasource.TypeDateTime {
@@ -272,7 +272,6 @@ var dialects = map[datasource.Engine]Dialect{
 	datasource.PostgreSQL: postgres,
 	datasource.MySQL:      mysql,
 	datasource.StarRocks:  starRocks,
-	datasource.Doris:      doris,
 	datasource.ClickHouse: clickHouse,
 	// The platform answering itself: rows it keeps, evaluated in process.
 	localEngine: local,
@@ -436,7 +435,7 @@ func render(asked Asked, written Dialect, outer bool) (string, error) {
 		switch written.Name {
 		case "mysql":
 			statement += " LIMIT 18446744073709551615"
-		case "starrocks", "doris":
+		case "starrocks":
 			statement += " LIMIT 9223372036854775807"
 		}
 	}

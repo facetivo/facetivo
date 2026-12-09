@@ -171,7 +171,7 @@ export function DatasetEditor({
   const [grantsTouched, setGrantsTouched] = useState(false)
 
   const origin = sources.find((source) => source.id === dataSourceId)
-  const supportsCatalog = origin?.engine === 'starrocks' || origin?.engine === 'doris'
+  const supportsCatalog = origin?.engine === 'starrocks'
   const catalogOverride = supportsCatalog && kind === 'physical' ? catalog.trim() : ''
   const hasDefaultSchema = !catalogOverride && origin?.engine !== 'postgresql' && Boolean(origin?.database)
   const hasTableSchema = Boolean(schema) || hasDefaultSchema

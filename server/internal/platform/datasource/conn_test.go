@@ -9,7 +9,7 @@ import (
 // has to render: an empty name must not swallow a slash, a port or the parameters, because the only
 // thing an operator would see is a driver complaining about a malformed address.
 func TestAConnectionWithNoDatabaseStillRenders(t *testing.T) {
-	for _, engine := range []Engine{MySQL, StarRocks, Doris} {
+	for _, engine := range []Engine{MySQL, StarRocks} {
 		driver, dsn, err := Config{Engine: engine, Host: "db.internal", Port: 3306,
 			Username: "svc", Password: "p"}.DSN()
 		if err != nil {

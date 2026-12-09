@@ -18,7 +18,7 @@ per statement and reject JOIN at every level, including self-joins. Repeated ref
 standalone dataset are allowed. External data in a query must use one physical connection.
 An administrator can publish a standalone wide table,
 view or virtual dataset with the business join logic already built in. For a physical dataset on
-StarRocks or Doris, an administrator can choose a catalog from the connection's visible catalogs,
+StarRocks, an administrator can choose a catalog from the connection's visible catalogs,
 then select a database and a table. The connection default is also available. An external catalog and the
 internal catalog can participate in the same query through one connection and domain.
 The editor loads source columns when a table is selected or the administrator finishes editing source SQL.
@@ -237,7 +237,7 @@ A temporal column implies filterable, dimension and aggregatable. The query choo
 
 ### Array expansion
 
-StarRocks, Doris, ClickHouse and PostgreSQL support array expansion. It adds one query row per array
+StarRocks, ClickHouse and PostgreSQL support array expansion. It adds one query row per array
 element. A declared array can contribute rows for counting even when its element type is unknown.
 To use individual element values in a query, the dataset must declare their fields and permitted uses.
 
@@ -448,8 +448,8 @@ the join condition. Expression subqueries such as EXISTS and IN (SELECT ...) are
 
 - `SELECT DISTINCT` checks every output field it deduplicates. `UNION ALL` preserves duplicates and
   combines compatible scalar columns by position. The first branch names the output.
-- `GROUP BY` can use a published dimension outside the output. StarRocks, Doris, ClickHouse,
-  PostgreSQL and MySQL support `ROLLUP`. The first four engines also support arbitrary
+- `GROUP BY` can use a published dimension outside the output. StarRocks, ClickHouse,
+  PostgreSQL and MySQL support `ROLLUP`. StarRocks, ClickHouse and PostgreSQL also support arbitrary
   `GROUPING SETS`. `GROUPING(key)` distinguishes subtotal placeholders from NULLs in actual rows.
 - Window functions include `ROW_NUMBER`, `RANK`, `DENSE_RANK`, `LAG`, `LEAD` and rolling
   `SUM`, `AVG`, `COUNT`, `MIN` and `MAX` with `ROWS` frames. The partition and order keys must be
@@ -458,11 +458,11 @@ the join condition. Expression subqueries such as EXISTS and IN (SELECT ...) are
   `NULL`, `IS DISTINCT FROM`, `NULLS FIRST/LAST` and a subquery's own `ORDER BY` and `LIMIT` are
   available. `LIMIT 0` returns columns and zero rows.
 - `CAST` converts supported scalar types and preserves their field declarations. `arg_min` and
-  `arg_max` return a showable value under a showable key on StarRocks, Doris, ClickHouse and
+  `arg_max` return a showable value under a showable key on StarRocks, ClickHouse and
   PostgreSQL. Add a unique key when selecting a tied row through a window.
 - Division returns a fractional number. A missing side of a left join yields NULL. `COUNT` remains
   zero on empty input, and the other basic numeric aggregates yield NULL. `length` counts
-  characters. Percentile on StarRocks and Doris uses its approximate implementation.
+  characters. StarRocks uses an approximate percentile.
 - Each output needs a unique column name. On ClickHouse, an output alias can reuse an input name
   only when both refer to the same value.
 - In-process datasets support direct row reads, predicates, DISTINCT and a whole-table COUNT(*).

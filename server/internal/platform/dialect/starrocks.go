@@ -2,40 +2,29 @@ package dialect
 
 import "strings"
 
-// starRocks and doris speak the MySQL protocol and their own date vocabulary: `date_trunc` for the
-// bucket, which MySQL has not, and `from_unixtime` for an instant, which it has. A flag on MySQL
-// could not say that, which is why they are a dialect of their own.
-func starRocksDialect(name string) Dialect {
-	written := Dialect{
-		Name:    name,
-		Round:   standardRound(name),
-		Literal: binaryStringLiteral,
-		Compare: standardCompare,
-		Zone:    mysqlZone,
+// StarRocks speaks the MySQL protocol and has its own SQL dialect.
+var starRocks = Dialect{
+	Name:    "starrocks",
+	Round:   standardRound("starrocks"),
+	Literal: binaryStringLiteral,
+	Compare: standardCompare,
+	Zone:    mysqlZone,
 
-		Quote: quoteBacktick,
-		Call:  starRocksCall,
-	}
-	if name == "starrocks" {
-		written.Unnest = func(array, alias, element string) (string, string) {
-			return "CROSS JOIN LATERAL UNNEST(" + array + ") AS " + quoteBacktick(alias) + "(" + quoteBacktick(element) + ")", quoteBacktick(alias) + "." + quoteBacktick(element)
+	Quote: quoteBacktick,
+	Call:  starRocksCall,
+	Unnest: func(array, alias, element string) (string, string) {
+		table, column := quoteBacktick(alias), quoteBacktick(element)
+		return "CROSS JOIN LATERAL UNNEST(" + array + ") AS " + table + "(" + column + ")", table + "." + column
+	},
+	Field: func(base, field string) (string, bool) {
+		return "(" + base + ")." + quoteBacktick(field), true
+	},
+	Index: func(base, selector, kind string) (string, bool) {
+		if kind != "array" && kind != "map" {
+			return "", false
 		}
-		written.Field = func(base, field string) (string, bool) {
-			return "(" + base + ")." + written.Quote(field), true
-		}
-		written.Index = func(base, selector, kind string) (string, bool) {
-			if kind != "array" && kind != "map" {
-				return "", false
-			}
-			return "element_at(" + base + ", " + selector + ")", true
-		}
-	} else if name == "doris" {
-		written.Unnest = func(array, alias, element string) (string, string) {
-			table, column := quoteBacktick(alias), quoteBacktick(element)
-			return "LATERAL VIEW EXPLODE(" + array + ") " + table + " AS " + column, table + "." + column
-		}
-	}
-	return written
+		return "element_at(" + base + ", " + selector + ")", true
+	},
 }
 
 // starRocksCall translates platform percentile, bitmap/HLL and array membership functions.
@@ -103,8 +92,3 @@ func starRocksCall(name string, args, types []string) (string, bool) {
 	}
 	return standardCall(name, args)
 }
-
-var (
-	starRocks = starRocksDialect("starrocks")
-	doris     = starRocksDialect("doris")
-)

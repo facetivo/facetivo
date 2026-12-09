@@ -396,9 +396,9 @@ call("DELETE", f"/users/{peer_id}?version=1", None, token)
 status, dialects = call("GET", "/datasources/dialects", None, token)
 check("dialects", status, 200)
 by_key = {d["key"]: d for d in dialects["items"]} if dialects else {}
+check("supported data source engines", sorted(by_key), ["clickhouse", "mysql", "postgresql", "starrocks"])
 check("mysql family shares the mysql driver",
-      [by_key[k]["driver"] for k in ("mysql", "starrocks", "doris") if k in by_key],
-      ["mysql", "mysql", "mysql"])
+      [by_key[k]["driver"] for k in ("mysql", "starrocks") if k in by_key], ["mysql", "mysql"])
 check("starrocks default port", by_key.get("starrocks", {}).get("defaultPort"), 9030)
 check("clickhouse default port", by_key.get("clickhouse", {}).get("defaultPort"), 9000)
 

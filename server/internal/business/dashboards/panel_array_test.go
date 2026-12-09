@@ -71,7 +71,7 @@ func TestPanelCountsRowsAfterExpandingAnArrayWithoutElementSchema(t *testing.T) 
 		t.Fatal(err)
 	}
 	question.From.Dataset = decl.Slug
-	for _, engine := range []datasource.Engine{datasource.StarRocks, datasource.Doris, datasource.PostgreSQL, datasource.ClickHouse} {
+	for _, engine := range []datasource.Engine{datasource.StarRocks, datasource.PostgreSQL, datasource.ClickHouse} {
 		if sql, fields := testquery.Resolve(t, engine, map[string]*domain.Dataset{decl.Slug: decl}, question); sql == "" || len(fields) != 0 {
 			t.Errorf("%s could not compile the panel: %v", engine, fields)
 		}

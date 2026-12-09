@@ -181,7 +181,7 @@ func (s *Service) submit(ctx context.Context, actor *domain.User, surface, sourc
 
 func sqlEngineTimeout(engine string) int {
 	switch datasource.Engine(engine) {
-	case datasource.StarRocks, datasource.ClickHouse, datasource.Doris:
+	case datasource.StarRocks, datasource.ClickHouse:
 		return 30 * 60
 	default:
 		return 30

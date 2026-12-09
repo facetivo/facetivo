@@ -7,7 +7,7 @@ import "testing"
 // default inside it, and a connection without one is not a connection — that has to be refused here,
 // before a password is sealed and a row is written.
 func TestAConnectionMayNameNoDatabaseExceptInPostgres(t *testing.T) {
-	for _, engine := range []string{"mysql", "starrocks", "doris", "clickhouse"} {
+	for _, engine := range []string{"mysql", "starrocks", "clickhouse"} {
 		fields := map[string]string{}
 		(&SourceService{}).validateConnection(fields,
 			&DataSourceWrite{Engine: engine, Host: "db.internal", Username: "svc"})
@@ -27,7 +27,7 @@ func TestAConnectionMayNameNoDatabaseExceptInPostgres(t *testing.T) {
 // Naming one is still an answer, and it is the answer that keeps the old behaviour: the catalogue
 // describes that database and nothing else.
 func TestNamingADatabaseIsStillAcceptedEverywhere(t *testing.T) {
-	for _, engine := range []string{"mysql", "starrocks", "doris", "clickhouse", "postgresql"} {
+	for _, engine := range []string{"mysql", "starrocks", "clickhouse", "postgresql"} {
 		fields := map[string]string{}
 		(&SourceService{}).validateConnection(fields,
 			&DataSourceWrite{Engine: engine, Host: "db.internal", Database: "shop", Username: "svc"})

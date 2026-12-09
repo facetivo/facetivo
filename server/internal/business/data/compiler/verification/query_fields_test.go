@@ -308,10 +308,8 @@ func TestNestedFieldDefaultsPreservePaths(t *testing.T) {
 }
 
 func TestNestedFieldUnsupportedDialect(t *testing.T) {
-	for _, engine := range []datasource.Engine{datasource.MySQL, datasource.Doris} {
-		if sql, fields := compileNested(t, engine, "SELECT profile.city FROM customers", nestedQueryFixture()); len(fields) == 0 {
-			t.Fatalf("unverified dialect %s emitted %s", engine, sql)
-		}
+	if sql, fields := compileNested(t, datasource.MySQL, "SELECT profile.city FROM customers", nestedQueryFixture()); len(fields) == 0 {
+		t.Fatalf("MySQL emitted %s", sql)
 	}
 }
 

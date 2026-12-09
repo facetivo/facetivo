@@ -28,7 +28,6 @@ func TestDialects(t *testing.T) {
 	}{
 		{datasource.PostgreSQL, "percentile_cont(0.9) WITHIN GROUP (ORDER BY amount) AS p90"},
 		{datasource.StarRocks, "percentile_approx(amount, 0.9) AS p90"},
-		{datasource.Doris, "percentile_approx(amount, 0.9) AS p90"},
 		{datasource.ClickHouse, "quantileExactInclusiveOrNull(0.9)(amount) AS p90"},
 	}
 	for _, one := range percentiles {
@@ -64,8 +63,7 @@ func TestDialects(t *testing.T) {
 		q := over("orders", by("day", "month"), "month")
 		want := "substr(to_char(created_at, 'YYYY-MM-DD'), 1, 7) AS month"
 		for _, engine := range []datasource.Engine{
-			datasource.PostgreSQL, datasource.MySQL, datasource.StarRocks,
-			datasource.Doris, datasource.ClickHouse,
+			datasource.PostgreSQL, datasource.MySQL, datasource.StarRocks, datasource.ClickHouse,
 		} {
 			if got := statementOn(t, engine, q); !strings.Contains(got, want) {
 				t.Errorf("%s: got %s", engine, got)
@@ -82,7 +80,6 @@ func TestDialects(t *testing.T) {
 			datasource.PostgreSQL: "date_trunc('month', to_timestamp((CAST(epoch AS numeric) - mod(mod(CAST(epoch AS numeric), 1000) + 1000, 1000)) / 1000))",
 			datasource.MySQL:      "date_format(from_unixtime((CAST(epoch AS DECIMAL(38, 9))",
 			datasource.StarRocks:  "date_trunc('month', from_unixtime((CAST(epoch AS DECIMAL(38, 9))",
-			datasource.Doris:      "date_trunc('month', from_unixtime((CAST(epoch AS DECIMAL(38, 9))",
 			datasource.ClickHouse: "toStartOfMonth(toDateTime(intDiv(epoch, 1000)))",
 		} {
 			if got := statementOn(t, engine, q); !strings.Contains(got, want) {

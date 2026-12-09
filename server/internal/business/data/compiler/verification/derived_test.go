@@ -186,7 +186,7 @@ func TestMapLookupAndSize(t *testing.T) {
 		over("orders", call("sum", lookup), "v")); !strings.Contains(got, "sum(element_at(metrics, 'impressions'))") {
 		t.Errorf("numeric lookup = %s, want the sum of element_at", got)
 	}
-	if got := statementOn(t, datasource.Doris,
+	if got := statementOn(t, datasource.StarRocks,
 		over("orders", call("map_size", column("metrics")), "n")); !strings.Contains(got, "map_size(metrics)") {
 		t.Errorf("map size = %s, want map_size(metrics)", got)
 	}
@@ -229,10 +229,6 @@ func TestMapKeysAreTheirOwnPermission(t *testing.T) {
 	if got := statementOn(t, datasource.StarRocks,
 		over("orders", call("map_keys", column("labels")), "k")); !strings.Contains(got, "map_keys(labels)") {
 		t.Errorf("map_keys = %s, want map_keys(labels)", got)
-	}
-	if got := statementOn(t, datasource.Doris,
-		over("orders", call("map_keys", column("labels")), "k")); !strings.Contains(got, "map_keys(labels)") {
-		t.Errorf("map_keys on Doris = %s", got)
 	}
 
 	// metrics is a map too, but nobody said its keys may be listed.

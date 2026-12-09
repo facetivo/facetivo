@@ -76,7 +76,7 @@ func SchemaStatement(engine Engine, database, table string) (string, error) {
 		return fmt.Sprintf(`SELECT name AS column_name, type AS data_type, '' AS is_nullable
 			FROM system.columns WHERE table = %s%s ORDER BY position`, quote(bare), where), nil
 
-	case MySQL, StarRocks, Doris:
+	case MySQL, StarRocks:
 		if name == "" {
 			where := "table_schema NOT IN " + systemSchemas
 			if scope != "" {
@@ -179,7 +179,7 @@ func DefinitionStatement(engine Engine, database, table string) (string, error) 
 	}
 
 	switch engine {
-	case MySQL, StarRocks, Doris, ClickHouse:
+	case MySQL, StarRocks, ClickHouse:
 		if found == "" {
 			return "SHOW CREATE TABLE " + identifier(engine, bare), nil
 		}

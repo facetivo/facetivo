@@ -1,7 +1,6 @@
 package verification
 
 import (
-	"database/sql"
 	"fmt"
 	"os"
 	"strings"
@@ -116,63 +115,6 @@ func TestDatasetArrayExpansionRejectsOtherShapes(t *testing.T) {
 		if _, err := sqlparse.Parse(query); err == nil {
 			t.Errorf("unsupported array expansion parsed: %s", query)
 		}
-	}
-}
-
-func TestDorisArrayExpansion(t *testing.T) {
-	datasets := expandedDatasetFixture()
-	const from = " FROM orders AS o CROSS JOIN UNNEST(o.payments) AS p(payment)"
-	statement, fields := compileNested(t, datasource.Doris,
-		"SELECT p.payment, count(*) AS n"+from+" WHERE p.payment > 10 GROUP BY 1 ORDER BY 1", datasets)
-	if len(fields) != 0 || !strings.Contains(statement, "`p`.`payment` AS `payment`") ||
-		!strings.Contains(statement, "LATERAL VIEW EXPLODE(`o`.`payments`) `p` AS `payment`") ||
-		!strings.Contains(statement, "WHERE `p`.`payment` > 10") {
-		t.Fatalf("Doris array expansion did not bind its element column: %s %v", statement, fields)
-	}
-	statement, fields = compileNested(t, datasource.Doris,
-		"SELECT count(*) AS n"+from+" CROSS JOIN UNNEST(o.items) AS i(item)", datasets)
-	if len(fields) != 0 || !strings.Contains(statement, "`p` AS `payment` LATERAL VIEW EXPLODE(`o`.`items`) `i` AS `item`") {
-		t.Fatalf("Doris did not emit independent expansions: %s %v", statement, fields)
-	}
-	*datasets["orders"].Columns[2].Element = domain.DatasetColumn{DataType: datasource.TypeNumber}
-	for _, query := range []string{
-		"SELECT p.payment" + from,
-		"SELECT sum(p.payment) AS n" + from,
-		"SELECT count(*) AS n" + from + " WHERE p.payment = 10",
-	} {
-		if sql, fields := compileNested(t, datasource.Doris, query, datasets); sql != "" || len(fields) == 0 {
-			t.Fatalf("Doris allowed a use not declared for its element: %s %v", sql, fields)
-		}
-	}
-}
-
-func TestNativeDorisArrayExpansion(t *testing.T) {
-	dsn := os.Getenv("FACETIVO_NATIVE_SQL_DORIS_DSN")
-	if dsn == "" {
-		t.Skip("set FACETIVO_NATIVE_SQL_DORIS_DSN to a local Doris instance")
-	}
-	db, err := sql.Open("mysql", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	datasets := expandedDatasetFixture()
-	datasets["orders"].Statement = "SELECT [1, CAST(NULL AS INT), 2] AS payments, [named_struct('sku', 10), named_struct('sku', 11)] AS items " +
-		"UNION ALL SELECT CAST(NULL AS ARRAY<INT>), [named_struct('sku', 12)] " +
-		"UNION ALL SELECT CAST([] AS ARRAY<INT>), [named_struct('sku', 13)]"
-	datasets["orders"].Columns[1].Element.Fields = datasets["orders"].Columns[1].Element.Fields[:1]
-	statement, fields := compileNested(t, datasource.Doris,
-		"SELECT count(*) AS n, count(p.payment) AS nonnull, sum(p.payment) AS total FROM orders AS o "+
-			"CROSS JOIN UNNEST(o.payments) AS p(payment) CROSS JOIN UNNEST(o.items) AS i(item)", datasets)
-	if len(fields) != 0 {
-		t.Fatal(fields)
-	}
-	var rows, nonnull, total int
-	if err := db.QueryRowContext(t.Context(), statement).Scan(&rows, &nonnull, &total); err != nil {
-		t.Fatalf("Doris could not run array expansion: %v\n%s", err, statement)
-	}
-	if rows != 6 || nonnull != 4 || total != 6 {
-		t.Fatalf("expanded rows = %d, non-null values = %d, sum = %d", rows, nonnull, total)
 	}
 }
 

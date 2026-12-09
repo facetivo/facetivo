@@ -36,7 +36,7 @@ type Config struct {
 	Host     string
 	Port     int
 	Database string
-	// Catalog is the external catalog a StarRocks or Doris connection reads through. It is not a
+	// Catalog is the external catalog a StarRocks connection reads through. It is not a
 	// default database: the tables are named catalog.db.table instead, and the session keeps none.
 	Catalog  string
 	Username string

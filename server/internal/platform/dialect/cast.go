@@ -77,7 +77,7 @@ func (d Dialect) CastSQL(sql, target string, precision, scale int) (string, stri
 
 func (d Dialect) ArgExtremum(value, key string, maximum bool) (string, bool) {
 	switch d.Name {
-	case "starrocks", "doris":
+	case "starrocks":
 		name := "min_by"
 		if maximum {
 			name = "max_by"

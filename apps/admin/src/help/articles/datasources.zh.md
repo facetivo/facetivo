@@ -4,7 +4,7 @@
 
 ## 新建并测试连接
 
-1. 打开 **数据源 → 新建数据源**。填写名称和 Slug，选择引擎。当前可选引擎包括 MySQL、PostgreSQL、StarRocks、Doris 和 ClickHouse。
+1. 打开 **数据源 → 新建数据源**。填写名称和 Slug，选择引擎。当前可选引擎包括 MySQL、PostgreSQL、StarRocks 和 ClickHouse。
 2. 填写主机、端口、数据库和账号。支持 Catalog 的引擎可指定连接默认值。数据库或 Catalog 的默认值也会影响直接查询时的对象定位。
 3. 在 **连接** 点 **测试连接** 查看结果，再保存。如果正在编辑已有连接，密码输入框留空可继续使用已存密码。
 

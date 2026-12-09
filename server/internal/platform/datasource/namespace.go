@@ -52,15 +52,9 @@ func CatalogsStatement(engine Engine) (string, error) {
 	return "SHOW CATALOGS", nil
 }
 
-// ReadCatalogNames handles StarRocks' Catalog and Doris' CatalogName by column name.
+// ReadCatalogNames reads the catalog name from SHOW CATALOGS.
 func ReadCatalogNames(columns []string, rows [][]any) ([]string, error) {
-	index := slices.IndexFunc(columns, func(column string) bool {
-		switch strings.ToLower(column) {
-		case "catalog", "catalogname":
-			return true
-		}
-		return false
-	})
+	index := slices.IndexFunc(columns, func(column string) bool { return strings.EqualFold(column, "catalog") })
 	if index == -1 {
 		return nil, fmt.Errorf("SHOW CATALOGS did not return a catalog name column")
 	}
@@ -95,7 +89,7 @@ func (n Namespace) Schemas(engine Engine) (string, error) {
 		return n.Databases(engine)
 	}
 	switch engine {
-	case MySQL, StarRocks, Doris:
+	case MySQL, StarRocks:
 		return `SELECT schema_name FROM information_schema.schemata
 			WHERE schema_name NOT IN ` + systemSchemas + ` ORDER BY schema_name`, nil
 	case ClickHouse:

@@ -437,7 +437,7 @@ func TestCommonFunctionTranslations(t *testing.T) {
 					want = "lengthUTF8(x)"
 				}
 			}
-			if test.name == "length" && (engine == datasource.MySQL || engine == datasource.StarRocks || engine == datasource.Doris) {
+			if test.name == "length" && (engine == datasource.MySQL || engine == datasource.StarRocks) {
 				want = "char_length(x)"
 			}
 			if test.name == "round" && engine == datasource.PostgreSQL {
@@ -455,7 +455,7 @@ func TestCommonFunctionTranslations(t *testing.T) {
 func TestDialectTable(t *testing.T) {
 	for _, engine := range []datasource.Engine{
 		datasource.PostgreSQL, datasource.MySQL, datasource.StarRocks,
-		datasource.Doris, datasource.ClickHouse,
+		datasource.ClickHouse,
 	} {
 		one, ok := For(engine)
 		if !ok {
@@ -489,7 +489,7 @@ func engines(t *testing.T) map[datasource.Engine]Dialect {
 	found := make(map[datasource.Engine]Dialect, len(dialects))
 	for _, engine := range []datasource.Engine{
 		datasource.PostgreSQL, datasource.MySQL, datasource.StarRocks,
-		datasource.Doris, datasource.ClickHouse,
+		datasource.ClickHouse,
 	} {
 		one, ok := For(engine)
 		if !ok {
@@ -500,7 +500,7 @@ func engines(t *testing.T) map[datasource.Engine]Dialect {
 	return found
 }
 
-// TestEveryEngineReadsEveryGrain is the whole matrix: five engines times eight grains. Rounding is
+// TestEveryEngineReadsEveryGrain covers four engines and eight grains. Rounding is
 // the one slot where each engine composes its own answer, so an unwritten branch here is a grain a
 // form offers and the database cannot read.
 func TestEveryEngineReadsEveryGrain(t *testing.T) {
@@ -535,7 +535,7 @@ func TestPackedCalendarNumbersUseCompleteDates(t *testing.T) {
 		{"20060102150405", ""},
 	} {
 		t.Run(sample.layout, func(t *testing.T) {
-			for _, engine := range []datasource.Engine{datasource.PostgreSQL, datasource.MySQL, datasource.StarRocks, datasource.Doris, datasource.ClickHouse} {
+			for _, engine := range []datasource.Engine{datasource.PostgreSQL, datasource.MySQL, datasource.StarRocks, datasource.ClickHouse} {
 				written, _ := For(engine)
 				sql, ok := written.Round("partition_time", Moment{DataType: datasource.TypeNumber, Layout: sample.layout}, domain.GrainHour)
 				suffix := sample.suffix
@@ -578,7 +578,7 @@ func TestCollectionFunctionTranslations(t *testing.T) {
 		for engine, one := range engines(t) {
 			var want string
 			switch engine {
-			case datasource.StarRocks, datasource.Doris:
+			case datasource.StarRocks:
 				want = test.name + "(" + strings.Join(test.args, ", ") + ")"
 			case datasource.ClickHouse:
 				want = test.ch
@@ -713,10 +713,8 @@ func TestDecliningIsAnAnswer(t *testing.T) {
 func TestPercentile(t *testing.T) {
 	want := map[datasource.Engine]string{
 		datasource.PostgreSQL: "percentile_cont(0.99) WITHIN GROUP (ORDER BY x)",
-		// StarRocks and Doris answer the same way here, and they are separate entries rather than one
-		// shared one: agreeing today is not the same as being the same engine.
 		datasource.StarRocks:  "percentile_approx(x, 0.99)",
-		datasource.Doris:      "percentile_approx(x, 0.99)",
+
 		datasource.ClickHouse: "quantileExactInclusiveOrNull(0.99)(x)",
 	}
 	for engine, one := range engines(t) {
@@ -811,7 +809,7 @@ func TestInstant(t *testing.T) {
 
 // Only the engines that spell a map with angle brackets can write a lookup or its size. A question
 // on PostgreSQL or ClickHouse must be told "cannot be written here", not sent as a native function.
-func TestMapLookupAndSizeAreStarRocksAndDorisOnly(t *testing.T) {
+func TestMapLookupAndSizeAreStarRocksOnly(t *testing.T) {
 	cases := []struct {
 		name string
 		args []string
@@ -823,7 +821,7 @@ func TestMapLookupAndSizeAreStarRocksAndDorisOnly(t *testing.T) {
 	for _, test := range cases {
 		for engine, one := range engines(t) {
 			want := ""
-			if engine == datasource.StarRocks || engine == datasource.Doris {
+			if engine == datasource.StarRocks {
 				want = test.want
 			}
 			got, ok := one.Call(test.name, test.args, nil)
@@ -841,7 +839,7 @@ func TestTruncIsSpelledPerEngine(t *testing.T) {
 		datasource.PostgreSQL: {"trunc(x)", "trunc(x, 1)"},
 		datasource.MySQL:      {"truncate(x, 0)", "truncate(x, 1)"},
 		datasource.StarRocks:  {"truncate(x, 0)", "truncate(x, 1)"},
-		datasource.Doris:      {"truncate(x, 0)", "truncate(x, 1)"},
+
 		datasource.ClickHouse: {"truncate(x)", "truncate(x, 1)"},
 	}
 	for engine, one := range engines(t) {
@@ -891,7 +889,7 @@ func TestTheSizeOfAnIntersection(t *testing.T) {
 // engine here has to be able to write nullif, and the spelling is the same in all four.
 func TestEveryEngineWritesNullif(t *testing.T) {
 	for _, engine := range []datasource.Engine{datasource.PostgreSQL, datasource.MySQL,
-		datasource.StarRocks, datasource.Doris, datasource.ClickHouse} {
+		datasource.StarRocks, datasource.ClickHouse} {
 		one, known := For(engine)
 		if !known {
 			t.Errorf("%s has no dialect", engine)

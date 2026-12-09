@@ -65,7 +65,7 @@ export function DataSourceDialog({
 
   // The port follows the engine only while it still holds one engine's default:
   // a port somebody typed is theirs, and silently rewriting it would break the
-  // Doris that listens on 9031 on purpose.
+  // StarRocks instance that listens on 9031 on purpose.
   const changeEngine = (next: string) => {
     const previous = dialects.find((item) => item.key === engine)
     setEngine(next)
