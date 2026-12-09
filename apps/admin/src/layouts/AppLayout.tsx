@@ -99,9 +99,9 @@ export function AppLayout() {
 
   const [collapsed, setCollapsed] = useState(() => {
     try {
-      return localStorage.getItem(STORAGE_KEY) !== 'false'
+      return localStorage.getItem(STORAGE_KEY) === 'true'
     } catch {
-      return true
+      return false
     }
   })
   const [mobile, setMobile] = useState(() => window.matchMedia(MOBILE_NAV).matches)
@@ -224,7 +224,10 @@ export function AppLayout() {
           <span className="brand-mark" aria-hidden="true">
             <BrandMark size={20} />
           </span>
-          <span className="brand-name sidebar-label">Facetivo</span>
+          <span className="admin-brand sidebar-label">
+            <span className="brand-name">Facetivo</span>
+            <span className="brand-sub">{t('app.panel')}</span>
+          </span>
           {mobile ? <IconButton ref={navClose} type="button" className="sidebar-mobile-close" label={t('common.close')}
             onClick={() => setNavigationOpen(false)}><CloseIcon size={16} /></IconButton> : null}
         </div>

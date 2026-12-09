@@ -1,3 +1,72 @@
+:root {
+  --sidebar-expanded: 13.5rem;
+  --admin-content-inset: clamp(1rem, 2.4vw, 2rem);
+}
+
+:root:not([data-theme='dark']) {
+  --cui-color-background-default: #f7f9fc;
+  --cui-color-background-muted: #f0f3f8;
+  --cui-color-background-hover: #e9eef6;
+  --cui-color-background-active: #e2e8f2;
+  --cui-color-stroke-default: #dfe5ee;
+  --cui-color-stroke-muted: #e7ecf3;
+  --cui-color-stroke-intense: #c6cfdd;
+  --cui-color-title-default: #1b2637;
+  --cui-color-text-default: #1b2637;
+}
+
+[data-theme='dark'] {
+  --cui-color-background-default: #131821;
+  --cui-color-background-panel: #1e2531;
+  --cui-color-background-muted: #1b2230;
+  --cui-color-background-hover: #283244;
+  --cui-color-background-active: #303d51;
+  --cui-color-background-secondary: #252e3d;
+  --cui-color-stroke-default: #333d4e;
+  --cui-color-stroke-muted: #2a3444;
+  --cui-color-stroke-intense: #4a576b;
+}
+
+.app-shell > .sidebar {
+  background: var(--cui-color-background-muted);
+}
+
+.admin-brand {
+  display: grid;
+  line-height: 1.2;
+}
+
+.admin-brand .brand-name {
+  letter-spacing: -0.02em;
+}
+
+.admin-brand .brand-sub {
+  margin-block-start: 0.125rem;
+}
+
+.app-shell .nav {
+  gap: 0.875rem;
+  padding-block: 0.875rem;
+}
+
+.app-shell .nav-item {
+  font-size: 0.875rem;
+}
+
+.app-shell .topbar {
+  padding-inline: var(--admin-content-inset);
+}
+
+.app-shell .topbar-title {
+  font-size: clamp(1.125rem, 2vw, 1.375rem);
+  line-height: 1.25;
+  letter-spacing: -0.018em;
+}
+
+#admin-main {
+  padding-inline: var(--admin-content-inset);
+}
+
 .admin-skip-link {
   position: fixed;
   z-index: 70;
