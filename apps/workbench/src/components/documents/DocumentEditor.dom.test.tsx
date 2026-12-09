@@ -211,7 +211,7 @@ it('serializes draft writes, waits for in-flight writes before publishing, skips
 it('discard waits for in-flight drafts, cancels old queues and prevents deleted drafts from being written back', async () => {
   const first = deferred<{ draft: DocumentDraft }>()
   const saves = vi.spyOn(api, 'saveDraft').mockReturnValue(first.promise)
-  const discard = vi.spyOn(api, 'discardDraft').mockResolvedValue(undefined)
+  const discard = vi.spyOn(api, 'discardDraft').mockResolvedValue({ removed: false })
   const { editor } = await openEditor()
   vi.useFakeTimers()
   fireEvent.change(editor, { target: { value: 'first edit' } })
@@ -223,7 +223,7 @@ it('discard waits for in-flight drafts, cancels old queues and prevents deleted 
   fireEvent.click(screen.getByRole('button', { name: 'docs.discardDraft' }))
   await act(async () => { await vi.advanceTimersByTimeAsync(1200) })
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'docs.confirmDiscard' })))
-  expect(discard).toHaveBeenCalledExactlyOnceWith('doc', { seq: 1, updatedAt: draftOf('').updatedAt })
+  expect(discard).toHaveBeenCalledExactlyOnceWith('doc', { seq: 1, updatedAt: draftOf('').updatedAt }, undefined)
   expect(screen.getByText('published body')).toBeVisible()
   expect(screen.queryByRole('textbox', { name: 'docs.bodyLabel' })).toBeNull()
   await act(async () => { await vi.advanceTimersByTimeAsync(1800) })

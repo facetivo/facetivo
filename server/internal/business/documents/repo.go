@@ -568,20 +568,39 @@ func (r *Repo) DocumentDraftsOf(ctx context.Context, ownerID string) (map[string
 	return drafts, nil
 }
 
-// Compare the revision and its timestamp because a recreated draft starts at sequence 1.
-func (r *Repo) DiscardDocumentDraft(ctx context.Context, documentID, ownerID string, seq int64, updatedAt time.Time) error {
+// The parent lock serializes first-draft abandonment with publication, draft writes and child creation.
+func (r *Repo) DiscardDocumentDraft(ctx context.Context, documentID, ownerID string, revision DocumentDraftRevision, expectedVersion int64) (bool, error) {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer tx.Rollback()
-	if _, err := lockDocumentDraftParent(ctx, tx, documentID); err != nil {
-		return err
+	currentVersion, err := lockDocumentDraftParent(ctx, tx, documentID)
+	if err != nil {
+		return false, err
 	}
-	if err := discardDocumentDraft(ctx, tx, documentID, ownerID, DocumentDraftRevision{Seq: seq, UpdatedAt: updatedAt}, false); err != nil {
-		return err
+	if expectedVersion > 0 && currentVersion != expectedVersion {
+		return false, platformdb.ErrConflict
 	}
-	return tx.Commit()
+	if err := discardDocumentDraft(ctx, tx, documentID, ownerID, revision, false); err != nil {
+		return false, err
+	}
+	var removed bool
+	if expectedVersion > 0 {
+		result, err := tx.ExecContext(ctx, `DELETE FROM documents d
+			WHERE d.id = $1 AND d.owner_id = $2 AND NOT d.published
+			AND NOT EXISTS (SELECT 1 FROM documents WHERE parent_id = d.id)
+			AND NOT EXISTS (SELECT 1 FROM document_drafts WHERE document_id = d.id)`, documentID, ownerID)
+		if err != nil {
+			return false, fmt.Errorf("remove unpublished document: %w", err)
+		}
+		count, err := result.RowsAffected()
+		if err != nil {
+			return false, err
+		}
+		removed = count == 1
+	}
+	return removed, tx.Commit()
 }
 
 func discardDocumentDraft(ctx context.Context, tx *sql.Tx, documentID, ownerID string, revision DocumentDraftRevision, publishing bool) error {

@@ -1339,9 +1339,11 @@ export const workbenchApi = {
     return saved
   },
 
-  discardDraft: async (id: string, revision: Pick<DocumentDraft, 'seq' | 'updatedAt'> | null) => {
-    await workbenchRequest<void>(`/documents/${encodeURIComponent(id)}/draft${toQuery({ seq: revision?.seq ?? 0, updatedAt: revision?.updatedAt })}`, { method: 'DELETE' })
+  discardDraft: async (id: string, revision: Pick<DocumentDraft, 'seq' | 'updatedAt'> | null, expectedVersion?: number) => {
+    const query = toQuery({ seq: revision?.seq ?? 0, updatedAt: revision?.updatedAt, expectedVersion })
+    const result = await workbenchRequest<{ removed: boolean }>(`/documents/${encodeURIComponent(id)}/draft${query}`, { method: 'DELETE' })
     forgetMeta(id)
+    return result
   },
 
   // The editor can start a new page without publishing it.

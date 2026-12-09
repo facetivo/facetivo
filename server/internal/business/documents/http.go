@@ -314,12 +314,21 @@ func (h *Handler) DiscardDraft(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, httpx.ValidationError(map[string]string{"seq": "Read the current draft before discarding it."}))
 		return
 	}
-	if err := h.docs.DiscardDraft(r.Context(), httpx.Actor(r.Context()),
-		r.PathValue("id"), seq, updatedAt); err != nil {
+	var expectedVersion int64
+	if value := query.Get("expectedVersion"); value != "" {
+		expectedVersion, err = strconv.ParseInt(value, 10, 64)
+		if err != nil || expectedVersion <= 0 {
+			httpx.Fail(w, r, httpx.ValidationError(map[string]string{"expectedVersion": "Read the current document before discarding it."}))
+			return
+		}
+	}
+	removed, err := h.docs.DiscardDraft(r.Context(), httpx.Actor(r.Context()), r.PathValue("id"),
+		DocumentDraftRevision{Seq: seq, UpdatedAt: updatedAt}, expectedVersion)
+	if err != nil {
 		httpx.Fail(w, r, err)
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	httpx.JSON(w, http.StatusOK, map[string]bool{"removed": removed})
 }
 
 func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {

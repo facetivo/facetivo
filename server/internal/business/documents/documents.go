@@ -450,13 +450,14 @@ func (s *Service) DraftsOf(ctx context.Context, actor *domain.User) (map[string]
 	return s.repo.DocumentDraftsOf(ctx, actor.ID)
 }
 
-// DiscardDraft throws away the unfinished copy and leaves the page as it was published.
-func (s *Service) DiscardDraft(ctx context.Context, actor *domain.User, slug string, seq int64, updatedAt time.Time) error {
+// DiscardDraft removes the confirmed draft and can remove the author's unpublished page.
+func (s *Service) DiscardDraft(ctx context.Context, actor *domain.User, slug string, revision DocumentDraftRevision, expectedVersion int64) (bool, error) {
 	doc, err := s.editable(ctx, actor, slug)
 	if err != nil {
-		return err
+		return false, err
 	}
-	return translateDocument(s.repo.DiscardDocumentDraft(ctx, doc.ID, actor.ID, seq, updatedAt))
+	removed, err := s.repo.DiscardDocumentDraft(ctx, doc.ID, actor.ID, revision, expectedVersion)
+	return removed, translateDocument(err)
 }
 
 func (s *Service) Update(ctx context.Context, actor *domain.User, slug string,

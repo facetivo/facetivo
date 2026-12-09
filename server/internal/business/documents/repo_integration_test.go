@@ -114,10 +114,10 @@ func TestCreateDocumentReturnsInsertedPage(t *testing.T) {
 	if held, err := repo.GetDocumentDraft(ctx, blank.ID, ownerID); err != nil || held.Seq != newer.Seq || held.Body != "New body" {
 		t.Fatalf("rejected writes changed the saved draft: %+v %v", held, err)
 	}
-	if err := repo.DiscardDocumentDraft(ctx, blank.ID, ownerID, old.Seq, old.UpdatedAt); !errors.Is(err, platformdb.ErrConflict) {
+	if _, err := repo.DiscardDocumentDraft(ctx, blank.ID, ownerID, stale, 0); !errors.Is(err, platformdb.ErrConflict) {
 		t.Fatalf("stale confirmation did not conflict: %v", err)
 	}
-	if err := repo.DiscardDocumentDraft(ctx, blank.ID, ownerID, newer.Seq, newer.UpdatedAt); err != nil {
+	if _, err := repo.DiscardDocumentDraft(ctx, blank.ID, ownerID, DocumentDraftRevision{Seq: newer.Seq, UpdatedAt: newer.UpdatedAt}, 0); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := repo.SaveDocumentDraft(ctx, blank.ID, ownerID, "Deleted draft", body, blank.Version, stale, false); !errors.Is(err, platformdb.ErrConflict) {
@@ -126,7 +126,7 @@ func TestCreateDocumentReturnsInsertedPage(t *testing.T) {
 	if _, err := repo.SaveDocumentDraft(ctx, blank.ID, ownerID, "Recreated draft", "New copy", blank.Version, DocumentDraftRevision{}, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.DiscardDocumentDraft(ctx, blank.ID, ownerID, old.Seq, old.UpdatedAt); !errors.Is(err, platformdb.ErrConflict) {
+	if _, err := repo.DiscardDocumentDraft(ctx, blank.ID, ownerID, stale, 0); !errors.Is(err, platformdb.ErrConflict) {
 		t.Fatalf("stale confirmation matched a recreated draft: %v", err)
 	}
 	newBody := "The newest publication"
@@ -151,5 +151,33 @@ func TestCreateDocumentReturnsInsertedPage(t *testing.T) {
 	if _, err := repo.UpdateDocument(ctx, second.ID, DocumentWrite{ActorID: ownerID, Body: &body,
 		DraftRevision: &DocumentDraftRevision{Seq: reviewed.Seq, UpdatedAt: reviewed.UpdatedAt}}, published.Version); err != nil {
 		t.Fatalf("explicitly reviewed draft could not be published: %v", err)
+	}
+	if removed, err := repo.DiscardDocumentDraft(ctx, blank.ID, ownerID, DocumentDraftRevision{}, blank.Version); !errors.Is(err, platformdb.ErrConflict) || removed {
+		t.Fatalf("abandonment ignored the recreated draft: %v %v", removed, err)
+	}
+	recreated, err := repo.GetDocumentDraft(ctx, blank.ID, ownerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	confirmed := DocumentDraftRevision{Seq: recreated.Seq, UpdatedAt: recreated.UpdatedAt}
+	if removed, err := repo.DiscardDocumentDraft(ctx, blank.ID, ownerID, confirmed, blank.Version); err != nil || !removed {
+		t.Fatalf("first draft abandonment left the page behind: %v %v", removed, err)
+	}
+	if _, err := repo.GetDocumentByID(ctx, blank.ID); !errors.Is(err, platformdb.ErrNotFound) {
+		t.Fatalf("abandoned page is still readable: %v", err)
+	}
+	parent, err := repo.CreateDocument(ctx, ownerID, &groupID, "draft-parent", 3, DocumentWrite{DraftOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := repo.CreateDocument(ctx, ownerID, &groupID, "published-child", 0, DocumentWrite{ParentID: &parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if removed, err := repo.DiscardDocumentDraft(ctx, parent.ID, ownerID, DocumentDraftRevision{}, parent.Version); err != nil || removed {
+		t.Fatalf("abandoned parent took a child with it: %v %v", removed, err)
+	}
+	if _, err := repo.GetDocumentByID(ctx, child.ID); err != nil {
+		t.Fatalf("child is unreadable after parent abandonment: %v", err)
 	}
 }

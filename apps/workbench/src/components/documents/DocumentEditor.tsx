@@ -83,6 +83,7 @@ const DRAFT_MS = 1200
 export default function DocumentEditor({
   id,
   onSaved,
+  onRemoved,
   headSlot,
   directoryHref,
   readingHref,
@@ -95,6 +96,7 @@ export default function DocumentEditor({
   // means something inside one tree.
   id: string
   onSaved: (doc: Document) => void
+  onRemoved?: () => void
   // Where the tree this page sits in lives, on a phone: the page is the screen there, and the way
   // back to the list is a step back rather than a drawer over the text. Absent in a panel, which
   // already has a parent surface behind it.
@@ -157,6 +159,7 @@ export default function DocumentEditor({
   const [discardProblem, setDiscardProblem] = useState('')
   const [discardChanged, setDiscardChanged] = useState(false)
   const discardRevision = useRef<Pick<DocumentDraft, 'seq' | 'updatedAt'> | null>(null)
+  const discardPageVersion = useRef<number | undefined>(undefined)
   const discardOpen = useRef(false)
   const draftTimer = useRef(0)
   // What the editor holds, kept where a cleanup can still read it. Leaving the page is a cancel:
@@ -520,8 +523,19 @@ export default function DocumentEditor({
       try {
         const fresh = await api.getDocument(id)
         if (!useDraft) {
-          await api.discardDraft(id, discardRevision.current)
+          const { removed } = await api.discardDraft(id, discardRevision.current, discardPageVersion.current)
           await client.cancelQueries({ queryKey: ['document', id] })
+          if (removed) {
+            markDirty(false)
+            discardOpen.current = false
+            setAskingDiscard(false)
+            setAskingReload(false)
+            void client.invalidateQueries({ queryKey: ['documents'] })
+            if (directoryHref) afterSave(directoryHref, { replace: true })
+            onRemoved?.()
+            return true
+          }
+          if (discardPageVersion.current !== undefined) push('info', t('docs.unpublishedPageKept'))
         }
         applyServer(useDraft ? fresh : { ...fresh, draft: null }, useDraft)
         void client.invalidateQueries({ queryKey: ['documents', 'library'] })
@@ -565,7 +579,9 @@ export default function DocumentEditor({
   const openDraftDialog = (kind: 'discard' | 'reload') => {
     if (barrier.current || pendingWrites.current > 0) return
     const current = page.data?.draft
+    const document = page.data?.document
     discardRevision.current = current ? { seq: current.seq, updatedAt: current.updatedAt } : null
+    discardPageVersion.current = document?.published === false && document.ownerId === user?.id ? document.version : undefined
     discardOpen.current = true
     window.clearTimeout(draftTimer.current)
     setDiscardChanged(false)
@@ -720,6 +736,7 @@ export default function DocumentEditor({
     }
   }
   const unpublished = published?.published === false
+  const canAbandonNew = unpublished && published.ownerId === user?.id
   const readingDraft = reading && unpublished && draft !== null
   const shown = reading
     ? readingDraft
@@ -926,8 +943,8 @@ export default function DocumentEditor({
                         ? t(showingDraft ? 'docs.draftSavedAt' : stampKey, { when: relative(lastSavedAt) })
                         : showingDraft ? t('docs.draft') : ''}
             </span>
-            {writable && hasDraft ? <Button size="sm" variant="ghost" disabled={state === 'saving' || draftWriting} onClick={() => openDraftDialog('discard')}>
-              {t('docs.discardDraft')}
+            {writable && (hasDraft || canAbandonNew) ? <Button size="sm" variant="ghost" disabled={state === 'saving' || draftWriting} onClick={() => openDraftDialog('discard')}>
+              {t(hasDraft ? 'docs.discardDraft' : 'docs.abandonCreation')}
             </Button> : null}
           </div>
         </div> : null}
@@ -979,8 +996,8 @@ export default function DocumentEditor({
 
         {reading && (unpublished || writable && hasDraft) ? <div className="wb-doc-unpublished">
           <span>{t(readingDraft ? 'docs.neverPublished' : unpublished ? 'docs.noPublishedContent' : 'docs.savedDraftNotice')}</span>
-          {writable && hasDraft ? <Button size="sm" variant="ghost" disabled={state === 'saving' || draftWriting} onClick={() => openDraftDialog('discard')}>
-            {t('docs.discardDraft')}
+          {writable && (hasDraft || canAbandonNew) ? <Button size="sm" variant="ghost" disabled={state === 'saving' || draftWriting} onClick={() => openDraftDialog('discard')}>
+            {t(hasDraft ? 'docs.discardDraft' : 'docs.abandonCreation')}
           </Button> : null}
         </div> : null}
         {/* Reading somebody else's page says nothing: the actions that are missing are the sentence,
@@ -1189,19 +1206,19 @@ export default function DocumentEditor({
         onClose={closeDraftDialog}
         busy={state === 'saving'}
         size="sm"
-        title={t('docs.discardTitle')}
+        title={t(hasDraft ? 'docs.discardTitle' : 'docs.abandonCreationTitle')}
         footer={
           <>
             <Button variant="secondary" disabled={state === 'saving'} onClick={closeDraftDialog}>
               {t('common.cancel')}
             </Button>
             <Button variant="danger" loading={state === 'saving'} disabled={discardChanged} onClick={() => void discard()}>
-              {t('docs.confirmDiscard')}
+              {t(hasDraft ? 'docs.confirmDiscard' : 'docs.abandonCreation')}
             </Button>
           </>
         }
       >
-        <p className="doc-delete-text">{t(unpublished ? 'docs.discardFirstDraftBody' : 'docs.discardBody')}</p>
+        <p className="doc-delete-text">{t(canAbandonNew ? 'docs.discardFirstDraftBody' : unpublished ? 'docs.discardPersonalDraftBody' : 'docs.discardBody')}</p>
         {discardProblem ? <p role="alert">{discardProblem}</p> : null}
       </Modal>
 
