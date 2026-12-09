@@ -1135,6 +1135,7 @@ export const en = {
   'mcp.workspaceSelectionCount': '{count} selected',
   'mcp.totalSelected': '{count} selected in total',
   'mcp.totalSelectedWorkspaces': '{count} tools selected across {workspaces} workspaces',
+  'mcp.reviewSelection': 'Review selected access',
   'mcp.toolDetailsFor': 'Details for {name}',
   'mcp.externalTool': 'External tool',
   'mcp.toolGroup.data': 'Data & monitoring',

@@ -1131,6 +1131,7 @@ export const zh: Record<MessageKey, string> = {
   'mcp.workspaceSelectionCount': '已选 {count} 项',
   'mcp.totalSelected': '共选中 {count} 项',
   'mcp.totalSelectedWorkspaces': '已选 {workspaces} 个工作区 · {count} 项工具',
+  'mcp.reviewSelection': '核对授权范围',
   'mcp.toolDetailsFor': '查看「{name}」的详情',
   'mcp.externalTool': '外部工具',
   'mcp.toolGroup.data': '数据与监控',
