@@ -1236,29 +1236,6 @@ select:focus-visible {
   background: var(--cui-color-background-panel);
 }
 
-/* Dense KPI strip: one row of numbers instead of four tall cards. Grid lines
-   come from a 1px gap over the stroke colour, so wrapping stays clean. */
-.kpi-strip {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr));
-  gap: 1px;
-  overflow: hidden;
-  border: 1px solid var(--cui-color-stroke-default);
-  border-radius: 0.5rem;
-  background: var(--cui-color-stroke-default);
-}
-
-.kpi {
-  padding: 0.4375rem 0.75rem 0.5rem;
-  background: var(--cui-color-background-panel);
-}
-
-@media (max-width: 960px) {
-  .kpi-strip {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
-
 .kpi-label {
   display: block;
   overflow: hidden;
@@ -1294,51 +1271,11 @@ select:focus-visible {
   background: var(--cui-color-accent-danger);
 }
 
-.kpi-muted .kpi-value {
-  color: var(--cui-color-text-muted);
-}
-
-.kpi-value {
-  display: block;
-  font-size: 1.0625rem;
-  font-weight: 600;
-  line-height: 1.35;
-  color: var(--cui-color-text-default);
-  font-variant-numeric: tabular-nums;
-}
-
 .skeleton-stat {
   display: inline-block;
   width: 2.5rem;
   height: 1rem;
   vertical-align: middle;
-}
-
-/* Two compact blocks sharing one card, so the page keeps a single column but
-   does not spend 200px on two half-empty panels. */
-.snapshot {
-  display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
-  gap: 1.25rem;
-}
-
-.snapshot-side {
-  padding-left: 1.25rem;
-  border-left: 1px solid var(--cui-color-stroke-default);
-}
-
-@media (max-width: 860px) {
-  .snapshot {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 1rem;
-  }
-
-  .snapshot-side {
-    padding-top: 1rem;
-    padding-left: 0;
-    border-top: 1px solid var(--cui-color-stroke-default);
-    border-left: 0;
-  }
 }
 
 .panel {

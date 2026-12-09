@@ -1826,6 +1826,8 @@ export const zh: Record<MessageKey, string> = {
   'status.suspended': '已停用',
 
   'dashboard.accounts': '账号总数',
+  'dashboard.accountStatus': '账号状态',
+  'dashboard.accountActivity': '账号注册与登录',
   'dashboard.active': '已启用',
   'dashboard.invited': '已邀请',
   'dashboard.suspended': '已停用',

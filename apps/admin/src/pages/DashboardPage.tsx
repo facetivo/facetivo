@@ -10,7 +10,7 @@ import { useAuth } from '@console/state/auth'
 import type { MessageKey } from '@console/i18n/locales'
 
 export function DashboardPage() {
-  const { t, date, relative } = useI18n()
+  const { t, locale, date, relative } = useI18n()
   const { can } = useAuth()
   const overview = useQuery({ queryKey: ['overview'], queryFn: api.overview })
   const health = useQuery({ queryKey: ['health'], queryFn: api.health, refetchInterval: 30_000 })
@@ -28,34 +28,33 @@ export function DashboardPage() {
     return t('time.days', { d: Math.floor(hours / 24), h: hours % 24 })
   }
 
-  const kpis: { key: MessageKey; value: number | undefined; tone?: string }[] = [
-    { key: 'dashboard.accounts', value: data?.totalUsers },
+  const accountStates: { key: MessageKey; value: number | undefined; tone: string }[] = [
     { key: 'dashboard.active', value: data?.activeUsers, tone: 'active' },
     { key: 'dashboard.invited', value: data?.invitedUsers, tone: 'invited' },
     { key: 'dashboard.suspended', value: data?.suspendedUsers, tone: 'suspended' },
-    { key: 'dashboard.new7d', value: data?.newUsers7d },
-    { key: 'dashboard.signedIn7d', value: data?.signedIn7d, tone: 'active' },
-    { key: 'dashboard.neverSignedIn', value: data?.neverSignedIn, tone: 'muted' },
-    { key: 'nav.groups', value: data?.groupCount },
   ]
+  const numbers = new Intl.NumberFormat(locale)
+  const value = (count?: number) => overview.isPending ? <span className="skeleton-bar skeleton-stat" /> : count === undefined ? '—' : numbers.format(count)
 
   return (
     <div className="admin-overview">
       {overview.isError ? <AdminLoadError error={overview.error} retrying={overview.isFetching} retry={() => void overview.refetch()} /> : null}
-      <div className="kpi-strip" aria-busy={overview.isPending || undefined}>
-        {kpis.map((kpi) => (
-          <div className={`kpi${kpi.tone ? ` kpi-${kpi.tone}` : ''}`} key={kpi.key}>
-            <span className="kpi-label">{t(kpi.key)}</span>
-            <span className="kpi-value">
-              {overview.isPending ? <span className="skeleton-bar skeleton-stat" /> : kpi.value === undefined ? '—' : kpi.value}
-            </span>
-          </div>
-        ))}
-      </div>
-
-      <Card className="panel">
-        <div className="snapshot">
-          <section>
+      <div className="admin-overview-grid">
+        <Card className="panel overview-accounts">
+          <section aria-busy={overview.isPending || undefined}>
+            <h2 className="panel-title">{t('dashboard.accountStatus')}</h2>
+            <dl className="overview-totals">
+              <div><dt>{t('dashboard.accounts')}</dt><dd>{value(data?.totalUsers)}</dd></div>
+              <div><dt>{t('nav.groups')}</dt><dd>{value(data?.groupCount)}</dd></div>
+            </dl>
+            <dl className="overview-account-states">
+              {accountStates.map((state) => <div key={state.key} className={`kpi-${state.tone}`}>
+                <dt className="kpi-label">{t(state.key)}</dt>
+                <dd>{value(state.value)}</dd>
+              </div>)}
+            </dl>
+          </section>
+          <section className="overview-roles">
             <div className="panel-header">
               <h2 className="panel-title">{t('dashboard.roleDistribution')}</h2>
               <Link className="link-quiet" to="/access">
@@ -65,7 +64,7 @@ export function DashboardPage() {
 
             {overview.isPending ? <AdminLoading /> : data ? (
               <div className="role-bars">
-                {(data?.roleBreakdown ?? []).map((role) => {
+                {data.roleBreakdown.map((role) => {
                   const share = total === 0 ? 0 : Math.round((role.memberCount / total) * 100)
                   return (
                     <div className="role-bar-row" key={role.key}>
@@ -86,8 +85,10 @@ export function DashboardPage() {
               </div>
             ) : null}
           </section>
+        </Card>
 
-          <section className="snapshot-side">
+        <Card className="panel overview-system">
+          <section>
             <div className="panel-header">
               <h2 className="panel-title">{t('dashboard.runtime')}</h2>
               <span className={`status${health.isError ? ' status-suspended' : health.isPending ? '' : ' status-active'}`} role="status">
@@ -115,20 +116,28 @@ export function DashboardPage() {
               </div>
             </dl>
           </section>
-        </div>
-      </Card>
+          <section className="overview-activity" aria-busy={overview.isPending || undefined}>
+            <h2 className="panel-title">{t('dashboard.accountActivity')}</h2>
+            <dl className="meta-list">
+              <div><dt>{t('dashboard.new7d')}</dt><dd>{value(data?.newUsers7d)}</dd></div>
+              <div><dt>{t('dashboard.signedIn7d')}</dt><dd>{value(data?.signedIn7d)}</dd></div>
+              <div><dt>{t('dashboard.neverSignedIn')}</dt><dd>{value(data?.neverSignedIn)}</dd></div>
+            </dl>
+          </section>
+        </Card>
+      </div>
 
       <Card className="panel panel-flush">
         <div className="panel-bar">
           <div>
-            <h2 className="panel-title">{t('dashboard.recentAccounts')}</h2>
+            <h2 id="overview-recent" className="panel-title">{t('dashboard.recentAccounts')}</h2>
             <p className="panel-subtitle">{t('dashboard.recentAccountsHint')}</p>
           </div>
           <div className="panel-bar-actions">
             <Link className="link-quiet" to="/users">
               {t('dashboard.allAccounts')} <ArrowUpRightIcon size={12} />
             </Link>
-            {can('platform:users:create') ? <Link className="btn btn-secondary btn-sm" to="/users?new=1">
+            {can('platform:users:create') ? <Link className="btn btn-primary btn-sm" to="/users?new=1">
               <PlusIcon size={13} aria-hidden="true" />
               {t('users.add')}
             </Link> : null}
@@ -136,12 +145,11 @@ export function DashboardPage() {
         </div>
 
         {overview.isPending ? <AdminLoading /> : data && data.recentUsers.length > 0 ? (
-          <div className="table-scroll">
+          <div className="table-scroll" tabIndex={0} role="region" aria-labelledby="overview-recent">
             <table className="table">
               <thead>
                 <tr>
                   <th>{t('users.colUser')}</th>
-                  <th>{t('users.colUsername')}</th>
                   <th>{t('users.colEmail')}</th>
                   <th>{t('users.colRole')}</th>
                   <th>{t('users.colStatus')}</th>
@@ -155,10 +163,12 @@ export function DashboardPage() {
                     <td>
                       <Link className="cell-user" to={`/users/${row.id}`}>
                         <Avatar name={row.name} size={22} />
-                        <span className="cell-name">{row.name}</span>
+                        <span className="overview-account-identity">
+                          <span className="cell-name">{row.name}</span>
+                          <span className="cell-handle">@{row.username}</span>
+                        </span>
                       </Link>
                     </td>
-                    <td className="cell-handle">@{row.username}</td>
                     <td className="cell-muted">{row.email || '—'}</td>
                     <td>
                       <RoleBadge role={row.role} />

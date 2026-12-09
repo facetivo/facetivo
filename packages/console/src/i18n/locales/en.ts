@@ -1843,6 +1843,8 @@ export const en = {
   'status.suspended': 'Suspended',
 
   'dashboard.accounts': 'Accounts',
+  'dashboard.accountStatus': 'Account status',
+  'dashboard.accountActivity': 'Sign-up and sign-in activity',
   'dashboard.active': 'Active',
   'dashboard.invited': 'Invited',
   'dashboard.suspended': 'Suspended',

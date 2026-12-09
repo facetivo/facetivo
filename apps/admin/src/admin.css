@@ -116,7 +116,99 @@
 .admin-overview {
   display: grid;
   min-width: 0;
+  gap: 1rem;
+}
+
+.admin-overview-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+  gap: 1rem;
+}
+
+.admin-overview-grid > .panel {
+  min-width: 0;
+  padding: clamp(1rem, 1.7vw, 1.5rem);
+}
+
+.admin-overview .panel-title {
+  font-size: 1rem;
+}
+
+.overview-totals,
+.overview-account-states {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.75rem;
+  margin: 0;
+  padding-block: 0.875rem;
+}
+
+.overview-totals {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: end;
+  padding-block-start: 1.125rem;
+}
+
+.overview-totals dt,
+.overview-account-states dt {
+  color: var(--cui-color-text-muted);
+  font-size: 0.8125rem;
+}
+
+.overview-totals dd,
+.overview-account-states dd {
+  margin: 0;
+  color: var(--cui-color-text-default);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.overview-totals dd {
+  font-size: 1.625rem;
+  letter-spacing: -0.025em;
+}
+
+.overview-totals > :first-child dd {
+  font-size: clamp(2.25rem, 4vw, 3rem);
+  letter-spacing: -0.045em;
+}
+
+.overview-account-states {
+  border-block-start: 1px solid var(--cui-color-stroke-default);
+}
+
+.overview-account-states dd {
+  margin-block-start: 0.25rem;
+  font-size: 1.125rem;
+}
+
+.overview-roles,
+.overview-activity {
+  padding-block-start: 1rem;
+  border-block-start: 1px solid var(--cui-color-stroke-default);
+}
+
+.overview-activity {
+  margin-block-start: 1rem;
+}
+
+.overview-system .meta-list > div {
+  min-block-size: 2rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-overview .table td {
+  height: 3rem;
+}
+
+.overview-account-identity {
+  display: grid;
+  gap: 0.125rem;
+}
+
+.overview-account-identity .cell-handle {
+  color: var(--cui-color-text-muted);
 }
 
 .admin-overview .kpi-label {
@@ -173,8 +265,8 @@
   text-decoration: underline;
 }
 
-@media (max-width: 480px) {
-  .admin-overview .kpi-strip {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+@media (max-width: 760px) {
+  .admin-overview-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
