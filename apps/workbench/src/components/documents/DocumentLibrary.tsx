@@ -7,11 +7,11 @@ import { useDirectoryQuery, nextPage, useLoaded } from '../../paging'
 import { useSpace } from '../../state/space'
 import { DirectoryResults, ResourceDirectoryLink } from '../ResourceDirectory'
 
-export function DocumentLibrary({ readOnly, drafts, search }: { readOnly: boolean; drafts: boolean; search: string }) {
+export function DocumentLibrary({ drafts, search, hrefFor }: { drafts: boolean; search: string; hrefFor: (id: string, edit: boolean) => string }) {
   const { t, relative, dateTime, errorText } = useI18n()
   const space = useSpace()
   const query = useDirectoryQuery(search)
-  const filter = readOnly ? 'reading' : drafts ? 'drafts' : undefined
+  const filter = drafts ? 'drafts' : 'reading'
   const library = useInfiniteQuery({
     queryKey: ['documents', 'library', space.homeKey, query, filter],
     queryFn: ({ pageParam }) => api.documentLibrary({
@@ -27,10 +27,10 @@ export function DocumentLibrary({ readOnly, drafts, search }: { readOnly: boolea
     error={library.isError && !library.isFetchNextPageError ? errorText(library.error) : undefined} onRetry={() => void library.refetch()}
     empty={pages.length ? undefined : t(query ? 'common.nothingMatches' : drafts ? 'docs.noDrafts' : 'docs.empty')}>
     {pages.map((page) => <ResourceDirectoryLink key={page.id}
-      href={space.href(`/doc/${encodeURIComponent(page.id)}`) + (!readOnly && page.hasDraft ? '?edit=1' : '')}
+      href={hrefFor(page.id, drafts)}
       icon={page.format === 'html' ? <CodeIcon size={16} /> : <NotePenIcon size={16} />}
       name={page.title || t('docs.untitled')}
-      tag={page.hasDraft ? t('docs.draft') : undefined}
+      tag={!drafts && page.hasDraft ? t('docs.unpublished') : undefined}
       meta={<time dateTime={page.editedAt} title={dateTime(page.editedAt)}>{relative(page.editedAt)}</time>} />)}
     {library.isFetchNextPageError ? <div className="wb-pane-empty" role="alert">
       {errorText(library.error)}{' '}

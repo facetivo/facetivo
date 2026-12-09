@@ -36,7 +36,7 @@ export function DocsPage() {
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const requestedView = params.get('view')
-  const view = requestedView === 'all' || (!readOnly && requestedView === 'drafts') ? requestedView : 'outline'
+  const view = requestedView === 'outline' || (!readOnly && requestedView === 'drafts') ? requestedView : 'all'
   const search = params.get('q') ?? ''
   const setSearch = (value: string) => {
     setParams((current) => {
@@ -51,6 +51,16 @@ export function DocsPage() {
   const space = useSpace()
   const [open, setOpen] = usePaneOpen('docs')
   const head = useHeadSlot()
+  const directoryParams = new URLSearchParams()
+  if (view !== 'all') directoryParams.set('view', view)
+  if (search) directoryParams.set('q', search)
+  const directoryPath = space.href('/doc')
+  const directoryHref = `${directoryPath}${directoryParams.size ? `?${directoryParams}` : ''}`
+  const documentHref = (document: string, edit = false) => {
+    const next = new URLSearchParams(directoryParams)
+    if (edit) next.set('edit', '1')
+    return `${space.href(`/doc/${encodeURIComponent(document)}`)}${next.size ? `?${next}` : ''}`
+  }
 
   const homeKey = space.personal ? '' : space.key
 
@@ -130,7 +140,7 @@ export function DocsPage() {
         title: '', parentId, format, groupId: homeKey === '' ? null : homeKey,
       })
       void client.invalidateQueries({ queryKey: ['documents'] })
-      navigate(spaceHref(spaceKeyOf(created.groupId), `/doc/${encodeURIComponent(created.id)}`) + '?edit=1')
+      navigate(documentHref(created.id, true))
     } catch (failure) {
       push('error', t('docs.new'), errorText(failure))
     } finally {
@@ -146,18 +156,18 @@ export function DocsPage() {
     press('document.delete')
     await api.deleteDocument(node.id, node.version)
     void client.invalidateQueries({ queryKey: ['documents'] })
-    if (containsActive(node.id)) navigate(space.href('/doc'))
+    if (containsActive(node.id)) navigate(directoryHref)
   }
 
   const views = !id ? (
     <Tabs value={view} label={t('docs.title')}
       onChange={(view) => setParams((current) => {
         const next = new URLSearchParams(current)
-        if (view === 'outline') next.delete('view')
+        if (view === 'all') next.delete('view')
         else next.set('view', view)
         return next
       })}
-      items={[{ value: 'outline', label: t('docs.outline') }, { value: 'all', label: t('docs.allPages') },
+      items={[{ value: 'all', label: t('docs.allPages') }, { value: 'outline', label: t('docs.outline') },
         ...(!readOnly ? [{ value: 'drafts' as const, label: t('docs.myDrafts') }] : [])]} />
   ) : undefined
 
@@ -180,7 +190,7 @@ export function DocsPage() {
     hasMoreGroups={space.hasMoreGroups}
     onLoadMoreGroups={space.loadMoreGroups}
     onRetryGroups={space.retryGroups}
-    hrefFor={(id) => space.href(`/doc/${encodeURIComponent(id)}`)}
+    hrefFor={documentHref}
     onNew={(parentId, format) => void createDocument(parentId, format)}
     onMove={moveDocument}
     onMoveHome={moveDocumentHome}
@@ -192,7 +202,8 @@ export function DocsPage() {
     <WorkPane
       className="wb-doc-workspace"
       label={t(id ? 'docs.outline' : 'docs.title')}
-      listHref={space.href('/doc')}
+      listHref={directoryPath}
+      detailBack={id && readOnly ? { label: t('docs.backToLibrary'), onClick: () => navigate(directoryHref) } : undefined}
       directoryIndex
       open={open}
       onOpenChange={setOpen}
@@ -200,14 +211,16 @@ export function DocsPage() {
       head={id ? null : <h1 className="wb-page-title">{t('docs.title')}</h1>}
       listAction={<>
         {!readOnly ? <Menu label={t('docs.new')} panelWidth={180} items={documentCreateItems(t, creating, (format) => void createDocument(null, format))}
-          trigger={<Button variant={id ? 'secondary' : 'primary'} size="sm" loading={creating} iconLabel={t('docs.new')} icon={<PlusIcon size={16} />} />} /> : null}
+          trigger={id ? <Button variant="secondary" size="sm" loading={creating} iconLabel={t('docs.new')} icon={<PlusIcon size={16} />} />
+            : <Button variant="primary" size="sm" loading={creating} icon={<PlusIcon size={16} />}>{t('docs.new')}</Button>} /> : null}
       </>}
       panel={<div className={id ? 'wb-document-library' : 'resource-directory wb-document-library'}>
         {id ? null : <DirectoryToolbar controls={views} value={search} onChange={setSearch} placeholder={t(outline ? 'docs.searchLoaded' : 'docs.searchLibrary')} />}
-        {outline ? tree : <DocumentLibrary readOnly={readOnly} drafts={view === 'drafts'} search={search} />}
+        {outline ? tree : <DocumentLibrary drafts={view === 'drafts'} search={search} hrefFor={documentHref} />}
       </div>}
     >
-      {id ? <DocumentEditor key={id} id={id} readOnly={readOnly} initialEdit={params.get('edit') === '1'} headSlot={head.node} onSaved={() => undefined} /> : null}
+      {id ? <DocumentEditor key={id} id={id} readOnly={readOnly} initialEdit={params.get('edit') === '1'} directoryHref={directoryHref}
+        headSlot={head.node} onSaved={() => undefined} /> : null}
     </WorkPane>
   )
 }

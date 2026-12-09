@@ -85,6 +85,7 @@ export default function DocumentEditor({
   id,
   onSaved,
   headSlot,
+  directoryHref,
   variant = 'page',
   initialEdit = false,
   readOnly = false,
@@ -104,6 +105,7 @@ export default function DocumentEditor({
   readOnly?: boolean
   showOpenDocument?: boolean
   headSlot?: HTMLElement | null
+  directoryHref?: string
   // Where the page is being shown, not what it is: `page` is the whole window, `panel` is the
   // column beside a conversation. It changes the chrome's padding and nothing else — how many
   // surfaces fit is measured, because a panel can be dragged and maximized.
@@ -791,7 +793,7 @@ export default function DocumentEditor({
           {format === 'html' ? <CodeIcon size={17} /> : <NotePenIcon size={17} />}
         </span>
         {reading ? readOnly && variant === 'page' ? <span className="wb-document-location">{t('docs.title')}</span> : space && showOpenDocument ? (
-          <Link className="wb-document-location" to={space.href(variant === 'panel' ? `/doc/${encodeURIComponent(id)}` : '/doc')}>
+          <Link className="wb-document-location" to={variant === 'page' && directoryHref ? directoryHref : space.href(variant === 'panel' ? `/doc/${encodeURIComponent(id)}` : '/doc')}>
             {t(variant === 'panel' ? 'docs.openDocument' : 'docs.title')}{variant === 'panel' ? <ArrowUpRightIcon size={13} /> : null}
           </Link>
         ) : null : (
