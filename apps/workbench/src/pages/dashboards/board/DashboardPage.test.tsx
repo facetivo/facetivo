@@ -12,13 +12,14 @@ import { DashboardPage } from './DashboardPage'
 import { dashboardDrafts } from '../../../state/dashboardDraft'
 import { dashboardDraftQueryKey } from '../model/dashboard'
 
-const mocks = vi.hoisted(() => ({ dashboard: vi.fn(), draft: vi.fn(), save: vi.fn(), publish: vi.fn(), list: vi.fn(), folders: vi.fn(), shape: vi.fn(), values: vi.fn(),
+const mocks = vi.hoisted(() => ({ dashboard: vi.fn(), draft: vi.fn(), save: vi.fn(), publish: vi.fn(), discard: vi.fn(), list: vi.fn(), folders: vi.fn(), shape: vi.fn(), values: vi.fn(),
   versions: vi.fn(), version: vi.fn(), restore: vi.fn(),
   datasets: vi.fn(), chart: vi.fn(), displayData: new Map<string, ChartDisplayData>(), phone: false, userId: 'owner' }))
 vi.mock('@console/lib/analytics', () => ({ press: () => {} }))
 vi.mock('@console/state/auth', () => ({ useAuth: () => ({ user: { id: mocks.userId } }) }))
 vi.mock('@console/lib/api', async (original) => ({ ...(await original<typeof import('@console/lib/api')>()), workbenchApi: {
   dashboard: mocks.dashboard, dashboardDraft: mocks.draft, saveDashboardDraft: mocks.save,
+  discardDashboardDraft: mocks.discard,
   dashboardVersions: mocks.versions, dashboardVersion: mocks.version, restoreDashboardVersion: mocks.restore,
   publishDashboardDraft: mocks.publish, listDashboards: mocks.list, listFolders: mocks.folders,
   datasetShape: mocks.shape, listColumnValues: mocks.values, listDatasets: mocks.datasets,
@@ -183,6 +184,25 @@ it('returns to the board editor without edits and previews changes without savin
   expect(screen.getByRole('textbox', { name: 'dashboards.name' })).toHaveValue('Draft name')
   expect(mocks.publish).not.toHaveBeenCalled()
   expect(mocks.save).not.toHaveBeenCalled()
+})
+
+it('retries a failed discard of a saved dashboard draft and returns to the published version', async () => {
+  const user = userEvent.setup()
+  mocks.draft.mockResolvedValue({ draft: { ...board, dashboardId: board.id, name: 'Saved draft', baseVersion: board.version, version: 6 } })
+  mocks.discard.mockReset().mockRejectedValueOnce(new Error('Discard failed')).mockImplementationOnce(async () => {
+    mocks.draft.mockResolvedValue({ draft: null })
+  })
+  const router = mount('/s/me/dashboard/test?dashboardMode=preview')
+  await screen.findByRole('heading', { name: 'Saved draft' })
+  await user.click(screen.getByRole('button', { name: 'dashboards.discardDraft' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'dashboards.discardDraftTitle' }))
+  await user.click(dialog.getByRole('button', { name: 'dashboards.discardDraft' }))
+  expect(await dialog.findByRole('alert')).toHaveTextContent('Discard failed')
+  await user.click(dialog.getByRole('button', { name: 'dashboards.discardDraft' }))
+  expect(await screen.findByRole('heading', { name: 'Original' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'dashboards.resumeDraft' })).toBeNull()
+  expect(mocks.discard).toHaveBeenLastCalledWith(board.id, 6)
+  expect(new URLSearchParams(router.state.location.search).has('dashboardMode')).toBe(false)
 })
 
 it('renames an untitled dashboard from its heading and saves changes to description and palette alongside it', async () => {

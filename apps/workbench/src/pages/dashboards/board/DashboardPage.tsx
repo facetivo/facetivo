@@ -214,6 +214,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
   const [droppedAt, setDroppedAt] = useState(0)
   const [saving, setSaving] = useState(false)
   const [discardVersion, setDiscardVersion] = useState<number | null>(null)
+  const [discardProblem, setDiscardProblem] = useState('')
   const [exporting, setExporting] = useState<'' | 'png' | 'pdf' | 'html'>('')
   const [exportProblem, setExportProblem] = useState('')
   const version = useRef(0)
@@ -277,6 +278,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
     setJsonOpen(false)
     setGroupFilterEditing(false)
     setDiscardVersion(null)
+    setDiscardProblem('')
     setHistoryOpen(false)
     setSaveProblem('')
     setDeleteProblem('')
@@ -522,18 +524,6 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
     setSaveProblem('')
   }
 
-  const discard = () => {
-    if (readOnly || !dashboard) return
-    dashboardDrafts.clear(space.homeKey, id)
-    version.current = shared?.baseVersion ?? dashboard.version
-    draftVersion.current = shared?.version ?? 0
-    setDraft(fromBoard(shared ?? dashboard))
-    setDirty(false)
-    setConflict(false)
-    setRemote(false)
-    setSaveProblem('')
-  }
-
   // The offer to undo lasts a few seconds; after that the removal is what the page holds.
   useEffect(() => {
     if (!dropped) return
@@ -692,6 +682,19 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
     navigate(dashboardHref(created.dashboard.id))
   }
 
+  const leaveRemovedDashboard = () => {
+    // The removal was confirmed, so leaving must bypass the unsaved edit guard.
+    acceptedNavigation.current = true
+    if (embedded) {
+      setParams((current) => {
+        const next = new URLSearchParams(current)
+        for (const key of ['artifact', ...Object.values(dashboardEditorParams)]) next.delete(key)
+        for (const key of [...next.keys()]) if (key.startsWith(filterKey(''))) next.delete(key)
+        return next
+      }, { replace: true })
+    } else navigate(directoryHref, { replace: true })
+  }
+
   const removeDashboard = async () => {
     if (!canDelete || deleting) return
     press('dashboard.delete')
@@ -703,18 +706,9 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
       setDirty(false)
       setConfirming(false)
       void queryClient.invalidateQueries({ queryKey: ['dashboards'] })
-      // Deletion was explicitly confirmed, so navigation no longer retains the deleted draft.
       hydrated.current = null
-      acceptedNavigation.current = true
       setDraft(null)
-      if (embedded) {
-        setParams((current) => {
-          const next = new URLSearchParams(current)
-          for (const key of ['artifact', ...Object.values(dashboardEditorParams)]) next.delete(key)
-          for (const key of [...next.keys()]) if (key.startsWith(filterKey(''))) next.delete(key)
-          return next
-        }, { replace: true })
-      } else navigate(directoryHref)
+      leaveRemovedDashboard()
     } catch (error) {
       setDeleteProblem(error instanceof Error ? error.message : String(error))
       if (error instanceof ApiError && error.status === 409) setConflict(true)
@@ -723,28 +717,50 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
     }
   }
 
-  const removeSharedDraft = async () => {
+  const askToDiscardDraft = () => {
+    setDiscardProblem('')
+    setDiscardVersion(shared?.version ?? 0)
+  }
+
+  const discardDraft = async () => {
     if (!dashboard || discardVersion === null || readOnly || writing.current) return
-    setSaveProblem('')
+    setDiscardProblem('')
     writing.current = true
     setSaving(true)
     try {
-      await api.discardDashboardDraft(id, discardVersion)
-      await queryClient.cancelQueries({ queryKey: dashboardDraftQueryKey(id) })
-      queryClient.setQueryData(dashboardDraftQueryKey(id), { draft: null })
-      dashboardDrafts.clear(space.homeKey, id)
-      setDraft(fromBoard(dashboard))
+      if (discardVersion > 0) {
+        await api.discardDashboardDraft(id, discardVersion)
+        await queryClient.cancelQueries({ queryKey: dashboardDraftQueryKey(id) })
+        queryClient.setQueryData(dashboardDraftQueryKey(id), { draft: null })
+        void queryClient.invalidateQueries({ queryKey: ['dashboards'] })
+      }
+      dashboardDrafts.discard(space.homeKey, id)
+      if (currentIdentity.current !== identity) return
       version.current = dashboard.version
       draftVersion.current = 0
       setDirty(false)
       setConflict(false)
       setRemote(false)
+      setDropped(null)
+      setPanelNote('')
+      setSaveProblem('')
       setDiscardVersion(null)
-      changeMode('read')
+      if (unpublished && discardVersion > 0) {
+        leaveRemovedDashboard()
+        queryClient.removeQueries({ queryKey: dashboardKey, exact: true })
+      } else {
+        setDraft(fromBoard(dashboard))
+        changeMode('read')
+        void queryClient.invalidateQueries({ queryKey: dashboardKey, exact: true })
+        void queryClient.invalidateQueries({ queryKey: dashboardDraftQueryKey(id), exact: true })
+      }
     } catch (error) {
-      setDiscardVersion(null)
-      setSaveProblem(errorText(error))
-      if (error instanceof ApiError && error.status === 409) setConflict(true)
+      if (currentIdentity.current !== identity) return
+      setDiscardProblem(errorText(error))
+      if (error instanceof ApiError && error.status === 409) {
+        setConflict(true)
+        void sharedQuery.refetch()
+      }
     } finally {
       writing.current = false
       setSaving(false)
@@ -1043,7 +1059,6 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
         maxLength={120}
         onChange={(event) => commit({ ...draft, name: event.target.value })}
       /> : <h1 className="wb-resource-title" title={visibleBoard.name}>{visibleBoard.name}</h1>}
-      {!readOnly && !showDraft && (dirty || shared) ? <span className="wb-dashboard-draft-label">{t(dirty ? 'dashboards.unsaved' : 'dashboards.hasDraft')}</span> : null}
     </div>
   )
   const actions = (
@@ -1078,9 +1093,6 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
         items={[
           { label: t('dashboards.menuSettings'), onSelect: () => setSettings({ description: draft.description, theme: draft.theme }) },
           ...(canAccessVersions ? [{ label: t('history.title'), icon: <ClockIcon size={15} />, onSelect: () => setHistoryOpen(true) }] : []),
-          ...(dirty ? [{ label: t('dashboards.discard'), disabled: saving, onSelect: discard }] : []),
-          ...(shared && !unpublished ? [{ label: t('dashboards.discardDraft'), disabled: saving || ((remote || conflict) && !baseConflict),
-            onSelect: () => setDiscardVersion(shared.version) }] : []),
           { label: t('dashboards.menuJson'), onSelect: () => setJsonOpen(true) },
           ...(editingLayout ? exportItems : []),
           ...(canDelete ? [{ label: t('dashboards.menuDelete'), tone: 'danger' as const, onSelect: () => setConfirming(true) }] : []),
@@ -1090,8 +1102,9 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
   )
 
   const writeDisabled = saving || !sharedReady || !draft.name.trim() || conflict || remote || baseConflict
-  const showWriteActions = !readOnly && (editingLayout || previewingDraft || embedded || unpublished) && (dirty || shared)
-  const editToolbar = editingLayout || previewingDraft || showWriteActions ? <div className="wb-dashboard-edit-toolbar" role="group" aria-label={t('dashboards.editorActions')}>
+  const canDiscardDraft = !readOnly && sharedReady && Boolean(dirty || shared)
+  const showWriteActions = canDiscardDraft && (editingLayout || previewingDraft || embedded || unpublished)
+  const editToolbar = editingLayout || previewingDraft || canDiscardDraft ? <div className="wb-dashboard-edit-toolbar" role="group" aria-label={t('dashboards.editorActions')}>
     <div className="wb-dashboard-edit-tools">
       {editingLayout ? <Menu label={t('dashboards.addToBoard')}
         trigger={<Button ref={addButton} size="sm" icon={<PlusIcon size={16} />}>{t('dashboards.addToBoard')}</Button>}
@@ -1110,10 +1123,12 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
         {!unpublished && !embedded ? <Button size="sm" variant="ghost" onClick={() => changeMode('read')}>{t('dashboards.viewPublished')}</Button> : null}
       </> : null}
       <span className="wb-dashboard-draft-label" role="status">
-        {t(previewingDraft ? 'dashboards.previewingDraft' : dirty ? 'dashboards.unsaved' : shared ? 'dashboards.boardDraftStatus' : 'dashboards.editingBoard')}
+        {t(previewingDraft ? 'dashboards.previewingDraft' : dirty ? 'dashboards.unsaved' : shared
+          ? showDraft ? 'dashboards.boardDraftStatus' : 'dashboards.hasDraft' : 'dashboards.editingBoard')}
       </span>
     </div>
     <div className="wb-dashboard-save">
+      {canDiscardDraft ? <Button size="sm" variant="ghost" disabled={saving} onClick={askToDiscardDraft}>{t('dashboards.discardDraft')}</Button> : null}
       {editingLayout ? <Button size="sm" variant="ghost" icon={<EyeIcon size={15} />} onClick={() => changeMode(dirty || shared || unpublished ? 'preview' : 'read')}>
         {t(dirty || shared || unpublished ? 'dashboards.previewDraft' : 'dashboards.done')}
       </Button> : null}
@@ -1147,7 +1162,6 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
       </div> : null}
       {!readOnly && showDraft && baseConflict && shared ? <div className="wb-dashboard-inline-status" role="status">
         <span>{t('dashboards.draftOutdated')}</span>
-        <Button size="sm" disabled={saving} onClick={() => setDiscardVersion(shared.version)}>{t('dashboards.discardDraft')}</Button>
       </div> : null}
       {!readOnly && !sharedReady && sharedQuery.isError ? <div className="wb-dashboard-inline-status" role="alert">
         <span>{errorText(sharedQuery.error)}</span>
@@ -1271,9 +1285,14 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
 
       {!readOnly ? <>
       <Modal open={discardVersion !== null} busy={saving} onClose={() => { if (!saving) setDiscardVersion(null) }}
-        title={t('dashboards.discardDraft')} description={t('dashboards.discardDraftHint')} size="sm"
-        footer={<><Button onClick={() => setDiscardVersion(null)}>{t('common.cancel')}</Button>
-          <Button variant="danger" loading={saving} onClick={() => void removeSharedDraft()}>{t('dashboards.discardDraft')}</Button></>}><span /></Modal>
+        title={t('dashboards.discardDraftTitle')}
+        description={t(unpublished && discardVersion ? 'dashboards.discardFirstDraftHint' : 'dashboards.discardDraftHint')} size="sm"
+        footer={<><Button disabled={saving} onClick={() => setDiscardVersion(null)}>{t('common.cancel')}</Button>
+          <Button variant="danger" loading={saving}
+            disabled={discardVersion !== (shared?.version ?? 0)} onClick={() => void discardDraft()}>{t('dashboards.discardDraft')}</Button></>}>
+        {discardProblem ? <p className="field-error" role="alert">{discardProblem}</p> : null}
+        {discardVersion !== (shared?.version ?? 0) ? <p role="status">{t('dashboards.discardDraftChanged')}</p> : null}
+      </Modal>
       <Modal open={reloadOpen} busy={reloading} onClose={() => { if (!reloading) setReloadOpen(false) }} title={t('dashboards.discardConfirm')} size="sm"
         footer={<><Button disabled={reloading} onClick={() => setReloadOpen(false)}>{t('dashboards.keepEditing')}</Button><Button variant="danger" loading={reloading} onClick={() => void reload()}>{t('common.retry')}</Button></>}>
         <p>{draft?.name}</p>{saveProblem ? <p className="field-error" role="alert">{saveProblem}</p> : null}

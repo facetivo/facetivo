@@ -54,6 +54,16 @@ func TestDashboardDraftCollaboration(t *testing.T) {
 	if _, _, err := service.CreateDraft(ctx, reader, input); !errors.Is(err, httpx.ErrNotFound) {
 		t.Fatalf("a non-member created a draft: %v", err)
 	}
+	abandoned, abandonedDraft, err := service.CreateDraft(ctx, owner, DashboardInput{Name: "Abandoned", GroupID: &home, Body: body})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.DiscardDraft(ctx, owner, abandoned.ID, abandonedDraft.Version); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Get(ctx, owner, abandoned.ID); !errors.Is(err, httpx.ErrNotFound) {
+		t.Fatalf("the discarded first draft left its dashboard behind: %v", err)
+	}
 	board, draft, err := service.CreateDraft(ctx, owner, input)
 	if err != nil || board.Published || !board.CanEdit || board.Description != "" || len(board.Body.Panels) != 0 ||
 		draft.Version <= 0 || draft.BaseVersion != board.Version || len(draft.Body.Panels) != 1 {

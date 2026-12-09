@@ -86,6 +86,18 @@ export const dashboardDrafts = {
     persist(key, null)
   },
 
+  discard(home: string, id: string): void {
+    this.clear(home, id)
+    const prefix = `${keyOf(home, id)}:panel:`
+    for (const key of panels.keys()) if (key.startsWith(prefix)) panels.delete(key)
+    try {
+      for (let index = sessionStorage.length - 1; index >= 0; index--) {
+        const key = sessionStorage.key(index)
+        if (key?.startsWith(prefix)) sessionStorage.removeItem(key)
+      }
+    } catch { /* In-memory drafts have already been discarded. */ }
+  },
+
   getPanel(home: string, id: string, panelId: string): PanelDraft | null {
     const key = `${keyOf(home, id)}:panel:${panelId}`
     const cached = panels.get(key)

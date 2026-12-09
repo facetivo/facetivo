@@ -123,6 +123,9 @@ func (r *Repo) DiscardDashboardDraft(ctx context.Context, id, actorID string, ex
 	if _, err := removeDashboardDraft(ctx, tx, id, expectedDraftVersion, 0); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM dashboards WHERE id = $1 AND NOT published`, id); err != nil {
+		return fmt.Errorf("delete unpublished dashboard: %w", err)
+	}
 	return tx.Commit()
 }
 
