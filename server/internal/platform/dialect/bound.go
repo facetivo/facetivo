@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
-	"github.com/facetivo/facetivo/server/internal/platform/querylang"
 	"github.com/facetivo/facetivo/server/internal/platform/queryplan"
 )
 
@@ -195,7 +194,7 @@ func (l *lowerer) write(node *queryplan.Expr) (string, bool) {
 	case queryplan.Window:
 		return l.window(node, args)
 	case queryplan.ExpandArray, queryplan.ExpandedField:
-		if d.Unnest != nil && querylang.SyntaxAvailable(querylang.ArrayUnnest, d.Name) {
+		if d.Unnest != nil {
 			source, field := d.Unnest(args[0], node.Value, node.Name)
 			if node.Op == queryplan.ExpandedField {
 				return field, true

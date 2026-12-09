@@ -9,7 +9,7 @@ import type { ComponentProps } from 'react'
 import type ChartCard from '../../../chart-spec/render/ChartCard'
 import { ROW_COUNT } from '../../../chart-spec/model/field'
 import { dashboardDrafts } from '../../../state/dashboardDraft'
-import { buildQuestion, emptyForm, figure } from '../model/dashboard'
+import { buildQuestion, DISTINCT_COUNT, emptyForm, figure } from '../model/dashboard'
 import { ExplorePage } from './ExplorePage'
 
 const mocks = vi.hoisted(() => ({ dashboard: vi.fn(), datasets: vi.fn(), shape: vi.fn(), values: vi.fn(), keys: vi.fn(), chart: vi.fn(),
@@ -462,12 +462,107 @@ it('finds a nested field under its declared role and opens the parent for inspec
   await user.type(await screen.findByRole('textbox', { name: 'datasets.content.searchFields' }), 'quantity')
   const group = within(await screen.findByRole('group', { name: 'datasets.flagAggregatable' }))
   const field = group.getByRole('button', { name: 'packages' })
-  expect(field).toHaveAttribute('draggable', 'false')
-  await user.click(field)
+  await user.click(within(field.closest('.wb-explore-field-row')!).getByRole('button', { name: 'datasets.openColumnProperties' }))
   const drawer = within(await screen.findByRole('dialog', { name: 'datasets.fieldProperties' }))
   await user.click(drawer.getByRole('button', { name: 'quantity' }))
   expect(drawer.getByText('datasets.schemaPath').nextElementSibling).toHaveTextContent('packages[].quantity')
   expect(mocks.chart.mock.calls.at(-1)?.[0].panel.question).toEqual(buildQuestion(form))
+})
+
+it.each([true, false])('uses declared array types for expansion whether SQL features are advertised: %s', async (hasUnnestFeature) => {
+  const user = userEvent.setup()
+  const disabled = { show: false, filter: false, aggregate: false, time: false }
+  const element = { ...disabled, name: '', type: 'number' }
+  const { dataset } = await mocks.shape()
+  mocks.shape.mockResolvedValue({ sqlFeatures: hasUnnestFeature ? [{ name: 'UNNEST' }] : undefined, dataset: { ...dataset, columns: [
+    ...dataset.columns,
+    { ...element, name: 'hidden_scalar' },
+    { ...disabled, name: 'hidden_array', type: 'array', element },
+    { ...disabled, name: 'shown_array', type: 'array', element: { ...element, show: true } },
+    { ...disabled, name: 'aggregate_array', type: 'array', element: { ...element, aggregate: true } },
+  ] } })
+  mount()
+
+  const dimensions = within(await screen.findByRole('group', { name: 'datasets.flagDimension' }))
+  expect(await dimensions.findByText('shown_array')).toBeVisible()
+  expect(dimensions.queryByText('aggregate_array')).toBeNull()
+  expect(dimensions.queryByText('hidden_array')).toBeNull()
+  const aggregates = within(screen.getByRole('group', { name: 'datasets.flagAggregatable' }))
+  await user.click(aggregates.getByRole('button', { name: 'datasets.flagAggregatable' }))
+  expect(aggregates.getByText('aggregate_array')).toBeVisible()
+  expect(aggregates.queryByText('hidden_scalar')).toBeNull()
+  expect(aggregates.queryByText('hidden_array')).toBeNull()
+  expect(aggregates.queryByText('shown_array')).toBeNull()
+
+  expect(aggregates.getByRole('button', { name: 'dashboards.arrayAnalyzeFor aggregate_array' })).toBeVisible()
+  const grain = within(screen.getByRole('group', { name: 'dashboards.arrayGrain' }))
+  await user.click(grain.getByRole('button', { name: 'dashboards.arrayChoose' }))
+  const options = within(screen.getByRole('menu'))
+  expect(options.getAllByRole('menuitem').map(option => option.textContent)).toEqual(['hidden_array', 'shown_array', 'aggregate_array'])
+  await user.click(options.getByRole('menuitem', { name: 'hidden_array' }))
+  await user.click(screen.getByRole('button', { name: 'dashboards.arrayWarningContinue' }))
+  expect(grain.getByRole('button', { name: 'dashboards.arrayStopFor hidden_array' })).toBeVisible()
+  expect(aggregates.queryByText('hidden_array')).toBeNull()
+  await user.click(aggregates.getByRole('button', { name: 'dashboards.addFieldNamed dashboards.elementCount' }))
+  expect(mocks.chart.mock.calls.at(-1)?.[0].panel.question).toMatchObject({
+    expandArrays: ['hidden_array'],
+    select: [{ expr: { kind: 'column', name: 'region' } }, { expr: { kind: 'call', fn: 'count', args: [] } }],
+  })
+})
+
+it('can count expanded rows from a declared array without an element schema', async () => {
+  const user = userEvent.setup()
+  const { dataset } = await mocks.shape()
+  mocks.shape.mockResolvedValue({ dataset: { ...dataset, columns: [
+    ...dataset.columns, { name: 'legacy_array', type: 'array', show: false, filter: false, aggregate: false, time: false },
+  ] } })
+  mount()
+  const grain = within(await screen.findByRole('group', { name: 'dashboards.arrayGrain' }))
+  await user.click(grain.getByRole('button', { name: 'dashboards.arrayChoose' }))
+  await user.click(screen.getByRole('menuitem', { name: 'legacy_array' }))
+  await user.click(screen.getByRole('button', { name: 'dashboards.arrayWarningContinue' }))
+  const aggregates = within(screen.getByRole('group', { name: 'datasets.flagAggregatable' }))
+  await user.click(aggregates.getByRole('button', { name: 'datasets.flagAggregatable' }))
+  expect(aggregates.queryByText('legacy_array')).toBeNull()
+  await user.click(aggregates.getByRole('button', { name: 'dashboards.addFieldNamed dashboards.elementCount' }))
+  expect(mocks.chart.mock.calls.at(-1)?.[0].panel.question).toMatchObject({
+    expandArrays: ['legacy_array'],
+    select: [{ expr: { kind: 'column', name: 'region' } }, { expr: { kind: 'call', fn: 'count', args: [] } }],
+  })
+})
+
+it('does not offer field counts for a dimension without aggregation permission', async () => {
+  const user = userEvent.setup()
+  const [panel] = board.body.panels
+  const question = buildQuestion({ ...form, measures: [`${DISTINCT_COUNT}:region`, 'sum:amount'] })
+  mocks.dashboard.mockResolvedValue({ dashboard: { ...board, body: { ...board.body, panels: [{ ...panel, question }] } } })
+  mount()
+
+  const dimensions = within(await screen.findByRole('group', { name: 'datasets.flagDimension' }))
+  const region = await dimensions.findByRole('button', { name: 'region' })
+  const canvas = within(document.getElementById('wb-explore-preview')!)
+  const measureSlot = canvas.getByText('dashboards.measure', { exact: true }).parentElement!
+  const selected = within(measureSlot)
+  fireEvent.dragStart(region)
+  expect(measureSlot).not.toHaveAttribute('data-drop')
+  fireEvent.drop(measureSlot)
+  expect(mocks.chart.mock.calls.at(-1)?.[0].panel.question).toEqual(question)
+
+  await user.click(selected.getByRole('button', { name: 'region' }))
+  const menu = within(screen.getByRole('menu'))
+  expect(menu.queryByText('dashboards.aggregateCount', { exact: true })).toBeNull()
+  expect(menu.queryByText('dashboards.aggregateCountDistinct', { exact: true })).toBeNull()
+  await user.keyboard('{Escape}')
+  await user.click(selected.getByRole('button', { name: 'amount' }))
+  expect(within(screen.getByRole('menu')).getByText('dashboards.aggregateCount', { exact: true })).toBeVisible()
+  await user.keyboard('{Escape}')
+
+  fireEvent.dragStart(dimensions.getByRole('button', { name: 'amount' }))
+  expect(measureSlot).toHaveAttribute('data-drop')
+  fireEvent.drop(measureSlot)
+  expect(mocks.chart.mock.calls.at(-1)?.[0].panel.question.select.at(-1).expr).toEqual({
+    kind: 'call', fn: 'count', args: [{ kind: 'column', name: 'amount' }],
+  })
 })
 
 it('warns about parallel array expansions and remembers the choice only when confirmed', async () => {
@@ -476,7 +571,7 @@ it('warns about parallel array expansions and remembers the choice only when con
     name: '', type: 'text', show: true, filter: true, aggregate: false, time: false,
   } }
   const shape = (await mocks.shape()).dataset
-  mocks.shape.mockResolvedValue({ sqlFeatures: [{ name: 'UNNEST' }], sqlFunctions: [{ name: 'array_contains' }],
+  mocks.shape.mockResolvedValue({ sqlFunctions: [{ name: 'array_contains' }],
     dataset: { ...shape, columns: [...shape.columns, ...['tags', 'channels', 'regions'].map((name) => ({ ...container, name }))] } })
   mount()
   const dimensions = within(await screen.findByRole('group', { name: 'datasets.flagDimension' }))

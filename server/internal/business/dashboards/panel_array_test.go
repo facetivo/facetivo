@@ -58,3 +58,34 @@ func TestPanelExpandsArraysWithinItsSingleDataset(t *testing.T) {
 		}
 	}
 }
+
+func TestPanelCountsRowsAfterExpandingAnArrayWithoutElementSchema(t *testing.T) {
+	decl := &domain.Dataset{ID: "orders", Slug: "orders", Kind: domain.DatasetPhysical, Table: "orders",
+		Columns: []domain.DatasetColumn{{Name: "items", DataType: datasource.TypeArray}}}
+	panel := structuredPanelQuery{Dataset: decl.Slug, Question: json.RawMessage(`{
+		"expandArrays": ["items"],
+		"select": [{"key":"n","expr":{"kind":"call","fn":"count","args":[]}}]
+	}`)}
+	question, err := panelQuestion(panel, nil, decl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	question.From.Dataset = decl.Slug
+	for _, engine := range []datasource.Engine{datasource.StarRocks, datasource.Doris, datasource.PostgreSQL, datasource.ClickHouse} {
+		if sql, fields := testquery.Resolve(t, engine, map[string]*domain.Dataset{decl.Slug: decl}, question); sql == "" || len(fields) != 0 {
+			t.Errorf("%s could not compile the panel: %v", engine, fields)
+		}
+	}
+	panel.Question = json.RawMessage(`{
+		"expandArrays": ["items"],
+		"select": [{"key":"item","expr":{"kind":"column","name":"items[]"}}]
+	}`)
+	question, err = panelQuestion(panel, nil, decl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	question.From.Dataset = decl.Slug
+	if sql, fields := testquery.Resolve(t, datasource.PostgreSQL, map[string]*domain.Dataset{decl.Slug: decl}, question); sql != "" || len(fields) == 0 {
+		t.Fatal("accepted a value from an undeclared element")
+	}
+}

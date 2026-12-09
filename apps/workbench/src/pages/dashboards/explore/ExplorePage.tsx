@@ -74,7 +74,7 @@ import {
   editorSlots,
 } from '../model/dashboard'
 import { CompareSection, CURRENCIES, FieldsSection, Group, StyleSection } from './PanelSettings'
-import { buildFieldCatalog, catalogColumns, fieldsForRole, type CatalogField, type ColumnRole } from './panelFields'
+import { buildFieldCatalog, catalogColumns, fieldsForRole, unexpandedArrays, type CatalogField, type ColumnRole } from './panelFields'
 import { MapKeyEditor } from './MapKeyEditor'
 import { ChartTypes } from './ChartTypes'
 
@@ -437,7 +437,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
     scope: string; path: string; role: ColumnRole; type: string; list: boolean; anchor: HTMLButtonElement
   }>()
   const [mapPaths, setMapPaths] = useState<{ scope: string; paths: string[] }>({ scope: '', paths: [] })
-  const [pendingArray, setPendingArray] = useState<{ path: string; role: ColumnRole; warn: boolean; remember: boolean }>()
+  const [pendingArray, setPendingArray] = useState<{ path: string; role?: ColumnRole; warn: boolean; remember: boolean }>()
   const [fieldDetails, setFieldDetails] = useState<{ dataset?: string; root?: DatasetFieldNode; node?: DatasetFieldNode; measure?: DatasetMeasure; definition?: DatasetDefinitionMetadata }>()
   const [problem, setProblem] = useState('')
   const [sourceOpen, setSourceOpen] = useState(false)
@@ -515,7 +515,6 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
     enabled: Boolean(form?.dataset),
   })
   const shape = shapeQuery.data?.dataset
-  const arraySupported = Boolean(shapeQuery.data?.sqlFeatures?.some((one) => one.name === 'UNNEST'))
   const membershipSupported = Boolean(shapeQuery.data?.sqlFunctions?.some((one) => one.name === 'array_contains'))
   const timeBucketingSupported = Boolean(shapeQuery.data?.sqlFunctions?.some((one) => one.name === 'date_trunc'))
   const elementGrain = Boolean(form?.expandArrays?.length)
@@ -534,9 +533,9 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
   }, [form, mapPaths, mapScope])
   const expandArrays = form?.expandArrays
   const catalog = useMemo(() => buildFieldCatalog(shape?.columns ?? [], {
-    keys: mapKeys, mapSupported: Boolean(shape?.mapLookup), arraySupported, membershipSupported, expanded: expandArrays ?? [],
-  }), [shape, mapKeys, arraySupported, membershipSupported, expandArrays])
-  const columns = useMemo(() => catalogColumns(catalog, membershipSupported), [catalog, membershipSupported])
+    keys: mapKeys, mapSupported: Boolean(shape?.mapLookup), membershipSupported, expanded: expandArrays ?? [],
+  }), [shape, mapKeys, membershipSupported, expandArrays])
+  const columns = useMemo(() => catalogColumns(catalog), [catalog])
   const fieldsByName = useMemo(() => new Map(columns.map((column) => [column.name, column])), [columns])
   const filterableColumns = columns.filter((column) => column.filter && (isScalarField(column.type) || column.type === 'array'))
 
@@ -684,23 +683,6 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
   const rawChart = form?.kind === 'scatter' || form?.kind === 'histogram'
   const acceptsMetricDefinition = !elementGrain && !rawChart && form?.kind !== 'boxplot'
   const oneMeasure = form?.kind === 'number' || form?.kind === 'histogram' || Boolean(form && SLOTS[form.kind].series === 1)
-
-  const placeMeasure = (spec: string) => {
-    if (!form) return
-    // Counting works on any column, so that is what a field lands as; the fold it should have is a
-    // choice, and the chip's menu is where it is made. Picking `sum` for somebody because their column
-    // happens to hold numbers is a guess, and a wrong one for an id.
-    //
-    // A declared measure is already a fold under a name: `impressions` is not a column to count, it is
-    // `sum(impressions)` written down, and wrapping it again asks for a column nobody has.
-    if (definitionMeasureName(spec) || spec === ROW_COUNT || spec === EXPANDED_COUNT) return addMeasure(spec)
-    const declared = measures.some((one) => one.name === spec)
-    const field = fieldOf(measureBase(spec))
-    if (rawChart && (!field?.show || field.type !== 'number')) return
-    const count = elementGrain && !arrayParents(spec).length ? DISTINCT_COUNT : 'count'
-    const folded = rawChart ? `col:${measureBase(spec)}` : declared || spec.includes(':') ? spec : `${count}:${spec}`
-    addMeasure(folded)
-  }
 
   const addMeasure = (name: string) => {
     if (!form) return
@@ -1034,13 +1016,13 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
   const toggleBranch = (key: string, open: boolean) => setBranches((current) => ({ scope: foldScope,
     open: { ...(current.scope === foldScope ? current.open : {}), [key]: open },
   }))
-  const applyArrayChange = (path: string, role: ColumnRole) => {
+  const applyArrayChange = (path: string, role?: ColumnRole) => {
     const change = arrayGrainChange(form, path)
     patch(change.next)
-    if (!change.removing) toggleBranch(`${role}:${path}`, true)
+    if (!change.removing && role) toggleBranch(`${role}:${path}`, true)
     setPendingArray(undefined)
   }
-  const requestArrayChange = (path: string, role: ColumnRole) => {
+  const requestArrayChange = (path: string, role?: ColumnRole) => {
     const change = arrayGrainChange(form, path)
     let skipWarning = false
     try { skipWarning = localStorage.getItem(ARRAY_WARNING_PREF) === '1' } catch { /* storage is optional */ }
@@ -1049,6 +1031,9 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
     else applyArrayChange(path, role)
   }
   const arrayChange = pendingArray ? arrayGrainChange(form, pendingArray.path) : undefined
+  const arrayOptions = unexpandedArrays(catalog).map(({ path }) => ({
+    label: fieldLabel(path), onSelect: () => requestArrayChange(path),
+  }))
   const renderColumn = ({ path, node, root, column, depth, key: mapKey, children, lookup, array }: CatalogField, role: ColumnRole): ReactNode => {
     const name = mapKey ? `[${mapKey.type === 'text' ? JSON.stringify(mapKey.value) : mapKey.value}]`
       : node.role === 'element' ? t('dashboards.arrayElement') : label(column)
@@ -1077,7 +1062,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
             })}>
             <KeyIcon size={14} />
           </IconButton> : null}
-          {array?.expandable && inScope && !array.expanded ? <IconButton type="button" className="wb-explore-field-action"
+          {array && inScope && !array.expanded ? <IconButton type="button" className="wb-explore-field-action"
             label={t('dashboards.arrayAnalyzeFor', { name: fieldLabel(path) })} onClick={() => requestArrayChange(path, role)}>
             <PlusIcon size={14} />
           </IconButton> : null}
@@ -1197,7 +1182,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
         available.push(['col', 'dashboards.aggregateRaw'])
       }
       const elementColumn = !elementGrain || arrayParents(column.name).length > 0
-      if (column.show || column.aggregate) {
+      if (column.aggregate) {
         if (elementColumn) available.push(['count', 'dashboards.aggregateCount'])
         available.push([DISTINCT_COUNT, 'dashboards.aggregateCountDistinct'])
       }
@@ -1220,6 +1205,9 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
   const draggedDimension = dragging?.kind === 'dimension' ? dragging.name : undefined
   const canDropDimension = dimensions.some((one) => one.name === draggedDimension)
   const canDropInColumns = canDropDimension && (form.rows.length !== 1 || form.rows[0].split('@')[0] !== draggedDimension)
+  const draggedDimensionCount = draggedDimension && fieldOf(draggedDimension)?.aggregate
+    ? `${elementGrain && !arrayParents(draggedDimension).length ? DISTINCT_COUNT : 'count'}:${draggedDimension}` : undefined
+  const draggedMeasure = dragging?.kind === 'measure' ? dragging.name : draggedDimensionCount
   const splitControl = slots?.columns && canSplit && !requiresColumns(form.kind) && !hasColumns ?
     <Button size="sm" variant="ghost" className="wb-explore-split-button" data-drop={!showColumns && canDropInColumns || undefined}
       aria-controls={columnsSlotId} aria-expanded={showColumns} title={t('dashboards.columnsHint')}
@@ -1447,15 +1435,18 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
           aria-label={singlePane ? undefined : t('dashboards.mobilePreview')} aria-labelledby={singlePane ? 'wb-explore-mobile-preview' : undefined}
           hidden={!previewVisible} inert={!previewVisible}>
           <div className="wb-explore-slots">
-            {elementGrain ? <div className="wb-explore-slot wb-explore-array-grain">
+            {elementGrain || arrayOptions.length ? <div className="wb-explore-slot wb-explore-array-grain"
+              role="group" aria-label={t('dashboards.arrayGrain')}>
               <span className="wb-explore-slot-name">{t('dashboards.arrayGrain')}</span>
               <div className="wb-explore-chips">
                 {expandArrays?.map((path) => <span key={path} className="wb-explore-chip">
                   <span className="wb-explore-chip-label" title={fieldLabel(path)}>{fieldLabel(path)}[]</span>
                   <button type="button" className="wb-explore-chip-drop"
                     aria-label={t('dashboards.arrayStopFor', { name: fieldLabel(path) })}
-                    onClick={() => requestArrayChange(path, 'dimension')}><CloseIcon size={12} /></button>
+                    onClick={() => requestArrayChange(path)}><CloseIcon size={12} /></button>
                 </span>)}
+                {arrayOptions.length ? <Menu label={t('dashboards.arrayChoose')} items={arrayOptions} panelWidth={280}
+                  trigger={<Button size="sm" variant="ghost" icon={<PlusIcon size={14} />}>{t('dashboards.arrayChoose')}</Button>} /> : null}
               </div>
             </div> : null}
             {/* Only the slots this kind reads: a pie has no second dimension, a number has no
@@ -1468,20 +1459,17 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
               className="wb-explore-slot"
               role="group"
               hidden={!slots?.measures}
-              data-drop={dragging?.kind === 'measure' || dragging?.kind === 'dimension' ? '' : undefined}
+              data-drop={draggedMeasure ? '' : undefined}
               onDragOver={(event) => {
-                // A column may be dropped here to be counted, so the browser has to be told this is a
-                // target: without preventDefault on dragover there is no drop at all, and the drag
-                // simply ends where it started.
-                if (dragging?.kind !== 'measure' && dragging?.kind !== 'dimension') return
+                if (!draggedMeasure) return
                 event.preventDefault()
                 event.dataTransfer.dropEffect = 'copy'
               }}
               onDrop={(event) => {
-                event.preventDefault()
-                // A column dropped on the numbers is counted by it: `count(channel)` is an ordinary
-                // question, and which slot a field went to is what makes it one or the other.
-                if (dragging?.kind === 'measure' || dragging?.kind === 'dimension') placeMeasure(dragging.name)
+                if (draggedMeasure) {
+                  event.preventDefault()
+                  addMeasure(draggedMeasure)
+                }
                 setDragging(null)
               }}
             >

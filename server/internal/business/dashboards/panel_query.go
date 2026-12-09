@@ -278,7 +278,7 @@ func panelArraySources(decl *domain.Dataset, paths []string) (map[string]domain.
 			return nil, nil, fmt.Errorf("array %q is already expanded", path)
 		}
 		column, expr, ok := querylang.ResolveDatasetFieldWithArrays(decl, path, arrays)
-		if !ok || column.DataType != datasource.TypeArray || column.Element == nil {
+		if !ok || column.DataType != datasource.TypeArray {
 			return nil, nil, fmt.Errorf("array %q is unavailable for expansion", path)
 		}
 		alias := fmt.Sprintf("panel_array_%d", len(joins)+1)

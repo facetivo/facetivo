@@ -1,7 +1,7 @@
 import { FunnelIcon } from '@console/components/icons'
 import { IconButton, Input, Menu } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
-import { fieldUsageLabels, type DatasetFieldNode } from './fieldMetadata'
+import { fieldDeclaresUsage, fieldUsageLabels, type DatasetFieldNode } from './fieldMetadata'
 import './dataset-fields.css'
 
 const roles = {
@@ -14,10 +14,10 @@ const roles = {
 export type FieldCatalogKind = 'all' | keyof typeof roles
 const kinds: FieldCatalogKind[] = ['all', ...Object.keys(roles) as (keyof typeof roles)[]]
 
-export function acceptsCatalogColumn({ column, role }: DatasetFieldNode, kind: FieldCatalogKind) {
+export function acceptsCatalogColumn(node: DatasetFieldNode, kind: FieldCatalogKind) {
   if (kind === 'all') return true
-  if (role === 'key' || kind === 'measure' || kind === 'definition') return false
-  return kind === 'computed' ? Boolean(column.expression) : column[kind]
+  if (kind === 'measure' || kind === 'definition') return false
+  return kind === 'computed' ? node.role !== 'key' && Boolean(node.column.expression) : fieldDeclaresUsage(node, kind)
 }
 
 export function FieldCatalogFilter({ search, kind, onSearch, onKind }: {

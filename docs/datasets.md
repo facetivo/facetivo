@@ -237,9 +237,9 @@ A temporal column implies filterable, dimension and aggregatable. The query choo
 
 ### Array expansion
 
-Readers can expand any published array field on StarRocks, Doris, ClickHouse and PostgreSQL. Expansion exposes the
-number of elements per parent row. An array with no element declaration still contributes rows
-for counting, with its element value kept opaque.
+StarRocks, Doris, ClickHouse and PostgreSQL support array expansion. It adds one query row per array
+element. A declared array can contribute rows for counting even when its element type is unknown.
+To use individual element values in a query, the dataset must declare their fields and permitted uses.
 
 ```sql
 SELECT i.tag AS tag, count(*) AS lines

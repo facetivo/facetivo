@@ -111,6 +111,10 @@ export interface DatasetFieldNode {
   children: DatasetFieldNode[]
 }
 
+export function fieldDeclaresUsage({ column, role }: DatasetFieldNode, usage: keyof typeof fieldUsageLabels) {
+  return role !== 'key' && column[usage]
+}
+
 export function datasetFieldNodes(columns: DatasetColumn[]): DatasetFieldNode[] {
   const visit = (column: DatasetColumn, segments: string[], sqlSegments?: string[], role?: FieldRole): DatasetFieldNode => {
     const path = segments.join('')
