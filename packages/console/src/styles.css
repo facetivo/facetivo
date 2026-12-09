@@ -15,14 +15,14 @@
   --cui-color-background-active: #e3e5e8;
   --cui-color-background-secondary: #f0f1f3;
   --cui-color-text-default: #161517;
-  --cui-color-text-muted: #6c6f77;
+  --cui-color-text-muted: #606775;
   --cui-color-text-disabled: #9a9ea7;
-  --cui-color-text-primary: #437eef;
+  --cui-color-text-primary: #2b53b3;
   --cui-color-text-link: #2559c8;
   --cui-color-text-danger: #c81e1e;
   --cui-color-title-default: #161517;
-  --cui-color-title-muted: #6c6f77;
-  --cui-color-accent: #437eef;
+  --cui-color-title-muted: var(--cui-color-text-muted);
+  --cui-color-accent: #2b53b3;
   --cui-color-outline: #437eef;
   --cui-color-shadow: rgb(0% 0% 0% / 0.1);
   --cui-color-accent-success: #16a34a;
@@ -841,7 +841,8 @@ select:focus-visible {
 }
 
 .textarea::placeholder {
-  color: var(--cui-color-text-disabled);
+  color: var(--cui-color-text-muted);
+  opacity: 1;
 }
 
 .textarea:focus {
@@ -917,7 +918,8 @@ select:focus-visible {
 }
 
 .input::placeholder {
-  color: var(--cui-color-text-disabled);
+  color: var(--cui-color-text-muted);
+  opacity: 1;
 }
 
 .input:focus {
@@ -1541,7 +1543,8 @@ select:focus-visible {
 }
 
 .search-input::placeholder {
-  color: var(--cui-color-text-disabled);
+  color: var(--cui-color-text-muted);
+  opacity: 1;
 }
 
 .search-input:focus {
@@ -3390,8 +3393,8 @@ select:focus-visible {
 }
 
 .access-chip-accent {
-  background: color-mix(in srgb, var(--cui-color-accent) 14%, transparent);
-  color: var(--cui-color-accent);
+  background: var(--cui-color-feedback-info-bg);
+  color: var(--cui-color-feedback-info-fg);
 }
 
 /* Who may query through one connection: names, and a way to add one. No frame — the dialog
