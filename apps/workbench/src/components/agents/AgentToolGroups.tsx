@@ -53,7 +53,11 @@ export function AgentToolGroups({ groups, selected, readOnly, onToolChange, onGr
   }
   const availableNames = new Set(available.map(({ name }) => name))
   const unavailable = [...selected].filter((name) => !availableNames.has(name))
-  const chosen = [...available.filter(({ name }) => selected.has(name)).map(({ name }) => name), ...unavailable]
+  const selection = groups.map(({ provider, label = labelOf(provider), items }) => ({
+    provider, label, names: items.map(({ name }) => name).filter((name) => selected.has(name)),
+  })).filter(({ names }) => names.length > 0)
+  if (unavailable.length) selection.push({ provider: '', label: t('agents.toolUnavailable'), names: unavailable })
+  const selectedCount = selection.reduce((count, { names }) => count + names.length, 0)
   const term = search.trim().toLocaleLowerCase(locale)
   const matches = (values: string[]) => values.some((value) => value.toLocaleLowerCase(locale).includes(term))
   const visibleGroups = groups.map(({ provider, items, label = labelOf(provider) }) => ({
@@ -76,16 +80,32 @@ export function AgentToolGroups({ groups, selected, readOnly, onToolChange, onGr
 
   return <>
     <div className="agent-tool-overview">
-      <Button ref={manageRef} type="button" size="sm" onClick={manage}>{manageLabel}</Button>
-      {chosen.length ? <ul className="agent-tool-preview" aria-label={t('agents.toolSelectedList')}>
-        {chosen.map((name) => <li key={name} className="agent-tool-token" data-unavailable={!availableNames.has(name) || undefined}>
-          <span>{titleOf(name)}</span>
-          {!readOnly ? <IconButton type="button" label={t('agents.toolRemove', { name: titleOf(name) })} onClick={() => {
-            onToolChange(name)
-            manageRef.current?.focus()
-          }}><CloseIcon size={12} /></IconButton> : null}
+      <div className="agent-tool-overview-head">
+        {selectedCount ? <p className="agent-tool-overview-count">{t('agents.toolEnabledCount', { count: selectedCount })}</p>
+          : <p className="agent-tool-empty" role="status">{t(external ? 'externalTools.agentSelectedNone' : 'agents.toolNoneSelected')}</p>}
+        <Button ref={manageRef} type="button" size="sm" onClick={manage}>{manageLabel}</Button>
+      </div>
+      {selection.length ? <ul className="agent-tool-preview" role="list" aria-label={t('agents.toolSelectedList')}>
+        {selection.map(({ provider, label, names }, index) => <li key={provider}>
+          <details open={index === 0 || undefined}>
+            <summary>
+              <ChevronDownIcon size={14} aria-hidden="true" />
+              <span>{label}</span>
+              <small>{t('agents.toolsCount', { count: names.length })}</small>
+            </summary>
+            <ul className="agent-tool-selection-items" role="list" aria-label={label}>
+              {names.map((name) => <li key={name} className="agent-tool-selection-item">
+                {provider ? <CheckIcon size={13} aria-hidden="true" /> : null}
+                <span>{titleOf(name)}</span>
+                {!readOnly ? <IconButton type="button" label={t('agents.toolRemove', { name: titleOf(name) })} onClick={() => {
+                  onToolChange(name)
+                  manageRef.current?.focus()
+                }}><CloseIcon size={12} /></IconButton> : null}
+              </li>)}
+            </ul>
+          </details>
         </li>)}
-      </ul> : <p className="agent-tool-empty" role="status">{t(external ? 'externalTools.agentSelectedNone' : 'agents.toolNoneSelected')}</p>}
+      </ul> : null}
     </div>
     {open ? <Drawer open title={manageLabel} className="agent-tool-picker-drawer"
       initialFocusRef={searchRef} onClose={() => setOpen(false)} footer={<Button variant="primary" onClick={() => setOpen(false)}>{t('agents.toolDone')}</Button>}>

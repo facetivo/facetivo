@@ -1536,6 +1536,7 @@ export const zh: Record<MessageKey, string> = {
   'agents.identity': '基本信息',
   'agents.sections': '章节',
   'agents.toolsCount': '{count} 个工具',
+  'agents.toolEnabledCount': '已启用工具 · {count}',
   'agents.noTools': '没有工具',
   'agents.chatWith': '与 {name} 对话',
   'agents.agentBadge': 'Agent',

@@ -1549,6 +1549,7 @@ export const en = {
   'agents.identity': 'Profile',
   'agents.sections': 'Sections',
   'agents.toolsCount': '{count} tools',
+  'agents.toolEnabledCount': 'Enabled tools · {count}',
   'agents.noTools': 'No tools',
   'agents.chatWith': 'Chat with {name}',
   'agents.agentBadge': 'Agent',
