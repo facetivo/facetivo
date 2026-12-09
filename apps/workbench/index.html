@@ -6,12 +6,17 @@
     <meta name="color-scheme" content="light dark" />
     <link rel="icon" type="image/svg+xml" href="/src/brand-mark.svg" />
     <title>Facetivo Workbench</title>
+    <style>
+      :root[data-theme='light'] { color-scheme: light; background-color: rgb(var(--surface-canvas, 248 249 252)); }
+      :root[data-theme='dark'] { color-scheme: dark; background-color: rgb(var(--surface-canvas, 19 24 33)); }
+    </style>
     <script>
+      var theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
       try {
         var stored = localStorage.getItem('facetivo.theme')
-        var theme = stored || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
-        document.documentElement.dataset.theme = theme
+        if (stored === 'light' || stored === 'dark') theme = stored
       } catch (e) {}
+      document.documentElement.dataset.theme = theme
     </script>
   </head>
   <body>

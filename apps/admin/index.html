@@ -6,13 +6,18 @@
     <meta name="color-scheme" content="light dark" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Facetivo Console</title>
+    <style>
+      :root[data-theme='light'] { color-scheme: light; background-color: var(--cui-color-background-default, #f7f9fc); }
+      :root[data-theme='dark'] { color-scheme: dark; background-color: var(--cui-color-background-default, #131821); }
+    </style>
     <script>
       // Apply the stored theme before first paint to avoid a flash.
+      var theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
       try {
         var stored = localStorage.getItem('facetivo.theme')
-        var theme = stored || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
-        document.documentElement.dataset.theme = theme
+        if (stored === 'light' || stored === 'dark') theme = stored
       } catch (e) {}
+      document.documentElement.dataset.theme = theme
     </script>
   </head>
   <body>
