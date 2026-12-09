@@ -17,6 +17,7 @@ import { adminApi as api } from '@console/lib/api'
 import { collectPages } from '@console/lib/pages'
 import { useToast } from '@console/state/toast'
 import type { QueryRecord } from '@console/types'
+import './query-log.css'
 
 const PAGE_SIZE = 20
 
@@ -66,8 +67,9 @@ const COLUMNS = [
   { key: 'statement', label: 'audit.colStatement', numeric: false },
 ] as const
 
-const statusChip = (status: string) =>
-  status === 'ok' ? 'access-chip' : 'access-chip access-chip-bad'
+function querySource(record: QueryRecord) {
+  return record.datasetSlugs?.join(', ') || record.datasetSlug || record.dataSourceSlug || '—'
+}
 
 function since(span: Span): string | undefined {
   if (!span) return undefined
@@ -154,7 +156,7 @@ export function QueryLogPage() {
   }
 
   return (
-    <div className="section">
+    <div className="section query-log">
       <div className="audit-search-row">
         <Input
           className="audit-search"
@@ -182,8 +184,26 @@ export function QueryLogPage() {
           description={narrowed ? '' : t('audit.noQueriesHint')}
           action={narrowed ? <Button type="button" size="sm" onClick={clearFilters}>{t('common.clearFilters')}</Button> : undefined}
         />
-      ) : (
-        <div className="table-scroll audit-table-scroll" role="region" aria-label={t('nav.queryLog')} tabIndex={0}>
+      ) : (<>
+        <div className="query-log-compact">
+          <div className="query-log-order">
+            <Select aria-label={t('audit.sortQueries')} value={sort} onChange={(event) => sortBy(event.currentTarget.value)}>
+              {COLUMNS.filter(({ key }) => key !== 'statement').map(({ key, label }) => <option key={key} value={key}>{t(label)}</option>)}
+            </Select>
+            <Button size="sm" onClick={() => sortBy(sort)}>{t(desc ? 'audit.sortDescending' : 'audit.sortAscending')}</Button>
+          </div>
+          <ul className="query-log-records">
+            {items.map((record) => <li key={record.id}>
+              <button className="query-log-row" type="button" aria-haspopup="dialog" onClick={() => setOpen(record.id)}>
+                <span className="query-log-identity" title={querySource(record)}>{querySource(record)}</span>
+                <span className="query-log-status" data-status={record.status}>{t(queryStatuses[record.status])}</span>
+                <span className="query-log-meta"><time dateTime={record.createdAt}>{dateTime(record.createdAt)}</time><span>{record.elapsedMs}ms</span></span>
+                <ChevronRightIcon size={14} aria-hidden="true" />
+              </button>
+            </li>)}
+          </ul>
+        </div>
+        <div className="table-scroll audit-table-scroll query-log-wide" role="region" aria-label={t('nav.queryLog')} tabIndex={0}>
           <table className="audit-table">
             <colgroup>
               <col style={{ width: '11rem' }} />
@@ -234,7 +254,7 @@ export function QueryLogPage() {
                   <td className="audit-td-name">{record.datasetSlugs?.join(', ') || record.datasetSlug || '—'}</td>
                   <td className="audit-td-name">{record.dataSourceSlug || '—'}</td>
                   <td>
-                    <span className={statusChip(record.status)}>{t(queryStatuses[record.status])}</span>
+                    <span className="query-log-status" data-status={record.status}>{t(queryStatuses[record.status])}</span>
                   </td>
                   <td className="audit-td-name">{record.actorName || '—'}</td>
                   <td className="audit-td-num">{record.elapsedMs}ms</td>
@@ -245,7 +265,7 @@ export function QueryLogPage() {
             </tbody>
           </table>
         </div>
-      )}
+      </>)}
 
       {filtersOpen ? <QueryFilterDialog value={filters} onClose={() => setFiltersOpen(false)} onApply={(next) => {
         setFilters(next)
@@ -255,7 +275,7 @@ export function QueryLogPage() {
       <Modal
         open={Boolean(chosen)}
         onClose={() => setOpen('')}
-        title={chosen ? `${chosen.datasetSlugs?.join(', ') || chosen.datasetSlug || chosen.dataSourceSlug || '—'} · ${t(queryStatuses[chosen.status])}` : ''}
+        title={chosen ? `${querySource(chosen)} · ${t(queryStatuses[chosen.status])}` : ''}
         size="lg"
         footer={
           <Button variant="secondary" size="sm" onClick={() => chosen && copy(chosen)}>
