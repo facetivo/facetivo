@@ -707,8 +707,8 @@ function ConversationPage({ scope, activeId, store, state }: {
             if (artifacts.open) setArtifactsExpanded(false)
           }}
         ><PanelRightIcon size={16} /></IconButton>
-      </> : <Link className="btn btn-secondary btn-sm btn-icon" to={space.href('/history')}
-          aria-label={t('workbench.history')} title={t('workbench.history')}><ClockIcon size={16} /></Link>}
+      </> : <Link className="btn btn-secondary btn-sm wb-chat-history-link" to={space.href('/history')}
+          aria-label={t('workbench.history')} title={t('workbench.history')}><ClockIcon size={16} /><span>{t('workbench.history')}</span></Link>}
       panel={activeId ? <ConversationHistory activeId={activeId} /> : undefined}>
       <ThreadPrimitive.Root className="wb-conversation wb-content-chat wb-aui-thread aui-thread" data-new={!activeId || undefined} data-stream-paused={state.connection !== 'connected' || undefined} style={artifactOnly ? { display: 'none' } : undefined}>
         {snapshot && connectionLabel ? <div className="wb-connection-state aui-connection" data-state={state.connection} role="status">
