@@ -470,6 +470,17 @@ it('source, split and preview controls preserve the source instance, dirty text,
   expect(screen.getByText('docs.unsaved')).toBeInTheDocument()
 })
 
+it('keeps the document editor open when Escape is pressed in the title field', async () => {
+  const save = vi.spyOn(api, 'saveDraft').mockResolvedValue({ draft: draftOf('published body') })
+  await openEditor()
+  const title = screen.getByRole('textbox', { name: 'docs.titleLabel' })
+  fireEvent.change(title, { target: { value: 'Still editing' } })
+  await act(async () => { fireEvent.keyDown(title, { key: 'Escape' }) })
+  expect(title).toBeVisible()
+  expect(title).toHaveValue('Still editing')
+  expect(save).not.toHaveBeenCalled()
+})
+
 it('reads the published title and timestamp even when the published body is empty', async () => {
   const document = { ...published, title: 'Published without a body', body: '' }
   vi.mocked(api.getDocument).mockResolvedValue({ document, draft: { ...draftOf('Draft body'), title: 'Draft title' } })

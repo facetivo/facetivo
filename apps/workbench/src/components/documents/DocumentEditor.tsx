@@ -679,16 +679,6 @@ export default function DocumentEditor({
     if (await writeDraft() && !dirty.current) navigation.discard()
   }
 
-  // Escape leaves editing, in the direction a way out should point: out. What it leaves behind is
-  // the draft, which is what Exit editing does with the same gesture.
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && ownsShortcut(event)) void leaveEditing()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [ownsShortcut, leaveEditing])
-
   // Reading shows the page as it is stored; the editor and its preview show what is being written.
   // Three rooms, two copies of the text, and which one is on screen is the mode.
   //
