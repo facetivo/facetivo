@@ -718,6 +718,11 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
     setSourceOpen(true)
   }
 
+  const cancelSource = () => {
+    if (!form?.dataset && !editing) navigate(returnToBoard, { replace: true })
+    else setSourceOpen(false)
+  }
+
   const applySource = () => {
     if (!form || section || !sourceDraft) return
     if (sourceDraft !== form.dataset) {
@@ -1935,10 +1940,10 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
         </div> : null}
       </Modal> : null}
 
-      <Modal open={sourceOpen && !section} onClose={() => setSourceOpen(false)} size="sm"
+      <Modal open={sourceOpen && !section} onClose={cancelSource} size="sm"
         title={t('dashboards.dataset')} description={form.dataset ? t('dashboards.sourceHint') : undefined}
         footer={<>
-          <Button onClick={() => setSourceOpen(false)}>{t('common.cancel')}</Button>
+          <Button onClick={cancelSource}>{t('common.cancel')}</Button>
           <Button variant="primary" disabled={!sourceDraft} onClick={applySource}>{t('dashboards.apply')}</Button>
         </>}>
         <div className="dialog-stack">

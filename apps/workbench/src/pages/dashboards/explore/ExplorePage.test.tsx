@@ -822,6 +822,16 @@ it('reserves at least 420px for the canvas and restores constrained widths after
   expect(localStorage.getItem('wb.pane.width:explore.config')).toBe('400')
 })
 
+it.each(['cancel', 'Escape'])('returns to the dashboard when the first dataset picker exits by %s', async (exit) => {
+  const user = userEvent.setup()
+  mount(false)
+  const dialog = await screen.findByRole('dialog')
+  if (exit === 'cancel') await user.click(within(dialog).getByRole('button', { name: 'common.cancel' }))
+  else await user.keyboard('{Escape}')
+  expect(await screen.findByRole('heading', { name: 'Dashboard draft' })).toBeVisible()
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
 it('shows available dataset sources directly without exposing datasets lacking query permission', async () => {
   const user = userEvent.setup()
   mount(false)
