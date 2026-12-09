@@ -65,7 +65,7 @@ var clickHouse = Dialect{
 	Call:  clickHouseCall,
 	Unnest: func(array, alias, element string) (string, string) {
 		field := quoteDouble(alias + ".__facetivo_unnest." + element)
-		return array + " AS " + field, field
+		return "ARRAY JOIN " + array + " AS " + field, field
 	},
 	Field: func(base, field string) (string, bool) {
 		literal, ok := binaryStringLiteral(datasource.TypeText, field)

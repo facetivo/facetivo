@@ -237,19 +237,20 @@ A temporal column implies filterable, dimension and aggregatable. The query choo
 
 ### Array expansion
 
-Readers can expand any published array field on StarRocks, ClickHouse and PostgreSQL. Expansion exposes the
+Readers can expand any published array field on StarRocks, Doris, ClickHouse and PostgreSQL. Expansion exposes the
 number of elements per parent row. An array with no element declaration still contributes rows
 for counting, with its element value kept opaque.
 
 ```sql
-SELECT i.item.sku AS sku, count(*) AS lines
+SELECT i.tag AS tag, count(*) AS lines
 FROM orders AS o
-CROSS JOIN UNNEST(o.items) AS i(item)
+CROSS JOIN UNNEST(o.tags) AS i(tag)
 GROUP BY 1
 ```
 
-Each `UNNEST` takes one declared array field and introduces an element column. Use `i.item` for a
-scalar element and `i.item.sku` for a declared struct field. NULL and empty arrays produce zero rows.
+Each `UNNEST` takes one declared array field and introduces an element column. Refer to scalar
+elements by their alias. On dialects with struct access, use a declared path such as `i.item.sku`.
+NULL and empty arrays produce zero rows.
 A NULL element still takes one row.
 Expansion stays within the parent dataset, including when the dataset is standalone. A join to
 another dataset still requires the same data domain and physical connection.

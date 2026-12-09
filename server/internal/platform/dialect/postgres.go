@@ -17,7 +17,7 @@ var postgres = Dialect{
 	},
 	Unnest: func(array, alias, element string) (string, string) {
 		// Selecting the function result keeps a composite element in one column.
-		return "LATERAL (SELECT unnest(" + array + ") AS " + quoteDouble(element) + ") AS " + quoteDouble(alias), quoteDouble(alias) + "." + quoteDouble(element)
+		return "CROSS JOIN LATERAL (SELECT unnest(" + array + ") AS " + quoteDouble(element) + ") AS " + quoteDouble(alias), quoteDouble(alias) + "." + quoteDouble(element)
 	},
 	Field: func(base, field string) (string, bool) {
 		return "(" + base + ")." + quoteDouble(field), true

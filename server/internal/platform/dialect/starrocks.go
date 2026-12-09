@@ -18,7 +18,7 @@ func starRocksDialect(name string) Dialect {
 	}
 	if name == "starrocks" {
 		written.Unnest = func(array, alias, element string) (string, string) {
-			return "LATERAL UNNEST(" + array + ") AS " + quoteBacktick(alias) + "(" + quoteBacktick(element) + ")", quoteBacktick(alias) + "." + quoteBacktick(element)
+			return "CROSS JOIN LATERAL UNNEST(" + array + ") AS " + quoteBacktick(alias) + "(" + quoteBacktick(element) + ")", quoteBacktick(alias) + "." + quoteBacktick(element)
 		}
 		written.Field = func(base, field string) (string, bool) {
 			return "(" + base + ")." + written.Quote(field), true
@@ -28,6 +28,11 @@ func starRocksDialect(name string) Dialect {
 				return "", false
 			}
 			return "element_at(" + base + ", " + selector + ")", true
+		}
+	} else if name == "doris" {
+		written.Unnest = func(array, alias, element string) (string, string) {
+			table, column := quoteBacktick(alias), quoteBacktick(element)
+			return "LATERAL VIEW EXPLODE(" + array + ") " + table + " AS " + column, table + "." + column
 		}
 	}
 	return written

@@ -73,7 +73,7 @@ func TestDatasetQueryInstructionsReachTheAgent(t *testing.T) {
 	instructions := strings.Join(registry.Instructions(), "\n")
 	for _, text := range []string{
 		"dataDefinitions", "@name", "o.@name", "o.revenue", "single-source CTE",
-		"CROSS JOIN UNNEST(o.items) AS i(item)", "2 items and 3 payments produce 6 rows",
+		"CROSS JOIN UNNEST(o.tags) AS i(tag)", "2 items and 3 payments produce 6 rows",
 		"count(distinct i.item.sku)",
 	} {
 		if !strings.Contains(instructions, text) {

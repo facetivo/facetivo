@@ -62,16 +62,16 @@ Use these rules when writing a statement:
 - A dataset with resultMode=aggregate requires a selected aggregate or published measure.
   Group by showable dimensions. Time dimensions can be used directly or bucketed at a supported grain.
   Use a grouped subquery before applying windows to those results.
-- On StarRocks, ClickHouse and PostgreSQL, use UNNEST on an array field found in dataset_describe. For example:
+- On StarRocks, Doris, ClickHouse and PostgreSQL, use UNNEST on an array field found in dataset_describe. For example:
 
-      SELECT i.item.sku AS sku, count(*) AS lines
-      FROM orders AS o CROSS JOIN UNNEST(o.items) AS i(item)
+      SELECT i.tag AS tag, count(*) AS lines
+      FROM orders AS o CROSS JOIN UNNEST(o.tags) AS i(tag)
       GROUP BY 1
 
   Use one declared array path per UNNEST, with a source alias and an element column name.
-  Read scalar elements as i.item and declared struct fields as i.item.sku. If element metadata
-  is absent, the rows still count but the element is opaque. NULL and empty arrays produce
-  zero rows. A NULL element still contributes one row.
+  Read scalar elements by their alias. Where struct access is supported, read declared paths such
+  as i.item.sku. If element metadata is absent, the rows still count but the element is opaque.
+  NULL and empty arrays produce zero rows. A NULL element still contributes one row.
   Expansion stays within the parent dataset, so a standalone dataset can expand without domainId.
   Two expansions over the same order with 2 items and 3 payments produce 6 rows.
   count(*) counts those expanded rows. For order-level totals or separate item and payment totals,

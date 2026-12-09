@@ -48,9 +48,10 @@ type Dialect struct {
 	// some engines — and the difference between a statement that runs and one that does not is two
 	// characters. Names are validated as plain identifiers before they get here, so this is a wrap
 	// rather than an escape.
-	Quote  func(name string) string
-	Field  func(base, field string) (string, bool)
-	Index  func(base, selector, kind string) (string, bool)
+	Quote func(name string) string
+	Field func(base, field string) (string, bool)
+	Index func(base, selector, kind string) (string, bool)
+	// Unnest writes the complete array expansion clause and the reference to its element column.
 	Unnest func(array, alias, element string) (source, field string)
 	// Divide writes a fractional division when the engine's / truncates integer inputs.
 	Divide func(left, right string) string
@@ -355,14 +356,11 @@ func render(asked Asked, written Dialect, outer bool) (string, error) {
 	}
 	predicates := append([]string(nil), asked.Where...)
 	for _, join := range asked.Joins {
-		if join.Unnest != "" && written.Name == "clickhouse" {
-			from += " ARRAY JOIN " + join.Unnest
-			continue
-		}
 		var right string
 		switch {
 		case join.Unnest != "" && join.Base == nil && join.Right == nil:
-			right = join.Unnest
+			from += " " + join.Unnest
+			continue
 		case join.Base != nil && join.Right == nil && join.Unnest == "":
 			right, err = baseOf(*join.Base, join.Alias, written)
 		case join.Right != nil && join.Base == nil && join.Unnest == "":
