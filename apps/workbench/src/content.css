@@ -50,8 +50,9 @@
   height: auto;
   padding: 0;
   border: 0;
-  font-size: 1rem;
-  font-weight: 650;
+  font-size: 1.125rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
   line-height: 1.375;
 }
 

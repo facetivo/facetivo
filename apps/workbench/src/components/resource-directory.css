@@ -1,6 +1,7 @@
 :where([data-directory-index], [data-list-view]) {
   --directory-inset: var(--wb-page-inset);
   --directory-gap: var(--wb-content-gap);
+  --directory-index-row-height: 2.875rem;
 }
 
 .resource-directory {
@@ -138,6 +139,15 @@
   border-block-start: 1px solid rgb(var(--border-medium));
 }
 
+:is([data-directory-index], [data-list-view]) :is(.wb-directory-entry, .resource-directory-list .resource-directory-row) {
+  min-height: var(--directory-index-row-height);
+  padding-block: 0.375rem;
+}
+
+:is([data-directory-index], [data-list-view]) .resource-directory-row .wb-row-name {
+  font-weight: 600;
+}
+
 @container (min-width: 600px) {
   [data-directory-index] .resource-directory-detail {
     display: block;
@@ -183,9 +193,9 @@
     z-index: 1;
     flex: none;
     align-items: center;
-    min-height: 2rem;
+    min-height: 2.25rem;
     border-bottom: 1px solid rgb(var(--border-light));
-    background: rgb(var(--surface-primary));
+    background: rgb(var(--surface-secondary));
     color: rgb(var(--text-secondary));
     font-size: 0.75rem;
     font-weight: 500;

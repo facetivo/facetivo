@@ -135,11 +135,13 @@ export function DatasetsPage() {
   }
   const rows = (list: WorkbenchDataset[]) => <div className="wb-dataset-entries">
     {list.map((dataset) => <Link className={`wb-row wb-directory-entry wb-dataset-entry${id === dataset.id ? ' wb-row-on' : ''}`} key={dataset.id} data-dataset-id={dataset.id} data-active={id === dataset.id || undefined}
+      aria-label={dataset.name} aria-describedby={dataset.description ? `dataset-summary-${dataset.id}` : undefined}
       aria-current={id === dataset.id ? 'page' : undefined} to={space.href(`/datasets/${encodeURIComponent(dataset.id)}`)}
       replace={id === dataset.id} state={{ datasetDirectory: { ...view, listSelected: false, returnFocus: false } }}>
       <SchemaIcon size={15} />
       <span className="dataset-row-identity">
         <span className="wb-row-name dataset-row-name" title={dataset.name}>{dataset.name}</span>
+        {dataset.description ? <span className="wb-dataset-row-summary" id={`dataset-summary-${dataset.id}`}>{dataset.description}</span> : null}
       </span>
       <ChevronRightIcon className="wb-dataset-entry-arrow" size={13} />
     </Link>)}
