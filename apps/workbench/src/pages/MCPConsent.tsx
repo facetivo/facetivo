@@ -39,11 +39,13 @@ function ConsentRequest({ request }: { request: string }) {
       <Button onClick={() => void review.refetch()} disabled={review.isFetching}>{t('common.retry')}</Button>
     </div>}
     {review.data && <>
-      <div className="mcp-consent-intro">
-        <p>{t('mcp.consentSummary', { name: review.data.clientName })}</p>
-        <p className="login-hint">{t('mcp.consentDetails', { host: review.data.redirectHost })}</p>
+      <div className="mcp-consent-body">
+        <div className="mcp-consent-intro">
+          <p>{t('mcp.consentSummary', { name: review.data.clientName })}</p>
+          <p className="login-hint">{t('mcp.consentDetails', { host: review.data.redirectHost })}</p>
+        </div>
+        <MCPWorkspacePicker workspaces={workspaces} selection={selection} onChange={setSelection} disabled={busy} />
       </div>
-      <MCPWorkspacePicker workspaces={workspaces} selection={selection} onChange={setSelection} disabled={busy} />
       <div className="mcp-consent-controls">
         {workspaces.some(({ tools }) => tools.length > 0) && <div className="mcp-consent-duration">
           <Field label={t('mcp.duration')} hint={t(duration === 'renewable' ? 'mcp.durationRenewableHint' : 'mcp.durationFixedHint')}>

@@ -6,8 +6,33 @@
   overflow-wrap: anywhere;
 }
 
-.login-shell:has(.mcp-consent-card) {
-  scroll-padding-block-end: 11rem;
+.mcp-consent-body {
+  display: grid;
+  align-content: start;
+  gap: 1rem;
+  min-block-size: 0;
+}
+
+@media (min-height: 32rem) {
+  .login-card.mcp-consent-card {
+    max-block-size: calc(100% - 2px);
+  }
+
+  .login-shell:has(.mcp-consent-card) {
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .mcp-consent-body {
+    overflow: auto;
+    overscroll-behavior: contain;
+    margin-inline: calc(-1 * var(--mcp-consent-padding));
+    padding: 0.125rem var(--mcp-consent-padding) 0.75rem;
+    scroll-padding-block: 0.5rem;
+  }
+}
+
+.mcp-consent-body .mcp-workspace-switcher {
+  position: static;
 }
 
 .mcp-consent-card p {
@@ -245,10 +270,8 @@
 }
 
 .mcp-consent-controls {
-  position: sticky;
-  inset-block-end: 0;
-  z-index: 1;
   display: grid;
+  flex: none;
   gap: 0.75rem 1.5rem;
   align-items: end;
   margin-inline: calc(-1 * var(--mcp-consent-padding));
