@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Button,
   EmptyState,
@@ -40,6 +40,7 @@ export function GroupsTab({ onCreate }: { onCreate: () => void }) {
   const listQuery = useQuery({
     queryKey: ['groups', { debounced, page }],
     queryFn: () => api.listGroups({ q: debounced || undefined, page, pageSize: PAGE_SIZE }),
+    placeholderData: keepPreviousData,
   })
 
   const deleteMutation = useMutation({
@@ -57,6 +58,12 @@ export function GroupsTab({ onCreate }: { onCreate: () => void }) {
 
   const groups = listQuery.data?.items ?? []
   const total = listQuery.data?.total ?? 0
+  const updating = Boolean(listQuery.data) && (search.trim() !== debounced || listQuery.isPlaceholderData)
+  const clearFilters = () => {
+    setSearch('')
+    setDebounced('')
+    setPage(1)
+  }
 
   return (
     <div className="access-tab">
@@ -79,6 +86,7 @@ export function GroupsTab({ onCreate }: { onCreate: () => void }) {
           {t('access.createGroup')}
         </Button>
       </div>
+      {updating ? <p className="field-hint" role="status">{t('access.groupResultsUpdating')}</p> : null}
 
       {listQuery.isPending ? (
         <TableSkeleton rows={4} columns={2} />
@@ -87,12 +95,13 @@ export function GroupsTab({ onCreate }: { onCreate: () => void }) {
           {errorText(listQuery.error)} <Button size="sm" onClick={() => void listQuery.refetch()}>{t('common.retry')}</Button>
         </p>
       ) : groups.length === 0 ? (
-        <EmptyState
+        updating ? null : <EmptyState
           title={debounced ? t('access.noResults') : t('access.groupsEmpty')}
           description={debounced ? '' : t('groups.emptyDescription')}
+          action={debounced ? <Button size="sm" onClick={clearFilters}>{t('common.clearFilters')}</Button> : undefined}
         />
       ) : (
-        <div className="access-list admin-resource-list">
+        <div className="access-list admin-resource-list" aria-busy={updating}>
           {groups.map((group) => (
             <div className="access-row access-row-clickable admin-resource-row" key={group.id}>
               <button
@@ -123,7 +132,7 @@ export function GroupsTab({ onCreate }: { onCreate: () => void }) {
         </div>
       )}
 
-      {total > 0 ? (
+      {total > 0 && !updating ? (
         <Pagination page={page} pageSize={PAGE_SIZE} total={total} onPageChange={setPage} />
       ) : null}
 

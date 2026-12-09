@@ -1682,6 +1682,7 @@ export const en = {
   'access.tabGroups': 'Groups',
   'access.searchRoles': 'Search roles',
   'access.searchGroups': 'Search groups',
+  'access.groupResultsUpdating': 'Showing previous results while the list updates…',
   'access.createGroup': 'Create group',
   'access.createRole': 'Create role',
   'access.groupsEmpty': 'No groups yet.',

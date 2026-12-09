@@ -1666,6 +1666,7 @@ export const zh: Record<MessageKey, string> = {
   'access.tabGroups': '用户组',
   'access.searchRoles': '搜索角色',
   'access.searchGroups': '搜索用户组',
+  'access.groupResultsUpdating': '正在更新列表，暂时显示上一次的结果…',
   'access.createGroup': '创建用户组',
   'access.createRole': '创建角色',
   'access.groupsEmpty': '暂无用户组。',
