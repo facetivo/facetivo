@@ -5,11 +5,13 @@ import { cn, Avatar, IconButton, Menu } from '@console/components/ui'
 import { UserGuideLink } from '@console/components/UserGuideLink'
 import { RoleBadge } from '../components/RoleBadge'
 import {
+  BookOpenIcon,
   BrandMark,
   ClockIcon,
   CloseIcon,
   CodeIcon,
   DatabaseIcon,
+  GlobeIcon,
   KeyIcon,
   LogOutIcon,
   MenuIcon,
@@ -291,27 +293,21 @@ export function AppLayout() {
             <h1 className="topbar-title">{title}</h1>
           </div>
           <div className="topbar-right">
-            <span className="env-pill" title={t('app.apiStatus')} role="status">
+            <span className="env-pill admin-environment" title={t('app.apiStatus')} role="status" data-unhealthy={health.isError || undefined}>
               <span className={cn('env-dot', health.isError && 'env-dot-down', health.isPending && 'env-dot-pending')} aria-hidden="true" />
               {health.isError ? t('dashboard.unreachable') : health.data?.env ?? t('app.connecting')}
             </span>
-            <RoleBadge role={user.role} />
-            <button
-              type="button"
-              className="locale-switch"
-              aria-label={t('layout.language')}
-              title={t('layout.language')}
-              onClick={() => setLocale(nextLocale)}
-            >
-              {catalogs[nextLocale].name}
-            </button>
-            <IconButton
-              label={theme === 'dark' ? t('layout.themeLight') : t('layout.themeDark')}
-              onClick={toggle}
-            >
-              {theme === 'dark' ? <SunIcon size={16} /> : <MoonIcon size={16} />}
-            </IconButton>
-            <UserGuideLink href="/help" title={t('guide.admin')} />
+            {!mobile ? <>
+              <RoleBadge role={user.role} />
+              <button type="button" className="locale-switch" aria-label={t('layout.language')}
+                title={t('layout.language')} onClick={() => setLocale(nextLocale)}>
+                {catalogs[nextLocale].name}
+              </button>
+              <IconButton label={theme === 'dark' ? t('layout.themeLight') : t('layout.themeDark')} onClick={toggle}>
+                {theme === 'dark' ? <SunIcon size={16} /> : <MoonIcon size={16} />}
+              </IconButton>
+              <UserGuideLink href="/help" title={t('guide.admin')} />
+            </> : null}
             <Menu
               label={t('layout.accountMenu')}
               trigger={<Avatar name={user.name} size={26} plain />}
@@ -319,9 +315,15 @@ export function AppLayout() {
                 <>
                   <p className="menu-panel-header-name">{user.name}</p>
                   <p className="menu-panel-header-meta">{user.email || `@${user.username}`}</p>
+                  {mobile ? <div className="admin-account-role"><RoleBadge role={user.role} /></div> : null}
                 </>
               }
               items={[
+                ...(mobile ? [
+                  { label: `${t('layout.language')} · ${catalogs[nextLocale].name}`, icon: <GlobeIcon size={14} />, onSelect: () => setLocale(nextLocale) },
+                  { label: theme === 'dark' ? t('layout.themeLight') : t('layout.themeDark'), icon: theme === 'dark' ? <SunIcon size={14} /> : <MoonIcon size={14} />, onSelect: toggle },
+                  { label: t('guide.admin'), icon: <BookOpenIcon size={14} />, onSelect: () => navigate('/help') },
+                ] : []),
                 // A password can only be changed where it is the way in.
                 ...(config?.mode === 'standalone'
                   ? [

@@ -14,6 +14,36 @@
   background-color: var(--cui-color-text-muted);
 }
 
+.admin-account-role {
+  margin-block-start: 0.375rem;
+}
+
+@media (max-width: 900px) {
+  .topbar-left {
+    min-width: 0;
+  }
+
+  .topbar-right {
+    flex: none;
+  }
+}
+
+@media (max-width: 480px) {
+  .admin-environment:not([data-unhealthy]) {
+    display: none;
+  }
+
+  .access-toolbar {
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .access-toolbar .search-box {
+    flex: 1 1 11rem;
+    min-width: 0;
+  }
+}
+
 .admin-overview {
   display: grid;
   min-width: 0;
