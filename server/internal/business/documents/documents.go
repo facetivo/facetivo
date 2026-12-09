@@ -75,7 +75,17 @@ type DocumentInput struct {
 	// forgetting to say.
 	Visibility *string `json:"visibility"`
 
-	ExpectedVersion int64 `json:"expectedVersion"`
+	ExpectedVersion int64                  `json:"expectedVersion"`
+	DraftRevision   *DocumentDraftRevision `json:"draftRevision"`
+}
+
+type DocumentDraftRevision struct {
+	Seq       int64     `json:"seq"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+func (revision *DocumentDraftRevision) valid() bool {
+	return revision != nil && (revision.Seq == 0 && revision.UpdatedAt.IsZero() || revision.Seq > 0 && !revision.UpdatedAt.IsZero())
 }
 
 // home resolves where a page lives. Nil is the caller's own tree; a group is that group's tree, and
@@ -317,14 +327,15 @@ func (s *Service) DraftOf(ctx context.Context, actor *domain.User,
 	return draft, translateDocument(err)
 }
 
-// SaveDraft writes the copy somebody is working on, over and over, without touching the page. It
-// deliberately has no version check: it is one writer's own row, and the only thing a conflict
-// could mean here is that this writer typed twice.
+// SaveDraft compares both the published version and the writer's draft revision before saving.
 func (s *Service) SaveDraft(ctx context.Context, actor *domain.User, slug string,
 	in DocumentInput) (*domain.DocumentDraft, error) {
 	doc, err := s.editable(ctx, actor, slug)
 	if err != nil {
 		return nil, err
+	}
+	if in.ExpectedVersion <= 0 || !in.DraftRevision.valid() {
+		return nil, httpx.ValidationError(map[string]string{"draftRevision": "Read the published page and its draft before saving."})
 	}
 	title := doc.Title
 	if in.Title != nil {
@@ -344,7 +355,7 @@ func (s *Service) SaveDraft(ctx context.Context, actor *domain.User, slug string
 			"body": fmt.Sprintf("a page is at most %d characters", maxDocumentBodyRunes),
 		})
 	}
-	draft, err := s.repo.SaveDocumentDraft(ctx, doc.ID, actor.ID, title, body, doc.Version, nil)
+	draft, err := s.repo.SaveDocumentDraft(ctx, doc.ID, actor.ID, title, body, in.ExpectedVersion, *in.DraftRevision)
 	if err != nil {
 		return nil, translateDocument(err)
 	}
@@ -366,8 +377,9 @@ type WorkingCopy struct {
 	Version int64
 	// Seq is the draft's write order, or 0 when the copy is the published page — which is also the
 	// number a writer sends back to say "I read a page that had no draft on it".
-	Seq   int64
-	Draft bool
+	Seq       int64
+	UpdatedAt time.Time
+	Draft     bool
 }
 
 func (s *Service) WorkingCopy(ctx context.Context, actor *domain.User,
@@ -395,16 +407,13 @@ func (s *Service) WorkingCopy(ctx context.Context, actor *domain.User,
 	if err != nil {
 		return nil, translateDocument(err)
 	}
-	working.Title, working.Body, working.Seq, working.Draft = draft.Title, draft.Body, draft.Seq, true
+	working.Title, working.Body, working.Seq, working.UpdatedAt, working.Draft = draft.Title, draft.Body, draft.Seq, draft.UpdatedAt, true
 	return working, nil
 }
 
-// WriteWorkingCopy writes the draft, not the page. `expectSeq` is the number the caller read: 0 for
-// "there was no draft", the draft's seq otherwise. A write that arrives after another one is a
-// conflict rather than an overwrite, so a run that read a page and then lost a race is told, instead
-// of quietly reverting what somebody typed in between.
+// WriteWorkingCopy saves against the page and draft revisions read by the caller.
 func (s *Service) WriteWorkingCopy(ctx context.Context, actor *domain.User, slug,
-	title, body string, expectSeq int64) (*WorkingCopy, error) {
+	title, body string, previous WorkingCopy) (*WorkingCopy, error) {
 	doc, err := s.editable(ctx, actor, slug)
 	if err != nil {
 		return nil, err
@@ -420,13 +429,14 @@ func (s *Service) WriteWorkingCopy(ctx context.Context, actor *domain.User, slug
 			"body": fmt.Sprintf("a page is at most %d characters", maxDocumentBodyRunes),
 		})
 	}
-	draft, err := s.repo.SaveDocumentDraft(ctx, doc.ID, actor.ID, title, body, doc.Version, &expectSeq)
+	draft, err := s.repo.SaveDocumentDraft(ctx, doc.ID, actor.ID, title, body, previous.Version,
+		DocumentDraftRevision{Seq: previous.Seq, UpdatedAt: previous.UpdatedAt})
 	if err != nil {
 		return nil, translateDocument(err)
 	}
 	return &WorkingCopy{
 		Slug: doc.Slug, Title: draft.Title, Body: draft.Body, Format: doc.Format,
-		Version: doc.Version, Seq: draft.Seq, Draft: true,
+		Version: previous.Version, Seq: draft.Seq, UpdatedAt: draft.UpdatedAt, Draft: true,
 	}, nil
 }
 
@@ -519,18 +529,14 @@ func (s *Service) Update(ctx context.Context, actor *domain.User, slug string,
 		}
 	}
 
+	if in.DraftRevision != nil && (!in.DraftRevision.valid() || in.Body == nil && title == nil) {
+		return nil, httpx.ValidationError(map[string]string{"draftRevision": "Supply the revision of the draft being published."})
+	}
 	updated, err := s.repo.UpdateDocument(ctx, doc.ID,
-		DocumentWrite{ActorID: actor.ID, Title: title, Body: in.Body, Visibility: visibility, Slug: name},
+		DocumentWrite{ActorID: actor.ID, Title: title, Body: in.Body, Visibility: visibility, Slug: name, DraftRevision: in.DraftRevision},
 		in.ExpectedVersion)
 	if err != nil {
 		return nil, translateDocument(err)
-	}
-	// The draft was this edit. Keeping it would mean opening the page afterwards and being shown
-	// the version that was just published, as if it had never been saved — but only an edit of the
-	// text is that. Deciding who may read the page is not a reason to throw away what somebody is
-	// halfway through writing.
-	if in.Body != nil || title != nil {
-		_ = s.repo.DeleteDocumentDraft(ctx, doc.ID, actor.ID)
 	}
 	return updated, nil
 }

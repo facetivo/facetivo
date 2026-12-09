@@ -286,8 +286,7 @@ type documentFull struct {
 	CanEdit bool `json:"canEdit"`
 }
 
-// handleSaveDraft writes the unfinished copy. It is called every couple of seconds while somebody
-// types, so it does the least that can be called saving: one row, no history, no version check.
+// SaveDraft writes the unfinished copy without adding a published version to the history.
 func (h *Handler) SaveDraft(w http.ResponseWriter, r *http.Request) {
 	var body DocumentInput
 	if err := httpx.DecodeJSON(r, &body); err != nil {

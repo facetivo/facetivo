@@ -48,6 +48,8 @@ type DocumentWrite struct {
 	// ParentID is read when the page is created. Moving one afterwards is its own operation:
 	// unlike a title, a new parent can make a cycle, and that needs a walk to refuse.
 	ParentID *string
+	// DraftRevision identifies the actor's draft when publishing it.
+	DraftRevision *DocumentDraftRevision
 }
 
 // ListDocumentNodes is every page the reader may see: their own, and the pages of the groups they
@@ -323,6 +325,11 @@ func (r *Repo) UpdateDocument(ctx context.Context, id string, in DocumentWrite,
 	if err != nil {
 		return nil, err
 	}
+	if in.DraftRevision != nil {
+		if err := discardDocumentDraft(ctx, tx, id, in.ActorID, *in.DraftRevision); err != nil {
+			return nil, err
+		}
+	}
 	row := tx.QueryRowContext(ctx, `
 		UPDATE documents SET
 			title       = COALESCE($1, title),
@@ -463,39 +470,55 @@ func (r *Repo) GetDocumentDraft(ctx context.Context, documentID, ownerID string)
 	return scanDraft(row)
 }
 
-// SaveDocumentDraft is an upsert, not an insert: a draft is written over and over while somebody
-// types, and only the latest one is worth anything.
-//
-// `expected` is how the second writer is kept honest. Nil means "nobody else is writing this" — the
-// editor, where the person's keystrokes are the truth. Zero means "I read a page with no draft on
-// it": the insert only lands if that is still true. A number means "I read the draft at this seq",
-// and a write that arrives after another one is refused rather than applied over it.
+// SaveDocumentDraft serializes draft updates with publication and checks the draft generation.
 func (r *Repo) SaveDocumentDraft(ctx context.Context, documentID, ownerID, title, body string,
-	baseVersion int64, expected *int64) (*domain.DocumentDraft, error) {
-	var expect any
-	if expected != nil {
-		expect = *expected
+	baseVersion int64, expected DocumentDraftRevision) (*domain.DocumentDraft, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
 	}
-	draft, err := scanDraft(r.db.QueryRowContext(ctx, `
+	defer tx.Rollback()
+	currentVersion, err := lockDocumentDraftParent(ctx, tx, documentID)
+	if err != nil {
+		return nil, err
+	}
+	if currentVersion != baseVersion {
+		return nil, platformdb.ErrConflict
+	}
+	draft, err := scanDraft(tx.QueryRowContext(ctx, `
 		INSERT INTO document_drafts (document_id, owner_id, title, body, body_sha256, base_version,
 			seq, updated_at)
-		VALUES ($1, $2, $3, $4, `+bodyDigestSQL("$4")+`, $5, 1, $6)
+		SELECT $1, $2, $3, $4, `+bodyDigestSQL("$4")+`, $5, 1, $6
+		WHERE $7::bigint = 0 OR EXISTS (SELECT 1 FROM document_drafts
+			WHERE document_id = $1 AND owner_id = $2 AND seq = $7 AND updated_at = $8)
 		ON CONFLICT (document_id, owner_id) DO UPDATE SET
 			title        = EXCLUDED.title,
 			body         = EXCLUDED.body,
 			body_sha256  = EXCLUDED.body_sha256,
 			seq          = document_drafts.seq + 1,
 			updated_at   = EXCLUDED.updated_at
-		WHERE $7::bigint IS NULL OR document_drafts.seq = $7
+		WHERE document_drafts.seq = $7 AND document_drafts.updated_at = $8
 		RETURNING `+draftColumns,
-		documentID, ownerID, title, body, baseVersion, time.Now().UTC(), expect))
+		documentID, ownerID, title, body, baseVersion, time.Now().UTC(), expected.Seq, expected.UpdatedAt))
 	if errors.Is(err, platformdb.ErrNotFound) {
 		return nil, platformdb.ErrConflict
 	}
 	if err != nil {
 		return nil, fmt.Errorf("save draft: %w", err)
 	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
 	return draft, nil
+}
+
+func lockDocumentDraftParent(ctx context.Context, tx *sql.Tx, documentID string) (int64, error) {
+	var version int64
+	err := tx.QueryRowContext(ctx, `SELECT version FROM documents WHERE id = $1 FOR UPDATE`, documentID).Scan(&version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, platformdb.ErrNotFound
+	}
+	return version, err
 }
 
 // DocumentDraftsOf says which pages this person has an unfinished copy of. The tree marks them, and
@@ -522,29 +545,37 @@ func (r *Repo) DocumentDraftsOf(ctx context.Context, ownerID string) (map[string
 	return drafts, nil
 }
 
-func (r *Repo) DeleteDocumentDraft(ctx context.Context, documentID, ownerID string) error {
-	if _, err := r.db.ExecContext(ctx,
-		`DELETE FROM document_drafts WHERE document_id = $1 AND owner_id = $2`,
-		documentID, ownerID); err != nil {
-		return fmt.Errorf("delete draft: %w", err)
-	}
-	return nil
-}
-
 // Compare the revision and its timestamp because a recreated draft starts at sequence 1.
 func (r *Repo) DiscardDocumentDraft(ctx context.Context, documentID, ownerID string, seq int64, updatedAt time.Time) error {
-	if seq == 0 {
-		_, err := r.GetDocumentDraft(ctx, documentID, ownerID)
-		if errors.Is(err, platformdb.ErrNotFound) {
-			return nil
-		}
-		if err != nil {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := lockDocumentDraftParent(ctx, tx, documentID); err != nil {
+		return err
+	}
+	if err := discardDocumentDraft(ctx, tx, documentID, ownerID, DocumentDraftRevision{Seq: seq, UpdatedAt: updatedAt}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func discardDocumentDraft(ctx context.Context, tx *sql.Tx, documentID, ownerID string, revision DocumentDraftRevision) error {
+	if revision.Seq == 0 {
+		var exists bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM document_drafts
+			WHERE document_id = $1 AND owner_id = $2)`, documentID, ownerID).Scan(&exists); err != nil {
 			return err
 		}
-		return platformdb.ErrConflict
+		if exists {
+			return platformdb.ErrConflict
+		}
+		return nil
 	}
-	result, err := r.db.ExecContext(ctx, `DELETE FROM document_drafts
-		WHERE document_id = $1 AND owner_id = $2 AND seq = $3 AND updated_at = $4`, documentID, ownerID, seq, updatedAt)
+	result, err := tx.ExecContext(ctx, `DELETE FROM document_drafts
+		WHERE document_id = $1 AND owner_id = $2 AND seq = $3 AND updated_at = $4`,
+		documentID, ownerID, revision.Seq, revision.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("discard document draft: %w", err)
 	}

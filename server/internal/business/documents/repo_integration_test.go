@@ -66,10 +66,10 @@ func TestCreateDocumentReturnsInsertedPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.SaveDocumentDraft(ctx, blank.ID, ownerID, "Draft report", "Report body", blank.Version, nil); err != nil {
+	if _, err := repo.SaveDocumentDraft(ctx, blank.ID, ownerID, "Draft report", "Report body", blank.Version, DocumentDraftRevision{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.SaveDocumentDraft(ctx, second.ID, ownerID, "Unpublished rename", body, second.Version, nil); err != nil {
+	if _, err := repo.SaveDocumentDraft(ctx, second.ID, ownerID, "Unpublished rename", body, second.Version, DocumentDraftRevision{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, view := range []struct{ user, expectedTitle string }{{ownerID, "Draft report"}, {readerID, blank.Title}} {
@@ -89,9 +89,19 @@ func TestCreateDocumentReturnsInsertedPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	newer, err := repo.SaveDocumentDraft(ctx, blank.ID, ownerID, "Newer draft", "New body", blank.Version, nil)
+	newer, err := repo.SaveDocumentDraft(ctx, blank.ID, ownerID, "Newer draft", "New body", blank.Version, DocumentDraftRevision{Seq: old.Seq, UpdatedAt: old.UpdatedAt})
 	if err != nil {
 		t.Fatal(err)
+	}
+	stale := DocumentDraftRevision{Seq: old.Seq, UpdatedAt: old.UpdatedAt}
+	if _, err := repo.SaveDocumentDraft(ctx, blank.ID, ownerID, "Stale edit", body, blank.Version, stale); !errors.Is(err, platformdb.ErrConflict) {
+		t.Fatalf("stale editor overwrote a newer draft: %v", err)
+	}
+	if _, err := repo.UpdateDocument(ctx, blank.ID, DocumentWrite{ActorID: ownerID, Body: &body, DraftRevision: &stale}, blank.Version); !errors.Is(err, platformdb.ErrConflict) {
+		t.Fatalf("stale editor published over a newer draft: %v", err)
+	}
+	if held, err := repo.GetDocumentDraft(ctx, blank.ID, ownerID); err != nil || held.Seq != newer.Seq || held.Body != "New body" {
+		t.Fatalf("rejected writes changed the saved draft: %+v %v", held, err)
 	}
 	if err := repo.DiscardDocumentDraft(ctx, blank.ID, ownerID, old.Seq, old.UpdatedAt); !errors.Is(err, platformdb.ErrConflict) {
 		t.Fatalf("stale confirmation did not conflict: %v", err)
@@ -99,7 +109,10 @@ func TestCreateDocumentReturnsInsertedPage(t *testing.T) {
 	if err := repo.DiscardDocumentDraft(ctx, blank.ID, ownerID, newer.Seq, newer.UpdatedAt); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.SaveDocumentDraft(ctx, blank.ID, ownerID, "Recreated draft", "New copy", blank.Version, nil); err != nil {
+	if _, err := repo.SaveDocumentDraft(ctx, blank.ID, ownerID, "Deleted draft", body, blank.Version, stale); !errors.Is(err, platformdb.ErrConflict) {
+		t.Fatalf("stale editor recreated a discarded draft: %v", err)
+	}
+	if _, err := repo.SaveDocumentDraft(ctx, blank.ID, ownerID, "Recreated draft", "New copy", blank.Version, DocumentDraftRevision{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := repo.DiscardDocumentDraft(ctx, blank.ID, ownerID, old.Seq, old.UpdatedAt); !errors.Is(err, platformdb.ErrConflict) {

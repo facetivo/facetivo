@@ -139,8 +139,6 @@ export default function DocumentEditor({
   // character is work that starves the editor itself and, at speed, scrambles what it receives.
   const text = useRef('')
   const [preview, setPreview] = useState('')
-  const [version, setVersion] = useState(0)
-  const baseVersion = useRef(0)
   const recoveryKey = `facetivo.docDraft.${encodeURIComponent(user?.id ?? '')}.${encodeURIComponent(id)}`
   const [state, setState] = useState<SaveState>('clean')
   const [draftWriting, setDraftWriting] = useState(false)
@@ -232,6 +230,13 @@ export default function DocumentEditor({
   // only ever changed in its draft would look unchanged by `version` alone, and the pane would sit
   // on text nobody is writing any more.
   const applied = useRef<{ id: string; version: number; draftSeq: number; draftUpdatedAt?: string } | null>(null)
+  const draftWriteVersion = useCallback(() => {
+    const snapshot = applied.current
+    return {
+      expectedVersion: snapshot?.version ?? 0,
+      draftRevision: { seq: snapshot?.draftSeq ?? 0, updatedAt: snapshot?.draftUpdatedAt },
+    }
+  }, [])
 
   // A callback ref, not an effect: the first render is the loading shell, and a `useEffect` would
   // have attached the watcher to a node that is replaced the moment the page arrives — leaving the
@@ -281,7 +286,6 @@ export default function DocumentEditor({
     setPreview(shown.body)
     text.current = shown.body
     setFormat(loaded.format)
-    setVersion(loaded.version)
     setState('clean')
     setProblem('')
     setHasDraft(Boolean(unfinished))
@@ -289,7 +293,6 @@ export default function DocumentEditor({
     latest.current = { title: shown.title, body: shown.body }
     dirty.current = false
     setUnsaved(false)
-    baseVersion.current = loaded.version
     if (!seen) {
       try {
         const raw = sessionStorage.getItem(recoveryKey)
@@ -306,7 +309,9 @@ export default function DocumentEditor({
             setUnsaved(true)
             setHasDraft(true)
             setMode('edit')
-            setState(recovered.version === loaded.version ? 'failed' : 'conflict')
+            const sameDraft = (recovered.draftRevision?.seq ?? 0) === draftSeq &&
+              recovered.draftRevision?.updatedAt === draftUpdatedAt
+            setState(recovered.version === loaded.version && sameDraft ? 'failed' : 'conflict')
           }
         }
       } catch {
@@ -319,12 +324,13 @@ export default function DocumentEditor({
     dirty.current = value
     setUnsaved(value)
     try {
-      if (value) sessionStorage.setItem(recoveryKey, JSON.stringify({ ...latest.current, version: baseVersion.current }))
+      if (value) sessionStorage.setItem(recoveryKey, JSON.stringify({ ...latest.current, version: draftWriteVersion().expectedVersion,
+        draftRevision: draftWriteVersion().draftRevision }))
       else sessionStorage.removeItem(recoveryKey)
     } catch {
       // When storage is unavailable, the leave guard warns about unsaved changes.
     }
-  }, [recoveryKey])
+  }, [draftWriteVersion, recoveryKey])
 
   const writeDraft = useCallback((): Promise<boolean> => {
     const epoch = writeEpoch.current
@@ -335,23 +341,22 @@ export default function DocumentEditor({
       setDraftWriting(true)
       setPublicationFailed(false)
       try {
-        const { draft: saved } = await api.saveDraft(id, sent)
-        if (latest.current.title === sent.title && latest.current.body === sent.body) markDirty(false)
+        const expected = draftWriteVersion()
+        const { draft: saved } = await api.saveDraft(id, { ...sent, ...expected })
         void client.invalidateQueries({ queryKey: ['documents', 'library'] })
         setDraftAt(saved.updatedAt)
         setHasDraft(true)
         await client.cancelQueries({ queryKey: ['document', id] })
         const cached = client.getQueryData<{ document: Document; draft: DocumentDraft | null }>(['document', id])
-        // A draft keeps its creation version across writes, including changes to its readership.
-        const draftBase = cached?.draft?.baseVersion ?? baseVersion.current
-        const changedElsewhere = saved.baseVersion !== draftBase || Boolean(cached && cached.document.version !== baseVersion.current)
+        const changedElsewhere = Boolean(cached && cached.document.version !== expected.expectedVersion)
+        applied.current = { id, version: expected.expectedVersion, draftSeq: saved.seq, draftUpdatedAt: saved.updatedAt }
         if (cached) {
-          applied.current = { id, version: baseVersion.current, draftSeq: saved.seq, draftUpdatedAt: saved.updatedAt }
           client.setQueryData(['document', id], { ...cached, draft: saved })
           if (cached.document.body === '' && cached.draft?.title !== saved.title) {
             void client.invalidateQueries({ queryKey: ['documents', cached.document.groupId ?? ''], exact: true })
           }
         }
+        markDirty(latest.current.title !== sent.title || latest.current.body !== sent.body)
         if (saved.bodySha256) allow(user?.id ?? '', id, saved.bodySha256)
         if (changedElsewhere && !barrier.current) {
           markDirty(true)
@@ -363,7 +368,7 @@ export default function DocumentEditor({
         return true
       } catch (error) {
         markDirty(true)
-        setState('failed')
+        setState(error instanceof ApiError && error.status === 409 ? 'conflict' : 'failed')
         setProblem(errorText(error))
         return false
       } finally {
@@ -373,7 +378,7 @@ export default function DocumentEditor({
     })
     writes.current = write
     return write
-  }, [client, errorText, id, markDirty, user?.id])
+  }, [client, draftWriteVersion, errorText, id, markDirty, user?.id])
 
   const queueDraft = useCallback(() => {
     markDirty(true)
@@ -393,9 +398,11 @@ export default function DocumentEditor({
     window.clearTimeout(draftTimer.current)
     window.clearTimeout(previewTimer.current)
     void writes.current.then(async () => {
-      if (!readOnlyNow.current && dirty.current) await api.saveDraft(id, { ...latest.current })
+      if (!readOnlyNow.current && !conflicted.current && dirty.current) {
+        await api.saveDraft(id, { ...latest.current, ...draftWriteVersion() })
+      }
     }).catch(() => {})
-  }, [id])
+  }, [draftWriteVersion, id])
 
   const publish = useCallback(async () => {
     if (reading || !hasDraft || barrier.current || state === 'conflict') return
@@ -407,10 +414,8 @@ export default function DocumentEditor({
     setState('saving')
     const operation = writes.current.then(async () => {
       try {
-        const { document: saved } = await api.updateDocument(id, { ...sent, expectedVersion: version })
+        const { document: saved } = await api.updateDocument(id, { ...sent, ...draftWriteVersion() })
         await client.cancelQueries({ queryKey: ['document', id] })
-        baseVersion.current = saved.version
-        setVersion(saved.version)
         const unchanged = latest.current.title === sent.title && latest.current.body === sent.body
         if (unchanged) {
           latest.current = { title: saved.title, body: saved.body }
@@ -418,8 +423,8 @@ export default function DocumentEditor({
           setTitle(saved.title)
           setPreview(saved.body)
         }
-        markDirty(!unchanged)
         applied.current = { id, version: saved.version, draftSeq: 0 }
+        markDirty(!unchanged)
         client.setQueryData(['document', id], { document: saved, draft: null })
         void client.invalidateQueries({ queryKey: ['documents'] })
         setState('clean')
@@ -442,7 +447,7 @@ export default function DocumentEditor({
     })
     writes.current = operation
     if (await operation && dirty.current) queueDraft()
-  }, [client, errorText, hasDraft, onSaved, id, version, state, markDirty, queueDraft, reading, returnToReading])
+  }, [client, draftWriteVersion, errorText, hasDraft, onSaved, id, state, markDirty, queueDraft, reading, returnToReading])
 
   // The conversation and its artifact share a window. Only the editor receiving the shortcut may act.
   const ownsShortcut = useCallback((event: KeyboardEvent) => {
@@ -491,8 +496,6 @@ export default function DocumentEditor({
     text.current = shown.body
     setTitle(shown.title)
     setPreview(shown.body)
-    baseVersion.current = fresh.document.version
-    setVersion(fresh.document.version)
     setFormat(fresh.document.format)
     setHasDraft(Boolean(held))
     setDraftAt(held?.updatedAt ?? '')
@@ -702,8 +705,6 @@ export default function DocumentEditor({
         visibility: next,
         expectedVersion: published.version,
       })
-      baseVersion.current = saved.version
-      setVersion(saved.version)
       client.setQueryData<{ document: Document; draft: DocumentDraft | null }>(['document', id], (held) => {
         applied.current = { id, version: saved.version, draftSeq: held?.draft?.seq ?? 0, draftUpdatedAt: held?.draft?.updatedAt }
         return { document: saved, draft: held?.draft ?? null }

@@ -1325,8 +1325,10 @@ export const workbenchApi = {
   // moved. See `getDocument` above.
   getDocument,
 
-  // Written every couple of seconds while typing. No version check: it is one writer's own row.
-  saveDraft: async (id: string, payload: { title: string; body: string }) => {
+  // Autosave uses the same published version and draft revision the editor is working from.
+  saveDraft: async (id: string, payload: {
+    title: string; body: string; expectedVersion: number; draftRevision: NonNullable<DocumentPayload['draftRevision']>
+  }) => {
     const saved = await workbenchRequest<{ draft: DocumentDraft }>(
       `/documents/${encodeURIComponent(id)}/draft`,
       { method: 'PUT', body: JSON.stringify(payload) },

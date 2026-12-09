@@ -926,6 +926,7 @@ export interface DocumentVersion extends DocumentVersionSummary {
  * without touching the title, and a save that sent "" for an absent title would rename the page.
  */
 export interface DocumentPayload {
+  draftRevision?: { seq: number; updatedAt?: string }
   title?: string
   body?: string
   /** Absent leaves the page as it is: declaring a format does not rewrite the body. */

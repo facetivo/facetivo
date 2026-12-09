@@ -218,7 +218,7 @@ func NewDocumentWriteTool(d *Service) tooling.Tool {
 				if err != nil {
 					return nil, err
 				}
-				working, err := d.WriteWorkingCopy(ctx, rt.Actor, page.ID, title, in.Body, 0)
+				working, err := d.WriteWorkingCopy(ctx, rt.Actor, page.ID, title, in.Body, WorkingCopy{Version: page.Version})
 				if err != nil {
 					return nil, err
 				}
@@ -247,7 +247,7 @@ func NewDocumentWriteTool(d *Service) tooling.Tool {
 			if title == "" {
 				title = working.Title
 			}
-			saved, err := d.WriteWorkingCopy(ctx, rt.Actor, page.ID, title, in.Body, working.Seq)
+			saved, err := d.WriteWorkingCopy(ctx, rt.Actor, page.ID, title, in.Body, *working)
 			if err != nil {
 				return nil, err
 			}
@@ -309,7 +309,7 @@ func NewDocumentEditTool(d *Service) tooling.Tool {
 				body = strings.ReplaceAll(working.Body, in.Find, in.Replace)
 				replaced = found
 			}
-			saved, err := d.WriteWorkingCopy(ctx, rt.Actor, page.ID, working.Title, body, working.Seq)
+			saved, err := d.WriteWorkingCopy(ctx, rt.Actor, page.ID, working.Title, body, *working)
 			if err != nil {
 				return nil, err
 			}
@@ -377,7 +377,7 @@ func NewDocumentInsertTool(d *Service) tooling.Tool {
 				body = working.Body[:at] + in.Text + working.Body[at:]
 			}
 
-			saved, err := d.WriteWorkingCopy(ctx, rt.Actor, page.ID, working.Title, body, working.Seq)
+			saved, err := d.WriteWorkingCopy(ctx, rt.Actor, page.ID, working.Title, body, *working)
 			if err != nil {
 				return nil, err
 			}

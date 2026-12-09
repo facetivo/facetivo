@@ -58,7 +58,7 @@ func TestDocumentPublishedVersionHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.SaveDraft(ctx, owner, first.ID, DocumentInput{Title: ptr("Local draft"), Body: ptr("Draft only")}); err != nil {
+	if _, err := service.SaveDraft(ctx, owner, first.ID, DocumentInput{Title: ptr("Local draft"), Body: ptr("Draft only"), ExpectedVersion: noop.Version, DraftRevision: &DocumentDraftRevision{}}); err != nil {
 		t.Fatal(err)
 	}
 	versions, err = service.ListVersions(ctx, owner, first.ID, 0, 1)
@@ -132,7 +132,7 @@ func TestDocumentPublishedVersionHistory(t *testing.T) {
 	if err != nil || len(versions.Items) != 2 || versions.Items[0].CreatedBy != member.ID || versions.Items[0].CreatedByName != member.ID {
 		t.Fatalf("everyone workspace history: %+v %v", versions, err)
 	}
-	if _, err := service.SaveDraft(ctx, member, shared.ID, DocumentInput{Body: ptr("Another draft")}); err != nil {
+	if _, err := service.SaveDraft(ctx, member, shared.ID, DocumentInput{Body: ptr("Another draft"), ExpectedVersion: changed.Version, DraftRevision: &DocumentDraftRevision{}}); err != nil {
 		t.Fatal(err)
 	}
 	start, results := make(chan struct{}), make(chan error, 2)
