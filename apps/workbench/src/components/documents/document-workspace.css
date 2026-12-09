@@ -49,15 +49,15 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 0.375rem 0.75rem;
-  padding: 0.375rem var(--wb-gutter);
+  padding: 0.5rem var(--wb-gutter);
   border-bottom: 1px solid rgb(var(--border-light));
-  background: rgb(var(--surface-primary));
+  background: rgb(var(--surface-secondary));
 }
 
 .wb-document-toolbar .wb-doc-state { margin-inline-start: auto; }
 .wb-document-editor .wb-doc-state {
   flex: 0 1 auto;
-  max-width: 12rem;
+  max-width: 100%;
   min-width: 0;
   overflow: hidden;
   font-size: 0.75rem;
@@ -67,7 +67,6 @@
 
 .wb-document-editor .wb-document-actions {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 0.375rem;
   flex: 0 1 auto;
@@ -116,6 +115,19 @@
 
 .wb-document-editor .wb-doc-notice:empty {
   display: none;
+}
+
+.wb-document-write-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding: 0.5rem var(--wb-gutter);
+  border-block-end: 1px solid var(--cui-color-stroke-default);
+  background: var(--cui-color-feedback-danger-bg);
+  color: var(--cui-color-feedback-danger-fg);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
 }
 
 .wb-document-editor .wb-doc-reading {
@@ -196,22 +208,6 @@
 .wb-document-editor .wb-document-views button[aria-pressed='true'] {
   background: rgb(var(--surface-primary));
   box-shadow: 0 1px 2px rgb(var(--text-primary) / 0.12);
-}
-
-.wb-document-editor .wb-document-actions {
-  flex-wrap: nowrap;
-}
-
-.wb-document-editor .wb-document-actions > .wb-doc-mode {
-  min-width: 0;
-  margin: 0;
-  white-space: nowrap;
-}
-
-.wb-document-editor .wb-document-actions > .wb-doc-mode.btn-icon {
-  width: var(--wb-control-height);
-  height: var(--wb-control-height);
-  padding: 0;
 }
 
 .wb-document-location {

@@ -142,6 +142,8 @@ export default function DocumentEditor({
   const baseVersion = useRef(0)
   const recoveryKey = `facetivo.docDraft.${encodeURIComponent(user?.id ?? '')}.${encodeURIComponent(id)}`
   const [state, setState] = useState<SaveState>('clean')
+  const [draftWriting, setDraftWriting] = useState(false)
+  const [publicationFailed, setPublicationFailed] = useState(false)
   const [problem, setProblem] = useState('')
   // A draft is a real row on the server, written while somebody types and deleted when they
   // publish. What is on screen is not what the page says until then — a page nobody should see
@@ -199,6 +201,7 @@ export default function DocumentEditor({
   const [sourceOnly, setSourceOnly] = useState(false)
   const rootElement = useRef<HTMLElement>(null)
   const headerElement = useRef<HTMLElement>(null)
+  const titleField = useRef<HTMLInputElement>(null)
   const sourceFocus = useRef<HTMLElement | null>(null)
   const panes = useRef<HTMLDivElement>(null)
   const watch = useRef<ResizeObserver | null>(null)
@@ -320,6 +323,8 @@ export default function DocumentEditor({
       if (readOnlyNow.current || epoch !== writeEpoch.current || barrier.current || conflicted.current || !dirty.current) return !dirty.current
       const sent = { ...latest.current }
       pendingWrites.current += 1
+      setDraftWriting(true)
+      setPublicationFailed(false)
       try {
         const { draft: saved } = await api.saveDraft(id, sent)
         if (latest.current.title === sent.title && latest.current.body === sent.body) markDirty(false)
@@ -351,6 +356,7 @@ export default function DocumentEditor({
         return false
       } finally {
         pendingWrites.current -= 1
+        setDraftWriting(false)
       }
     })
     writes.current = write
@@ -382,6 +388,7 @@ export default function DocumentEditor({
   const publish = useCallback(async () => {
     if (reading || !hasDraft || barrier.current || state === 'conflict') return
     barrier.current = 'publish'
+    setPublicationFailed(false)
     writeEpoch.current += 1
     window.clearTimeout(draftTimer.current)
     const sent = { ...latest.current }
@@ -412,6 +419,7 @@ export default function DocumentEditor({
       } catch (error) {
         markDirty(true)
         setHasDraft(true)
+        setPublicationFailed(true)
         setState(error instanceof ApiError && error.status === 409 ? 'conflict' : 'failed')
         setProblem(errorText(error))
         return false
@@ -435,12 +443,13 @@ export default function DocumentEditor({
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's' && ownsShortcut(event)) {
         event.preventDefault()
-        void publish()
+        window.clearTimeout(draftTimer.current)
+        void writeDraft()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [publish, ownsShortcut])
+  }, [writeDraft, ownsShortcut])
 
   const onBody = (next: string) => {
     if (readOnly || barrier.current === 'reload') return
@@ -483,6 +492,7 @@ export default function DocumentEditor({
   const reload = async (useDraft: boolean) => {
     if (readOnly || barrier.current) return
     barrier.current = 'reload'
+    setPublicationFailed(false)
     writeEpoch.current += 1
     window.clearTimeout(draftTimer.current)
     setState('saving')
@@ -614,6 +624,9 @@ export default function DocumentEditor({
   // else's to write, and the difference is a whole room rather than a disabled button: there is one
   // text, and a second one being typed into it would be a second page.
   const writable = !readOnly && (published?.canEdit ?? false)
+  useEffect(() => {
+    if (variant === 'page' && writable && !reading) titleField.current?.focus({ preventScroll: true })
+  }, [id, variant, writable, reading])
   const canChangeAudience = !reading && writable && published?.groupId === null && published.ownerId === user?.id
   const groupName = published?.groupId ? space?.groups.find((group) => group.id === published.groupId)?.name : undefined
   const audience = published?.groupId
@@ -797,24 +810,22 @@ export default function DocumentEditor({
             {t(variant === 'panel' ? 'docs.openDocument' : 'docs.title')}{variant === 'panel' ? <ArrowUpRightIcon size={13} /> : null}
           </Link>
         ) : null : (
-          <input className="wb-doc-title wb-resource-title" value={title} disabled={barrier.current === 'reload'}
+          <input ref={titleField} className="wb-doc-title wb-resource-title" value={title} disabled={barrier.current === 'reload'}
             placeholder={t('docs.untitled')} aria-label={t('docs.titleLabel')} spellCheck={false}
             onChange={(event) => onTitle(event.target.value)} />
         )}
       </div>
       <div className="wb-document-actions">
-        {writable && reading ? <button type="button" className={`wb-doc-mode${hasDraft ? '' : ' btn-icon'}`}
-          aria-label={t(hasDraft ? 'docs.reviewDraft' : 'docs.modeEdit')} title={t(hasDraft ? 'docs.reviewDraft' : 'docs.modeEdit')}
-          onClick={() => chooseMode('edit')}>
-          <NotePenIcon size={16} />{hasDraft ? t('docs.reviewDraft') : null}
-        </button> : null}
+        {writable && reading ? <Button size="sm" variant="primary" icon={<NotePenIcon size={15} />} onClick={() => chooseMode('edit')}>
+          {t(hasDraft ? 'docs.reviewDraft' : 'docs.modeEdit')}
+        </Button> : null}
         {writable && !reading ? <>
-          <button type="button" className="wb-doc-quit" title={t('docs.quitHint')} onClick={() => void leaveEditing()}>{t('docs.quitEditing')}</button>
-          <button type="button" className="wb-doc-save" onClick={() => void publish()}
+          <Button size="sm" variant="ghost" title={t('docs.quitHint')} disabled={state === 'saving'} onClick={() => void leaveEditing()}>{t('docs.quitEditing')}</Button>
+          <Button size="sm" variant="primary" onClick={() => void publish()}
             disabled={!hasDraft || state === 'saving' || state === 'conflict'}
             title={t(hasDraft ? 'docs.publishHint' : 'docs.publishNothing')}>
-            {t(barrier.current === 'publish' ? 'docs.saving' : 'docs.publish')}
-          </button>
+            {t(barrier.current === 'publish' ? 'docs.saving' : publicationFailed && state === 'failed' ? 'docs.retryPublish' : 'docs.publish')}
+          </Button>
         </> : null}
         <Menu label={t('docs.documentMenu')} items={[
           ...(space ? [{
@@ -850,19 +861,19 @@ export default function DocumentEditor({
             {roomForTwo ? <button type="button" aria-pressed={twoUp} onClick={() => chooseLayout('split')}>{t('docs.viewSplit')}</button> : null}
             <button type="button" aria-pressed={widePreview} onClick={() => chooseLayout('preview')}>{t('docs.viewPreview')}</button>
           </div>
-          <span className="wb-doc-state" data-state={state} title={state === 'failed' ? problem || t('docs.failed') : lastSavedAt ? dateTime(lastSavedAt) : undefined} role="status">
+          <span className="wb-doc-state" data-state={state} title={lastSavedAt ? dateTime(lastSavedAt) : undefined} role="status">
             {state === 'saving'
               ? t(barrier.current === 'publish' ? 'docs.saving' : 'docs.loading')
               : state === 'conflict'
               ? t('docs.conflict')
               : state === 'failed'
-                ? (problem || t('docs.failed'))
-                : unsaved
+                ? t(publicationFailed ? 'docs.publishFailed' : 'docs.failed')
+                : draftWriting ? t('docs.savingDraft') : unsaved
                   ? t('docs.unsaved')
                   : !showingDraft && !published?.body
                     ? t('docs.noPublishedContent')
                     : lastSavedAt
-                      ? t(stampKey, { when: relative(lastSavedAt) })
+                      ? t(showingDraft ? 'docs.draftSavedAt' : stampKey, { when: relative(lastSavedAt) })
                       : showingDraft ? t('docs.draft') : ''}
           </span>
         </div> : null}
@@ -911,7 +922,10 @@ export default function DocumentEditor({
         {/* A page running because its writer is trusted says so, and says how to stop: a standing
             answer somebody gave weeks ago should not be invisible from the page it applies to. */}
         {page.isError ? <p role="alert">{errorText(page.error)} <Button onClick={() => void page.refetch()}>{t('docs.reload')}</Button></p> : null}
-        {!readOnly && state === 'failed' ? <Button onClick={() => void writeDraft()}>{t('common.saveChanges')}</Button> : null}
+        {!reading && state === 'failed' ? <div className="wb-document-write-error" role="alert">
+          <span>{problem || t('docs.failed')}</span>
+          {!publicationFailed ? <Button size="sm" loading={draftWriting} onClick={() => void writeDraft()}>{t('docs.retryDraft')}</Button> : null}
+        </div> : null}
         {decision.reason === 'writer' ? (
           <p className="wb-doc-offer" data-trust="writer">
             <span>{t('docs.trustedWriterRunning')}</span>

@@ -176,8 +176,7 @@
   padding: 0;
 }
 
-.wb-main-head .btn,
-.wb-main-slot :is(.wb-doc-mode, .wb-doc-save, .wb-doc-quit) {
+.wb-main-head .btn {
   box-sizing: border-box;
   min-height: 1.75rem;
   height: 1.75rem;
@@ -628,7 +627,7 @@
 }
 
 .wb-doc-title::placeholder {
-  color: rgb(var(--text-disabled));
+  color: rgb(var(--text-secondary));
   font-weight: 400;
 }
 
@@ -644,74 +643,6 @@
 
 .wb-doc-kind svg {
   flex-shrink: 0;
-}
-
-/* Stepping out of the editor, not out of the draft: a quiet way back to the published page, so it
-   never competes with publishing for the same glance. */
-.wb-doc-quit {
-  flex-shrink: 0;
-  padding: 0.1875rem 0.375rem;
-  border: 0;
-  border-radius: var(--theme-control-radius);
-  background: transparent;
-  color: rgb(var(--text-tertiary));
-  font: inherit;
-  font-size: var(--font-size-xs);
-  cursor: pointer;
-}
-
-.wb-doc-quit:hover {
-  background: rgb(var(--surface-secondary));
-  color: rgb(var(--text-primary));
-}
-
-/* One control for both rooms, in one shape: it names where it takes you. */
-.wb-doc-mode {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  gap: 0.25rem;
-  /* One width in both rooms and in both languages: the label changes with the room, and a button
-     that grows when it does pushes everything to its left. 5rem is "Preview" with an icon in it. */
-  min-width: 5rem;
-  margin-left: auto;
-  padding: 0.1875rem 0.5rem;
-  border: 1px solid rgb(var(--border-light));
-  border-radius: var(--theme-control-radius);
-  background: transparent;
-  color: rgb(var(--text-secondary));
-  font: inherit;
-  font-size: var(--font-size-xs);
-  cursor: pointer;
-}
-
-.wb-doc-mode:hover {
-  background: rgb(var(--surface-secondary));
-  color: rgb(var(--text-primary));
-}
-
-/* A draft has to be visible, and a draft that is not saved is the one thing a person will look for
-   after typing a paragraph. */
-.wb-doc-save {
-  flex-shrink: 0;
-  padding: 0.1875rem 0.625rem;
-  border: 0;
-  border-radius: var(--theme-control-radius);
-  background: rgb(var(--button-primary));
-  color: rgb(var(--text-inverted));
-  font: inherit;
-  font-size: var(--font-size-xs);
-  cursor: pointer;
-}
-
-.wb-doc-save:hover:not(:disabled) {
-  background: rgb(var(--button-primary-hover));
-}
-
-.wb-doc-save:disabled {
-  opacity: 0.6;
-  cursor: default;
 }
 
 /* What the reading pane is doing with the page, at the top of the page itself. Two states: drawn as
@@ -4970,8 +4901,7 @@
     height: 2rem;
   }
 
-  .wb-main-head .btn,
-  .wb-main-slot :is(.wb-doc-mode, .wb-doc-save, .wb-doc-quit) {
+  .wb-main-head .btn {
     min-height: 2rem;
     height: 2rem;
   }
