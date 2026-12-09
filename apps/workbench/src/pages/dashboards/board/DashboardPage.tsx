@@ -719,11 +719,14 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
 
   const askToDiscardDraft = () => {
     setDiscardProblem('')
-    setDiscardVersion(shared?.version ?? 0)
+    setDiscardVersion(dirty ? 0 : shared?.version ?? null)
   }
 
+  const discardLocal = discardVersion === 0
+  const discardSharedChanged = discardVersion !== null && !discardLocal && discardVersion !== shared?.version
+
   const discardDraft = async () => {
-    if (!dashboard || discardVersion === null || readOnly || writing.current) return
+    if (!dashboard || discardVersion === null || discardSharedChanged || readOnly || writing.current) return
     setDiscardProblem('')
     writing.current = true
     setSaving(true)
@@ -736,8 +739,9 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
       }
       dashboardDrafts.discard(space.homeKey, id)
       if (currentIdentity.current !== identity) return
-      version.current = dashboard.version
-      draftVersion.current = 0
+      const retainedDraft = discardLocal ? shared : null
+      version.current = retainedDraft?.baseVersion ?? dashboard.version
+      draftVersion.current = retainedDraft?.version ?? 0
       setDirty(false)
       setConflict(false)
       setRemote(false)
@@ -749,8 +753,8 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
         leaveRemovedDashboard()
         queryClient.removeQueries({ queryKey: dashboardKey, exact: true })
       } else {
-        setDraft(fromBoard(dashboard))
-        changeMode('read')
+        setDraft(fromBoard(retainedDraft ?? dashboard))
+        changeMode(retainedDraft && mode !== 'read' ? mode : 'read')
         void queryClient.invalidateQueries({ queryKey: dashboardKey, exact: true })
         void queryClient.invalidateQueries({ queryKey: dashboardDraftQueryKey(id), exact: true })
       }
@@ -1128,7 +1132,9 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
       </span>
     </div>
     <div className="wb-dashboard-save">
-      {canDiscardDraft ? <Button size="sm" variant="ghost" disabled={saving} onClick={askToDiscardDraft}>{t('dashboards.discardDraft')}</Button> : null}
+      {canDiscardDraft ? <Button size="sm" variant="ghost" disabled={saving} onClick={askToDiscardDraft}>
+        {t(dirty ? 'dashboards.revertLocal' : 'dashboards.discardSharedDraft')}
+      </Button> : null}
       {editingLayout ? <Button size="sm" variant="ghost" icon={<EyeIcon size={15} />} onClick={() => changeMode(dirty || shared || unpublished ? 'preview' : 'read')}>
         {t(dirty || shared || unpublished ? 'dashboards.previewDraft' : 'dashboards.done')}
       </Button> : null}
@@ -1285,13 +1291,14 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
 
       {!readOnly ? <>
       <Modal open={discardVersion !== null} busy={saving} onClose={() => { if (!saving) setDiscardVersion(null) }}
-        title={t('dashboards.discardDraftTitle')}
-        description={t(unpublished && discardVersion ? 'dashboards.discardFirstDraftHint' : 'dashboards.discardDraftHint')} size="sm"
+        title={t(discardLocal ? 'dashboards.revertLocalTitle' : 'dashboards.discardSharedDraftTitle')}
+        description={t(discardLocal ? shared ? 'dashboards.revertToSharedHint' : 'dashboards.revertToPublishedHint'
+          : unpublished ? 'dashboards.discardFirstDraftHint' : 'dashboards.discardSharedDraftHint')} size="sm"
         footer={<><Button disabled={saving} onClick={() => setDiscardVersion(null)}>{t('common.cancel')}</Button>
           <Button variant="danger" loading={saving}
-            disabled={discardVersion !== (shared?.version ?? 0)} onClick={() => void discardDraft()}>{t('dashboards.discardDraft')}</Button></>}>
+            disabled={discardSharedChanged} onClick={() => void discardDraft()}>{t(discardLocal ? 'dashboards.revertLocal' : 'dashboards.discardSharedDraft')}</Button></>}>
         {discardProblem ? <p className="field-error" role="alert">{discardProblem}</p> : null}
-        {discardVersion !== (shared?.version ?? 0) ? <p role="status">{t('dashboards.discardDraftChanged')}</p> : null}
+        {discardSharedChanged ? <p role="status">{t('dashboards.discardDraftChanged')}</p> : null}
       </Modal>
       <Modal open={reloadOpen} busy={reloading} onClose={() => { if (!reloading) setReloadOpen(false) }} title={t('dashboards.discardConfirm')} size="sm"
         footer={<><Button disabled={reloading} onClick={() => setReloadOpen(false)}>{t('dashboards.keepEditing')}</Button><Button variant="danger" loading={reloading} onClick={() => void reload()}>{t('common.retry')}</Button></>}>

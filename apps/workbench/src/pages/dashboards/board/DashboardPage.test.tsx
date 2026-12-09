@@ -186,7 +186,7 @@ it('returns to the board editor without edits and previews changes without savin
   expect(mocks.save).not.toHaveBeenCalled()
 })
 
-it('retries a failed discard of a saved dashboard draft and returns to the published version', async () => {
+it('reverts local changes before offering to delete the shared draft', async () => {
   const user = userEvent.setup()
   mocks.draft.mockResolvedValue({ draft: { ...board, dashboardId: board.id, name: 'Saved draft', baseVersion: board.version, version: 6 } })
   mocks.discard.mockReset().mockRejectedValueOnce(new Error('Discard failed')).mockImplementationOnce(async () => {
@@ -194,11 +194,19 @@ it('retries a failed discard of a saved dashboard draft and returns to the publi
   })
   const router = mount('/s/me/dashboard/test?dashboardMode=preview')
   await screen.findByRole('heading', { name: 'Saved draft' })
-  await user.click(screen.getByRole('button', { name: 'dashboards.discardDraft' }))
-  const dialog = within(screen.getByRole('dialog', { name: 'dashboards.discardDraftTitle' }))
-  await user.click(dialog.getByRole('button', { name: 'dashboards.discardDraft' }))
+  await user.click(screen.getByRole('button', { name: 'dashboards.continueEditing' }))
+  await user.type(screen.getByRole('textbox', { name: 'dashboards.name' }), ' in this tab')
+  await user.click(screen.getByRole('button', { name: 'dashboards.revertLocal' }))
+  const local = within(screen.getByRole('dialog', { name: 'dashboards.revertLocalTitle' }))
+  expect(local.getByText('dashboards.revertToSharedHint')).toBeVisible()
+  await user.click(local.getByRole('button', { name: 'dashboards.revertLocal' }))
+  expect(mocks.discard).not.toHaveBeenCalled()
+  expect(screen.getByRole('textbox', { name: 'dashboards.name' })).toHaveValue('Saved draft')
+  await user.click(screen.getByRole('button', { name: 'dashboards.discardSharedDraft' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'dashboards.discardSharedDraftTitle' }))
+  await user.click(dialog.getByRole('button', { name: 'dashboards.discardSharedDraft' }))
   expect(await dialog.findByRole('alert')).toHaveTextContent('Discard failed')
-  await user.click(dialog.getByRole('button', { name: 'dashboards.discardDraft' }))
+  await user.click(dialog.getByRole('button', { name: 'dashboards.discardSharedDraft' }))
   expect(await screen.findByRole('heading', { name: 'Original' })).toBeVisible()
   expect(screen.queryByRole('button', { name: 'dashboards.resumeDraft' })).toBeNull()
   expect(mocks.discard).toHaveBeenLastCalledWith(board.id, 6)
