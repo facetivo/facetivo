@@ -108,6 +108,21 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('shows the changed settings and write actions immediately when applied from reading mode', async () => {
+  const user = userEvent.setup()
+  mount()
+  await user.click(await screen.findByRole('button', { name: 'dashboards.more' }))
+  await user.click(screen.getByRole('menuitem', { name: 'dashboards.menuSettings' }))
+  const drawer = within(screen.getByRole('dialog'))
+  const description = drawer.getByRole('textbox', { name: 'dashboards.description' })
+  await user.clear(description)
+  await user.type(description, 'Edited description')
+  await user.click(drawer.getByRole('button', { name: 'dashboards.apply' }))
+  expect(await screen.findByText('Edited description')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'dashboards.saveDraft' })).toBeEnabled()
+  expect(screen.getByRole('button', { name: 'dashboards.publish' })).toBeEnabled()
+})
+
 it('previews an earlier dashboard layout without querying its chart and restores the published version', async () => {
   const original = { version: 2, name: 'Previous layout', createdAt: board.createdAt }
   const latest = { version: 3, name: board.name, createdAt: board.updatedAt }

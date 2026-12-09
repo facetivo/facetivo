@@ -544,6 +544,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
         sections: body.sections,
         theme: body.theme ?? draft.theme,
       })
+      changeMode('edit')
     } catch (error) {
       setJsonProblem(error instanceof Error ? error.message : String(error))
     }
@@ -1474,10 +1475,11 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
 
       {settings ? <ConfigurationDrawer title={t('dashboards.settings')}
         onClose={() => setSettings(undefined)} saveLabel={t('dashboards.apply')}
-        dirty={settings.description !== draft.description || (settings.theme?.palette ?? 'default') !== palette}
+        dirty={settings.description !== draft.description || (settings.theme?.palette ?? 'default') !== (draft.theme?.palette ?? 'default')}
         onSave={() => {
-          if (settings.description !== draft.description || (settings.theme?.palette ?? 'default') !== palette) {
+          if (settings.description !== draft.description || (settings.theme?.palette ?? 'default') !== (draft.theme?.palette ?? 'default')) {
             commit({ ...draft, ...settings })
+            changeMode('edit')
           }
           setSettings(undefined)
         }}>
