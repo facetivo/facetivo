@@ -16,6 +16,10 @@ type Catalogue struct {
 	Description string
 }
 
+type providerInstructions struct {
+	full, withoutReplyCharts string
+}
+
 type ToolRegistry struct {
 	tools  map[string]Tool
 	names  []string
@@ -26,7 +30,7 @@ type ToolRegistry struct {
 	// order is the registration order of the providers, which is the order their sections appear
 	// in the prompt: harness first, then the domains as the composition root listed them.
 	order []string
-	text  map[string]string
+	text  map[string]providerInstructions
 	// providers is every provider that contributed a tool, in registration order. It is the order
 	// a person choosing tools sees them in, which is why it is not the alphabetical order of the
 	// names: data work reads memory, notes, connections, datasets, the way the composition root
@@ -39,7 +43,7 @@ func NewToolRegistry(harness []Tool, providers ...Provider) *ToolRegistry {
 		tools:    map[string]Tool{},
 		always:   map[string]bool{},
 		provider: map[string]string{},
-		text:     map[string]string{},
+		text:     map[string]providerInstructions{},
 	}
 	for _, tool := range harness {
 		registry.add("harness", tool)
@@ -55,7 +59,11 @@ func NewToolRegistry(harness []Tool, providers ...Provider) *ToolRegistry {
 			if _, seen := registry.text[provider.Name()]; !seen {
 				registry.order = append(registry.order, provider.Name())
 			}
-			registry.text[provider.Name()] = text
+			withoutReplyCharts := text
+			if charts, ok := provider.(replyChartProvider); ok {
+				withoutReplyCharts = strings.TrimSpace(charts.Provider.Instructions())
+			}
+			registry.text[provider.Name()] = providerInstructions{full: text, withoutReplyCharts: withoutReplyCharts}
 		}
 	}
 	sort.Strings(registry.names)
@@ -108,7 +116,7 @@ func (r *ToolRegistry) ForTurn(names []string, asks bool, turnTools []Tool, defe
 		tools:    make(map[string]Tool, len(r.tools)),
 		always:   map[string]bool{},
 		provider: map[string]string{},
-		text:     map[string]string{},
+		text:     map[string]providerInstructions{},
 	}
 	for _, name := range r.names {
 		from := r.provider[name]
@@ -262,9 +270,25 @@ func (r *ToolRegistry) Catalogue() []Catalogue {
 // Instructions is what the prompt says about the tools that are not the harness's own, one
 // section per provider that wrote one. The harness appends them without reading them.
 func (r *ToolRegistry) Instructions() []string {
+	return r.instructions(true)
+}
+
+// InstructionsWithoutReplyCharts skips guidance on placing charts in the assistant reply.
+func (r *ToolRegistry) InstructionsWithoutReplyCharts() []string {
+	return r.instructions(false)
+}
+
+func (r *ToolRegistry) instructions(replyCharts bool) []string {
 	sections := make([]string, 0, len(r.order))
 	for _, name := range r.order {
-		sections = append(sections, r.text[name])
+		instructions := r.text[name]
+		text := instructions.withoutReplyCharts
+		if replyCharts {
+			text = instructions.full
+		}
+		if text != "" {
+			sections = append(sections, text)
+		}
 	}
 	return sections
 }

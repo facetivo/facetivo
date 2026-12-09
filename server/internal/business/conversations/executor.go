@@ -56,6 +56,14 @@ func (s *Service) newRuntime(ctx context.Context, conversation *domain.Conversat
 	if err != nil {
 		return ToolRuntime{}, err
 	}
+	var instructions []string
+	// Reminders re-enter their conversation as new turns and use its existing reply route.
+	if source := turn.Source; source != nil && !source.Test &&
+		(source.Kind == "wecom" || (source.ReminderID != "" && conversation.ChannelPrivate)) {
+		instructions = tools.InstructionsWithoutReplyCharts()
+	} else {
+		instructions = tools.Instructions()
+	}
 	return ToolRuntime{
 		Runtime: tooling.Runtime{
 			ConversationID:   conversation.ID,
@@ -74,6 +82,7 @@ func (s *Service) newRuntime(ctx context.Context, conversation *domain.Conversat
 			},
 		},
 		Tools:                   tools,
+		toolInstructions:        instructions,
 		integrationInstructions: turn.Instructions,
 		finalAnswer:             finalAnswer,
 	}, nil
@@ -145,7 +154,7 @@ func (s *Service) runSteps(ctx context.Context, conversation *domain.Conversatio
 		// the constraints say what the answer must look like, and the agent's own instructions come
 		// first because they are the reason the conversation exists.
 		system := harness.Prompt(joinSections([]string{s.withInstalled(ctx, actor, conversation), rt.integrationInstructions}),
-			rt.Tools.Catalogue(), rt.Tools.Instructions(), asks)
+			rt.Tools.Catalogue(), rt.toolInstructions, asks)
 
 		var publish func(string)
 		if finalAnswer {

@@ -211,9 +211,9 @@ later.
 When a dataset cannot answer — a column it does not show, a number it does not declare, a rule that
 refuses you — explain what authorization or declaration is missing. Do not bypass it with
 ` + "`datasource_query`" + ` or a new dataset: raw access and declaration changes require explicit management
-capabilities, and a user's request does not grant those capabilities.
+capabilities, and a user's request does not grant those capabilities.`
 
-An answer worth looking at is drawn, not listed: a series over time, a comparison across a few
+const datasetReplyChartInstructions = `An answer worth looking at is drawn, not listed: a series over time, a comparison across a few
 groups, and a handful of numbers that belong together — three numbers side by side are a row of
 three panels, not a sentence with three numbers in it. Write it as a fence named ` + "`chart`" + ` whose
 body is the statement and how to draw its answer, never the rows themselves — the answer is read

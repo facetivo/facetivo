@@ -187,7 +187,8 @@ type askPut struct {
 
 // DatasetTools is the semantic layer as a provider: what there is, what it means, and how to ask it.
 func DatasetTools(datasets *DatasetService) tooling.Provider {
-	return tooling.ProviderOf("datasets", datasetInstructions,
+	provider := tooling.ProviderOf("datasets", datasetInstructions,
 		NewDatasetListTool(datasets), NewDatasetDescribeTool(datasets), NewDatasetReferenceTool(datasets), NewDatasetAskTool(datasets),
 	)
+	return tooling.WithReplyChartInstructions(provider, datasetReplyChartInstructions)
 }

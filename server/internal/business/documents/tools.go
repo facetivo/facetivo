@@ -410,9 +410,17 @@ page moved in between, the write is refused instead of undoing somebody's typing
 read it again rather than retrying the same text.
 
 A page is written in markdown or html, and the format is chosen when the page is created and never
-after: the same characters read the two ways are two different pages. A markdown page can carry a
-` + "```chart" + ` fence — a question for a dataset, with the drawing named — and it is drawn in the page
-and in the conversation both.
+after: the same characters read the two ways are two different pages.
+
+To draw a live dataset chart in a Markdown page, put a ` + "`chart`" + ` fence in the document body.
+
+` + "```chart" + `
+{"sql": "SELECT region, SUM(amount) AS revenue FROM \"shop-orders-pg\" GROUP BY region",
+ "viz": {"type": "bar", "x": "region", "y": "revenue"}}
+` + "```" + `
+
+Choose bar or line with SQL result keys for x and y, or number for a single value. Leave out viz
+for a table. For a live panel that reads multiple datasets, include domainId beside sql.
 
 An html page can ask for live data while its reader has it running:
 
@@ -428,7 +436,7 @@ the difference between "the page could not read its data" and "the region filter
 data", which is what makes the failure something its reader can describe back to you.
 
 For a statement that reads multiple datasets, choose the data domain from dataset_list and pass
-its domainId in the options. A live chart fence puts domainId beside sql on the same panel.
+its domainId in the options.
 
 For an interactive HTML report, put shared filters in the document once. Give each chart an
 explicit mapping from the filter to a filterable field in its dataset. Leave independent charts
@@ -447,9 +455,7 @@ five minutes; the value is clamped to one second through one hour. Expiry reject
       'SELECT ordered_on AS day, SUM(amount) AS revenue FROM "shop-orders-pg" GROUP BY ordered_on ORDER BY day LIMIT 30',
       { label: 'revenue by day', timeoutMs: 600000 })
 
-The statement is the same SQL a ` + "`chart`" + ` fence that carries one runs, and the answer is the answer that
-fence gets — which is what lets a page do what a fence cannot: a filter that asks again when it
-changes, rather than a drawing of what the numbers were the day the page was written. It runs as whoever is
+A reader can change a filter and run the query again. It runs as whoever is
 reading — the page holds no credential, and an ask for what they may not see comes back as an
 ` + "`Error`" + ` carrying a ` + "`code`" + `. The frame has an opaque origin: it cannot reach the application it sits
 in, submit a form, open a window, or use fetch/XHR. Its policy still permits HTTPS resource loads,

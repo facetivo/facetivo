@@ -17,6 +17,7 @@ const toolResidencyTurns = 8
 type ToolRuntime struct {
 	tooling.Runtime
 	Tools                   *tooling.ToolRegistry
+	toolInstructions        []string
 	integrationInstructions string
 	finalAnswer             *finalAnswerStream
 }

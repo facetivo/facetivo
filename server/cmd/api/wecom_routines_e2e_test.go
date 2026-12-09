@@ -23,6 +23,8 @@ import (
 	"github.com/facetivo/facetivo/server/internal/business/conversations"
 	"github.com/facetivo/facetivo/server/internal/business/conversations/harness"
 	"github.com/facetivo/facetivo/server/internal/business/conversations/store"
+	"github.com/facetivo/facetivo/server/internal/business/data"
+	"github.com/facetivo/facetivo/server/internal/business/documents"
 	"github.com/facetivo/facetivo/server/internal/business/groups"
 	"github.com/facetivo/facetivo/server/internal/business/integrations"
 	"github.com/facetivo/facetivo/server/internal/business/providers"
@@ -62,6 +64,20 @@ func TestWeComRoutineThroughGroupWebSocket(t *testing.T) {
 			t.Errorf("invalid model input: %v", err)
 			w.WriteHeader(http.StatusBadRequest)
 			return
+		}
+		system := input.Messages[0]
+		_, afterDatasetHeading, hasDatasets := strings.Cut(system.Content, "## Datasets\n")
+		datasetPrompt, documentPrompt, hasDocuments := strings.Cut(afterDatasetHeading, "## Pages\n")
+		if system.Role != "system" || !hasDatasets ||
+			!strings.Contains(system.Content, "- dataset_ask — ") {
+			t.Error("WeCom model prompt is missing dataset instructions or tools")
+		}
+		if strings.Contains(datasetPrompt, "```chart") {
+			t.Error("WeCom model prompt teaches charts in chat replies")
+		}
+		if !hasDocuments || !strings.Contains(documentPrompt, "facetivo.ask") ||
+			!strings.Contains(documentPrompt, "```chart\n") {
+			t.Error("WeCom model prompt is missing document instructions or the document chart example")
 		}
 		last := input.Messages[len(input.Messages)-1]
 		routineTool := slices.IndexFunc(input.Tools, func(tool struct{ Function domain.ToolSpec }) bool {
@@ -153,7 +169,7 @@ func TestWeComRoutineThroughGroupWebSocket(t *testing.T) {
 	}
 	providersService := providers.NewService(providerRepo, accountsRepo, cipher)
 	groupsService := groups.New(groups.NewRepo(pool), users, accountsRepo)
-	tools := tooling.NewToolRegistry(harness.HarnessTools())
+	tools := tooling.NewToolRegistry(harness.HarnessTools(), data.DatasetTools(nil), documents.DocumentTools(documents.New(nil, nil, nil)))
 	threads := conversations.New(store.NewRepo(pool), providersService, tools, users).WithSpaces(groupsService).
 		WithAgents(agents.New(agents.NewRepo(pool), providersService, tools, users, groupsService, accountsRepo))
 	conns := connectors.New(ctx, connectorRepo, cipher)

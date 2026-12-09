@@ -17,3 +17,17 @@ func (p providerOf) Instructions() string { return p.instructions }
 func ProviderOf(name, instructions string, tools ...Tool) Provider {
 	return providerOf{name: name, instructions: instructions, tools: tools}
 }
+
+type replyChartProvider struct {
+	Provider
+	charts string
+}
+
+func (p replyChartProvider) Instructions() string {
+	return p.Provider.Instructions() + "\n\n" + p.charts
+}
+
+// WithReplyChartInstructions adds guidance for rendering charts in assistant replies.
+func WithReplyChartInstructions(provider Provider, charts string) Provider {
+	return replyChartProvider{Provider: provider, charts: charts}
+}
