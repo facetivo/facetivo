@@ -1336,8 +1336,10 @@ export const workbenchApi = {
     return saved
   },
 
-  discardDraft: (id: string) =>
-    workbenchRequest<void>(`/documents/${encodeURIComponent(id)}/draft`, { method: 'DELETE' }),
+  discardDraft: async (id: string, revision: Pick<DocumentDraft, 'seq' | 'updatedAt'> | null) => {
+    await workbenchRequest<void>(`/documents/${encodeURIComponent(id)}/draft${toQuery({ seq: revision?.seq ?? 0, updatedAt: revision?.updatedAt })}`, { method: 'DELETE' })
+    forgetMeta(id)
+  },
 
   // A page may be created with its first draft in the same request; a body left out starts it empty.
   createDocument: (payload: {

@@ -3,6 +3,7 @@ package documents
 import (
 	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
@@ -236,8 +237,8 @@ func documentTag(item *domain.Document, draft *domain.DocumentDraft) string {
 	if draft == nil {
 		return fmt.Sprintf(`W/"%s-v%d-%s-%d"`, item.ID, item.Version, parent, item.Position)
 	}
-	return fmt.Sprintf(`W/"%s-v%d-%s-%d-d%s-%d"`,
-		item.ID, item.Version, parent, item.Position, draft.OwnerID, draft.Seq)
+	return fmt.Sprintf(`W/"%s-v%d-%s-%d-d%s-%d-%d"`,
+		item.ID, item.Version, parent, item.Position, draft.OwnerID, draft.Seq, draft.UpdatedAt.UnixMicro())
 }
 
 // A body's validator is its digest. Two bodies with the same digest are the same text, which is the
@@ -302,8 +303,18 @@ func (h *Handler) SaveDraft(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) DiscardDraft(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	seq, err := strconv.ParseInt(query.Get("seq"), 10, 64)
+	var updatedAt time.Time
+	if err == nil && seq > 0 {
+		updatedAt, err = time.Parse(time.RFC3339Nano, query.Get("updatedAt"))
+	}
+	if err != nil || seq < 0 || seq > 0 && updatedAt.IsZero() {
+		httpx.Fail(w, r, httpx.ValidationError(map[string]string{"seq": "Read the current draft before discarding it."}))
+		return
+	}
 	if err := h.docs.DiscardDraft(r.Context(), httpx.Actor(r.Context()),
-		r.PathValue("id")); err != nil {
+		r.PathValue("id"), seq, updatedAt); err != nil {
 		httpx.Fail(w, r, err)
 		return
 	}

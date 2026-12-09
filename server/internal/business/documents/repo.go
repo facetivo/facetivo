@@ -476,7 +476,7 @@ func (r *Repo) SaveDocumentDraft(ctx context.Context, documentID, ownerID, title
 	if expected != nil {
 		expect = *expected
 	}
-	result, err := r.db.ExecContext(ctx, `
+	draft, err := scanDraft(r.db.QueryRowContext(ctx, `
 		INSERT INTO document_drafts (document_id, owner_id, title, body, body_sha256, base_version,
 			seq, updated_at)
 		VALUES ($1, $2, $3, $4, `+bodyDigestSQL("$4")+`, $5, 1, $6)
@@ -486,15 +486,16 @@ func (r *Repo) SaveDocumentDraft(ctx context.Context, documentID, ownerID, title
 			body_sha256  = EXCLUDED.body_sha256,
 			seq          = document_drafts.seq + 1,
 			updated_at   = EXCLUDED.updated_at
-		WHERE $7::bigint IS NULL OR document_drafts.seq = $7`,
-		documentID, ownerID, title, body, baseVersion, time.Now().UTC(), expect)
+		WHERE $7::bigint IS NULL OR document_drafts.seq = $7
+		RETURNING `+draftColumns,
+		documentID, ownerID, title, body, baseVersion, time.Now().UTC(), expect))
+	if errors.Is(err, platformdb.ErrNotFound) {
+		return nil, platformdb.ErrConflict
+	}
 	if err != nil {
 		return nil, fmt.Errorf("save draft: %w", err)
 	}
-	if affected, err := result.RowsAffected(); err == nil && affected == 0 {
-		return nil, platformdb.ErrConflict
-	}
-	return r.GetDocumentDraft(ctx, documentID, ownerID)
+	return draft, nil
 }
 
 // DocumentDraftsOf says which pages this person has an unfinished copy of. The tree marks them, and
@@ -528,6 +529,30 @@ func (r *Repo) DeleteDocumentDraft(ctx context.Context, documentID, ownerID stri
 		return fmt.Errorf("delete draft: %w", err)
 	}
 	return nil
+}
+
+// Compare the revision and its timestamp because a recreated draft starts at sequence 1.
+func (r *Repo) DiscardDocumentDraft(ctx context.Context, documentID, ownerID string, seq int64, updatedAt time.Time) error {
+	if seq == 0 {
+		_, err := r.GetDocumentDraft(ctx, documentID, ownerID)
+		if errors.Is(err, platformdb.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		return platformdb.ErrConflict
+	}
+	result, err := r.db.ExecContext(ctx, `DELETE FROM document_drafts
+		WHERE document_id = $1 AND owner_id = $2 AND seq = $3 AND updated_at = $4`, documentID, ownerID, seq, updatedAt)
+	if err != nil {
+		return fmt.Errorf("discard document draft: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err == nil && affected == 0 {
+		return platformdb.ErrConflict
+	}
+	return err
 }
 
 func scanDraft(row scanner) (*domain.DocumentDraft, error) {

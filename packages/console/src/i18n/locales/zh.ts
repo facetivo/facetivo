@@ -1402,6 +1402,7 @@ export const zh: Record<MessageKey, string> = {
   'docs.publishFailed': '发布失败',
   'docs.discardDraft': '丢弃草稿',
   'docs.discardTitle': '丢弃这份草稿？',
+  'docs.discardDraftChanged': '草稿已变更。请关闭弹窗，查看最新草稿后再决定是否丢弃。',
   'docs.discardBody': '你写的这些会被丢掉，页面回到已发布的样子。',
   'docs.confirmDiscard': '丢弃草稿',
   'docs.discardFirstDraftBody': '草稿内容将被移除，页面会恢复为空白。',

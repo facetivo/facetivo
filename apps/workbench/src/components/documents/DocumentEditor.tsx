@@ -157,6 +157,9 @@ export default function DocumentEditor({
   // the second click of a button — there is no second click to speak of once it is in a menu.
   const [askingDiscard, setAskingDiscard] = useState(false)
   const [discardProblem, setDiscardProblem] = useState('')
+  const [discardChanged, setDiscardChanged] = useState(false)
+  const discardRevision = useRef<Pick<DocumentDraft, 'seq' | 'updatedAt'> | null>(null)
+  const discardOpen = useRef(false)
   const draftTimer = useRef(0)
   // What the editor holds, kept where a cleanup can still read it. Leaving the page is a cancel:
   // the timer that would have written the last paragraph is thrown away with the component, so the
@@ -228,7 +231,7 @@ export default function DocumentEditor({
   // A draft has its own order (`seq`) because a run writes there rather than publishing: a page that
   // only ever changed in its draft would look unchanged by `version` alone, and the pane would sit
   // on text nobody is writing any more.
-  const applied = useRef<{ id: string; version: number; draftSeq: number } | null>(null)
+  const applied = useRef<{ id: string; version: number; draftSeq: number; draftUpdatedAt?: string } | null>(null)
 
   // A callback ref, not an effect: the first render is the loading shell, and a `useEffect` would
   // have attached the watcher to a node that is replaced the moment the page arrives — leaving the
@@ -251,16 +254,13 @@ export default function DocumentEditor({
     if (!loaded) return
     if (barrier.current || pendingWrites.current > 0) return
     const draftSeq = page.data?.draft?.seq ?? 0
+    const draftUpdatedAt = page.data?.draft?.updatedAt
     const seen = applied.current
-    // Nothing moved. Versions and seqs only go up, so an answer that is older than what is on
-    // screen is a poll that started before the write it would undo.
-    if (seen && seen.id === loaded.id && loaded.version === seen.version && draftSeq === seen.draftSeq) {
+    // A recreated draft can reuse a sequence number. Its timestamp identifies the new copy.
+    if (seen && seen.id === loaded.id && loaded.version === seen.version && draftSeq === seen.draftSeq && draftUpdatedAt === seen.draftUpdatedAt) {
       return
     }
-    if (seen && seen.id === loaded.id && (
-      loaded.version < seen.version ||
-      (loaded.version === seen.version && draftSeq > 0 && draftSeq < seen.draftSeq)
-    )) return
+    if (seen && seen.id === loaded.id && loaded.version < seen.version) return
 
     // Somebody is typing this page and it changed underneath them. Their text is not thrown away
     // and the newer text is not hidden either: it is a conflict, which has a way out in each
@@ -276,7 +276,7 @@ export default function DocumentEditor({
     // thing you published.
     const unfinished = page.data?.draft ?? null
     const shown = unfinished ?? loaded
-    applied.current = { id: loaded.id, version: loaded.version, draftSeq }
+    applied.current = { id: loaded.id, version: loaded.version, draftSeq, draftUpdatedAt }
     setTitle(shown.title)
     setPreview(shown.body)
     text.current = shown.body
@@ -329,7 +329,7 @@ export default function DocumentEditor({
   const writeDraft = useCallback((): Promise<boolean> => {
     const epoch = writeEpoch.current
     const write = writes.current.then(async () => {
-      if (readOnlyNow.current || epoch !== writeEpoch.current || barrier.current || conflicted.current || !dirty.current) return !dirty.current
+      if (readOnlyNow.current || epoch !== writeEpoch.current || barrier.current || discardOpen.current || conflicted.current || !dirty.current) return !dirty.current
       const sent = { ...latest.current }
       pendingWrites.current += 1
       setDraftWriting(true)
@@ -346,7 +346,7 @@ export default function DocumentEditor({
         const draftBase = cached?.draft?.baseVersion ?? baseVersion.current
         const changedElsewhere = saved.baseVersion !== draftBase || Boolean(cached && cached.document.version !== baseVersion.current)
         if (cached) {
-          applied.current = { id, version: baseVersion.current, draftSeq: saved.seq }
+          applied.current = { id, version: baseVersion.current, draftSeq: saved.seq, draftUpdatedAt: saved.updatedAt }
           client.setQueryData(['document', id], { ...cached, draft: saved })
           if (cached.document.body === '' && cached.draft?.title !== saved.title) {
             void client.invalidateQueries({ queryKey: ['documents', cached.document.groupId ?? ''], exact: true })
@@ -378,7 +378,7 @@ export default function DocumentEditor({
   const queueDraft = useCallback(() => {
     markDirty(true)
     window.clearTimeout(draftTimer.current)
-    if (!barrier.current && !conflicted.current) draftTimer.current = window.setTimeout(() => void writeDraft(), DRAFT_MS)
+    if (!barrier.current && !discardOpen.current && !conflicted.current) draftTimer.current = window.setTimeout(() => void writeDraft(), DRAFT_MS)
   }, [markDirty, writeDraft])
 
   const previousReadOnly = useRef(readOnly)
@@ -486,7 +486,7 @@ export default function DocumentEditor({
     const held = useDraft ? fresh.draft : null
     const shown = held ?? fresh.document
     window.clearTimeout(previewTimer.current)
-    applied.current = { id, version: fresh.document.version, draftSeq: fresh.draft?.seq ?? 0 }
+    applied.current = { id, version: fresh.document.version, draftSeq: fresh.draft?.seq ?? 0, draftUpdatedAt: fresh.draft?.updatedAt }
     latest.current = { title: shown.title, body: shown.body }
     text.current = shown.body
     setTitle(shown.title)
@@ -503,7 +503,7 @@ export default function DocumentEditor({
   }
 
   const reload = async (useDraft: boolean) => {
-    if (readOnly || barrier.current) return
+    if (readOnly || barrier.current || (!useDraft && discardChanged)) return
     barrier.current = 'reload'
     setDiscardProblem('')
     setPublicationFailed(false)
@@ -514,7 +514,7 @@ export default function DocumentEditor({
       try {
         const fresh = await api.getDocument(id)
         if (!useDraft) {
-          await api.discardDraft(id)
+          await api.discardDraft(id, discardRevision.current)
           await client.cancelQueries({ queryKey: ['document', id] })
         }
         applyServer(useDraft ? fresh : { ...fresh, draft: null }, useDraft)
@@ -523,6 +523,7 @@ export default function DocumentEditor({
           void client.invalidateQueries({ queryKey: ['documents', fresh.document.groupId ?? ''], exact: true })
         }
         setAskingDiscard(false)
+        discardOpen.current = false
         setAskingReload(false)
         if (!useDraft) {
           returnToReading()
@@ -535,8 +536,15 @@ export default function DocumentEditor({
           setState('failed')
           setProblem(errorText(error))
         } else {
-          setState(state)
-          setDiscardProblem(errorText(error))
+          if (error instanceof ApiError && error.status === 409) {
+            setState(dirty.current ? 'conflict' : state)
+            setDiscardChanged(true)
+            setDiscardProblem(t('docs.discardDraftChanged'))
+            void page.refetch()
+          } else {
+            setState(state)
+            setDiscardProblem(errorText(error))
+          }
         }
         return false
       } finally {
@@ -548,10 +556,24 @@ export default function DocumentEditor({
   }
 
   const discard = () => reload(false)
-  const closeDiscard = () => {
-    if (barrier.current) return
-    setAskingDiscard(false)
+  const openDraftDialog = (kind: 'discard' | 'reload') => {
+    if (barrier.current || pendingWrites.current > 0) return
+    const current = page.data?.draft
+    discardRevision.current = current ? { seq: current.seq, updatedAt: current.updatedAt } : null
+    discardOpen.current = true
+    window.clearTimeout(draftTimer.current)
+    setDiscardChanged(false)
     setDiscardProblem('')
+    if (kind === 'discard') setAskingDiscard(true)
+    else setAskingReload(true)
+  }
+  const closeDraftDialog = () => {
+    if (barrier.current) return
+    discardOpen.current = false
+    setAskingDiscard(false)
+    setAskingReload(false)
+    setDiscardProblem('')
+    if (dirty.current && state === 'clean') queueDraft()
   }
 
   const restoreVersion = async (revision: number, expectedVersion: number) => {
@@ -683,7 +705,7 @@ export default function DocumentEditor({
       baseVersion.current = saved.version
       setVersion(saved.version)
       client.setQueryData<{ document: Document; draft: DocumentDraft | null }>(['document', id], (held) => {
-        applied.current = { id, version: saved.version, draftSeq: held?.draft?.seq ?? 0 }
+        applied.current = { id, version: saved.version, draftSeq: held?.draft?.seq ?? 0, draftUpdatedAt: held?.draft?.updatedAt }
         return { document: saved, draft: held?.draft ?? null }
       })
       void client.invalidateQueries({ queryKey: ['documents'] })
@@ -913,7 +935,7 @@ export default function DocumentEditor({
                         ? t(showingDraft ? 'docs.draftSavedAt' : stampKey, { when: relative(lastSavedAt) })
                         : showingDraft ? t('docs.draft') : ''}
             </span>
-            {writable && hasDraft ? <Button size="sm" variant="ghost" disabled={state === 'saving'} onClick={() => setAskingDiscard(true)}>
+            {writable && hasDraft ? <Button size="sm" variant="ghost" disabled={state === 'saving' || draftWriting} onClick={() => openDraftDialog('discard')}>
               {t('docs.discardDraft')}
             </Button> : null}
           </div>
@@ -950,14 +972,14 @@ export default function DocumentEditor({
       <div className="wb-doc-notice">
         {variant === 'page' && readOnly && initialEdit && published?.canEdit ? <MobileEditNotice /> : null}
         {!readOnly && state === 'conflict' ? (
-          <button type="button" className="btn btn-ghost" onClick={() => setAskingReload(true)}>
+          <button type="button" className="btn btn-ghost" onClick={() => openDraftDialog('reload')}>
             {t('docs.reload')}
           </button>
         ) : null}
 
         {reading && (unpublished || writable && hasDraft) ? <div className="wb-doc-unpublished">
           <span>{t(unpublished ? 'docs.neverPublished' : 'docs.savedDraftNotice')}</span>
-          {writable && hasDraft ? <Button size="sm" variant="ghost" disabled={state === 'saving'} onClick={() => setAskingDiscard(true)}>
+          {writable && hasDraft ? <Button size="sm" variant="ghost" disabled={state === 'saving' || draftWriting} onClick={() => openDraftDialog('discard')}>
             {t('docs.discardDraft')}
           </Button> : null}
         </div> : null}
@@ -1125,14 +1147,14 @@ export default function DocumentEditor({
       </Modal>
       <Modal
         open={!readOnly && askingReload}
-        onClose={() => { if (!barrier.current) setAskingReload(false) }}
+        onClose={closeDraftDialog}
         size="sm"
         title={t('docs.conflict')}
         description={t('docs.reloadDescription')}
         footer={<>
-          <Button variant="secondary" disabled={state === 'saving'} onClick={() => setAskingReload(false)}>{t('common.cancel')}</Button>
+          <Button variant="secondary" disabled={state === 'saving'} onClick={closeDraftDialog}>{t('common.cancel')}</Button>
           <Button disabled={state === 'saving'} onClick={() => void reload(true)}>{t('docs.useServerDraft')}</Button>
-          <Button variant="danger" disabled={state === 'saving'} onClick={() => void reload(false)}>{t('docs.usePublished')}</Button>
+          <Button variant="danger" disabled={state === 'saving' || discardChanged} onClick={() => void reload(false)}>{t('docs.usePublished')}</Button>
         </>}
       >{discardProblem || problem ? <p role="alert">{discardProblem || problem}</p> : null}</Modal>
       <Modal
@@ -1147,16 +1169,16 @@ export default function DocumentEditor({
       >{problem ? <p role="alert">{problem}</p> : null}</Modal>
       <Modal
         open={!readOnly && askingDiscard}
-        onClose={closeDiscard}
+        onClose={closeDraftDialog}
         busy={state === 'saving'}
         size="sm"
         title={t('docs.discardTitle')}
         footer={
           <>
-            <Button variant="secondary" disabled={state === 'saving'} onClick={closeDiscard}>
+            <Button variant="secondary" disabled={state === 'saving'} onClick={closeDraftDialog}>
               {t('common.cancel')}
             </Button>
-            <Button variant="danger" loading={state === 'saving'} onClick={() => void discard()}>
+            <Button variant="danger" loading={state === 'saving'} disabled={discardChanged} onClick={() => void discard()}>
               {t('docs.confirmDiscard')}
             </Button>
           </>

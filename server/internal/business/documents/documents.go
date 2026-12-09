@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
@@ -435,12 +436,12 @@ func (s *Service) DraftsOf(ctx context.Context, actor *domain.User) (map[string]
 }
 
 // DiscardDraft throws away the unfinished copy and leaves the page as it was published.
-func (s *Service) DiscardDraft(ctx context.Context, actor *domain.User, slug string) error {
+func (s *Service) DiscardDraft(ctx context.Context, actor *domain.User, slug string, seq int64, updatedAt time.Time) error {
 	doc, err := s.editable(ctx, actor, slug)
 	if err != nil {
 		return err
 	}
-	return translateDocument(s.repo.DeleteDocumentDraft(ctx, doc.ID, actor.ID))
+	return translateDocument(s.repo.DiscardDocumentDraft(ctx, doc.ID, actor.ID, seq, updatedAt))
 }
 
 func (s *Service) Update(ctx context.Context, actor *domain.User, slug string,

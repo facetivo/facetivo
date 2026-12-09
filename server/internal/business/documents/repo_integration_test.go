@@ -85,4 +85,24 @@ func TestCreateDocumentReturnsInsertedPage(t *testing.T) {
 			t.Fatalf("outline returned wrong titles: %+v", titles)
 		}
 	}
+	old, err := repo.GetDocumentDraft(ctx, blank.ID, ownerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer, err := repo.SaveDocumentDraft(ctx, blank.ID, ownerID, "Newer draft", "New body", blank.Version, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.DiscardDocumentDraft(ctx, blank.ID, ownerID, old.Seq, old.UpdatedAt); !errors.Is(err, platformdb.ErrConflict) {
+		t.Fatalf("stale confirmation did not conflict: %v", err)
+	}
+	if err := repo.DiscardDocumentDraft(ctx, blank.ID, ownerID, newer.Seq, newer.UpdatedAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SaveDocumentDraft(ctx, blank.ID, ownerID, "Recreated draft", "New copy", blank.Version, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.DiscardDocumentDraft(ctx, blank.ID, ownerID, old.Seq, old.UpdatedAt); !errors.Is(err, platformdb.ErrConflict) {
+		t.Fatalf("stale confirmation matched a recreated draft: %v", err)
+	}
 }

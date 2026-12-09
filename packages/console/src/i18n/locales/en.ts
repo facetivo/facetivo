@@ -1410,6 +1410,7 @@ export const en = {
   'docs.publishFailed': 'Publishing failed',
   'docs.discardDraft': 'Discard draft',
   'docs.discardTitle': 'Discard this draft?',
+  'docs.discardDraftChanged': 'The draft changed. Close this dialog and review the latest draft before discarding it.',
   'docs.discardBody': 'What you typed will be gone, and the page goes back to what was published.',
   'docs.confirmDiscard': 'Discard draft',
   'docs.discardFirstDraftBody': 'The draft content will be removed and the page will be empty.',
