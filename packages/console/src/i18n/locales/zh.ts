@@ -1109,6 +1109,8 @@ export const zh: Record<MessageKey, string> = {
   'mcp.durationRenewableHint': '连续 30 天未刷新时，授权将失效。',
   'mcp.durationFixedHint': '到期后需要重新授权，刷新令牌不会延长有效期。',
   'mcp.grantExpiresAt': '到期时间',
+  'mcp.grantCreatedAt': '授权时间',
+  'mcp.grantRenews': '自动续期',
   'mcp.noWorkspaces': '没有可授权的工作区。',
   'mcp.noTools': '此工作区没有可授权的工具。',
   'mcp.selectWorkspaceTools': '选择「{name}」中的所有工具',

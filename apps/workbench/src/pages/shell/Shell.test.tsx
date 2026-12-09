@@ -78,31 +78,37 @@ it('keeps the single account entry at the top right and desktop resources in the
   expect(within(rail).getByRole('link', { name: 'Integrations' })).toHaveAttribute('href', '/s/me/integrations')
 })
 
-it('shows the unified MCP URL and lets the account revoke a client grant', async () => {
+it('shows the unified MCP URL and lets the account distinguish and revoke same-name grants', async () => {
+  const user = userEvent.setup()
   const serverUrl = 'https://facetivo.example/api/workbench/mcp'
   const workspace = { id: 'sales', name: 'Sales', tools: [{ name: 'dataset_ask', description: 'Query data', requiresConversation: false }] }
   const grant = {
     id: 'oauth-1', name: 'Codex', createdAt: '2026-01-01T00:00:00Z',
     expiresAt: '2026-01-08T00:00:00Z', fixedExpiration: true, workspaces: [workspace],
   }
-  const list = vi.spyOn(api.mcpGrants, 'list').mockResolvedValue({ serverUrl, items: [grant] })
+  const other = { ...grant, id: 'oauth-2', fixedExpiration: false, workspaces: [{ ...workspace, id: 'support', name: 'Support' }] }
+  const list = vi.spyOn(api.mcpGrants, 'list').mockResolvedValue({ serverUrl, items: [grant, other] })
   const revoke = vi.spyOn(api.mcpGrants, 'revoke').mockImplementation(async () => {
-    list.mockResolvedValue({ serverUrl, items: [] })
+    list.mockResolvedValue({ serverUrl, items: [other] })
   })
   mount('/s/me/doc')
   fireEvent.click(await screen.findByRole('button', { name: 'Account menu' }))
   fireEvent.click(await screen.findByRole('menuitem', { name: 'MCP access' }))
   const access = within(screen.getByRole('dialog', { name: 'MCP access' }))
   expect(await access.findByRole('textbox', { name: 'Server URL' })).toHaveValue(serverUrl)
-  fireEvent.click(access.getByText('Codex'))
-  expect(access.getByText('Sales')).toBeVisible()
-  expect(access.getByText('dataset_ask')).toBeVisible()
+  expect(access.getByText('Sales', { selector: 'summary span' })).toBeVisible()
+  expect(access.getByText('Renews automatically')).toBeVisible()
   expect(within(access.getByText('Expires')).getByRole('time')).toHaveAttribute('datetime', grant.expiresAt)
-  fireEvent.click(access.getByRole('button', { name: 'Revoke access for Codex' }))
+  await user.click(access.getByText('Codex · oauth-1'))
+  expect(access.getAllByText('dataset_ask').some((tool) => tool.closest('details')?.open)).toBe(true)
+  await user.click(access.getByRole('button', { name: 'Revoke access for Codex · oauth-1' }))
   const confirmation = within(await screen.findByRole('dialog', { name: 'Revoke access' }))
+  expect(confirmation.getByText(/Revoke this authorization for Codex · oauth-1/)).toBeVisible()
+  expect(confirmation.getByText('Sales')).toBeVisible()
   expect(revoke).not.toHaveBeenCalled()
   fireEvent.click(confirmation.getByRole('button', { name: 'Revoke access' }))
-  expect(await access.findByText('No MCP clients are authorized.')).toBeVisible()
+  expect(await access.findByRole('button', { name: 'Revoke access for Codex' })).toBeVisible()
+  expect(access.getByText('Support', { selector: 'summary span' })).toBeVisible()
   expect(revoke.mock.calls[0][0]).toBe(grant.id)
 })
 

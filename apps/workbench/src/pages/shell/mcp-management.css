@@ -44,11 +44,11 @@
 
 .mcp-client-list summary {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
   column-gap: 0.375rem;
   min-block-size: 2.5rem;
-  padding-block: 0.375rem;
+  padding-block: 0.625rem;
   font-size: 0.875rem;
   list-style: none;
   overflow-wrap: anywhere;
@@ -63,8 +63,8 @@
   font-weight: 600;
 }
 
-.mcp-client-list summary > svg,
-.mcp-client-list time {
+.mcp-client-list summary > svg {
+  margin-block-start: 0.125rem;
   color: var(--cui-color-text-muted);
 }
 
@@ -77,10 +77,14 @@
   transform: rotate(90deg);
 }
 
-.mcp-client-list time {
-  justify-self: end;
+.mcp-client-meta {
+  display: flex;
+  grid-column: 2;
+  flex-wrap: wrap;
+  gap: 0.125rem 0.75rem;
+  color: var(--cui-color-text-muted);
   font-size: 0.75rem;
-  text-align: end;
+  font-variant-numeric: tabular-nums;
 }
 
 .mcp-client-actions {
@@ -93,10 +97,11 @@
   block-size: 2rem;
 }
 
-.mcp-client-expiration {
-  margin: 0 0 0.375rem 1.25rem;
+.mcp-revoke-scope {
+  margin: 0;
   color: var(--cui-color-text-muted);
-  font-size: 0.75rem;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
 }
 
 .mcp-client-scopes {
@@ -109,6 +114,15 @@
 .mcp-client-scopes dt {
   font-size: 0.8125rem;
   font-weight: 500;
+}
+
+.mcp-grant-created {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.125rem 0.5rem;
+  color: var(--cui-color-text-muted);
+  font-size: 0.75rem;
 }
 
 .mcp-client-scopes ul {
@@ -136,16 +150,4 @@
   gap: 0.5rem;
   color: var(--cui-color-text-muted);
   font-size: 0.875rem;
-}
-
-@media (max-width: 31rem) {
-  .mcp-client-list summary {
-    grid-template-columns: auto minmax(0, 1fr);
-  }
-
-  .mcp-client-list time {
-    grid-column: 2;
-    justify-self: start;
-    text-align: start;
-  }
 }

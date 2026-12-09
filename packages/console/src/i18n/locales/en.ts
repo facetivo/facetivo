@@ -1113,6 +1113,8 @@ export const en = {
   'mcp.durationRenewableHint': 'Access expires after 30 days without a refresh.',
   'mcp.durationFixedHint': 'Refreshes keep the same deadline.',
   'mcp.grantExpiresAt': 'Expires',
+  'mcp.grantCreatedAt': 'Authorized',
+  'mcp.grantRenews': 'Renews automatically',
   'mcp.noWorkspaces': 'No workspaces are available to authorize.',
   'mcp.noTools': 'This workspace has no tools available to authorize.',
   'mcp.selectWorkspaceTools': 'Select all tools in {name}',

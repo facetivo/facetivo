@@ -11,7 +11,7 @@ import './mcp-management.css'
 type Grants = Awaited<ReturnType<typeof api.mcpGrants.list>>
 
 export function MCPAccess({ userId, onClose }: { userId: string, onClose: () => void }) {
-  const { t, errorText, dateTime } = useI18n()
+  const { t, errorText, dateTime, locale } = useI18n()
   const cache = useQueryClient()
   const endpointId = useId()
   const grantsId = useId()
@@ -41,6 +41,18 @@ export function MCPAccess({ userId, onClose }: { userId: string, onClose: () => 
     },
   })
   const data = grants.data
+  const labelFor = (item: Grants['items'][number]) => {
+    const sameName = data?.items.filter(({ id, name }) => id !== item.id && name === item.name)
+    if (!sameName?.length) return item.name
+    const prefix = item.id.slice(0, 8)
+    const suffix = sameName.some(({ id }) => id.startsWith(prefix)) ? item.id : prefix
+    return `${item.name} · ${suffix}`
+  }
+  const names = new Intl.ListFormat(locale, { type: 'conjunction' })
+  const scopeFor = (item: Grants['items'][number]) => names.format(item.workspaces.map(({ id, name }) => id === 'personal' ? t('spaces.personal') : name))
+  const expirationFor = (item: Grants['items'][number]) => item.fixedExpiration
+    ? <>{t('mcp.grantExpiresAt')} <time dateTime={item.expiresAt}>{dateTime(item.expiresAt)}</time></>
+    : t('mcp.grantRenews')
 
   const cancelRevoke = () => { revoke.reset(); setSelected(undefined) }
 
@@ -69,13 +81,17 @@ export function MCPAccess({ userId, onClose }: { userId: string, onClose: () => 
               <details>
                 <summary>
                   <ChevronRightIcon size={14} aria-hidden="true" />
-                  <strong>{item.name}</strong>
-                  <time dateTime={item.createdAt}>{dateTime(item.createdAt)}</time>
+                  <strong>{labelFor(item)}</strong>
+                  <span className="mcp-client-meta">
+                    <span>{scopeFor(item)}</span>
+                    <span>{expirationFor(item)}</span>
+                  </span>
                 </summary>
-                {item.fixedExpiration && <p className="mcp-client-expiration">
-                  {t('mcp.grantExpiresAt')} <time dateTime={item.expiresAt}>{dateTime(item.expiresAt)}</time>
-                </p>}
                 <dl className="mcp-client-scopes">
+                  <div className="mcp-grant-created">
+                    <dt>{t('mcp.grantCreatedAt')}</dt>
+                    <dd><time dateTime={item.createdAt}>{dateTime(item.createdAt)}</time></dd>
+                  </div>
                   {item.workspaces.map((workspace) => <div key={workspace.id}>
                     <dt>{workspace.id === 'personal' ? t('spaces.personal') : workspace.name}</dt>
                     <dd><ul role="list">{workspace.tools.map((tool) => <li key={tool.name}><code>{tool.name}</code></li>)}</ul></dd>
@@ -83,11 +99,11 @@ export function MCPAccess({ userId, onClose }: { userId: string, onClose: () => 
                 </dl>
               </details>
               <div className="mcp-client-actions">
-                <IconButton label={t('mcp.editClientPermissions', { name: item.name })} onClick={(event) => {
+                <IconButton label={t('mcp.editClientPermissions', { name: labelFor(item) })} onClick={(event) => {
                   event.currentTarget.focus()
                   setEditing(item)
                 }}><PencilIcon size={15} /></IconButton>
-                <IconButton label={t('mcp.revokeClient', { name: item.name })} onClick={() => setSelected(item)}>
+                <IconButton label={t('mcp.revokeClient', { name: labelFor(item) })} onClick={() => setSelected(item)}>
                   <TrashIcon size={15} />
                 </IconButton>
               </div>
@@ -96,14 +112,16 @@ export function MCPAccess({ userId, onClose }: { userId: string, onClose: () => 
         </section>
       </div>}
     </Modal>
-    {editing && <MCPGrantPermissions key={editing.id} userId={userId} grantId={editing.id} clientName={editing.name}
+    {editing && <MCPGrantPermissions key={editing.id} userId={userId} grantId={editing.id} clientName={labelFor(editing)}
       onClose={() => setEditing(undefined)} onMissing={() => { removeGrant(editing.id); setEditing(undefined) }}
       onSave={(workspaces) => updateGrant(editing.id, workspaces)} />}
     {selected && <Modal open size="sm" title={t('mcp.revoke')} busy={revoke.isPending}
-      description={t('mcp.revokeConfirm', { name: selected.name })} onClose={cancelRevoke} footer={<>
+      description={t('mcp.revokeConfirm', { name: labelFor(selected) })} onClose={cancelRevoke} footer={<>
         <Button variant="ghost" disabled={revoke.isPending} onClick={cancelRevoke}>{t('common.cancel')}</Button>
         <Button variant="danger" loading={revoke.isPending} onClick={() => revoke.mutate(selected.id)}>{t('mcp.revoke')}</Button>
       </>}>
+      <p className="mcp-revoke-scope">{scopeFor(selected)}</p>
+      <p className="mcp-revoke-scope">{expirationFor(selected)}</p>
       {revoke.error && <p className="field-error" role="alert">{errorText(revoke.error)}</p>}
     </Modal>}
   </>
