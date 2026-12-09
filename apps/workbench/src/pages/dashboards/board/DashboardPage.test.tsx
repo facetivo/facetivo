@@ -192,6 +192,7 @@ it('returns to the board editor without edits and previews changes without savin
   await user.type(name, 'Draft name')
   await user.click(screen.getByRole('button', { name: 'dashboards.previewDraft' }))
   expect(screen.getByRole('heading', { name: 'Draft name' })).toBeVisible()
+  expect(screen.getByText('dashboards.previewingUnsavedDraft')).toBeVisible()
   expect(screen.queryByRole('textbox', { name: 'dashboards.name' })).toBeNull()
   await user.click(screen.getByRole('button', { name: 'dashboards.viewPublished' }))
   expect(screen.getByRole('heading', { name: 'Original' })).toBeVisible()
@@ -199,6 +200,14 @@ it('returns to the board editor without edits and previews changes without savin
   expect(screen.getByRole('textbox', { name: 'dashboards.name' })).toHaveValue('Draft name')
   expect(mocks.publish).not.toHaveBeenCalled()
   expect(mocks.save).not.toHaveBeenCalled()
+})
+
+it('shows the published dashboard and explains the fallback when a preview has no draft', async () => {
+  mount('/s/me/dashboard/test?dashboardMode=preview')
+  expect(await screen.findByText('dashboards.previewUnavailable')).toBeVisible()
+  expect(screen.getByRole('heading', { name: board.name })).toBeVisible()
+  expect(screen.queryByText('dashboards.previewingDraft')).toBeNull()
+  expect(screen.getByRole('button', { name: 'common.edit' })).toBeEnabled()
 })
 
 it('reverts local changes before offering to delete the shared draft', async () => {

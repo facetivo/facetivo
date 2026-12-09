@@ -2839,6 +2839,8 @@ export const en = {
   'dashboards.resumeDraft': 'Resume draft',
   'dashboards.previewDraft': 'Preview draft',
   'dashboards.previewingDraft': 'Draft preview',
+  'dashboards.previewingUnsavedDraft': 'Preview of unsaved changes',
+  'dashboards.previewUnavailable': 'This draft is unavailable in this session. Showing the published dashboard.',
   'dashboards.viewPublished': 'View published',
   'dashboards.continueEditing': 'Continue editing',
   'dashboards.emptyBoardTitle': 'Add the first panel',

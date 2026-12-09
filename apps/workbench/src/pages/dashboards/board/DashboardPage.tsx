@@ -198,13 +198,14 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
   const [mode, setMode] = useState<BoardMode>('read')
   const requestedMode = params.get(modeKey)
   const editingLayout = !readOnly && mode === 'edit' && sharedReady
-  const previewingDraft = !readOnly && mode === 'preview' && sharedReady
   const [arranging, setArranging] = useState(false)
   const [readingSections, setReadingSections] = useState<Record<string, boolean>>({})
   const [panelFilters, setPanelFilters] = useState<Record<string, { key: string; filters: ChartDisplayFilters }>>({})
   const [conflict, setConflict] = useState(false)
   /** Something in the draft is not on the dashboard yet. */
   const [dirty, setDirty] = useState(false)
+  const previewRequested = !readOnly && mode === 'preview' && sharedReady
+  const previewingDraft = previewRequested && Boolean(dirty || shared)
   const showDraft = canAccessDraft && (embedded || unpublished || editingLayout || previewingDraft)
   const visibleBoard = dashboard && !showDraft ? fromBoard(dashboard) : draft
   /** A version on the server that this page has not adopted: somebody else saved. */
@@ -1128,7 +1129,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
         {!unpublished && !embedded ? <Button size="sm" variant="ghost" onClick={() => changeMode('read')}>{t('dashboards.viewPublished')}</Button> : null}
       </> : null}
       <span className="wb-dashboard-draft-label" role="status">
-        {t(previewingDraft ? 'dashboards.previewingDraft' : dirty ? 'dashboards.unsaved' : shared
+        {t(previewingDraft ? dirty ? 'dashboards.previewingUnsavedDraft' : 'dashboards.previewingDraft' : dirty ? 'dashboards.unsaved' : shared
           ? showDraft ? 'dashboards.boardDraftStatus' : 'dashboards.hasDraft' : 'dashboards.editingBoard')}
       </span>
     </div>
@@ -1147,6 +1148,9 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
   return boardPane(heading, actions, <>
     {phone && canAccessDraft && (fromExplore || requestedMode === 'edit' || requestedMode === 'preview') ? <MobileEditNotice /> : null}
     {editToolbar}
+    {previewRequested && !previewingDraft ? <div className="wb-dashboard-inline-status" role="status">
+      {t('dashboards.previewUnavailable')}
+    </div> : null}
       {historyOpen && canAccessVersions ? <VersionHistory<DashboardVersionSummary, DashboardVersion> key={id}
         kind="dashboard" id={id} currentVersion={dashboard.version}
         canRestore={!readOnly && sharedReady && !saving && !reloading} blockedByDraft={Boolean(dirty || shared || conflict || remote)}
