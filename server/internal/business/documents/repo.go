@@ -325,8 +325,12 @@ func (r *Repo) UpdateDocument(ctx context.Context, id string, in DocumentWrite,
 	if err != nil {
 		return nil, err
 	}
-	if in.DraftRevision != nil {
-		if err := discardDocumentDraft(ctx, tx, id, in.ActorID, *in.DraftRevision); err != nil {
+	if in.Title != nil || in.Body != nil {
+		var revision DocumentDraftRevision
+		if in.DraftRevision != nil {
+			revision = *in.DraftRevision
+		}
+		if err := discardDocumentDraft(ctx, tx, id, in.ActorID, revision, true); err != nil {
 			return nil, err
 		}
 	}
@@ -461,7 +465,10 @@ func textOr(value *string) string {
 	return *value
 }
 
-const draftColumns = `document_id, owner_id, title, body, body_sha256, base_version, seq, updated_at`
+// A document can change its slug or audience without publishing new content.
+const draftNeedsReview = `EXISTS (SELECT 1 FROM document_versions v
+	WHERE v.document_id = document_drafts.document_id AND v.version > document_drafts.base_version)`
+const draftColumns = `document_id, owner_id, title, body, body_sha256, base_version, seq, updated_at, ` + draftNeedsReview
 
 func (r *Repo) GetDocumentDraft(ctx context.Context, documentID, ownerID string) (*domain.DocumentDraft, error) {
 	row := r.db.QueryRowContext(ctx,
@@ -472,7 +479,7 @@ func (r *Repo) GetDocumentDraft(ctx context.Context, documentID, ownerID string)
 
 // SaveDocumentDraft serializes draft updates with publication and checks the draft generation.
 func (r *Repo) SaveDocumentDraft(ctx context.Context, documentID, ownerID, title, body string,
-	baseVersion int64, expected DocumentDraftRevision) (*domain.DocumentDraft, error) {
+	baseVersion int64, expected DocumentDraftRevision, rebase bool) (*domain.DocumentDraft, error) {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -495,11 +502,12 @@ func (r *Repo) SaveDocumentDraft(ctx context.Context, documentID, ownerID, title
 			title        = EXCLUDED.title,
 			body         = EXCLUDED.body,
 			body_sha256  = EXCLUDED.body_sha256,
+			base_version = CASE WHEN $9 THEN EXCLUDED.base_version ELSE document_drafts.base_version END,
 			seq          = document_drafts.seq + 1,
 			updated_at   = EXCLUDED.updated_at
 		WHERE document_drafts.seq = $7 AND document_drafts.updated_at = $8
 		RETURNING `+draftColumns,
-		documentID, ownerID, title, body, baseVersion, time.Now().UTC(), expected.Seq, expected.UpdatedAt))
+		documentID, ownerID, title, body, baseVersion, time.Now().UTC(), expected.Seq, expected.UpdatedAt, rebase))
 	if errors.Is(err, platformdb.ErrNotFound) {
 		return nil, platformdb.ErrConflict
 	}
@@ -555,13 +563,13 @@ func (r *Repo) DiscardDocumentDraft(ctx context.Context, documentID, ownerID str
 	if _, err := lockDocumentDraftParent(ctx, tx, documentID); err != nil {
 		return err
 	}
-	if err := discardDocumentDraft(ctx, tx, documentID, ownerID, DocumentDraftRevision{Seq: seq, UpdatedAt: updatedAt}); err != nil {
+	if err := discardDocumentDraft(ctx, tx, documentID, ownerID, DocumentDraftRevision{Seq: seq, UpdatedAt: updatedAt}, false); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func discardDocumentDraft(ctx context.Context, tx *sql.Tx, documentID, ownerID string, revision DocumentDraftRevision) error {
+func discardDocumentDraft(ctx context.Context, tx *sql.Tx, documentID, ownerID string, revision DocumentDraftRevision, publishing bool) error {
 	if revision.Seq == 0 {
 		var exists bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM document_drafts
@@ -574,8 +582,9 @@ func discardDocumentDraft(ctx context.Context, tx *sql.Tx, documentID, ownerID s
 		return nil
 	}
 	result, err := tx.ExecContext(ctx, `DELETE FROM document_drafts
-		WHERE document_id = $1 AND owner_id = $2 AND seq = $3 AND updated_at = $4`,
-		documentID, ownerID, revision.Seq, revision.UpdatedAt)
+		WHERE document_id = $1 AND owner_id = $2 AND seq = $3 AND updated_at = $4
+		AND (NOT $5 OR NOT `+draftNeedsReview+`)`,
+		documentID, ownerID, revision.Seq, revision.UpdatedAt, publishing)
 	if err != nil {
 		return fmt.Errorf("discard document draft: %w", err)
 	}
@@ -589,7 +598,7 @@ func discardDocumentDraft(ctx context.Context, tx *sql.Tx, documentID, ownerID s
 func scanDraft(row scanner) (*domain.DocumentDraft, error) {
 	var item domain.DocumentDraft
 	err := row.Scan(&item.DocumentID, &item.OwnerID, &item.Title, &item.Body, &item.BodySHA256,
-		&item.BaseVersion, &item.Seq, &item.UpdatedAt)
+		&item.BaseVersion, &item.Seq, &item.UpdatedAt, &item.NeedsReview)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, platformdb.ErrNotFound
 	}

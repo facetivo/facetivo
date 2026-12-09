@@ -34,7 +34,7 @@ const published: Document = {
 }
 const draftOf = (body: string, seq = 1): DocumentDraft => ({
   documentId: 'doc', ownerId: 'account-a', title: 'Published', body,
-  bodySha256: `hash-${body}`, seq, baseVersion: 1, updatedAt: '2026-01-02T00:00:00Z',
+  bodySha256: `hash-${body}`, seq, baseVersion: 1, needsReview: false, updatedAt: '2026-01-02T00:00:00Z',
 })
 function deferred<T>() {
   let resolve!: (result: T) => void
@@ -268,6 +268,23 @@ it('conflict reload explicitly adopts the server draft and resets the version fo
   fireEvent.click(screen.getByRole('button', { name: 'docs.publish' }))
   await waitFor(() => expect(update).toHaveBeenCalledWith('doc', { title: 'Published', body: 'server draft', expectedVersion: 2, draftRevision: { seq: 4, updatedAt: draftOf('').updatedAt } }))
   expect(saves).not.toHaveBeenCalled()
+})
+
+it('requires explicit review before an older draft can replace a newer publication', async () => {
+  const latest = { ...published, body: 'New publication by a colleague', version: 2 }
+  const stale = { ...draftOf('Older draft'), needsReview: true }
+  vi.mocked(api.getDocument).mockResolvedValue({ document: latest, draft: stale })
+  const save = vi.spyOn(api, 'saveDraft').mockResolvedValue({ draft: { ...stale, baseVersion: 2, needsReview: false, seq: 2 } })
+  await openEditor()
+  expect(screen.getByRole('button', { name: 'docs.publish' })).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: 'docs.viewPublished' }))
+  expect(await screen.findByText(latest.body)).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'docs.reviewDraft' }))
+  fireEvent.click(screen.getByRole('button', { name: 'docs.reviewedDraft' }))
+  fireEvent.click(screen.getByRole('button', { name: 'docs.confirmReviewedDraft' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'docs.publish' })).toBeEnabled())
+  expect(save).toHaveBeenCalledExactlyOnceWith('doc', { title: stale.title, body: stale.body, expectedVersion: 2,
+    draftRevision: { seq: stale.seq, updatedAt: stale.updatedAt }, rebaseDraft: true })
 })
 
 it('session run consent and denial are isolated by account without inheriting legacy unscoped storage', () => {

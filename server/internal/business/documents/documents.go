@@ -77,6 +77,7 @@ type DocumentInput struct {
 
 	ExpectedVersion int64                  `json:"expectedVersion"`
 	DraftRevision   *DocumentDraftRevision `json:"draftRevision"`
+	RebaseDraft     bool                   `json:"rebaseDraft"`
 }
 
 type DocumentDraftRevision struct {
@@ -337,6 +338,9 @@ func (s *Service) SaveDraft(ctx context.Context, actor *domain.User, slug string
 	if in.ExpectedVersion <= 0 || !in.DraftRevision.valid() {
 		return nil, httpx.ValidationError(map[string]string{"draftRevision": "Read the published page and its draft before saving."})
 	}
+	if in.RebaseDraft && in.DraftRevision.Seq == 0 {
+		return nil, httpx.ValidationError(map[string]string{"draftRevision": "Choose a saved draft to review."})
+	}
 	title := doc.Title
 	if in.Title != nil {
 		title = strings.TrimSpace(*in.Title)
@@ -355,7 +359,7 @@ func (s *Service) SaveDraft(ctx context.Context, actor *domain.User, slug string
 			"body": fmt.Sprintf("a page is at most %d characters", maxDocumentBodyRunes),
 		})
 	}
-	draft, err := s.repo.SaveDocumentDraft(ctx, doc.ID, actor.ID, title, body, in.ExpectedVersion, *in.DraftRevision)
+	draft, err := s.repo.SaveDocumentDraft(ctx, doc.ID, actor.ID, title, body, in.ExpectedVersion, *in.DraftRevision, in.RebaseDraft)
 	if err != nil {
 		return nil, translateDocument(err)
 	}
@@ -430,7 +434,7 @@ func (s *Service) WriteWorkingCopy(ctx context.Context, actor *domain.User, slug
 		})
 	}
 	draft, err := s.repo.SaveDocumentDraft(ctx, doc.ID, actor.ID, title, body, previous.Version,
-		DocumentDraftRevision{Seq: previous.Seq, UpdatedAt: previous.UpdatedAt})
+		DocumentDraftRevision{Seq: previous.Seq, UpdatedAt: previous.UpdatedAt}, false)
 	if err != nil {
 		return nil, translateDocument(err)
 	}

@@ -1328,6 +1328,7 @@ export const workbenchApi = {
   // Autosave uses the same published version and draft revision the editor is working from.
   saveDraft: async (id: string, payload: {
     title: string; body: string; expectedVersion: number; draftRevision: NonNullable<DocumentPayload['draftRevision']>
+    rebaseDraft?: boolean
   }) => {
     const saved = await workbenchRequest<{ draft: DocumentDraft }>(
       `/documents/${encodeURIComponent(id)}/draft`,

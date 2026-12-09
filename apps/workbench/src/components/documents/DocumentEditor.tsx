@@ -237,6 +237,8 @@ export default function DocumentEditor({
       draftRevision: { seq: snapshot?.draftSeq ?? 0, updatedAt: snapshot?.draftUpdatedAt },
     }
   }, [])
+  const [reviewedVersion, setReviewedVersion] = useState<ReturnType<typeof draftWriteVersion> | null>(null)
+  const needsReview = page.data?.draft?.needsReview === true
 
   // A callback ref, not an effect: the first render is the loading shell, and a `useEffect` would
   // have attached the watcher to a node that is replaced the moment the page arrives — leaving the
@@ -332,17 +334,18 @@ export default function DocumentEditor({
     }
   }, [draftWriteVersion, recoveryKey])
 
-  const writeDraft = useCallback((): Promise<boolean> => {
+  const writeDraft = useCallback((confirmed?: NonNullable<typeof reviewedVersion>): Promise<boolean> => {
     const epoch = writeEpoch.current
     const write = writes.current.then(async () => {
-      if (readOnlyNow.current || epoch !== writeEpoch.current || barrier.current || discardOpen.current || conflicted.current || !dirty.current) return !dirty.current
+      if (readOnlyNow.current || epoch !== writeEpoch.current || barrier.current || discardOpen.current || conflicted.current) return false
+      if (!confirmed && !dirty.current) return true
       const sent = { ...latest.current }
       pendingWrites.current += 1
       setDraftWriting(true)
       setPublicationFailed(false)
       try {
-        const expected = draftWriteVersion()
-        const { draft: saved } = await api.saveDraft(id, { ...sent, ...expected })
+        const expected = confirmed ?? draftWriteVersion()
+        const { draft: saved } = await api.saveDraft(id, { ...sent, ...expected, ...(confirmed ? { rebaseDraft: true } : {}) })
         void client.invalidateQueries({ queryKey: ['documents', 'library'] })
         setDraftAt(saved.updatedAt)
         setHasDraft(true)
@@ -405,7 +408,7 @@ export default function DocumentEditor({
   }, [draftWriteVersion, id])
 
   const publish = useCallback(async () => {
-    if (reading || !hasDraft || barrier.current || state === 'conflict') return
+    if (reading || !hasDraft || barrier.current || state === 'conflict' || needsReview) return
     barrier.current = 'publish'
     setPublicationFailed(false)
     writeEpoch.current += 1
@@ -447,7 +450,7 @@ export default function DocumentEditor({
     })
     writes.current = operation
     if (await operation && dirty.current) queueDraft()
-  }, [client, draftWriteVersion, errorText, hasDraft, onSaved, id, state, markDirty, queueDraft, reading, returnToReading])
+  }, [client, draftWriteVersion, errorText, hasDraft, onSaved, id, state, markDirty, needsReview, queueDraft, reading, returnToReading])
 
   // The conversation and its artifact share a window. Only the editor receiving the shortcut may act.
   const ownsShortcut = useCallback((event: KeyboardEvent) => {
@@ -883,7 +886,7 @@ export default function DocumentEditor({
             {t(hasDraft ? 'docs.quitEditing' : 'docs.backToReading')}
           </Button>
           <Button size="sm" variant="primary" onClick={() => void publish()}
-            disabled={!hasDraft || state === 'saving' || state === 'conflict'}
+            disabled={!hasDraft || state === 'saving' || state === 'conflict' || needsReview}
             title={t(hasDraft ? 'docs.publishHint' : 'docs.publishNothing')}>
             {t(barrier.current === 'publish' ? 'docs.saving' : publicationFailed && state === 'failed' ? 'docs.retryPublish' : 'docs.publish')}
           </Button>
@@ -977,6 +980,15 @@ export default function DocumentEditor({
             {t('docs.reload')}
           </button>
         ) : null}
+        {!reading && needsReview && state !== 'conflict' ? <div className="wb-doc-unpublished">
+          <span role="status">{t('docs.draftNeedsReview')}</span>
+          <Button size="sm" variant="ghost" disabled={draftWriting || state === 'saving'} onClick={() => void leaveEditing()}>
+            {t('docs.viewPublished')}
+          </Button>
+          <Button size="sm" disabled={draftWriting || state === 'saving'} onClick={() => setReviewedVersion(draftWriteVersion())}>
+            {t('docs.reviewedDraft')}
+          </Button>
+        </div> : null}
 
         {reading && (unpublished || writable && hasDraft) ? <div className="wb-doc-unpublished">
           <span>{t(unpublished ? 'docs.neverPublished' : 'docs.savedDraftNotice')}</span>
@@ -1146,6 +1158,23 @@ export default function DocumentEditor({
           </p>)
         )}
       </Modal>
+      <Modal
+        open={!readOnly && reviewedVersion !== null}
+        busy={draftWriting}
+        onClose={() => { if (!draftWriting) setReviewedVersion(null) }}
+        size="sm"
+        title={t('docs.reviewedDraft')}
+        description={t('docs.reviewedDraftHint')}
+        footer={<>
+          <Button disabled={draftWriting} onClick={() => setReviewedVersion(null)}>{t('common.cancel')}</Button>
+          <Button variant="primary" loading={draftWriting} disabled={state === 'conflict'} onClick={async () => {
+            if (!reviewedVersion) return
+            window.clearTimeout(draftTimer.current)
+            await writeDraft(reviewedVersion)
+            setReviewedVersion(null)
+          }}>{t('docs.confirmReviewedDraft')}</Button>
+        </>}
+      />
       <Modal
         open={!readOnly && askingReload}
         onClose={closeDraftDialog}

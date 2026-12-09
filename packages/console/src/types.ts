@@ -893,6 +893,7 @@ export interface DocumentDraft {
   /** The digest of `body`, written with it. A page is allowed to run by body, not by address. */
   bodySha256: string
   baseVersion: number
+  needsReview: boolean
   /** The order of the writes to this draft, counting from 1: a newer number is newer text. */
   seq: number
   updatedAt: string

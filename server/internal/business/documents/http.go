@@ -209,6 +209,7 @@ type draftMeta struct {
 	Title       string    `json:"title"`
 	BodySHA256  string    `json:"bodySha256"`
 	BaseVersion int64     `json:"baseVersion"`
+	NeedsReview bool      `json:"needsReview"`
 	Seq         int64     `json:"seq"`
 	UpdatedAt   time.Time `json:"updatedAt"`
 }
@@ -217,7 +218,7 @@ func draftMetaOf(draft *domain.DocumentDraft) draftMeta {
 	return draftMeta{
 		DocumentID: draft.DocumentID, OwnerID: draft.OwnerID, Title: draft.Title,
 		BodySHA256: draft.BodySHA256, BaseVersion: draft.BaseVersion, Seq: draft.Seq,
-		UpdatedAt: draft.UpdatedAt,
+		UpdatedAt: draft.UpdatedAt, NeedsReview: draft.NeedsReview,
 	}
 }
 

@@ -66,10 +66,10 @@ func TestCreateDocumentReturnsInsertedPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.SaveDocumentDraft(ctx, blank.ID, ownerID, "Draft report", "Report body", blank.Version, DocumentDraftRevision{}); err != nil {
+	if _, err := repo.SaveDocumentDraft(ctx, blank.ID, ownerID, "Draft report", "Report body", blank.Version, DocumentDraftRevision{}, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.SaveDocumentDraft(ctx, second.ID, ownerID, "Unpublished rename", body, second.Version, DocumentDraftRevision{}); err != nil {
+	if _, err := repo.SaveDocumentDraft(ctx, second.ID, ownerID, "Unpublished rename", body, second.Version, DocumentDraftRevision{}, false); err != nil {
 		t.Fatal(err)
 	}
 	for _, view := range []struct{ user, expectedTitle string }{{ownerID, "Draft report"}, {readerID, blank.Title}} {
@@ -89,12 +89,12 @@ func TestCreateDocumentReturnsInsertedPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	newer, err := repo.SaveDocumentDraft(ctx, blank.ID, ownerID, "Newer draft", "New body", blank.Version, DocumentDraftRevision{Seq: old.Seq, UpdatedAt: old.UpdatedAt})
+	newer, err := repo.SaveDocumentDraft(ctx, blank.ID, ownerID, "Newer draft", "New body", blank.Version, DocumentDraftRevision{Seq: old.Seq, UpdatedAt: old.UpdatedAt}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	stale := DocumentDraftRevision{Seq: old.Seq, UpdatedAt: old.UpdatedAt}
-	if _, err := repo.SaveDocumentDraft(ctx, blank.ID, ownerID, "Stale edit", body, blank.Version, stale); !errors.Is(err, platformdb.ErrConflict) {
+	if _, err := repo.SaveDocumentDraft(ctx, blank.ID, ownerID, "Stale edit", body, blank.Version, stale, false); !errors.Is(err, platformdb.ErrConflict) {
 		t.Fatalf("stale editor overwrote a newer draft: %v", err)
 	}
 	if _, err := repo.UpdateDocument(ctx, blank.ID, DocumentWrite{ActorID: ownerID, Body: &body, DraftRevision: &stale}, blank.Version); !errors.Is(err, platformdb.ErrConflict) {
@@ -109,13 +109,36 @@ func TestCreateDocumentReturnsInsertedPage(t *testing.T) {
 	if err := repo.DiscardDocumentDraft(ctx, blank.ID, ownerID, newer.Seq, newer.UpdatedAt); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.SaveDocumentDraft(ctx, blank.ID, ownerID, "Deleted draft", body, blank.Version, stale); !errors.Is(err, platformdb.ErrConflict) {
+	if _, err := repo.SaveDocumentDraft(ctx, blank.ID, ownerID, "Deleted draft", body, blank.Version, stale, false); !errors.Is(err, platformdb.ErrConflict) {
 		t.Fatalf("stale editor recreated a discarded draft: %v", err)
 	}
-	if _, err := repo.SaveDocumentDraft(ctx, blank.ID, ownerID, "Recreated draft", "New copy", blank.Version, DocumentDraftRevision{}); err != nil {
+	if _, err := repo.SaveDocumentDraft(ctx, blank.ID, ownerID, "Recreated draft", "New copy", blank.Version, DocumentDraftRevision{}, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := repo.DiscardDocumentDraft(ctx, blank.ID, ownerID, old.Seq, old.UpdatedAt); !errors.Is(err, platformdb.ErrConflict) {
 		t.Fatalf("stale confirmation matched a recreated draft: %v", err)
+	}
+	newBody := "The newest publication"
+	published, err := repo.UpdateDocument(ctx, second.ID, DocumentWrite{ActorID: readerID, Body: &newBody}, second.Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := repo.GetDocumentDraft(ctx, second.ID, ownerID)
+	if err != nil || !held.NeedsReview {
+		t.Fatalf("draft should require review of the newer publication: %+v %v", held, err)
+	}
+	revision := DocumentDraftRevision{Seq: held.Seq, UpdatedAt: held.UpdatedAt}
+	for _, draftRevision := range []*DocumentDraftRevision{&revision, nil} {
+		if _, err := repo.UpdateDocument(ctx, second.ID, DocumentWrite{ActorID: ownerID, Body: &body, DraftRevision: draftRevision}, published.Version); !errors.Is(err, platformdb.ErrConflict) {
+			t.Fatalf("older draft replaced published content: %v", err)
+		}
+	}
+	reviewed, err := repo.SaveDocumentDraft(ctx, second.ID, ownerID, held.Title, held.Body, published.Version, revision, true)
+	if err != nil || reviewed.NeedsReview || reviewed.BaseVersion != published.Version {
+		t.Fatalf("review should keep the draft against the latest publication: %+v %v", reviewed, err)
+	}
+	if _, err := repo.UpdateDocument(ctx, second.ID, DocumentWrite{ActorID: ownerID, Body: &body,
+		DraftRevision: &DocumentDraftRevision{Seq: reviewed.Seq, UpdatedAt: reviewed.UpdatedAt}}, published.Version); err != nil {
+		t.Fatalf("explicitly reviewed draft could not be published: %v", err)
 	}
 }
