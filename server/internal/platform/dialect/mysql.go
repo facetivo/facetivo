@@ -40,11 +40,10 @@ var mysql = Dialect{
 			}
 			return sliced(expression, at.Layout, grain)
 		case datasource.TypeNumber:
-			divisor, ok := divisorOf(at.EpochUnit)
-			if !ok {
-				return "", false
+			if at.Layout != "" {
+				return roundCalendarNumber(expression, "mysql", at, grain, mysqlTrunc)
 			}
-			moment, ok := inZone("from_unixtime("+expression+" / "+divisor+")", "mysql", at)
+			moment, ok := epochMoment(expression, "mysql", at)
 			if !ok {
 				return "", false
 			}

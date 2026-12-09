@@ -39,6 +39,12 @@ func MomentOf(column domain.DatasetColumn) Moment {
 	}
 	if layout, ok := bag["layout"].(string); ok {
 		at.Layout = layout
+		if column.DataType == datasource.TypeNumber && layout != "" {
+			at.Zone = column.TimeZone()
+			if at.Zone == "" {
+				at.Zone = "UTC"
+			}
+		}
 	}
 	if unit, ok := bag["unit"].(string); ok {
 		at.EpochUnit = unit

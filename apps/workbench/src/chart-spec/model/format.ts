@@ -186,6 +186,23 @@ export function label(value: unknown): string {
   return midnight ? stamp[1] : `${stamp[1]} ${stamp[2]}`
 }
 
+/** Use the full value when shortening time labels would merge distinct chart categories. */
+export function categoryLabels(values: unknown[]): (value: unknown) => string {
+  const firstByLabel = new Map<string, string>()
+  const ambiguous = new Set<string>()
+  for (const value of values) {
+    const raw = cell(value)
+    const short = label(raw)
+    const first = firstByLabel.get(short)
+    if (first === undefined) firstByLabel.set(short, raw)
+    else if (first !== raw) ambiguous.add(short)
+  }
+  return (value) => {
+    const short = label(value)
+    return ambiguous.has(short) ? cell(value) : short
+  }
+}
+
 /** A big number is shortened rather than wrapped. */
 export function tick(value: number): string {
   const size = Math.abs(value)

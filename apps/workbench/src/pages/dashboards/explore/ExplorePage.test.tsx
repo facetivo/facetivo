@@ -3,10 +3,11 @@ import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { beforeEach, expect, it, vi } from 'vitest'
-import type { Dashboard } from '@console/types'
+import type { Dashboard, DatasetColumnShape } from '@console/types'
 import { ThemeProvider } from '@console/state/theme'
 import type { ComponentProps } from 'react'
 import type ChartCard from '../../../chart-spec/render/ChartCard'
+import { ROW_COUNT } from '../../../chart-spec/model/field'
 import { dashboardDrafts } from '../../../state/dashboardDraft'
 import { buildQuestion, emptyForm, figure } from '../model/dashboard'
 import { ExplorePage } from './ExplorePage'
@@ -39,6 +40,108 @@ function mount(panel = true) {
   ], { initialEntries: [`/s/me/dashboard/explore-test/explore${panel ? '/panel' : ''}`] })
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ThemeProvider><RouterProvider router={router} /></ThemeProvider></QueryClientProvider>)
 }
+
+const partitionTime: DatasetColumnShape = { name: 'partition_time', type: 'number', show: true, filter: true, aggregate: false,
+  time: true, format: { kind: 'layout', layout: '2006010215' } }
+
+function temporalPanel(rows: string[], sqlFunctions?: { name: string; signature: string }[],
+  column = partitionTime, values = ['2026-12-08', '2026-12-09']) {
+  const source = { ...emptyForm('orders'), rows, measures: [ROW_COUNT], filters: [
+    { field: column.name, op: 'range' as const, values },
+  ] }
+  const panel = { ...board.body.panels[0], question: buildQuestion(source), viz: figure(source), filters: source.filters }
+  mocks.dashboard.mockResolvedValue({ dashboard: { ...board, body: { ...board.body, panels: [panel] } } })
+  mocks.shape.mockResolvedValue({ sqlFunctions, dataset: { slug: 'orders', name: 'Orders', defaultLocale: 'en',
+    resultMode: 'aggregate', measures: [], columns: [column] } })
+  return panel
+}
+
+it('only offers time bucketing when the dataset supports it and keeps relative filters on local tables', async () => {
+  const user = userEvent.setup()
+  temporalPanel([partitionTime.name], [{ name: 'count', signature: 'count(*)' }])
+  mount()
+  await screen.findByTestId('preview-result')
+  const canvas = within(document.getElementById('wb-explore-preview')!)
+  await user.click(await canvas.findByRole('button', { name: partitionTime.name }))
+  expect(screen.queryByRole('menuitemradio', { name: 'dashboards.grainHour' })).toBeNull()
+  await user.keyboard('{Escape}')
+  const filters = within(screen.getByRole('group', { name: 'dashboards.conditions' }))
+  await user.click(filters.getByRole('button', { name: /partition_time/ }))
+  const dialog = within(screen.getByRole('dialog', { name: 'dashboards.editCondition' }))
+  await user.selectOptions(dialog.getByRole('combobox', { name: 'dashboards.filterOp' }), 'last')
+  expect(dialog.getByRole('option', { name: 'dashboards.lastDay' })).toHaveValue('now-24h')
+})
+
+it('keeps a saved time grain intact and lets local-table panels remove it explicitly', async () => {
+  const user = userEvent.setup()
+  const panel = temporalPanel([`${partitionTime.name}@hour`], [{ name: 'count', signature: 'count(*)' }])
+  mount()
+  await screen.findByTestId('preview-result')
+  expect(mocks.chart.mock.calls.at(-1)?.[0].panel.question).toEqual(panel.question)
+  const canvas = within(document.getElementById('wb-explore-preview')!)
+  await user.click(await canvas.findByRole('button', { name: partitionTime.name }))
+  expect(screen.queryByRole('menuitemradio', { name: 'dashboards.grainHour' })).toBeNull()
+  await user.click(screen.getByRole('menuitemradio', { name: 'dashboards.grainRaw' }))
+  expect(mocks.chart.mock.calls.at(-1)?.[0].panel.question.select[0].expr).toEqual({ kind: 'column', name: partitionTime.name })
+})
+
+it('offers hourly buckets on datasets that can truncate time', async () => {
+  const user = userEvent.setup()
+  temporalPanel([partitionTime.name], [{ name: 'date_trunc', signature: 'date_trunc(grain, time)' }])
+  mount()
+  await screen.findByTestId('preview-result')
+  const canvas = within(document.getElementById('wb-explore-preview')!)
+  await user.click(await canvas.findByRole('button', { name: partitionTime.name }))
+  await user.click(screen.getByRole('menuitemradio', { name: 'dashboards.grainHour' }))
+  expect(mocks.chart.mock.calls.at(-1)?.[0].panel.question.select[0].expr).toEqual({ kind: 'column', name: partitionTime.name, grain: 'hour' })
+})
+
+it('keeps a saved day bound until edited and accepts a timed start within a whole-day end', async () => {
+  const user = userEvent.setup()
+  const panel = temporalPanel([partitionTime.name])
+  mount()
+  await screen.findByTestId('preview-result')
+  const openCondition = async () => {
+    const filters = within(screen.getByRole('group', { name: 'dashboards.conditions' }))
+    await user.click(filters.getByRole('button', { name: /partition_time/ }))
+    return within(screen.getByRole('dialog', { name: 'dashboards.editCondition' }))
+  }
+
+  let dialog = await openCondition()
+  expect(dialog.getByLabelText('dashboards.from', { selector: 'input' })).toHaveValue('2026-12-08')
+  expect(dialog.getByLabelText('dashboards.to', { selector: 'input' })).toHaveValue('2026-12-09')
+  await user.click(dialog.getByRole('checkbox', { name: 'dashboards.to · dashboards.filterIncludeTime' }))
+  expect(dialog.getByText('dashboards.filterWholeDayPending')).toBeVisible()
+  await user.click(dialog.getByRole('button', { name: 'dashboards.apply' }))
+  expect(mocks.chart.mock.calls.at(-1)?.[0].fixedFilters).toEqual(panel.filters)
+
+  dialog = await openCondition()
+  await user.click(dialog.getByRole('checkbox', { name: 'dashboards.from · dashboards.filterIncludeTime' }))
+  const from = dialog.getByLabelText('dashboards.from', { selector: 'input' })
+  expect(from).toHaveAttribute('type', 'datetime-local')
+  fireEvent.change(from, { target: { value: '2026-12-09T06:00' } })
+  await user.click(dialog.getByRole('button', { name: 'dashboards.apply' }))
+  expect(mocks.chart.mock.calls.at(-1)?.[0].fixedFilters).toEqual([
+    { field: partitionTime.name, op: 'range', values: ['2026-12-09T06:00', '2026-12-09'] },
+  ])
+})
+
+it('retains saved native timestamp offsets and leaves ordering to the backend', async () => {
+  const user = userEvent.setup()
+  const column: DatasetColumnShape = { ...partitionTime, type: 'instant', format: undefined }
+  const values = ['2026-12-09T09:00:00+08:00', '2026-12-09T02:00:00Z']
+  const panel = temporalPanel([column.name], undefined, column, values)
+  mount()
+  await screen.findByTestId('preview-result')
+  const filters = within(screen.getByRole('group', { name: 'dashboards.conditions' }))
+  await user.click(filters.getByRole('button', { name: /partition_time/ }))
+  const dialog = within(screen.getByRole('dialog', { name: 'dashboards.editCondition' }))
+  expect(dialog.getByLabelText('dashboards.from', { selector: 'input' })).toHaveValue(values[0])
+  expect(dialog.getByLabelText('dashboards.to', { selector: 'input' })).toHaveValue(values[1])
+  await user.click(dialog.getByRole('button', { name: 'dashboards.apply' }))
+  expect(screen.queryByRole('dialog', { name: 'dashboards.editCondition' })).toBeNull()
+  expect(mocks.chart.mock.calls.at(-1)?.[0].fixedFilters).toEqual(panel.filters)
+})
 
 const panelTitle = () => within(screen.getByRole('group', { name: 'dashboards.panelTitle' })).getByRole('textbox', { name: 'English' })
 

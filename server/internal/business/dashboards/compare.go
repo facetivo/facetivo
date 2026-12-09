@@ -10,6 +10,8 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/business/data"
 	"github.com/facetivo/facetivo/server/internal/domain"
+	"github.com/facetivo/facetivo/server/internal/platform/datasource"
+	"github.com/facetivo/facetivo/server/internal/platform/queryplan"
 )
 
 // Year-on-year and period-on-period are computed here, not stored anywhere.
@@ -42,7 +44,7 @@ type compareSpec struct {
 	Kinds []string `json:"kinds"`
 }
 
-// comparePeriod is a half-open span: From is included, To is not.
+// comparePeriod gives the displayed boundaries of a period.
 type comparePeriod struct {
 	From string `json:"from"`
 	To   string `json:"to"`
@@ -63,8 +65,10 @@ type compareResult struct {
 // span is a resolved period, with how it was written: a period of whole days is written back as
 // days, and a moment as a moment, so a date column is compared with dates.
 type span struct {
-	from, to time.Time
-	dateOnly bool
+	from, to                   time.Time
+	dateOnly                   bool
+	fromExclusive, toInclusive bool
+	fromClock, toClock         bool
 }
 
 func (s span) period() comparePeriod {
@@ -72,10 +76,10 @@ func (s span) period() comparePeriod {
 }
 
 func writeMoment(at time.Time, dateOnly bool) string {
-	if dateOnly {
-		return at.Format("2006-01-02")
+	if dateOnly && at.Hour() == 0 && at.Minute() == 0 && at.Second() == 0 && at.Nanosecond() == 0 {
+		return at.Format(time.DateOnly)
 	}
-	return at.Format("2006-01-02 15:04:05")
+	return at.Format(panelDateTimeLayout)
 }
 
 var momentLayouts = []struct {
@@ -114,119 +118,133 @@ func readMoment(value any, loc *time.Location) (time.Time, bool, bool) {
 	return time.Time{}, false, false
 }
 
+func readComparisonMoment(value any, loc *time.Location, storage queryplan.Moment) (time.Time, bool, bool) {
+	if moment, day, ok := readMoment(value, loc); ok {
+		return moment.In(loc), day, true
+	}
+	text := fmt.Sprint(value)
+	if storage.Layout != "" {
+		clock := panelLocation(storage.Zone, "")
+		if moment, err := time.ParseInLocation(storage.Layout, text, clock); err == nil && moment.Format(storage.Layout) == text {
+			return moment.In(loc), false, true
+		}
+	}
+	if storage.DataType == datasource.TypeNumber && storage.EpochUnit != "" {
+		ticks, err := strconv.ParseInt(text, 10, 64)
+		if err == nil {
+			switch storage.EpochUnit {
+			case "s":
+				return time.Unix(ticks, 0).In(loc), false, true
+			case "ms":
+				return time.UnixMilli(ticks).In(loc), false, true
+			case "us":
+				return time.UnixMicro(ticks).In(loc), false, true
+			case "ns":
+				return time.Unix(0, ticks).In(loc), false, true
+			}
+		}
+	}
+	return time.Time{}, false, false
+}
+
 // currentSpan reads the period the panel is showing off the conditions on its time column: a
 // board's date filter, a panel's own span, a moving `last` window. The two ends are read
-// independently and the result is half-open, whatever the conditions wrote.
-func currentSpan(conditions []panelCondition, field string, now time.Time, loc *time.Location) (span, bool) {
+// independently and take the intersection, preserving the inclusion of an exact timestamp.
+func currentSpan(conditions []panelCondition, field string, now time.Time, loc *time.Location, storage queryplan.Moment) (span, bool) {
 	var out span
-	var hasFrom, hasTo bool
-	step := func(at time.Time, dateOnly bool) time.Time {
-		if dateOnly {
-			return at.AddDate(0, 0, 1)
+	var fromDay, toDay bool
+	lower := func(at time.Time, dateOnly, exclusive, clock bool) {
+		if out.from.IsZero() || at.After(out.from) || at.Equal(out.from) && exclusive && !out.fromExclusive {
+			out.from, fromDay, out.fromExclusive, out.fromClock = at, dateOnly, exclusive, clock
 		}
-		return at.Add(time.Second)
+	}
+	upper := func(at time.Time, dateOnly, inclusive, clock bool) {
+		if out.to.IsZero() || at.Before(out.to) || at.Equal(out.to) && !inclusive && out.toInclusive {
+			out.to, toDay, out.toInclusive, out.toClock = at, dateOnly, inclusive, clock
+		}
 	}
 	for _, one := range conditions {
 		if strings.TrimSpace(one.Field) != field || len(one.Values) == 0 {
 			continue
 		}
-		if one.Op == "last" {
-			unit, count, ok := movedBy(one.Values[0])
-			if !ok {
-				continue
+		unit, count, moving := movedBy(one.Values[0])
+		if moving && (one.Op == "last" || one.Op == domain.OpGte) {
+			clock := now
+			if storage.DataType == datasource.TypeDate || storage.Zone != "" || storage.Layout != "" || storage.EpochUnit != "" {
+				clock = clock.In(panelLocation(storage.Zone, ""))
 			}
-			out.from, hasFrom = moveBack(now, unit, count), true
-			out.to, hasTo = now, true
-			out.dateOnly = false
+			lower(queryplan.ClockStep{Unit: unit, Count: -count}.Apply(clock).In(loc), false, false, true)
+			if one.Op == "last" {
+				upper(now, false, true, true)
+			}
 			continue
 		}
-		first, dateOnly, ok := readMoment(one.Values[0], loc)
-		if !ok {
-			continue
+		first, dateOnly, ok := readComparisonMoment(one.Values[0], loc, storage)
+		if !ok && (one.Op != "range" || one.Values[0] != "") {
+			return span{}, false
 		}
 		switch one.Op {
 		case domain.OpGte:
-			out.from, hasFrom, out.dateOnly = first, true, dateOnly
+			lower(first, dateOnly, false, false)
 		case domain.OpGt:
-			out.from, hasFrom, out.dateOnly = step(first, dateOnly), true, dateOnly
+			lower(first, dateOnly, true, false)
 		case domain.OpLt:
-			out.to, hasTo = first, true
-			out.dateOnly = out.dateOnly || (dateOnly && !hasFrom)
+			upper(first, dateOnly, false, false)
 		case domain.OpLte:
-			out.to, hasTo = step(first, dateOnly), true
+			upper(first, dateOnly, true, false)
 		case "range":
-			out.from, hasFrom, out.dateOnly = first, true, dateOnly
-			if len(one.Values) > 1 {
-				if last, lastDateOnly, ok := readMoment(one.Values[1], loc); ok {
-					// `between` includes its upper end; the span written back does not.
-					out.to, hasTo = step(last, lastDateOnly), true
+			if ok {
+				lower(first, dateOnly, false, false)
+			}
+			if len(one.Values) > 1 && one.Values[1] != "" {
+				last, lastDateOnly, ok := readComparisonMoment(one.Values[1], loc, storage)
+				if !ok {
+					return span{}, false
+				}
+				if lastDateOnly {
+					upper(last.AddDate(0, 0, 1), true, false, false)
+				} else {
+					upper(last, false, true, false)
 				}
 			}
 		case "", domain.OpEq:
-			out.from, hasFrom, out.dateOnly = first, true, dateOnly
-			out.to, hasTo = step(first, dateOnly), true
+			lower(first, dateOnly, false, false)
+			if dateOnly && (storage.DataType == "" || storage.DataType == datasource.TypeDate) {
+				upper(first.AddDate(0, 0, 1), true, false, false)
+			} else {
+				upper(first, dateOnly, true, false)
+			}
+		default:
+			// Without a single interval, comparing earlier periods would drop a user filter.
+			return span{}, false
 		}
 	}
-	if !hasFrom {
+	if out.from.IsZero() {
 		return span{}, false
 	}
-	if !hasTo {
+	if out.to.IsZero() {
 		// A span with no end runs to the end of today: "since the first" means up to now.
-		if out.dateOnly {
+		if fromDay {
 			day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
-			out.to = day.AddDate(0, 0, 1)
+			upper(day.AddDate(0, 0, 1), true, false, false)
 		} else {
-			out.to = now
+			upper(now, false, true, true)
 		}
 	}
-	if !out.to.After(out.from) {
+	out.dateOnly = fromDay && toDay
+	if out.to.Before(out.from) || out.to.Equal(out.from) && (out.fromExclusive || !out.toInclusive) {
 		return span{}, false
 	}
 	return out, true
 }
 
-func moveBack(now time.Time, unit string, count int) time.Time {
-	switch unit {
-	case "hour":
-		return now.Add(-time.Duration(count) * time.Hour)
-	case "week":
-		return now.AddDate(0, 0, -7*count)
-	case "month":
-		return now.AddDate(0, -count, 0)
-	}
-	return now.AddDate(0, 0, -count)
-}
-
 // shiftGrain moves a moment by whole buckets of a grain. A week is seven days and a quarter is
 // three months, so a bucket lands on the bucket it is compared with.
 func shiftGrain(at time.Time, grain string, count int) time.Time {
-	switch grain {
-	case "hour":
-		return at.Add(time.Duration(count) * time.Hour)
-	case "week":
-		return at.AddDate(0, 0, 7*count)
-	case "month":
-		return addMonths(at, count)
-	case "quarter":
-		return addMonths(at, 3*count)
-	case "year":
-		return addMonths(at, 12*count)
+	if !domain.IsGrain(grain) {
+		grain = domain.GrainDay
 	}
-	return at.AddDate(0, 0, count)
-}
-
-// addMonths moves a moment by calendar months and keeps it in the month it lands in: the 31st of
-// March a month back is the last day of February, not the 3rd of March, and the 29th of February
-// a year back is the 28th. `AddDate` normalises an overflowing day into the month after.
-func addMonths(at time.Time, months int) time.Time {
-	year, month, day := at.Date()
-	first := time.Date(year, month, 1, at.Hour(), at.Minute(), at.Second(), at.Nanosecond(), at.Location())
-	landed := first.AddDate(0, months, 0)
-	last := landed.AddDate(0, 1, -1).Day()
-	if day > last {
-		day = last
-	}
-	return landed.AddDate(0, 0, day-1)
+	return queryplan.ClockStep{Unit: grain, Count: count}.Apply(at)
 }
 
 // yearBack moves a moment a year back. A week is compared with the same weekday a year ago — 52
@@ -236,16 +254,16 @@ func yearBack(at time.Time, grain string) time.Time {
 	if grain == "week" {
 		return at.AddDate(0, 0, -364)
 	}
-	return addMonths(at, -12)
+	return shiftGrain(at, domain.GrainYear, -1)
 }
 
 // wholeMonths is how many calendar months a span covers, when it starts and ends on the first of a
 // month. A month is compared with the month before, not with the 30 days before.
 func wholeMonths(s span) (int, bool) {
 	startOfMonth := func(at time.Time) bool {
-		return at.Day() == 1 && at.Hour() == 0 && at.Minute() == 0 && at.Second() == 0
+		return at.Day() == 1 && at.Hour() == 0 && at.Minute() == 0 && at.Second() == 0 && at.Nanosecond() == 0
 	}
-	if !startOfMonth(s.from) || !startOfMonth(s.to) {
+	if s.fromExclusive || s.toInclusive || !startOfMonth(s.from) || !startOfMonth(s.to) {
 		return 0, false
 	}
 	months := (s.to.Year()-s.from.Year())*12 + int(s.to.Month()) - int(s.from.Month())
@@ -255,30 +273,39 @@ func wholeMonths(s span) (int, bool) {
 // previousSpan is the period a kind of comparison reads, and the shift that lines a bucket of the
 // current period up with its bucket in that period.
 func previousSpan(current span, kind, grain string, grouped bool) (span, func(time.Time) time.Time) {
+	earlier := current
+	move := func(back func(time.Time) time.Time) (span, func(time.Time) time.Time) {
+		earlier.from, earlier.to = back(current.from), back(current.to)
+		return earlier, back
+	}
 	switch kind {
 	case compareYoY:
 		back := func(at time.Time) time.Time { return yearBack(at, grain) }
-		return span{from: back(current.from), to: back(current.to), dateOnly: current.dateOnly}, back
+		return move(back)
 	}
 	// Period on period. A panel grouped by time compares each bucket with the bucket before it, so
 	// the period moves back one bucket; a panel that folds the period into one row compares the
 	// whole period with the one of the same length right before it.
-	if grouped {
+	if grouped || current.from.Equal(current.to) {
 		back := func(at time.Time) time.Time { return shiftGrain(at, grain, -1) }
-		return span{from: back(current.from), to: back(current.to), dateOnly: current.dateOnly}, back
+		return move(back)
 	}
+	earlier.to, earlier.toInclusive, earlier.toClock = current.from, current.fromExclusive, current.fromClock
 	if months, ok := wholeMonths(current); ok {
-		back := func(at time.Time) time.Time { return addMonths(at, -months) }
-		return span{from: back(current.from), to: current.from, dateOnly: current.dateOnly}, back
+		back := func(at time.Time) time.Time { return shiftGrain(at, domain.GrainMonth, -months) }
+		earlier.from = back(current.from)
+		return earlier, back
 	}
 	length := current.to.Sub(current.from)
 	if current.dateOnly {
 		days := int(math.Round(length.Hours() / 24))
 		back := func(at time.Time) time.Time { return at.AddDate(0, 0, -days) }
-		return span{from: back(current.from), to: current.from, dateOnly: true}, back
+		earlier.from = back(current.from)
+		return earlier, back
 	}
 	back := func(at time.Time) time.Time { return at.Add(-length) }
-	return span{from: back(current.from), to: current.from}, back
+	earlier.from = back(current.from)
+	return earlier, back
 }
 
 // withoutTime is the conditions that do not read the time column: the period is replaced, not
@@ -295,17 +322,34 @@ func withoutTime(conditions []panelCondition, field string) []panelCondition {
 }
 
 func spanConditions(field string, s span) []panelCondition {
-	period := s.period()
+	boundary := func(at time.Time, op string, clock bool) panelCondition {
+		value := at.Format(time.RFC3339Nano)
+		if s.dateOnly && at.Format(time.TimeOnly) == "00:00:00" && at.Nanosecond() == 0 {
+			value = at.Format(time.DateOnly)
+		}
+		out := panelCondition{Field: field, Op: op, Values: []string{value}}
+		if clock {
+			out.clock = &at
+		}
+		return out
+	}
+	fromOp, toOp := domain.OpGte, domain.OpLt
+	if s.fromExclusive {
+		fromOp = domain.OpGt
+	}
+	if s.toInclusive {
+		toOp = domain.OpLte
+	}
 	return []panelCondition{
-		{Field: field, Op: domain.OpGte, Values: []string{period.From}},
-		{Field: field, Op: domain.OpLt, Values: []string{period.To}},
+		boundary(s.from, fromOp, s.fromClock),
+		boundary(s.to, toOp, s.toClock),
 	}
 }
 
 // align lines the rows of the period before up with the current rows: same keys, and — for a panel
 // grouped by time — the bucket the current one is compared with.
 func align(current, previous *domain.QueryResult, keys []string, timeKey string,
-	back func(time.Time) time.Time, loc *time.Location) [][]any {
+	back func(time.Time) time.Time, loc *time.Location, storage queryplan.Moment) [][]any {
 	if current == nil {
 		return nil
 	}
@@ -338,14 +382,14 @@ func align(current, previous *domain.QueryResult, keys []string, timeKey string,
 			if at < 0 || at >= len(row) {
 				return "", false
 			}
-			moment, _, ok := readMoment(row[at], loc)
+			moment, _, ok := readComparisonMoment(row[at], loc, storage)
 			if !ok {
 				return "", false
 			}
 			if shift {
 				moment = back(moment)
 			}
-			parts = append(parts, moment.Format(time.RFC3339))
+			parts = append(parts, moment.Format(time.RFC3339Nano))
 		}
 		return strings.Join(parts, "\x00"), true
 	}
@@ -392,8 +436,24 @@ func (s *Service) compareStructuredPanel(ctx context.Context, actor *domain.User
 	ctx = data.WithDataDefinitionSnapshot(ctx)
 	bounds := panelConditions(panel.Filters, conditions)
 	field := strings.TrimSpace(spec.TimeField)
-	return comparePeriods(spec, panel.TimeZone, bounds, now, func(period *span) (*domain.QueryResult, error) {
-		if period == nil {
+	zone := panel.TimeZone
+	var storage queryplan.Moment
+	if field != "" {
+		decl, err := s.declarations.Describe(ctx, actor, panel.Dataset, groupID)
+		if err != nil {
+			return nil, err
+		}
+		if column, _, ok := filterableField(decl, field); ok {
+			storage = queryplan.MomentOf(column)
+			storage.Zone = column.TimeZone()
+			if zone == "" {
+				zone = storage.Zone
+			}
+		}
+	}
+	return comparePeriods(spec, zone, bounds, now, storage, func(period *span, earlier bool) (*domain.QueryResult, error) {
+		if !earlier {
+			// The primary answer is the panel as saved, including open ends and native SQL clocks.
 			return s.queryStructuredPanel(ctx, actor, groupID, panel, conditions)
 		}
 		window := append(withoutTime(bounds, field), spanConditions(field, *period)...)
@@ -403,9 +463,10 @@ func (s *Service) compareStructuredPanel(ctx context.Context, actor *domain.User
 	})
 }
 
-// comparePeriods calculates and aligns the periods. Its reader receives nil for an unbounded read.
-func comparePeriods(spec compareSpec, timezone string, bounds []panelCondition, now time.Time,
-	query func(*span) (*domain.QueryResult, error)) (*compareResult, error) {
+// comparePeriods calculates and aligns the periods. Its reader receives nil for an unbounded read
+// and can choose how to execute the current period separately from shifted periods.
+func comparePeriods(spec compareSpec, timezone string, bounds []panelCondition, now time.Time, storage queryplan.Moment,
+	query func(period *span, earlier bool) (*domain.QueryResult, error)) (*compareResult, error) {
 	loc := time.UTC
 	if zone := strings.TrimSpace(timezone); zone != "" {
 		if found, err := time.LoadLocation(zone); err == nil {
@@ -414,7 +475,7 @@ func comparePeriods(spec compareSpec, timezone string, bounds []panelCondition, 
 	}
 	now = now.In(loc)
 	plain := func(reason string) (*compareResult, error) {
-		result, err := query(nil)
+		result, err := query(nil, false)
 		if err != nil {
 			return nil, err
 		}
@@ -434,7 +495,7 @@ func comparePeriods(spec compareSpec, timezone string, bounds []panelCondition, 
 	if len(kinds) == 0 {
 		return plain("kind")
 	}
-	current, ok := currentSpan(bounds, field, now, loc)
+	current, ok := currentSpan(bounds, field, now, loc, storage)
 	if !ok {
 		return plain("range")
 	}
@@ -446,7 +507,7 @@ func comparePeriods(spec compareSpec, timezone string, bounds []panelCondition, 
 	timeKey := strings.TrimSpace(spec.TimeKey)
 	grouped := timeKey != ""
 
-	answer, err := query(&current)
+	answer, err := query(&current, false)
 	if err != nil {
 		return nil, err
 	}
@@ -461,12 +522,12 @@ func comparePeriods(spec compareSpec, timezone string, bounds []panelCondition, 
 	}
 	for _, kind := range kinds {
 		earlier, back := previousSpan(current, kind, grain, grouped)
-		before, err := query(&earlier)
+		before, err := query(&earlier, true)
 		if err != nil {
 			return nil, err
 		}
 		result.Periods[kind] = earlier.period()
-		result.Previous[kind] = align(answer, before, keys, timeKey, back, loc)
+		result.Previous[kind] = align(answer, before, keys, timeKey, back, loc, storage)
 	}
 	return result, nil
 }

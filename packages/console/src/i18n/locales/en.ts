@@ -3009,6 +3009,8 @@ export const en = {
   'dashboards.removeCondition': 'Remove condition',
   'dashboards.removeConditionValue': 'Remove {value}',
   'dashboards.conditionValue': 'Value',
+  'dashboards.filterIncludeTime': 'Include time',
+  'dashboards.filterWholeDayPending': 'Using {date} until you enter a date and time.',
   'dashboards.compareYoY': 'Same period last year',
   'dashboards.comparePrevious': 'Previous period',
   'dashboards.totalsSum': 'Total',

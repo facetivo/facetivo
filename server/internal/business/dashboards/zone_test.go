@@ -45,9 +45,8 @@ func TestPanelZoneMovesTheFilterConstant(t *testing.T) {
 		{datasource.TypeDateTime, "2026-11-03", "2026-11-02 16:00:00"},
 		{datasource.TypeDateTime, "2026-11-03 08:30:00", "2026-11-03 00:30:00"},
 		{datasource.TypeDateTime, "US", "US"}, // not a moment: left alone
-		// An instant carries its own zone in the value, a day has no hours to shift, and a slice of
-		// text is not a moment at all. Whatever is declared for them is not a clock to move into.
-		{datasource.TypeInstant, "2026-11-03", "2026-11-03"},
+		{datasource.TypeInstant, "2026-11-03", "2026-11-03T00:00:00+08:00"},
+		// Native dates and ordinary text retain their date or text value.
 		{datasource.TypeDate, "2026-11-03", "2026-11-03"},
 		{datasource.TypeText, "2026-11-03", "2026-11-03"},
 	}
@@ -61,7 +60,7 @@ func TestPanelZoneMovesTheFilterConstant(t *testing.T) {
 	// wrote the value down.
 	bare := domain.DatasetColumn{Name: "ordered_on", DataType: datasource.TypeDateTime,
 		NativeType: "timestamp without time zone", Temporal: true}
-	if got := inPanelZone("2026-11-03", bare, "Asia/Shanghai"); got != "2026-11-03" {
+	if got := inPanelZone("2026-11-03", bare, "Asia/Shanghai"); got != "2026-11-03 00:00:00" {
 		t.Errorf("an undeclared column was moved: %q", got)
 	}
 }
@@ -131,8 +130,8 @@ func TestAMovingBoundaryStaysTheSameWords(t *testing.T) {
 			{Field: "ordered_on", Op: "last", Values: []string{span}},
 		}
 		where, _ := panelPredicates(panel, conditions, decl, nil)
-		if len(where) != 1 || where[0].Op != domain.OpGte || where[0].Args[1].Fn != "date_sub" ||
-			where[0].Args[1].Args[2].Fn != "now" {
+		if len(where) != 2 || where[0].Op != domain.OpGte || where[0].Args[1].Fn != "date_sub" ||
+			where[0].Args[1].Args[2].Fn != "now" || where[1].Op != domain.OpLte || where[1].Args[1].Fn != "now" {
 			t.Fatalf("%s: produced %+v", span, where)
 		}
 		again, _ := panelPredicates(panel, conditions, decl, nil)

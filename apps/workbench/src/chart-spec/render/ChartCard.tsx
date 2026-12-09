@@ -8,7 +8,7 @@ import { useI18n } from '@console/i18n'
 import { Modal } from '@console/components/ui'
 import { ApiError, workbenchApi as api } from '@console/lib/api'
 import type { DatasetAnswer, DatasetShape, PanelCompareAnswer, PanelFilter, QueryFilter } from '@console/types'
-import { change, figure, formatFor, label, pointsText } from '../model/format'
+import { categoryLabels, change, figure, formatFor, pointsText } from '../model/format'
 import { Number as NumberView } from './Number'
 import { Cell, ChangeText, KIND_TEXT, scaleVars, Table, TOTALS_TEXT } from './Table'
 import type { ChartPanel, ChartViz, PanelFormat } from '../model/spec'
@@ -822,7 +822,16 @@ function read(
   if (missing !== undefined) return { missing }
 
   const at = (name: string) => answer.columns.indexOf(name)
-  const name = (value: unknown) => label(value)
+  const labelsByColumn = new Map<number, (value: unknown) => string>()
+  const labelColumn = (column: number) => {
+    const existing = labelsByColumn.get(column)
+    if (existing) return existing
+    const label = categoryLabels(answer.rows.map((row) => row[column]))
+    labelsByColumn.set(column, label)
+    return label
+  }
+  const xi = at(x)
+  const name = (value: unknown) => labelColumn(xi)(value)
   const number = (value: unknown) => {
     // A cell that is not a number is a gap, not a zero: zero would be a statement the answer never
     // made.
@@ -898,7 +907,7 @@ function read(
         shape: 'boxes',
         name: panel.labels?.[median] ? headers[3] : undefined,
         boxes: answer.rows.map((row) => ({
-          name: name(row[0]),
+          name: labelColumn(0)(row[0]),
           stats: [1, 2, 3, 4, 5].map((at) => number(row[at]) ?? 0) as [
             number,
             number,
@@ -940,18 +949,21 @@ function read(
     for (const row of answer.rows) {
       const value = number(row[yi])
       if (value === null) continue
-      paths.push([x, ...levels].map((key) => name(row[at(key)])))
+      paths.push([x, ...levels].map((key) => {
+        const column = at(key)
+        return labelColumn(column)(row[column])
+      }))
       values.push(value)
     }
     return { drawn: { shape: 'hierarchy', nodes: tree(paths, values) } }
   }
 
-  const xi = at(x)
-  if (viz.split) {
-    const si = at(viz.split)
+  const si = at(viz.split ?? '')
+  const splitName = viz.split ? labelColumn(si) : undefined
+  if (splitName) {
     const pairs = new Set<string>()
     for (const row of answer.rows) {
-      const pair = JSON.stringify([name(row[xi]), name(row[si])])
+      const pair = JSON.stringify([name(row[xi]), splitName(row[si])])
       if (pairs.has(pair)) return { duplicateGroups: true }
       pairs.add(pair)
     }
@@ -959,23 +971,21 @@ function read(
 
   // A pivot is the one drawing that takes several numbers: each gets its own band of columns.
   if (viz.kind === 'pivot') {
-    if (!viz.split) return { needsSplit: true }
-    const si = at(viz.split)
-    const ri = at(x)
+    if (!splitName) return { needsSplit: true }
     const rows: string[] = []
     const columns: string[] = []
     for (const row of answer.rows) {
-      const name = label(row[ri])
-      const column = label(row[si])
-      if (!rows.includes(name)) rows.push(name)
+      const category = name(row[xi])
+      const column = splitName(row[si])
+      if (!rows.includes(category)) rows.push(category)
       if (!columns.includes(column)) columns.push(column)
     }
     const width = columns.length * numbers.length
     const cells: (number | null)[] = new Array(rows.length * width).fill(null)
     const origin: (number | null)[] = new Array(rows.length * width).fill(null)
     answer.rows.forEach((row, source) => {
-      const riAt = rows.indexOf(label(row[ri]))
-      const ciAt = columns.indexOf(label(row[si]))
+      const riAt = rows.indexOf(name(row[xi]))
+      const ciAt = columns.indexOf(splitName(row[si]))
       numbers.forEach((one, mi) => {
         cells[riAt * width + ciAt * numbers.length + mi] = number(row[at(one.key)])
         origin[riAt * width + ciAt * numbers.length + mi] = source
@@ -998,18 +1008,17 @@ function read(
   if (viz.kind === 'heatmap' || viz.kind === 'sankey') {
     // Without the column that cuts it there is one row and no grid: say so rather than draw a fan
     // of sixty days into a single box.
-    if (!viz.split) return { needsSplit: true }
-    const si = at(viz.split)
+    if (!splitName) return { needsSplit: true }
     const yi = at(numbers[0].key)
     const rows: string[] = []
     const columns: string[] = []
     const cells = new Map<string, number | null>()
     for (const row of answer.rows) {
-      const name = label(row[xi])
-      const column = label(row[si])
-      if (!rows.includes(name)) rows.push(name)
+      const category = name(row[xi])
+      const column = splitName(row[si])
+      if (!rows.includes(category)) rows.push(category)
       if (!columns.includes(column)) columns.push(column)
-      cells.set(`${name}\u0000${column}`, number(row[yi]))
+      cells.set(`${category}\u0000${column}`, number(row[yi]))
     }
     const grid = rows.flatMap((name) => columns.map((column) => cells.get(`${name}\u0000${column}`) ?? null))
     return { drawn: { shape: 'matrix', rows, columns, cells: grid, kind: viz.kind } }
@@ -1054,13 +1063,12 @@ function read(
   }
 
   // A split creates one series per group and measure. Keep the source row for comparisons.
-  if (viz.split) {
-    const si = at(viz.split)
+  if (splitName) {
     const categories = new Set<string>()
     const groups = new Map<string, Map<string, number>>()
     answer.rows.forEach((row, index) => {
       const category = name(row[xi])
-      const group = name(row[si])
+      const group = splitName(row[si])
       categories.add(category)
       const groupedRows = groups.get(group) ?? new Map<string, number>()
       groupedRows.set(category, index)

@@ -40,21 +40,21 @@ const (
 // Expr is built only after resolving the input expression. Failure identifies the input location
 // for an operation whose dialect cannot lower it.
 type Expr struct {
-	Op        Operation
-	Name      string
-	Qualifier string
-	Value     string
-	Type      string
-	Types     []string
-	Args      []*Expr
-	Filter    *Expr
-	Moment    Moment
-	Shifts    []TimeShift
-	Precision int
-	Scale     int
-	Distinct  bool
-	Window    *WindowSpec
-	Failure   Failure `json:"-"`
+	Op         Operation
+	Name       string
+	Qualifier  string
+	Value      string
+	Type       string
+	Types      []string
+	Args       []*Expr
+	Filter     *Expr
+	Moment     Moment
+	ClockSteps []ClockStep
+	Precision  int
+	Scale      int
+	Distinct   bool
+	Window     *WindowSpec
+	Failure    Failure `json:"-"`
 }
 
 type WindowSpec struct {

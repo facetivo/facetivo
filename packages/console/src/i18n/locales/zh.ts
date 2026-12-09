@@ -2979,6 +2979,8 @@ export const zh: Record<MessageKey, string> = {
   'dashboards.removeCondition': '移除条件',
   'dashboards.removeConditionValue': '移除 {value}',
   'dashboards.conditionValue': '值',
+  'dashboards.filterIncludeTime': '指定时间',
+  'dashboards.filterWholeDayPending': '输入日期和时间前，仍使用 {date}。',
   'dashboards.compareYoY': '同比',
   'dashboards.comparePrevious': '环比',
   'dashboards.totalsSum': '合计',

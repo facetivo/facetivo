@@ -522,6 +522,38 @@ func TestEveryEngineReadsEveryGrain(t *testing.T) {
 	}
 }
 
+func TestPackedCalendarNumbersUseCompleteDates(t *testing.T) {
+	for _, sample := range []struct {
+		layout string
+		suffix string
+	}{
+		{"2006", "0101000000"},
+		{"200601", "01000000"},
+		{"20060102", "000000"},
+		{"2006010215", "0000"},
+		{"200601021504", "00"},
+		{"20060102150405", ""},
+	} {
+		t.Run(sample.layout, func(t *testing.T) {
+			for _, engine := range []datasource.Engine{datasource.PostgreSQL, datasource.MySQL, datasource.StarRocks, datasource.Doris, datasource.ClickHouse} {
+				written, _ := For(engine)
+				sql, ok := written.Round("partition_time", Moment{DataType: datasource.TypeNumber, Layout: sample.layout}, domain.GrainHour)
+				suffix := sample.suffix
+				if engine == datasource.PostgreSQL {
+					suffix += "+00:00"
+				}
+				if !ok || !strings.Contains(sql, quote(suffix)) {
+					t.Fatalf("%s failed to complete %s: %s", engine, sample.layout, sql)
+				}
+				numerical := Moment{DataType: datasource.TypeNumber, Layout: "2006-01-02"}
+				if sql, ok := written.Round("partition_time", numerical, domain.GrainHour); ok {
+					t.Fatalf("%s accepted a numeric layout with separators: %s", engine, sql)
+				}
+			}
+		})
+	}
+}
+
 func TestCollectionFunctionTranslations(t *testing.T) {
 	cases := []struct {
 		name string

@@ -278,6 +278,10 @@ value looks, so declaring a column needs no second language. The same field cove
 and an integer one — `20060102` on a `varchar` is a string of that shape, on a `bigint` it is the
 number with those digits.
 
+For an hourly integer partition, declare `2006010215`. A dashboard can filter it by a fixed date
+range or a relative window such as the last 24 hours, then group and sort by hour. Relative windows
+on layout and epoch columns use the declared storage time zone, or UTC if no zone is declared.
+
 Write a typed boundary such as `partition_day >= DATE '2026-11-15'`. The compiler encodes the
 constant using the column's layout or epoch unit. An integer partition stored as `YYYYMMDD` therefore
 compares directly to `20261115`. The predicate leaves the column bare so the engine can prune
@@ -290,10 +294,9 @@ If a boundary cannot be represented at the column's precision, the query asks fo
 boundary. For example, a monthly partition can be compared to the first day of a month. Publish a
 sortable physical column when a dataset needs chronological range filtering on other layouts.
 
-Grouping by a grain is the one place an expression is unavoidable — `substr(day, 1, 7)` for a month
-of a `YYYY-MM-DD` string, `yyyymmdd / 100` for a month of an integer. That is accepted because it
-sits in `SELECT` and `GROUP BY`, where no index was going to help anyway. Putting it in `WHERE`
-would be the mistake this section exists to prevent.
+For grouping, `date_trunc('hour', partition_time)` reads compact numeric layouts from
+`2006` through `20060102150405` as calendar dates and returns a time bucket. The generated
+`WHERE` still compares the stored value directly, so an hourly query can prune partitions.
 
 ## Measures
 

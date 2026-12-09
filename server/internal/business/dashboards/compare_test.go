@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
+	"github.com/facetivo/facetivo/server/internal/platform/queryplan"
 )
 
 // A comparison is the same question over a different span of time. These cases are the spans: how
@@ -25,7 +26,7 @@ func TestTheBoardsDateFilterIsThePeriod(t *testing.T) {
 		{Field: "ordered_at", Op: "gte", Values: []string{"2026-11-07"}},
 		{Field: "ordered_at", Op: "lt", Values: []string{"2026-11-14"}},
 		{Field: "region", Op: "in", Values: []string{"east"}},
-	}, "ordered_at", now, time.UTC)
+	}, "ordered_at", now, time.UTC, queryplan.Moment{})
 	if !ok {
 		t.Fatal("a bounded period was not read")
 	}
@@ -38,20 +39,20 @@ func TestASpanIncludesItsLastDayAndOpenEndsRunToToday(t *testing.T) {
 	now := day("2026-11-14").Add(10 * time.Hour)
 	got, ok := currentSpan([]panelCondition{
 		{Field: "d", Op: "range", Values: []string{"2026-11-01", "2026-11-07"}},
-	}, "d", now, time.UTC)
+	}, "d", now, time.UTC, queryplan.Moment{})
 	if !ok || got.period().To != "2026-11-08" {
 		t.Fatalf("a between was not read as half-open: %+v %v", got.period(), ok)
 	}
 	got, ok = currentSpan([]panelCondition{{Field: "d", Op: "gte", Values: []string{"2026-11-10"}}},
-		"d", now, time.UTC)
+		"d", now, time.UTC, queryplan.Moment{})
 	if !ok || got.period().To != "2026-11-15" {
 		t.Fatalf("an open end did not run to the end of today: %+v", got.period())
 	}
 	if _, ok := currentSpan([]panelCondition{{Field: "d", Op: "lt", Values: []string{"2026-11-10"}}},
-		"d", now, time.UTC); ok {
+		"d", now, time.UTC, queryplan.Moment{}); ok {
 		t.Fatal("a span with no start was accepted")
 	}
-	if _, ok := currentSpan(nil, "d", now, time.UTC); ok {
+	if _, ok := currentSpan(nil, "d", now, time.UTC, queryplan.Moment{}); ok {
 		t.Fatal("nothing at all was read as a period")
 	}
 }
@@ -59,7 +60,7 @@ func TestASpanIncludesItsLastDayAndOpenEndsRunToToday(t *testing.T) {
 func TestAMovingWindowIsReadFromNow(t *testing.T) {
 	now := day("2026-11-14").Add(10 * time.Hour)
 	got, ok := currentSpan([]panelCondition{{Field: "d", Op: "last", Values: []string{"now-7d"}}},
-		"d", now, time.UTC)
+		"d", now, time.UTC, queryplan.Moment{})
 	if !ok || !got.from.Equal(now.AddDate(0, 0, -7)) || !got.to.Equal(now) {
 		t.Fatalf("a moving window was read as %+v", got)
 	}
@@ -126,7 +127,7 @@ func TestALeapDayAndAMonthsEndStayInTheirMonth(t *testing.T) {
 	if got := shiftGrain(day("2026-05-31"), "quarter", -1); !got.Equal(day("2026-02-28")) {
 		t.Fatalf("the 31st of May a quarter back is %s", got)
 	}
-	if got := addMonths(day("2026-01-15"), 1); !got.Equal(day("2026-02-15")) {
+	if got := shiftGrain(day("2026-01-15"), "month", 1); !got.Equal(day("2026-02-15")) {
 		t.Fatalf("an ordinary day moved to %s", got)
 	}
 }
@@ -141,7 +142,7 @@ func TestARowFindsTheRowWithTheSameKeys(t *testing.T) {
 		Columns: []string{"spend", "region"},
 		Rows:    [][]any{{"60", "west"}, {"100", "east"}},
 	}
-	got := align(current, previous, []string{"region"}, "", nil, time.UTC)
+	got := align(current, previous, []string{"region"}, "", nil, time.UTC, queryplan.Moment{})
 	if len(got) != 3 || got[0][1] != "100" || got[1][1] != "60" || got[2] != nil {
 		t.Fatalf("rows were lined up as %v", got)
 	}
@@ -166,7 +167,7 @@ func TestABucketFindsTheBucketItIsComparedWith(t *testing.T) {
 		},
 	}
 	back := func(at time.Time) time.Time { return at.AddDate(0, 0, -1) }
-	got := align(current, previous, []string{"day"}, "day", back, time.UTC)
+	got := align(current, previous, []string{"day"}, "day", back, time.UTC, queryplan.Moment{})
 	if got[0] == nil || got[0][1] != "8" || got[1] == nil || got[1][1] != "10" {
 		t.Fatalf("buckets were lined up as %v", got)
 	}

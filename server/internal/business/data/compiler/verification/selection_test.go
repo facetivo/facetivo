@@ -383,8 +383,8 @@ func TestMoments(t *testing.T) {
 		{"text month", "day", "month", "substr(to_char(created_at, 'YYYY-MM-DD'), 1, 7)"},
 		{"text year", "day", "year", "substr(to_char(created_at, 'YYYY-MM-DD'), 1, 4)"},
 		// An instant is a number until it is read as a time, and the unit is the column's.
-		{"epoch month", "epoch", "month", "date_trunc('month', to_timestamp(epoch / 1000))"},
-		{"epoch hour", "epoch", "hour", "date_trunc('hour', to_timestamp(epoch / 1000))"},
+		{"epoch month", "epoch", "month", "date_trunc('month', to_timestamp((CAST(epoch AS numeric) - mod(mod(CAST(epoch AS numeric), 1000) + 1000, 1000)) / 1000))"},
+		{"epoch hour", "epoch", "hour", "date_trunc('hour', to_timestamp((CAST(epoch AS numeric) - mod(mod(CAST(epoch AS numeric), 1000) + 1000, 1000)) / 1000))"},
 		// A date and a time of day are moments with part of the calendar already missing.
 		{"date month", "born_on", "month", "date_trunc('month', born_on)"},
 		{"date quarter", "born_on", "quarter", "date_trunc('quarter', born_on)"},

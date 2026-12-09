@@ -90,10 +90,10 @@ func (r *resolver) analyzeShift(e domain.Expr, path string, inside bool) (expres
 	}
 	if value.plan.Op == queryplan.ClockLiteral {
 		if shift, ok := timeShift(fn, unit, e.Args[1]); ok {
-			clock := *value.plan
-			clock.Shifts = append(append([]queryplan.TimeShift(nil), clock.Shifts...), shift)
-			value.plan, value.countable, value.precedence = &clock, false, 100
-			return value, true
+			return stepClock(value, shift), true
+		}
+		if value.plan.Moment.Layout != "" || value.plan.Moment.EpochUnit != "" {
+			return r.error(path+".args[1]", "use a whole-number offset from 0 to 100000 for a stored time boundary")
 		}
 	}
 	sql := operation(path, "this database cannot move a time by the "+unit, queryplan.Call, fn, syntaxWord(unit), operand(amount, 50, false), value.plan)
@@ -141,6 +141,9 @@ func (r *resolver) analyzeToDate(e domain.Expr, path string, inside bool) (expre
 	if !ok {
 		return expression{}, false
 	}
+	if value.plan.Op == queryplan.ClockLiteral {
+		return stepClock(value, queryplan.ClockStep{Unit: domain.GrainDay, Truncate: true}), true
+	}
 	sql := operation(path, "this database has no way to take the day of a time", queryplan.Call, "to_date", value.plan)
 	out := value
 	out.plan, out.returns, out.countable, out.precedence = sql, datasource.TypeDate, false, 100
@@ -163,6 +166,9 @@ func (r *resolver) analyzeGrain(e domain.Expr, path string, inside bool) (expres
 	if !ok {
 		return expression{}, false
 	}
+	if value.plan.Op == queryplan.ClockLiteral && e.Zone == "" {
+		return stepClock(value, queryplan.ClockStep{Unit: unit.Value, Truncate: true}), true
+	}
 	if value.field != nil {
 		column := value.field.column
 		if !column.Temporal || !grainFits(column, unit.Value) {
@@ -177,7 +183,9 @@ func (r *resolver) analyzeGrain(e domain.Expr, path string, inside bool) (expres
 			return r.error(path, "a text value has no layout to read at a grain: give the column the "+
 				"grain instead, or hold the moment as a time")
 		case datasource.TypeNumber:
-			return r.error(path, "a number carries no unit here, so it cannot be read at a grain")
+			if value.moment.Layout == "" {
+				return r.error(path, "a number carries no unit here, so it cannot be read at a grain")
+			}
 		default:
 			return r.error(path, fmt.Sprintf("%q is not a time", value.returns))
 		}
@@ -197,30 +205,41 @@ func (r *resolver) analyzeGrain(e domain.Expr, path string, inside bool) (expres
 		// A bucket is a reading of the clock it was cut in — the target zone when one was named, the
 		// value's own otherwise — and it is a timestamp: a day gains the hours it did not have, and
 		// an epoch gains a date.
-		held := at.Zone
-		if at.Target != "" {
-			held = at.Target
-		}
-		out.returns, out.moment = datasource.TypeDateTime, queryplan.Moment{DataType: datasource.TypeDateTime, Zone: held}
+		out.returns, out.moment = datasource.TypeDateTime, bucketMoment(at)
 	}
 	return out, true
+}
+
+func bucketMoment(at queryplan.Moment) queryplan.Moment {
+	zone := at.Zone
+	if at.Target != "" {
+		zone = at.Target
+	}
+	return queryplan.Moment{DataType: datasource.TypeDateTime, Zone: zone}
 }
 
 // movedMoment moves a moment by a fixed amount — the whole arithmetic a window does. It is Go's
 // calendar rather than the engine's so that the answer is the same everywhere: a month is a month,
 // not thirty days.
-func timeShift(fn, unit string, count domain.Expr) (queryplan.TimeShift, bool) {
+func stepClock(value expression, step queryplan.ClockStep) expression {
+	clock := *value.plan
+	clock.ClockSteps = append(append([]queryplan.ClockStep(nil), clock.ClockSteps...), step)
+	value.plan, value.countable, value.precedence = &clock, false, 100
+	return value
+}
+
+func timeShift(fn, unit string, count domain.Expr) (queryplan.ClockStep, bool) {
 	if count.Kind != domain.ExprLiteral || count.Type != datasource.TypeNumber {
-		return queryplan.TimeShift{}, false
+		return queryplan.ClockStep{}, false
 	}
 	value, err := strconv.Atoi(strings.TrimSpace(count.Value))
 	if err != nil || value < 0 || value > 100000 {
-		return queryplan.TimeShift{}, false
+		return queryplan.ClockStep{}, false
 	}
 	if fn == "date_sub" {
 		value = -value
 	}
-	return queryplan.TimeShift{Unit: unit, Count: value}, true
+	return queryplan.ClockStep{Unit: unit, Count: value}, true
 }
 
 func syntaxWord(value string) *queryplan.Expr {

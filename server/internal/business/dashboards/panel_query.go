@@ -309,6 +309,11 @@ func panelPredicates(panel structuredPanelQuery, conditions []panelCondition, de
 		if !ok {
 			return nil, fmt.Errorf("filter field %q is unavailable on this dataset", item.Field)
 		}
+		if item.clock != nil {
+			value := panelClockLiteral(column, *item.clock, panel.TimeZone)
+			where = append(where, domain.Expr{Kind: domain.ExprBinary, Op: item.Op, Args: []domain.Expr{expr, value}})
+			continue
+		}
 		predicates := panelComparison(expr, column, item.Op, item.Values, panel.TimeZone)
 		if len(predicates) == 0 {
 			return nil, fmt.Errorf("invalid filter comparison on %q", item.Field)
@@ -334,26 +339,7 @@ func panelComparison(left domain.Expr, column domain.DatasetColumn, op string, v
 				{Kind: domain.ExprCall, Fn: "now"},
 			}}
 		}
-		kind := column.DataType
-		value = inPanelZone(value, column, zone)
-		if column.Temporal && (kind == datasource.TypeText || kind == datasource.TypeNumber) {
-			storage := queryplan.MomentOf(column)
-			if storage.Layout != "" || storage.EpochUnit != "" {
-				if _, err := time.Parse(time.DateOnly, value); err == nil {
-					kind = datasource.TypeDate
-				} else if _, err := time.Parse(time.DateTime, value); err == nil {
-					kind = datasource.TypeDateTime
-				} else if _, err := time.Parse(time.RFC3339Nano, value); err == nil {
-					kind = datasource.TypeDateTime
-				}
-			}
-		}
-		if kind == datasource.TypeDateTime {
-			if day, err := time.Parse(time.DateOnly, value); err == nil {
-				value = day.Format(time.DateTime)
-			}
-		}
-		return domain.Expr{Kind: domain.ExprLiteral, Type: kind, Value: value}
+		return panelLiteral(column, value, zone)
 	}
 	switch op {
 	case "range":
@@ -362,7 +348,12 @@ func panelComparison(left domain.Expr, column domain.DatasetColumn, op string, v
 			bounds = append(bounds, binary(domain.OpGte, literal(values[0])))
 		}
 		if len(values) > 1 && values[1] != "" {
-			bounds = append(bounds, binary(domain.OpLte, literal(values[1])))
+			end := values[1]
+			if day, err := time.Parse(time.DateOnly, end); err == nil && panelCalendarField(column) {
+				bounds = append(bounds, binary(domain.OpLt, literal(day.AddDate(0, 0, 1).Format(time.DateOnly))))
+			} else {
+				bounds = append(bounds, binary(domain.OpLte, literal(end)))
+			}
 		}
 		return bounds
 	case "contains":
@@ -376,7 +367,10 @@ func panelComparison(left domain.Expr, column domain.DatasetColumn, op string, v
 		op = domain.OpIn
 	case domain.OpNotIn:
 	case "last":
-		op = domain.OpGte
+		return []domain.Expr{
+			binary(domain.OpGte, literal(values[0])),
+			binary(domain.OpLte, domain.Expr{Kind: domain.ExprCall, Fn: "now"}),
+		}
 	case domain.OpNe, domain.OpGt, domain.OpGte, domain.OpLt, domain.OpLte, domain.OpLike, domain.OpNotLike:
 	default:
 		return nil
@@ -389,6 +383,58 @@ func panelComparison(left domain.Expr, column domain.DatasetColumn, op string, v
 		return []domain.Expr{binary(op, list)}
 	}
 	return []domain.Expr{binary(op, literal(values[0]))}
+}
+
+func panelCalendarField(column domain.DatasetColumn) bool {
+	switch column.DataType {
+	case datasource.TypeDate, datasource.TypeDateTime, datasource.TypeInstant:
+		return true
+	case datasource.TypeNumber, datasource.TypeText:
+		return column.Temporal
+	}
+	return false
+}
+
+// panelLiteral distinguishes calendar input from a stored value. Encoded columns receive a typed
+// boundary and the compiler writes it in the declared layout or epoch unit.
+func panelLiteral(column domain.DatasetColumn, value, zone string) domain.Expr {
+	out := domain.Expr{Kind: domain.ExprLiteral, Type: column.DataType, Value: value}
+	switch column.DataType {
+	case datasource.TypeDateTime, datasource.TypeInstant:
+		out.Value = inPanelZone(value, column, zone)
+	case datasource.TypeText, datasource.TypeNumber:
+		storage := queryplan.MomentOf(column)
+		if !column.Temporal || (storage.Layout == "" && storage.EpochUnit == "") {
+			break
+		}
+		location := panelLocation(zone, column.TimeZone())
+		moment, dateOnly, ok := readMoment(value, location)
+		if !ok {
+			break
+		}
+		if dateOnly && location.String() == panelLocation(column.TimeZone(), "").String() {
+			out.Type, out.Value = datasource.TypeDate, moment.Format(time.DateOnly)
+		} else {
+			out.Type, out.Value = datasource.TypeDateTime, moment.Format(time.RFC3339Nano)
+		}
+	}
+	return out
+}
+
+// A moving bound is compared at storage precision, like the same bound written as now() in
+// an ordinary panel query. A fixed date or timestamp still has to match the declared format.
+func panelClockLiteral(column domain.DatasetColumn, moment time.Time, panelZone string) domain.Expr {
+	at := queryplan.MomentOf(column)
+	if at.Layout != "" || at.EpochUnit != "" || at.DataType == datasource.TypeDate {
+		location := panelLocation(column.TimeZone(), "")
+		if kind, value, ok := queryplan.ClockValue(moment.In(location), at); ok {
+			return domain.Expr{Kind: domain.ExprLiteral, Type: kind, Value: value}
+		}
+	}
+	if at.DataType == datasource.TypeDateTime && at.Zone == "" && panelZone == "" {
+		return panelLiteral(column, moment.Format(panelDateTimeLayout), panelZone)
+	}
+	return panelLiteral(column, moment.Format(time.RFC3339Nano), panelZone)
 }
 
 func filterableField(decl *domain.Dataset, path string) (domain.DatasetColumn, domain.Expr, bool) {
@@ -413,38 +459,41 @@ func panelFilterField(decl *domain.Dataset, path, op string, arrays map[string]d
 	return column, expr, true
 }
 
-// inPanelZone moves a filter's constant into the clock the column was written in. The column itself
-// is never cast in a predicate — a cast there is an index nobody can use — so the constant is the
-// side that moves. Only a reading has a clock to be moved into: an instant carries its own zone in
-// the value, a day has no hours to shift, and a column nobody declared anything for keeps the
-// statement it always had.
+// inPanelZone normalizes browser date inputs and moves the constant into the column's clock.
 func inPanelZone(value string, column domain.DatasetColumn, panelZone string) string {
-	if column.DataType != datasource.TypeDateTime {
+	if column.DataType != datasource.TypeDateTime && column.DataType != datasource.TypeInstant {
 		return value
 	}
 	zone := column.TimeZone()
-	if zone == "" || panelZone == "" || panelZone == zone {
+	from := panelLocation(panelZone, zone)
+	moment, _, ok := readMoment(value, from)
+	if !ok {
 		return value
 	}
-	from, err := time.LoadLocation(panelZone)
-	if err != nil {
-		return value
-	}
-	to, err := time.LoadLocation(zone)
-	if err != nil {
-		return value
-	}
-	var moment time.Time
-	for _, layout := range []string{"2006-01-02 15:04:05", "2006-01-02T15:04:05Z07:00", "2006-01-02"} {
-		if parsed, err := time.ParseInLocation(layout, value, from); err == nil {
-			moment = parsed
-			break
+	if column.DataType == datasource.TypeInstant {
+		// An instant input already specifies its offset independently of the display zone.
+		if _, err := time.Parse(time.RFC3339Nano, value); err == nil || panelZone != "" {
+			return moment.Format(time.RFC3339Nano)
 		}
+		// With no display zone, keep the connection's own clock for local inputs.
+		return moment.Format(panelDateTimeLayout)
 	}
-	if moment.IsZero() {
-		return value
+	if zone != "" {
+		moment = moment.In(panelLocation(zone, ""))
 	}
-	return moment.In(to).Format("2006-01-02 15:04:05")
+	return moment.Format(panelDateTimeLayout)
+}
+
+const panelDateTimeLayout = "2006-01-02 15:04:05.999999999"
+
+func panelLocation(zone, fallback string) *time.Location {
+	if zone == "" {
+		zone = fallback
+	}
+	if loc, err := time.LoadLocation(zone); err == nil {
+		return loc
+	}
+	return time.UTC
 }
 
 // movedBy reads `now-7d` — the spans a condition offers — as a step back from now: a unit the

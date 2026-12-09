@@ -259,6 +259,40 @@ it('shows all results when multiple records would occupy the same chart cell', (
   expect(screen.queryByTestId('drawn')).not.toBeInTheDocument()
 })
 
+it('plots distinct times even when their compact labels look the same', async () => {
+  const first = '2026-12-09T10:00:01Z'
+  const second = '2026-12-09T10:00:45Z'
+  const repeatedSummer = '2026-11-01T01:00:00-04:00'
+  const repeatedWinter = '2026-11-01T01:00:00-05:00'
+  const panel: ChartPanel = {
+    data: {
+      columns: ['time', 'region', 'events'],
+      rows: [[first, 'East', 1], [second, 'East', 2], [repeatedSummer, 'East', 3], [repeatedWinter, 'East', 4],
+        ['2026-12-09T11:00:00Z', 'East', 5]],
+    },
+    viz: { kind: 'bar', x: 'time', split: 'region', y: 'events' },
+  }
+  render(wrap(<ChartCard panel={panel} />))
+  expect(screen.queryByText('workbench.chartDuplicateGroups')).toBeNull()
+  const chart = JSON.parse((await screen.findByTestId('drawn')).textContent ?? '')
+  expect(chart).toMatchObject({
+    labels: [first, second, repeatedSummer, repeatedWinter, '2026-12-09 11:00'],
+    series: [{ name: 'East', values: [1, 2, 3, 4, 5] }],
+  })
+})
+
+it('preserves separate pivot columns for two timestamps in the same minute', () => {
+  const first = '2026-12-09T10:00:01.125Z'
+  const second = '2026-12-09T10:00:01.375Z'
+  render(wrap(<ChartCard panel={{
+    data: { columns: ['region', 'time', 'events'], rows: [['East', first, 11], ['East', second, 22]] },
+    viz: { kind: 'pivot', x: 'region', split: 'time', y: 'events' },
+  }} />))
+  expect(screen.getByRole('columnheader', { name: first })).toBeVisible()
+  expect(screen.getByRole('columnheader', { name: second })).toBeVisible()
+  expect(screen.getByRole('row', { name: /East/ })).toHaveTextContent('1122')
+})
+
 it('pivot headers align with column-major cells and list multiple measures in order under each category', () => {
   render(wrap(<ChartCard panel={{ data: { columns: ['region', 'channel', 'sales', 'cost'], rows: [['A', 'Web', 10, 3], ['A', 'App', 20, 7]] },
     viz: { kind: 'pivot', x: 'region', split: 'channel', series: [{ key: 'sales', type: 'bar' }, { key: 'cost', type: 'bar' }] } }} />))

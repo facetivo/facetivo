@@ -33,6 +33,8 @@ type panelCondition struct {
 	Field  string   `json:"field"`
 	Op     string   `json:"op"`
 	Values []string `json:"values"`
+	// clock is an internally resolved relative boundary, before storage encoding.
+	clock *time.Time
 }
 
 // AskPanel executes the structured query of a dataset panel.

@@ -7,6 +7,7 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/business/data"
 	"github.com/facetivo/facetivo/server/internal/domain"
+	"github.com/facetivo/facetivo/server/internal/platform/queryplan"
 )
 
 type sqlPanelQuery struct {
@@ -20,8 +21,8 @@ func (s *Service) compareSQLPanel(ctx context.Context, actor *domain.User, group
 	panel sqlPanelQuery, bounds []panelCondition, spec compareSpec, now time.Time) (*compareResult, error) {
 	ctx = data.WithDataDefinitionSnapshot(ctx)
 	field := strings.TrimSpace(spec.TimeField)
-	return comparePeriods(spec, panel.TimeZone, panelConditions(panel.Filters, bounds), now,
-		func(period *span) (*domain.QueryResult, error) {
+	return comparePeriods(spec, panel.TimeZone, panelConditions(panel.Filters, bounds), now, queryplan.Moment{},
+		func(period *span, _ bool) (*domain.QueryResult, error) {
 			sql := panel.SQL
 			if period != nil {
 				sql = wrapStatement(sql, field, *period)
@@ -35,8 +36,15 @@ func wrapStatement(statement, field string, s span) string {
 	inner := strings.TrimRight(strings.TrimSpace(statement), "; \n\t")
 	period := s.period()
 	column := `"answer".` + quoteIdent(field)
+	lower, upper := ">=", "<"
+	if s.fromExclusive {
+		lower = ">"
+	}
+	if s.toInclusive {
+		upper = "<="
+	}
 	return "SELECT * FROM (" + inner + ") AS \"answer\" WHERE " +
-		column + " >= " + quoteText(period.From) + " AND " + column + " < " + quoteText(period.To)
+		column + " " + lower + " " + quoteText(period.From) + " AND " + column + " " + upper + " " + quoteText(period.To)
 }
 
 func quoteIdent(name string) string {

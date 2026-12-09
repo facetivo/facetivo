@@ -146,7 +146,7 @@ func (r *resolver) analyze(e domain.Expr, path string, insideAggregate bool) (ex
 			at := value.moment
 			if at.DataType != datasource.TypeDate && at.DataType != datasource.TypeDateTime &&
 				at.DataType != datasource.TypeInstant && at.DataType != datasource.TypeTime &&
-				!(at.DataType == datasource.TypeNumber && at.EpochUnit != "") {
+				!(at.DataType == datasource.TypeNumber && (at.EpochUnit != "" || at.Layout != "")) {
 				// A measure or an ordinary derived name has no moment to read at a grain: allowing
 				// one would be a second, unchecked way to bucket an answer.
 				return r.error(path, fmt.Sprintf("%q is not a column of this dataset", e.Name))
@@ -155,6 +155,10 @@ func (r *resolver) analyze(e domain.Expr, path string, insideAggregate bool) (ex
 			sql := operation(path, fmt.Sprintf("this database cannot read %q by the %s", e.Name, e.Grain), queryplan.TruncateTime, e.Grain, operand(value, 50, false))
 			sql.Moment = at
 			value.plan, value.countable, value.precedence = sql, false, 100
+			if at.DataType == datasource.TypeNumber && at.Layout != "" {
+				value.returns = datasource.TypeDateTime
+				value.moment = bucketMoment(at)
+			}
 			return value, true
 		}
 		column := *found.column
@@ -177,12 +181,8 @@ func (r *resolver) analyze(e domain.Expr, path string, insideAggregate bool) (ex
 		// was cut in. A text column is the one that does not change — a slice is still the text.
 		switch column.DataType {
 		case datasource.TypeDate, datasource.TypeDateTime, datasource.TypeInstant, datasource.TypeNumber:
-			held := at.Zone
-			if at.Target != "" {
-				held = at.Target
-			}
 			value.returns = datasource.TypeDateTime
-			value.moment = queryplan.Moment{DataType: datasource.TypeDateTime, Zone: held}
+			value.moment = bucketMoment(at)
 		}
 		return value, true
 	case domain.ExprLiteral:

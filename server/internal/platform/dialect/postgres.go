@@ -4,9 +4,8 @@ package dialect
 // the comparisons it uses are the standard ones in this file, and what is left here is only what
 // Postgres alone says.
 var postgres = Dialect{
-	Name: "postgresql",
-	// An instant becomes a time with `to_timestamp`, which is Postgres' own word for it.
-	Round:   standardRound("postgresql", func(fraction string) string { return "to_timestamp(" + fraction + ")" }),
+	Name:    "postgresql",
+	Round:   standardRound("postgresql"),
 	Literal: standardLiteral,
 	Compare: standardCompare,
 	Zone:    pgZone,

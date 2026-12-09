@@ -7,10 +7,8 @@ import "strings"
 // could not say that, which is why they are a dialect of their own.
 func starRocksDialect(name string) Dialect {
 	written := Dialect{
-		Name: name,
-		// `date_trunc` is the standard round and both engines have it; an instant is read with
-		// `from_unixtime`, which is the vocabulary they share with MySQL rather than Postgres'.
-		Round:   standardRound(name, func(fraction string) string { return "from_unixtime(" + fraction + ")" }),
+		Name:    name,
+		Round:   standardRound(name),
 		Literal: binaryStringLiteral,
 		Compare: standardCompare,
 		Zone:    mysqlZone,

@@ -137,10 +137,23 @@ const ARRAY_WARNING_PREF = 'wb.dashboard.skip-multiple-array-warning'
  * The control a moment wants: a date, a date and a time, or a time of day. The native inputs size
  * themselves from what they hold, which a fixed width cannot.
  */
-function momentInput(type?: string) {
-  if (type === 'datetime' || type === 'instant') return 'datetime-local'
-  if (type === 'time') return 'time'
+function momentInput(field?: DatasetShape['columns'][number]) {
+  if (field?.type === 'datetime' || field?.type === 'instant') return 'datetime-local'
+  if (field?.type === 'time') return 'time'
+  if (field?.time && (field.type === 'number' || field.type === 'text')) {
+    const layout = field.format?.layout
+    if ((typeof layout === 'string' && /15|03/.test(layout)) || field.format?.unit) return 'datetime-local'
+  }
   return 'date'
+}
+
+const calendarDate = /^\d{4}-\d{2}-\d{2}$/
+const timestampOffset = /(?:Z|[+-]\d{2}:\d{2})$/i
+
+function rangeIsOrdered([from, to]: string[]) {
+  if (!from || !to || timestampOffset.test(from) || timestampOffset.test(to)) return true
+  if (calendarDate.test(to)) return from.slice(0, 10) <= to
+  return from.replace(' ', 'T') <= to.replace(' ', 'T')
 }
 
 function ConditionEditor({
@@ -172,17 +185,45 @@ function ConditionEditor({
   const columnSelect = useRef<HTMLSelectElement>(null)
   const field = columns.find((two) => two.name === one.field)
   const valueField = field?.type === 'array' ? field.element : field
+  const precision = momentInput(valueField)
+  const supportsTimeEntry = precision === 'datetime-local'
+  const [preciseEntry, setPreciseEntry] = useState<Record<number, boolean>>({})
   const range = one.op === 'range'
   const relative = one.op === 'last'
   const multiple = one.op === 'in' || one.op === 'not_in'
+  const changeBound = (index: number, value: string) => {
+    const next = range ? [one.values[0] ?? '', one.values[1] ?? ''] : [one.values[0] ?? '']
+    next[index] = value
+    onChange({ values: next })
+  }
+  const temporalInput = (index: number, label: string) => {
+    const value = one.values[index] ?? ''
+    const dayOnly = calendarDate.test(value)
+    const nativeTime = valueField?.type === 'datetime' || valueField?.type === 'instant'
+    const timed = supportsTimeEntry && (preciseEntry[index] ?? (value ? !dayOnly : nativeTime))
+    const inputType = timed && timestampOffset.test(value) ? 'text' : supportsTimeEntry && !timed ? 'date' : precision
+    const display = timed && dayOnly ? '' : inputType === 'datetime-local' ? value.replace(' ', 'T') : value
+    return <Field label={label} hint={timed && dayOnly ? t('dashboards.filterWholeDayPending', { date: value }) : undefined}>
+      <Input type={inputType} value={display} step={inputType === 'datetime-local' ? 'any' : undefined}
+        onChange={(event) => changeBound(index, event.target.value)} />
+      {supportsTimeEntry ? <label className="wb-explore-condition-time">
+        <input type="checkbox" checked={timed} aria-label={`${label} · ${t('dashboards.filterIncludeTime')}`}
+          onChange={(event) => {
+            const precise = event.target.checked
+            setPreciseEntry((current) => ({ ...current, [index]: precise }))
+            if (!precise && /^\d{4}-\d{2}-\d{2}[T ]/.test(value)) changeBound(index, value.slice(0, 10))
+          }} />
+        {t('dashboards.filterIncludeTime')}
+      </label> : null}
+    </Field>
+  }
   const addValue = () => {
     const item = entry.trim()
     if (!item) return
     if (!one.values.includes(item)) onChange({ values: [...one.values, item] })
     setEntry('')
   }
-  const valid = Boolean(field && one.values.some((item) => item !== '') &&
-    (!range || !one.values[0] || !one.values[1] || one.values[0] <= one.values[1]))
+  const valid = Boolean(field && one.values.some((item) => item !== '') && (!range || rangeIsOrdered(one.values)))
   const value = relative ? (
     <Select value={one.values[0] ?? 'now-7d'} onChange={(event) => onChange({ values: [event.target.value] })}>
       {LAST_SPANS.map((span) => (
@@ -194,9 +235,6 @@ function ConditionEditor({
       <option value="">{t('dashboards.conditionValue')}</option>
       <option value="true">true</option><option value="false">false</option>
     </Select>
-  ) : valueField?.time || ['date', 'datetime', 'instant', 'time'].includes(valueField?.type ?? '') ? (
-    <Input type={momentInput(valueField?.type)} value={one.values[0] ?? ''}
-      onChange={(event) => onChange({ values: range ? [event.target.value, one.values[1] ?? ''] : [event.target.value] })} />
   ) : (
     <Input type={valueField?.type === 'number' ? 'number' : 'text'} step={valueField?.type === 'number' ? 'any' : undefined}
       value={multiple ? entry : (one.values[0] ?? '')} placeholder={t('dashboards.conditionValue')}
@@ -223,6 +261,7 @@ function ConditionEditor({
             // leaves one date box asking for a single instant nobody wants.
             const nextField = columns.find((two) => two.name === next)
             setEntry('')
+            setPreciseEntry({})
             onChange({ field: next, values: [], op: opsFor(nextField)[0] })
           }}
         >
@@ -254,11 +293,8 @@ function ConditionEditor({
         </Select>
       </Field>
       {range ? <div className="wb-explore-condition-range">
-        <Field label={t('dashboards.from')}>{value}</Field>
-        <Field label={t('dashboards.to')}>
-          <Input type={momentInput(field?.type)} value={one.values[1] ?? ''}
-            onChange={(event) => onChange({ values: [one.values[0] ?? '', event.target.value] })} />
-        </Field>
+        {temporalInput(0, t('dashboards.from'))}
+        {temporalInput(1, t('dashboards.to'))}
       </div> : multiple ? <>
         <div className="wb-explore-condition-entry">
           <Field label={t('dashboards.conditionValue')}>{value}</Field>
@@ -272,7 +308,9 @@ function ConditionEditor({
               onClick={() => onChange({ values: one.values.filter((value) => value !== item) })}>×</button>
           </div>)}
         </div> : null}
-      </> : <Field label={t(relative ? 'dashboards.lastSpan' : 'dashboards.conditionValue')}>{value}</Field>}
+      </> : !relative && (valueField?.time || ['date', 'datetime', 'instant', 'time'].includes(valueField?.type ?? ''))
+        ? temporalInput(0, t('dashboards.conditionValue'))
+        : <Field label={t(relative ? 'dashboards.lastSpan' : 'dashboards.conditionValue')}>{value}</Field>}
       {moreChoices && !range && !relative ? <div>
         {moreChoices.error ? <p className="field-error" role="alert">{moreChoices.error}</p> : null}
         <Button size="sm" type="button" loading={moreChoices.loading} onClick={moreChoices.load}>
@@ -479,6 +517,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
   const shape = shapeQuery.data?.dataset
   const arraySupported = Boolean(shapeQuery.data?.sqlFeatures?.some((one) => one.name === 'UNNEST'))
   const membershipSupported = Boolean(shapeQuery.data?.sqlFunctions?.some((one) => one.name === 'array_contains'))
+  const timeBucketingSupported = Boolean(shapeQuery.data?.sqlFunctions?.some((one) => one.name === 'date_trunc'))
   const elementGrain = Boolean(form?.expandArrays?.length)
   const mapScope = `${address}:${form?.dataset ?? ''}`
   const mapKeys = useMemo(() => {
@@ -1237,7 +1276,8 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
           const original = fieldLabel(column)
           const nameOf = shownName(key, original)
           const choices: MenuItem[] = [renameOption(key, trigger, original)]
-          if (field?.time) choices.push(...['', ...(GRAIN_CHOICES[field.type] ?? [])].map((unit) => ({
+          const grains = field?.time && timeBucketingSupported ? GRAIN_CHOICES[field.type] ?? [] : []
+          if (grain || grains.length) choices.push(...['', ...grains].map((unit) => ({
             label: t(GRAINS[unit as keyof typeof GRAINS] ?? 'dashboards.grainRaw'),
             checked: (grain ?? '') === unit,
             onSelect: () => setGrain(where, at, unit),

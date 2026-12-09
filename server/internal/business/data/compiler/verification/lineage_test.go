@@ -795,7 +795,7 @@ func TestSecurityPrecedenceForBooleanAndDeclaredExpressions(t *testing.T) {
 		{"right_association", "amount - (amount - 1)", call("sum", binary(domain.OpSub, column("amount"), binary(domain.OpSub, column("amount"), literal(datasource.TypeNumber, "1"))))},
 		{"not_compared", "(NOT (status = 'x')) = true", binary(domain.OpEq, unary(domain.OpNot, binary(domain.OpEq, column("status"), literal(datasource.TypeText, "x"))), literal(datasource.TypeBoolean, "true"))},
 		{"boolean_array_member", "(status = 'x') = ANY(tags)", call("array_contains", column("tags"), binary(domain.OpEq, column("status"), literal(datasource.TypeText, "x")))},
-		{"computed_epoch", "to_timestamp((epoch + 1000) / 1000)", by("computed_epoch", domain.GrainMonth)},
+		{"computed_epoch", "to_timestamp((CAST((epoch + 1000) AS numeric)", by("computed_epoch", domain.GrainMonth)},
 	}
 	for _, one := range cases {
 		t.Run(one.name, func(t *testing.T) {

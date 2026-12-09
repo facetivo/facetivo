@@ -42,11 +42,10 @@ var clickHouse = Dialect{
 			}
 			return sliced(expression, at.Layout, grain)
 		case datasource.TypeNumber:
-			divisor, ok := divisorOf(at.EpochUnit)
-			if !ok {
-				return "", false
+			if at.Layout != "" {
+				return roundCalendarNumber(expression, "clickhouse", at, grain, chTrunc)
 			}
-			moment, ok := inZone("toDateTime("+expression+" / "+divisor+")", "clickhouse", at)
+			moment, ok := epochMoment(expression, "clickhouse", at)
 			if !ok {
 				return "", false
 			}

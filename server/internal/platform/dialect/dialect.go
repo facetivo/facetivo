@@ -201,12 +201,7 @@ func dateTrunc(expression, grain string) (string, bool) {
 
 // standardRound is the round that needs no vocabulary of its own: a text moment is a slice of itself,
 // a moment is `date_trunc`, and an instant is read as a time first.
-//
-// `clock` is the only engine-specific step — `to_timestamp`, `from_unixtime`, `toDateTime` — because
-// that is the one thing the engines genuinely do not share. Everything above it is the same
-// statement in all of them, which is why it lives here rather than in whichever dialect happened to
-// be written first.
-func standardRound(engine string, clock func(fraction string) string) func(string, Moment, string) (string, bool) {
+func standardRound(engine string) func(string, Moment, string) (string, bool) {
 	return func(expression string, at Moment, grain string) (string, bool) {
 		switch at.DataType {
 		case datasource.TypeText:
@@ -215,11 +210,10 @@ func standardRound(engine string, clock func(fraction string) string) func(strin
 			}
 			return sliced(expression, at.Layout, grain)
 		case datasource.TypeNumber:
-			divisor, ok := divisorOf(at.EpochUnit)
-			if !ok {
-				return "", false
+			if at.Layout != "" {
+				return roundCalendarNumber(expression, engine, at, grain, dateTrunc)
 			}
-			moment, ok := inZone(clock(expression+" / "+divisor), engine, at)
+			moment, ok := epochMoment(expression, engine, at)
 			if !ok {
 				return "", false
 			}

@@ -79,11 +79,11 @@ func TestDialects(t *testing.T) {
 		// `toDateTime` in ClickHouse. The rounding above it is `date_trunc` wherever it exists.
 		q := over("orders", by("epoch", "month"), "month")
 		for engine, want := range map[datasource.Engine]string{
-			datasource.PostgreSQL: "date_trunc('month', to_timestamp(epoch / 1000))",
-			datasource.MySQL:      "date_format(from_unixtime(epoch / 1000), '%Y-%m-01')",
-			datasource.StarRocks:  "date_trunc('month', from_unixtime(epoch / 1000))",
-			datasource.Doris:      "date_trunc('month', from_unixtime(epoch / 1000))",
-			datasource.ClickHouse: "toStartOfMonth(toDateTime(epoch / 1000))",
+			datasource.PostgreSQL: "date_trunc('month', to_timestamp((CAST(epoch AS numeric) - mod(mod(CAST(epoch AS numeric), 1000) + 1000, 1000)) / 1000))",
+			datasource.MySQL:      "date_format(from_unixtime((CAST(epoch AS DECIMAL(38, 9))",
+			datasource.StarRocks:  "date_trunc('month', from_unixtime((CAST(epoch AS DECIMAL(38, 9))",
+			datasource.Doris:      "date_trunc('month', from_unixtime((CAST(epoch AS DECIMAL(38, 9))",
+			datasource.ClickHouse: "toStartOfMonth(toDateTime(intDiv(epoch, 1000)))",
 		} {
 			if got := statementOn(t, engine, q); !strings.Contains(got, want) {
 				t.Errorf("%s: got %s\nwant %s", engine, got, want)

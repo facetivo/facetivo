@@ -124,8 +124,8 @@ func rewriteTime(now time.Time, roots func(func(*Expr))) map[string]string {
 				return
 			}
 			at := now.In(loc)
-			for _, shift := range node.Shifts {
-				at = shift.Apply(at)
+			for _, step := range node.ClockSteps {
+				at = step.Apply(at)
 			}
 			kind, value, ok := ClockValue(at, node.Moment)
 			if !ok {
@@ -139,13 +139,18 @@ func rewriteTime(now time.Time, roots func(func(*Expr))) map[string]string {
 	return fields
 }
 
-// CanEncodeClock decides whether the time column declares a known clock and a storage encoding.
+// CanEncodeClock reports whether a comparison can express the query clock in the column's format.
 func CanEncodeClock(at Moment) bool {
-	if at.Zone == "" {
+	if at.DataType == datasource.TypeInstant {
+		return false
+	}
+	// Date-only and encoded comparisons use UTC when no zone is supplied.
+	// Native wall times with no declared clock keep the database's time expression.
+	if at.Zone == "" && at.DataType != datasource.TypeDate && at.Layout == "" && at.EpochUnit == "" {
 		return false
 	}
 	loc, err := time.LoadLocation(at.Zone)
-	if err != nil || at.DataType == datasource.TypeInstant {
+	if err != nil {
 		return false
 	}
 	_, _, ok := ClockValue(time.Date(2000, 1, 1, 0, 0, 0, 0, loc), at)
@@ -183,12 +188,16 @@ func ClockValue(when time.Time, at Moment) (string, string, bool) {
 	return at.DataType, value, value != ""
 }
 
-type TimeShift struct {
-	Unit  string
-	Count int
+type ClockStep struct {
+	Unit     string
+	Count    int
+	Truncate bool
 }
 
-func (s TimeShift) Apply(at time.Time) time.Time {
+func (s ClockStep) Apply(at time.Time) time.Time {
+	if s.Truncate {
+		return truncateClock(at, s.Unit)
+	}
 	n := s.Count
 	switch s.Unit {
 	case "second":
@@ -202,11 +211,47 @@ func (s TimeShift) Apply(at time.Time) time.Time {
 	case "week":
 		return at.AddDate(0, 0, 7*n)
 	case "month":
-		return at.AddDate(0, n, 0)
+		return shiftMonths(at, n)
 	case "quarter":
-		return at.AddDate(0, 3*n, 0)
+		return shiftMonths(at, 3*n)
 	case "year":
-		return at.AddDate(0, 12*n, 0)
+		return shiftMonths(at, 12*n)
 	}
 	return at
+}
+
+// Shift by calendar months and keep the day within the requested month.
+func shiftMonths(at time.Time, months int) time.Time {
+	year, month, day := at.Date()
+	first := time.Date(year, month, 1, at.Hour(), at.Minute(), at.Second(), at.Nanosecond(), at.Location())
+	landed := first.AddDate(0, months, 0)
+	last := landed.AddDate(0, 1, -1).Day()
+	return landed.AddDate(0, 0, min(day, last)-1)
+}
+
+func truncateClock(at time.Time, unit string) time.Time {
+	fraction := time.Duration(at.Nanosecond())
+	switch unit {
+	case "second":
+		return at.Add(-fraction)
+	case "minute":
+		return at.Add(-time.Duration(at.Second())*time.Second - fraction)
+	case "hour":
+		return at.Add(-time.Duration(at.Minute())*time.Minute - time.Duration(at.Second())*time.Second - fraction)
+	}
+	year, month, day := at.Date()
+	switch unit {
+	case "day":
+	case "week":
+		day -= (int(at.Weekday()) + 6) % 7
+	case "month":
+		day = 1
+	case "quarter":
+		month, day = month-(month-1)%3, 1
+	case "year":
+		month, day = time.January, 1
+	default:
+		return at
+	}
+	return time.Date(year, month, day, 0, 0, 0, 0, at.Location())
 }

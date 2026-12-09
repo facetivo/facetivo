@@ -3,11 +3,13 @@ package verification
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/facetivo/facetivo/server/internal/business/data/compiler"
 	"github.com/facetivo/facetivo/server/internal/business/data/testquery"
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
+	"github.com/facetivo/facetivo/server/internal/platform/dialect"
 	"github.com/facetivo/facetivo/server/internal/platform/queryplan"
 	"github.com/facetivo/facetivo/server/internal/platform/sqlparse"
 )
@@ -80,6 +82,45 @@ func TestBigIntHourlyPartitionRoutesWithStorageValue(t *testing.T) {
 			if len(fields) != 0 || key == nil || key.Op != queryplan.Literal || key.Type != datasource.TypeNumber ||
 				key.Value != "2026120909" || plan.From.Table != "events_shard" {
 				t.Fatalf("routed to %q with key %+v and errors %v", plan.From.Table, key, fields)
+			}
+		})
+	}
+}
+
+func TestBigIntHourPartitionFoldsCalendarClock(t *testing.T) {
+	written, _ := dialect.For(datasource.PostgreSQL)
+	now := time.Date(2026, 12, 9, 17, 27, 0, 0, time.UTC) // Thursday at 01:27 in the storage zone.
+	for _, one := range []struct {
+		expr, want string
+	}{
+		{"date_trunc('day', now())", "2026121000"},
+		{"date_trunc('week', now())", "2026120700"},
+		{"date_trunc('month', now())", "2026120100"},
+		{"date_trunc('day', date_sub('hour', 2, now()))", "2026120900"},
+		{"date_sub('hour', 2, date_trunc('day', now()))", "2026120922"},
+		{"to_date(now())", "2026121000"},
+	} {
+		t.Run(one.expr, func(t *testing.T) {
+			items := hourlyPartitions()
+			ast, err := sqlparse.Parse("SELECT partition_time FROM events WHERE partition_time >= " + one.expr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			q, err := sqlparse.ToQuestion(ast, items)
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan, fields := compiler.Bind(q, written.Name, items, false)
+			if len(fields) != 0 {
+				t.Fatal(fields)
+			}
+			if fields := queryplan.RewriteTime(plan, now); len(fields) != 0 {
+				t.Fatal(fields)
+			}
+			asked, fields := dialect.Lower(plan, written)
+			sql, err := dialect.Render(asked, written)
+			if len(fields) != 0 || err != nil || !strings.Contains(testquery.Unquoted(sql), "partition_time >= "+one.want) {
+				t.Fatalf("want boundary %s, got %q, %v, %v", one.want, sql, fields, err)
 			}
 		})
 	}
