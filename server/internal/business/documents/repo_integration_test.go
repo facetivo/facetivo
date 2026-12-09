@@ -24,12 +24,17 @@ func TestCreateDocumentReturnsInsertedPage(t *testing.T) {
 	}
 	defer pool.Close()
 
-	ownerID, groupID := platformdb.NewID(), platformdb.NewID()
+	ownerID, groupID, readerID := platformdb.NewID(), platformdb.NewID(), platformdb.NewID()
 	if _, err := pool.ExecContext(ctx, `INSERT INTO users (id, username, name, role_key, status)
 		VALUES ($1, $2, 'Document author', 'owner', 'active')`, ownerID, "author-"+ownerID[:8]); err != nil {
 		t.Fatal(err)
 	}
 	defer pool.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, ownerID)
+	if _, err := pool.ExecContext(ctx, `INSERT INTO users (id, username, name, role_key, status)
+		VALUES ($1, $2, 'Document reader', 'member', 'active')`, readerID, "reader-"+readerID[:8]); err != nil {
+		t.Fatal(err)
+	}
+	defer pool.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, readerID)
 	if _, err := pool.ExecContext(ctx, `INSERT INTO groups (id, name, created_by) VALUES ($1, $2, $3)`,
 		groupID, "Editorial "+groupID, ownerID); err != nil {
 		t.Fatal(err)
@@ -54,5 +59,30 @@ func TestCreateDocumentReturnsInsertedPage(t *testing.T) {
 	}
 	if _, err := repo.CreateDocument(ctx, ownerID, &groupID, slug, 1, DocumentWrite{}); !errors.Is(err, ErrSlugTaken) {
 		t.Fatalf("duplicate reference in the same group: %v", err)
+	}
+
+	// The outline names an unpublished page using only the reader's own draft.
+	blank, err := repo.CreateDocument(ctx, ownerID, &groupID, "new-report", 1, DocumentWrite{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SaveDocumentDraft(ctx, blank.ID, ownerID, "Draft report", "Report body", blank.Version, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SaveDocumentDraft(ctx, second.ID, ownerID, "Unpublished rename", body, second.Version, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, view := range []struct{ user, expectedTitle string }{{ownerID, "Draft report"}, {readerID, blank.Title}} {
+		outline, err := repo.ListDocumentNodes(ctx, DocumentListParams{OwnerID: view.user, GroupID: groupID, VisibleGroups: []string{groupID}, Page: 1, PageSize: 20})
+		if err != nil {
+			t.Fatal(err)
+		}
+		titles := make(map[string]string, len(outline.Nodes))
+		for _, node := range outline.Nodes {
+			titles[node.ID] = node.Title
+		}
+		if title, found := titles[blank.ID]; !found || title != view.expectedTitle || titles[second.ID] != second.Title {
+			t.Fatalf("outline returned wrong titles: %+v", titles)
+		}
 	}
 }

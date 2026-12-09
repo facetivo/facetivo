@@ -339,6 +339,9 @@ export default function DocumentEditor({
         if (cached) {
           applied.current = { id, version: baseVersion.current, draftSeq: saved.seq }
           client.setQueryData(['document', id], { ...cached, draft: saved })
+          if (cached.document.body === '' && cached.draft?.title !== saved.title) {
+            void client.invalidateQueries({ queryKey: ['documents', cached.document.groupId ?? ''], exact: true })
+          }
         }
         if (saved.bodySha256) allow(user?.id ?? '', id, saved.bodySha256)
         if (changedElsewhere && !barrier.current) {
@@ -502,6 +505,9 @@ export default function DocumentEditor({
         const fresh = await api.getDocument(id)
         applyServer(fresh, useDraft)
         void client.invalidateQueries({ queryKey: ['documents', 'library'] })
+        if (!useDraft && fresh.document.body === '') {
+          void client.invalidateQueries({ queryKey: ['documents', fresh.document.groupId ?? ''], exact: true })
+        }
         setAskingDiscard(false)
         setAskingReload(false)
         return true

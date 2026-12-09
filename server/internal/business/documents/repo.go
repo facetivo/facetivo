@@ -136,10 +136,13 @@ func (r *Repo) ListDocumentNodes(ctx context.Context, p DocumentListParams) (Doc
 			UNION ALL
 			SELECT child.* FROM documents child JOIN tree parent ON child.parent_id = parent.id
 		)
-		SELECT id, owner_id, group_id, parent_id, position, title, slug, format, visibility, version,
-		       updated_at
-		FROM tree
-		ORDER BY position, created_at, id`,
+		SELECT node.id, node.owner_id, node.group_id, node.parent_id, node.position,
+		       COALESCE(mine.title, node.title), node.slug, node.format, node.visibility, node.version,
+		       node.updated_at
+		FROM tree node
+		LEFT JOIN document_drafts mine ON mine.document_id = node.id AND mine.owner_id = $1
+		  AND node.body_sha256 = `+bodyDigestSQL("''")+`
+		ORDER BY node.position, node.created_at, node.id`,
 		p.OwnerID, platformdb.UUIDArray(p.VisibleGroups), p.GroupID, pageSize, (page-1)*pageSize)
 	if err != nil {
 		return DocumentListResult{}, fmt.Errorf("list documents: %w", err)
