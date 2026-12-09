@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { createMemoryRouter, RouterProvider, useNavigate } from 'react-router-dom'
+import { createMemoryRouter, RouterProvider, useNavigate, useSearchParams } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Dashboard, DashboardDraft, DashboardPanel } from '@console/types'
 import type { ChartChrome, ChartDisplayData } from '../../../chart-spec/render/ChartCard'
@@ -60,7 +60,8 @@ const board: Dashboard = { id: 'test', slug: 'test', name: 'Original', descripti
 
 function ExploreProbe() {
   const navigate = useNavigate()
-  return <><span>{dashboardDrafts.get('', 'test')?.name}</span><button onClick={() => navigate('/s/me/dashboard/test')}>Return</button></>
+  const [search] = useSearchParams()
+  return <><span>{dashboardDrafts.get('', 'test')?.name}</span><button onClick={() => navigate(`/s/me/dashboard/test?${search}`)}>Return</button></>
 }
 function mount(path = '/s/me/dashboard/test', options: { embedded?: boolean; client?: QueryClient } = {}) {
   const router = createMemoryRouter([
@@ -74,12 +75,13 @@ function mount(path = '/s/me/dashboard/test', options: { embedded?: boolean; cli
 }
 
 async function nameEditor(user: ReturnType<typeof userEvent.setup>) {
+  const editLabels = /^(common\.edit|dashboards\.resumeDraft)$/
   await waitFor(() => {
-    const edit = screen.queryByRole('button', { name: 'common.edit' })
+    const edit = screen.queryByRole('button', { name: editLabels })
     const name = screen.queryByRole('textbox', { name: 'dashboards.name' })
     expect(Boolean(edit || name)).toBe(true)
   })
-  const edit = screen.queryByRole('button', { name: 'common.edit' })
+  const edit = screen.queryByRole('button', { name: editLabels })
   if (edit) await user.click(edit)
   return screen.findByRole('textbox', { name: 'dashboards.name' })
 }
@@ -160,6 +162,27 @@ it('preserves name/description/body/baseVersion when returning from Explore to D
   await user.click(await screen.findByRole('button', { name: 'Return' }))
   expect((await screen.findByRole('textbox', { name: 'dashboards.name' }) as HTMLInputElement).value).toBe('Edited')
   expect(dashboardDrafts.get('', 'test')).toMatchObject({ name: 'Edited', description: 'Planned description', baseVersion: 2, body: board.body })
+})
+
+it('returns to the board editor without edits and previews changes without saving or publishing', async () => {
+  const user = userEvent.setup()
+  mount()
+  await nameEditor(user)
+  await user.click(screen.getByRole('button', { name: 'dashboards.addToBoard' }))
+  await user.click(screen.getByRole('menuitem', { name: 'dashboards.addDataPanel' }))
+  await user.click(await screen.findByRole('button', { name: 'Return' }))
+  const name = await screen.findByRole('textbox', { name: 'dashboards.name' })
+  await user.clear(name)
+  await user.type(name, 'Draft name')
+  await user.click(screen.getByRole('button', { name: 'dashboards.previewDraft' }))
+  expect(screen.getByRole('heading', { name: 'Draft name' })).toBeVisible()
+  expect(screen.queryByRole('textbox', { name: 'dashboards.name' })).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'dashboards.viewPublished' }))
+  expect(screen.getByRole('heading', { name: 'Original' })).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'dashboards.resumeDraft' }))
+  expect(screen.getByRole('textbox', { name: 'dashboards.name' })).toHaveValue('Draft name')
+  expect(mocks.publish).not.toHaveBeenCalled()
+  expect(mocks.save).not.toHaveBeenCalled()
 })
 
 it('renames an untitled dashboard from its heading and saves changes to description and palette alongside it', async () => {

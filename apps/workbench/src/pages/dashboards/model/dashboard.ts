@@ -35,7 +35,7 @@ export type FilterValues = Record<string, string[]>
 
 export const GRID = { columns: 12, rowHeight: 32, gap: 12 }
 export const dashboardDraftQueryKey = (id: string) => ['dashboard-draft', id] as const
-export const dashboardEditorParams = { editor: 'dashboardEditor', panel: 'dashboardPanel', section: 'dashboardSection' } as const
+export const dashboardEditorParams = { editor: 'dashboardEditor', panel: 'dashboardPanel', section: 'dashboardSection', mode: 'dashboardMode' } as const
 
 const object = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)

@@ -25,13 +25,13 @@ import { MobileEditNotice } from '../../../components/MobileEditNotice'
 import ChartCard from '../../../chart-spec/render/ChartCard'
 import type { ChartChrome, ChartDisplayFilters } from '../../../chart-spec/render/ChartCard'
 import { BoardPalette } from '../../../chart-spec/render/palette'
-import { CheckIcon, ChevronDownIcon, ClockIcon, DownloadIcon, MoreIcon, PencilIcon, PlusIcon, ShareIcon } from '@console/components/icons'
+import { ChevronDownIcon, ClockIcon, DownloadIcon, EyeIcon, MoreIcon, PencilIcon, PlusIcon, ShareIcon } from '@console/components/icons'
 import { pickText } from '../../../chart-spec/model/text'
 import { press } from '@console/lib/analytics'
 import { useSpace } from '../../../state/space'
 import { workspaceRouteID } from '../../../routing/workspaceUrl'
 import { useDirectoryQuery, nextPage, useLoaded } from '../../../paging'
-import { PageHead, useHeadSlot, WorkPane } from '../../shell/Pane'
+import { PageHead, useHeadSlot, usePaneOpen, WorkPane } from '../../shell/Pane'
 import { useShell } from '../../shell/Shell'
 import { copyText } from '../../../clipboard'
 import './dashboard-content.css'
@@ -70,7 +70,7 @@ const PAGE_SIZE = 20
 const DatasetEditor = lazy(() => import('../explore/ExplorePage').then(({ ExplorePage }) => ({ default: ExplorePage })))
 const PrometheusEditor = lazy(() => import('../explore/PrometheusExplorePage').then(({ PrometheusExplorePage }) => ({ default: PrometheusExplorePage })))
 
-const { editor: panelEditorKey, panel: panelKey, section: sectionKey } = dashboardEditorParams
+const { editor: panelEditorKey, panel: panelKey, section: sectionKey, mode: modeKey } = dashboardEditorParams
 
 interface Draft {
   grid: { columns: number; rowHeight: number; gap: number }
@@ -80,6 +80,8 @@ interface Draft {
   sections?: DashboardSection[]
   theme?: DashboardTheme
 }
+
+type BoardMode = 'read' | 'edit' | 'preview'
 
 const emptyTextPanel = {
   title: '' as LocalizedValue,
@@ -182,15 +184,17 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
   const baseConflict = Boolean(shared && dashboard && shared.baseVersion !== dashboard.version)
 
   const [draft, setDraft] = useState<Draft | null>(null)
-  const [layoutEditorOpen, setEditingLayout] = useState(false)
-  const editingLayout = !readOnly && layoutEditorOpen && sharedReady
+  const [mode, setMode] = useState<BoardMode>('read')
+  const requestedMode = params.get(modeKey)
+  const editingLayout = !readOnly && mode === 'edit' && sharedReady
+  const previewingDraft = !readOnly && mode === 'preview' && sharedReady
   const [arranging, setArranging] = useState(false)
   const [readingSections, setReadingSections] = useState<Record<string, boolean>>({})
   const [panelFilters, setPanelFilters] = useState<Record<string, { key: string; filters: ChartDisplayFilters }>>({})
   const [conflict, setConflict] = useState(false)
   /** Something in the draft is not on the dashboard yet. */
   const [dirty, setDirty] = useState(false)
-  const showDraft = canAccessDraft && (embedded || unpublished || !readOnly && (editingLayout || dirty))
+  const showDraft = canAccessDraft && (embedded || unpublished || editingLayout || previewingDraft)
   const visibleBoard = dashboard && !showDraft ? fromBoard(dashboard) : draft
   /** A version on the server that this page has not adopted: somebody else saved. */
   const [remote, setRemote] = useState(false)
@@ -232,9 +236,22 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
     event.returnValue = ''
   })
 
+  const changeMode = (next: BoardMode) => {
+    setMode(next)
+    if (next !== 'edit') setArranging(false)
+    if ((!embedded || requestedMode) && requestedMode !== (next === 'read' ? null : next)) {
+      setParams((current) => {
+        const query = new URLSearchParams(current)
+        if (next === 'read') query.delete(modeKey)
+        else query.set(modeKey, next)
+        return query
+      }, { replace: true, preventScrollReset: true })
+    }
+  }
+
   useEffect(() => {
     setDraft(null)
-    setEditingLayout(false)
+    setMode('read')
     setArranging(false)
     setReadingSections({})
     setPanelFilters({})
@@ -273,7 +290,8 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
       draftVersion.current = planned?.draftVersion ?? (planned ? 0 : incomingVersion)
       setDraft(fromBoard(planned ?? shared ?? dashboard))
       setDirty(planned !== null)
-      setEditingLayout(planned !== null || unpublished && !embedded)
+      setMode(!readOnly && requestedMode === 'preview' ? 'preview'
+        : !readOnly && (requestedMode === 'edit' || planned || unpublished && !embedded) ? 'edit' : 'read')
       setRemote(version.current !== incomingBase || draftVersion.current !== incomingVersion)
       return
     }
@@ -287,7 +305,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
     draftVersion.current = incomingVersion
     setDraft(fromBoard(shared ?? dashboard))
     setRemote(false)
-  }, [dashboard, shared, sharedReady, identity, space.homeKey, id, dirty, editingSubform, queryClient, readOnly, showDraft, unpublished, embedded])
+  }, [dashboard, shared, sharedReady, identity, space.homeKey, id, dirty, editingSubform, queryClient, readOnly, showDraft, unpublished, embedded, requestedMode])
 
   const write = async (next: Draft, publish = false) => {
     if (readOnly || writing.current || !sharedReady || baseConflict || !next.name.trim()) return
@@ -326,8 +344,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
           draftVersion.current = 0
           if (clean) {
             setDraft(fromBoard(result.dashboard))
-            setEditingLayout(false)
-            setArranging(false)
+            changeMode('read')
           }
           setDirty(!clean)
           setRemote(false)
@@ -712,7 +729,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
       setConflict(false)
       setRemote(false)
       setDiscardVersion(null)
-      setEditingLayout(false)
+      changeMode('read')
     } catch (error) {
       setDiscardVersion(null)
       setSaveProblem(errorText(error))
@@ -762,8 +779,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
         dashboardDrafts.clear(space.homeKey, id)
         setDraft(fromBoard(cached?.draft ?? result.dashboard))
         setDirty(false)
-        setEditingLayout(false)
-        setArranging(false)
+        changeMode('read')
         setConflict(false)
         setRemote(false)
         setDropped(null)
@@ -820,10 +836,12 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
       next.set(panelEditorKey, kind)
       if (panelId) next.set(panelKey, panelId)
       if (section) next.set(sectionKey, section.id)
+      next.set(modeKey, 'edit')
       return `${location.pathname}?${next}`
     }
     next.delete('section')
     if (section) next.set('section', section.id)
+    next.set(modeKey, 'edit')
     return space.href(`/dashboard/${id}/explore${kind === 'prometheus' ? '/prometheus' : ''}${panelId ? `/${panelId}` : ''}${next.size ? `?${next}` : ''}`)
   }
   const openAdd = () => navigate(exploreHref('dataset'))
@@ -923,7 +941,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
     setJsonProblem('')
   }, [jsonOpen])
   const [confirming, setConfirming] = useState(false)
-  const [paneOpen, setPaneOpen] = useState(true)
+  const [paneOpen, setPaneOpen] = usePaneOpen('dashboard')
   const createSlot = useHeadSlot()
   const [search, setSearch] = useState('')
   const query = useDirectoryQuery(search)
@@ -1014,40 +1032,15 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
         maxLength={120}
         onChange={(event) => commit({ ...draft, name: event.target.value })}
       /> : <h1 className="wb-resource-title" title={visibleBoard.name}>{visibleBoard.name}</h1>}
-      {!readOnly && shared && !showDraft ? <span className="wb-dashboard-draft-label">{t('dashboards.hasDraft')}</span> : null}
+      {!readOnly && !showDraft && (dirty || shared) ? <span className="wb-dashboard-draft-label">{t(dirty ? 'dashboards.unsaved' : 'dashboards.hasDraft')}</span> : null}
     </div>
   )
   const actions = (
     <div className="wb-dashboard-actions">
-      {editingLayout ? (
-        <Menu
-          label={t('dashboards.addToBoard')}
-          trigger={<Button ref={addButton} size="sm" variant="secondary"
-            iconLabel={t('dashboards.addToBoard')} icon={<PlusIcon size={16} />} />}
-          items={[
-            { label: t('dashboards.addDataPanel'), disabled: panels.length >= 60, onSelect: openAdd },
-            { label: t('prometheus.addPanel'), disabled: panels.length >= 60, onSelect: () => openPrometheus() },
-            { label: t('dashboards.addTextPanel'), disabled: panels.length >= 60, onSelect: () => openText() },
-            { label: t('dashboards.newSection'), disabled: boardSections.length >= 20, onSelect: () => openSection() },
-            ...(panelClipboard ? [{ label: t('dashboards.pastePanel'), disabled: panels.length >= 60, onSelect: pastePanel }] : []),
-          ]}
-        />
-      ) : null}
-      {!readOnly ? <Button size="sm" variant={dirty || editingLayout ? 'ghost' : 'primary'} aria-pressed={editingLayout}
-        disabled={!sharedReady}
-        iconLabel={t(editingLayout ? 'dashboards.done' : 'common.edit')}
-        icon={editingLayout ? <CheckIcon size={16} /> : <PencilIcon size={16} />}
-        onClick={() => {
-          setEditingLayout(!editingLayout)
-          if (editingLayout) setArranging(false)
-        }} /> : null}
-      {!readOnly && (editingLayout || embedded || unpublished || dirty) && (dirty || shared) ? <div className="wb-dashboard-save">
-        <span role="status" className="wb-dashboard-draft-label">{t(dirty ? 'dashboards.unsaved' : 'dashboards.boardDraftStatus')}</span>
-        {dirty ? <Button size="sm" variant="secondary" disabled={saving || !sharedReady || !draft.name.trim() || conflict || remote || baseConflict}
-          onClick={() => void write(draft)}>{t('dashboards.saveDraft')}</Button> : null}
-        <Button size="sm" variant="primary" disabled={saving || !sharedReady || !draft.name.trim() || conflict || remote || baseConflict}
-          onClick={() => void write(draft, true)}>{t('dashboards.publish')}</Button>
-      </div> : null}
+      {!readOnly && !editingLayout && !previewingDraft ? <Button size="sm" variant="primary" disabled={!sharedReady}
+        icon={<PencilIcon size={16} />} onClick={() => changeMode('edit')}>
+        {t(dirty || shared ? 'dashboards.resumeDraft' : 'common.edit')}
+      </Button> : null}
       {!editingLayout ? <Menu
         label={t(exporting ? 'dashboards.exporting' : 'dashboards.export')}
         trigger={<Button size="sm" variant="ghost" loading={Boolean(exporting)}
@@ -1061,8 +1054,9 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
           const url = new URL(window.location.href)
           if (fromExplore) {
             url.pathname = space.href(`/dashboard/${encodeURIComponent(id)}`)
-            url.searchParams.delete(sectionKey)
+            url.searchParams.delete('section')
           }
+          url.searchParams.delete(modeKey)
           const copied = await copyText(url.href)
           push(copied ? 'success' : 'error', t(copied ? 'workbench.copied' : 'workbench.copyLinkFailed'))
         }} /> : <Menu
@@ -1083,8 +1077,42 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
     </div>
   )
 
+  const writeDisabled = saving || !sharedReady || !draft.name.trim() || conflict || remote || baseConflict
+  const showWriteActions = !readOnly && (editingLayout || previewingDraft || embedded || unpublished) && (dirty || shared)
+  const editToolbar = editingLayout || previewingDraft || showWriteActions ? <div className="wb-dashboard-edit-toolbar" role="group" aria-label={t('dashboards.editorActions')}>
+    <div className="wb-dashboard-edit-tools">
+      {editingLayout ? <Menu label={t('dashboards.addToBoard')}
+        trigger={<Button ref={addButton} size="sm" icon={<PlusIcon size={16} />}>{t('dashboards.addToBoard')}</Button>}
+        items={[
+          { label: t('dashboards.addDataPanel'), disabled: panels.length >= 60, onSelect: openAdd },
+          { label: t('prometheus.addPanel'), disabled: panels.length >= 60, onSelect: () => openPrometheus() },
+          { label: t('dashboards.addTextPanel'), disabled: panels.length >= 60, onSelect: () => openText() },
+          { label: t('dashboards.newSection'), disabled: boardSections.length >= 20, onSelect: () => openSection() },
+          ...(panelClipboard ? [{ label: t('dashboards.pastePanel'), disabled: panels.length >= 60, onSelect: pastePanel }] : []),
+        ]} /> : null}
+      {editingLayout && panels.length ? <Button size="sm" className="wb-dashboard-arrange" variant="ghost" aria-pressed={arranging} onClick={() => setArranging(!arranging)}>
+        {t(arranging ? 'dashboards.fitCanvas' : 'dashboards.arrangeLayout')}
+      </Button> : null}
+      {previewingDraft ? <>
+        <Button size="sm" icon={<PencilIcon size={15} />} onClick={() => changeMode('edit')}>{t('dashboards.continueEditing')}</Button>
+        {!unpublished && !embedded ? <Button size="sm" variant="ghost" onClick={() => changeMode('read')}>{t('dashboards.viewPublished')}</Button> : null}
+      </> : null}
+      <span className="wb-dashboard-draft-label" role="status">
+        {t(previewingDraft ? 'dashboards.previewingDraft' : dirty ? 'dashboards.unsaved' : shared ? 'dashboards.boardDraftStatus' : 'dashboards.editingBoard')}
+      </span>
+    </div>
+    <div className="wb-dashboard-save">
+      {editingLayout ? <Button size="sm" variant="ghost" icon={<EyeIcon size={15} />} onClick={() => changeMode(dirty || shared || unpublished ? 'preview' : 'read')}>
+        {t(dirty || shared || unpublished ? 'dashboards.previewDraft' : 'dashboards.done')}
+      </Button> : null}
+      {showWriteActions && dirty ? <Button size="sm" disabled={writeDisabled} onClick={() => void write(draft)}>{t('dashboards.saveDraft')}</Button> : null}
+      {showWriteActions ? <Button size="sm" variant="primary" disabled={writeDisabled} onClick={() => void write(draft, true)}>{t('dashboards.publish')}</Button> : null}
+    </div>
+  </div> : null
+
   return boardPane(heading, actions, <>
-    {phone && fromExplore && canAccessDraft ? <MobileEditNotice /> : null}
+    {phone && canAccessDraft && (fromExplore || requestedMode === 'edit' || requestedMode === 'preview') ? <MobileEditNotice /> : null}
+    {editToolbar}
       {historyOpen && canAccessVersions ? <VersionHistory<DashboardVersionSummary, DashboardVersion> key={id}
         kind="dashboard" id={id} currentVersion={dashboard.version}
         canRestore={!readOnly && sharedReady && !saving && !reloading} blockedByDraft={Boolean(dirty || shared || conflict || remote)}
@@ -1115,13 +1143,12 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
       </div> : null}
       {!readOnly && saveProblem ? <p className="field-error" role="alert">{saveProblem}</p> : null}
       {visibleBoard.description ? <p className="wb-dashboard-description">{visibleBoard.description}</p> : null}
-      {editingLayout && panels.length > 0 ? <div className="wb-dashboard-arrange">
-        <Button size="sm" variant="secondary" aria-pressed={arranging} onClick={() => setArranging(!arranging)}>
-          {t(arranging ? 'dashboards.fitCanvas' : 'dashboards.arrangeLayout')}
-        </Button>
-      </div> : null}
       {sectionBlocks.length === 0 ? (
-        <p className="wb-dashboard-empty">{t(readOnly ? 'dashboards.emptySection' : 'dashboards.emptyBoardHint')}</p>
+        editingLayout ? <div className="wb-dashboard-empty-editor">
+          <h2>{t('dashboards.emptyBoardTitle')}</h2>
+          <p>{t('dashboards.emptyBoardHint')}</p>
+          <Button size="sm" icon={<PlusIcon size={15} />} onClick={openAdd}>{t('dashboards.addDataPanel')}</Button>
+        </div> : <p className="wb-dashboard-empty">{t('dashboards.emptySection')}</p>
       ) : (
         // The board's palette is set on the board, so every chart on it reads the same colours and
         // nothing outside it changes.

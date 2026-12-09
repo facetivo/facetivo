@@ -9,12 +9,6 @@
   container-type: inline-size;
 }
 
-@container (max-width: 32rem) {
-  .wb-dashboard-artifact .wb-dashboard-draft-label {
-    display: none;
-  }
-}
-
 .wb-dashboard-heading {
   display: flex;
   align-items: center;
@@ -33,11 +27,27 @@
   background: transparent;
 }
 
+.wb-dashboard-edit-toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.375rem 0.75rem;
+  padding: 0.5rem var(--wb-gutter);
+  border-block-end: 1px solid rgb(var(--border-light));
+  background: rgb(var(--surface-secondary));
+}
+
+.wb-dashboard-edit-tools,
 .wb-dashboard-save {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.375rem;
 }
+
+.wb-dashboard-save { margin-inline-start: auto; }
 
 .wb-dashboard-draft-label {
   color: rgb(var(--text-secondary));
@@ -92,11 +102,11 @@
 }
 
 .wb-dashboard-arrange {
-  position: sticky;
-  inset-inline-start: 0;
   display: none;
-  width: max-content;
-  margin-bottom: 0.75rem;
+}
+
+@container (max-width: 42rem) {
+  .wb-dashboard-edit-toolbar .wb-dashboard-arrange { display: inline-flex; }
 }
 
 .wb-dashboard-flow[data-reading-phone] :is(.wb-group-filter-value, .wb-dashboard-section-toggle) {
@@ -263,6 +273,30 @@
   font-size: 0.8125rem;
 }
 
+.wb-dashboard-empty-editor {
+  display: grid;
+  justify-items: start;
+  gap: 0.75rem;
+  max-width: 36rem;
+  margin-block: var(--wb-section-gap);
+  padding: 1.125rem 1.25rem;
+  border: 1px dashed rgb(var(--border-medium));
+  border-radius: var(--theme-surface-radius);
+}
+
+.wb-dashboard-empty-editor h2 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 650;
+}
+
+.wb-dashboard-empty-editor p {
+  margin: 0;
+  color: rgb(var(--text-secondary));
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+}
+
 .wb-explore-content {
   --explore-fields-width: 220px;
   --explore-config-width: 280px;
@@ -270,6 +304,11 @@
 
 .wb-explore-content .wb-explore-actions .wb-pane-switch {
   flex: none;
+}
+
+@container (max-width: 38rem) {
+  .wb-explore-content .wb-panel-back { padding-inline: 0.375rem; }
+  .wb-panel-back > span { display: none; }
 }
 
 .wb-explore-content .wb-explore-actions .wb-pane-switch[aria-pressed='true'] {
@@ -1152,10 +1191,6 @@
 
 /* Stack panels when the canvas is narrow, including beside an open or resized directory. */
 @container dashboard-canvas (max-width: 42rem) {
-  .wb-dashboard-arrange {
-    display: flex;
-  }
-
   .wb-dashboard-flow[data-arranging] .wb-dashboard-board {
     display: block;
     min-width: 42rem;

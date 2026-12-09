@@ -71,7 +71,7 @@ export function PrometheusExplorePage({ source }: { source?: EmbeddedPanelSource
   const editing = body?.panels.find((panel) => panel.id === panelId)
   if (!dashboard || dashboard.canEdit === false || dashboard.canEdit === true && !sharedQuery.isSuccess ||
     panelId && !editing?.prometheus) return <main className="wb-main">
-    <PageHead toggle={<IconButton label={t('dashboards.back')} onClick={() => navigate(target)}><ChevronLeftIcon size={17} /></IconButton>}>
+    <PageHead toggle={<IconButton label={t('dashboards.returnToBoard')} onClick={() => navigate(target)}><ChevronLeftIcon size={17} /></IconButton>}>
       <h1 className="wb-page-title">{t('prometheus.editPanel')}</h1>
     </PageHead>
     <div className="content">{dashboardQuery.isPending || dashboard?.canEdit && sharedQuery.isPending ? <Spinner /> : <p role="alert" className="field-error">
@@ -222,8 +222,9 @@ function PrometheusExploreEditor({ dashboard, draftVersion, editing, target }: {
   return <main ref={ref} className="wb-main wb-explore wb-explore-content wb-prometheus-explore"
     data-resizing={left.resizing || right.resizing || undefined}
     style={{ '--explore-fields-width': `${left.width}px`, '--explore-config-width': `${right.width}px` } as CSSProperties}>
-    <PageHead toggle={<button type="button" className="wb-pane-switch" aria-label={t('dashboards.back')}
-      onClick={() => navigate(target)}><ChevronLeftIcon size={17} /></button>}
+    <PageHead toggle={<Button size="sm" variant="ghost" icon={<ChevronLeftIcon size={16} />} className="wb-panel-back"
+      aria-label={t('dashboards.returnToBoard')} title={t('dashboards.returnToBoard')}
+      onClick={() => navigate(target)}><span>{t('dashboards.returnToBoard')}</span></Button>}
       action={<div className="wb-dashboard-actions wb-explore-actions">
         <Button size="sm" variant="primary" disabled={!ready} onClick={apply}>{t('dashboards.savePanel')}</Button>
       </div>}>

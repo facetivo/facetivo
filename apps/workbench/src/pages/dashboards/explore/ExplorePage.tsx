@@ -910,7 +910,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
       <PageHead><h1 className="wb-page-title">{t('dashboards.exploreEdit')}</h1></PageHead>
       <div className="content"><p className="field-error">{dashboardQuery.error?.message ?? sharedQuery.error?.message ?? t('dashboards.notFound')}</p>
         <Button onClick={() => { void dashboardQuery.refetch(); if (dashboard?.canEdit) void sharedQuery.refetch() }}>{t('common.retry')}</Button>
-        <Button variant="ghost" onClick={() => navigate(returnToBoard)}>{t('dashboards.back')}</Button>
+        <Button variant="ghost" onClick={() => navigate(returnToBoard)}>{t('dashboards.returnToBoard')}</Button>
       </div>
     </main>
   }
@@ -1334,8 +1334,9 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
     <main ref={mainRef} className="wb-main wb-explore wb-explore-content" data-focus={focused || undefined}
       data-resizing={fieldsResize.resizing || configResize.resizing || undefined}
       style={{ '--explore-fields-width': `${fieldsResize.width}px`, '--explore-config-width': `${configResize.width}px` } as CSSProperties}>
-      <PageHead toggle={<button type="button" className="wb-pane-switch" aria-label={t('dashboards.back')}
-        onClick={() => navigate(returnToBoard)}><ChevronLeftIcon size={17} /></button>}
+      <PageHead toggle={<Button size="sm" variant="ghost" icon={<ChevronLeftIcon size={16} />} className="wb-panel-back"
+        aria-label={t('dashboards.returnToBoard')} title={t('dashboards.returnToBoard')}
+        onClick={() => navigate(returnToBoard)}><span>{t('dashboards.returnToBoard')}</span></Button>}
         action={<div className="wb-dashboard-actions wb-explore-actions">
           {!compact ? <>
             <button type="button" className="wb-pane-switch" aria-label={t('dashboards.mobileFields')} title={t('dashboards.mobileFields')}
