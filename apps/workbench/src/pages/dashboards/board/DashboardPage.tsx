@@ -156,6 +156,17 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [params, setParams] = useSearchParams()
+  const search = embedded ? '' : params.get('q') ?? ''
+  const directoryPath = space.href('/dashboard')
+  const directorySearch = search ? `?${new URLSearchParams({ q: search })}` : ''
+  const directoryHref = `${directoryPath}${directorySearch}`
+  const dashboardHref = (boardId: string) => `${space.href(`/dashboard/${encodeURIComponent(boardId)}`)}${directorySearch}`
+  const setSearch = (value: string) => setParams((current) => {
+    const next = new URLSearchParams(current)
+    if (value) next.set('q', value)
+    else next.delete('q')
+    return next
+  }, { replace: true, preventScrollReset: true, state: location.state })
   const sectionIdPrefix = useId()
   const dashboardFlow = useRef<HTMLDivElement>(null)
 
@@ -678,7 +689,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
     queryClient.setQueryData(['dashboard', space.homeKey, created.dashboard.id], { dashboard: parseDashboard(created.dashboard) })
     queryClient.setQueryData(dashboardDraftQueryKey(created.dashboard.id), { draft: created.draft })
     void queryClient.invalidateQueries({ queryKey: ['dashboards'] })
-    navigate(space.href(`/dashboard/${created.dashboard.id}`))
+    navigate(dashboardHref(created.dashboard.id))
   }
 
   const removeDashboard = async () => {
@@ -703,7 +714,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
           for (const key of [...next.keys()]) if (key.startsWith(filterKey(''))) next.delete(key)
           return next
         }, { replace: true })
-      } else navigate(space.href('/dashboard'))
+      } else navigate(directoryHref)
     } catch (error) {
       setDeleteProblem(error instanceof Error ? error.message : String(error))
       if (error instanceof ApiError && error.status === 409) setConflict(true)
@@ -943,7 +954,6 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
   const [confirming, setConfirming] = useState(false)
   const [paneOpen, setPaneOpen] = usePaneOpen('dashboard')
   const createSlot = useHeadSlot()
-  const [search, setSearch] = useState('')
   const query = useDirectoryQuery(search)
   const listQuery = useInfiniteQuery({
     queryKey: ['dashboards', space.homeKey, query],
@@ -981,7 +991,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
       hasMore={Boolean(listQuery.hasNextPage) && !listQuery.isError}
       onLoadMore={() => void listQuery.fetchNextPage()}
       activeId={id === '' ? null : id}
-      href={(next) => space.href(`/dashboard/${encodeURIComponent(next)}`)}
+      href={dashboardHref}
       onNew={createDashboard}
       onNewFolder={createFolder}
       onDeleteFolder={deleteFolder}
@@ -993,7 +1003,8 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
   const index = id === ''
   const paneProps = {
     label: t('dashboards.title'),
-    listHref: space.href('/dashboard'),
+    listHref: directoryPath,
+    detailBack: phone && id ? { label: t('dashboards.back'), onClick: () => navigate(directoryHref) } : undefined,
     directoryIndex: true,
     open: paneOpen,
     onOpenChange: setPaneOpen,
@@ -1013,7 +1024,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
         unpublished && sharedQuery.isPending ? <div className="panel-loading"><Spinner /></div> : <div className="content">
         <p className="field-error">{errorText(dashboardQuery.error ?? sharedQuery.error) || t('dashboards.notFound')}</p>
         <Button onClick={() => { void dashboardQuery.refetch(); if (canAccessDraft) void sharedQuery.refetch() }}>{t('common.retry')}</Button>
-        {!embedded ? <Button variant="ghost" onClick={() => navigate(space.href('/dashboard'))}>{t('dashboards.back')}</Button> : null}
+        {!embedded ? <Button variant="ghost" onClick={() => navigate(directoryHref)}>{t('dashboards.back')}</Button> : null}
       </div>)
   }
 
@@ -1057,6 +1068,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
             url.searchParams.delete('section')
           }
           url.searchParams.delete(modeKey)
+          url.searchParams.delete('q')
           const copied = await copyText(url.href)
           push(copied ? 'success' : 'error', t(copied ? 'workbench.copied' : 'workbench.copyLinkFailed'))
         }} /> : <Menu

@@ -254,7 +254,8 @@ export default function DashboardsPanel({
       <DirectoryToolbar value={search} onChange={onSearch} placeholder={t('dashboards.searchPlaceholder')} />
       {!readOnly && createSlot ? createPortal(
         <Menu label={t('dashboards.create')} panelWidth={176}
-          trigger={<Button variant={index ? 'primary' : 'secondary'} size="sm" loading={pending} iconLabel={t('dashboards.create')} icon={<PlusIcon size={16} />} />}
+          trigger={index ? <Button variant="primary" size="sm" loading={pending} icon={<PlusIcon size={16} />}>{t('dashboards.create')}</Button>
+            : <Button size="sm" loading={pending} iconLabel={t('dashboards.create')} icon={<PlusIcon size={16} />} />}
           items={[
             { label: t('dashboards.new'), onSelect: () => { void run(() => onNew(null), t('dashboards.new')) } },
             { label: t('dashboards.newFolder'), onSelect: () => { setProblem(''); setNaming({ parentId: null }) } },
@@ -272,7 +273,8 @@ export default function DashboardsPanel({
         </div>
       ) : !items.length && (!folders.length || filtered) ? !error && (
         <EmptyState title={t(filtered ? 'common.nothingMatches' : 'dashboards.emptyTitle')}
-          description={filtered ? t('dashboards.emptyFilteredHint') : readOnly ? '' : t('dashboards.emptyHint')} />
+          description={filtered ? t('dashboards.emptyFilteredHint') : readOnly ? '' : t('dashboards.emptyHint')}
+          action={filtered ? <Button size="sm" onClick={() => onSearch('')}>{t('common.clearFilters')}</Button> : undefined} />
       ) : (
         <div
           className={`wb-pane-scroll wb-directory-scroll wb-tree${canMove && over === 'top' ? ' is-drop' : ''}`}
