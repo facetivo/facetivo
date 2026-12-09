@@ -661,7 +661,7 @@ function ConversationPage({ scope, activeId, store, state }: {
       detailBack={artifactOnly ? { label: t('workbench.backToConversation'), onClick: artifacts.close } : undefined}
       headVariant={activeId ? 'workspace' : 'page'}
       auxiliary={artifacts.open && !narrow ? <>
-      <div className="wb-resize" role="separator" aria-orientation="vertical" aria-label={t('workbench.resizeArtifacts')} tabIndex={0}
+      <div className="wb-resize wb-pane-divider" role="separator" aria-orientation="vertical" aria-label={t('workbench.resizeArtifacts')} tabIndex={0}
         onPointerDown={artifacts.resize} onKeyDown={(event) => {
           const step = event.key === 'ArrowLeft' ? 24 : event.key === 'ArrowRight' ? -24 : 0
           if (step) { event.preventDefault(); artifacts.resizeKey(step) }

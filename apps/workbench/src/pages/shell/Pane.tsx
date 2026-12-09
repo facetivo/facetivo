@@ -148,7 +148,7 @@ export function usePanelResize({ storageKey, availableWidth, initialWidth = 280,
 }
 
 export function PanelResize({ resize, label }: { resize: ReturnType<typeof usePanelResize>; label: string }) {
-  return <div className="wb-pane-resize" role="separator" tabIndex={0} aria-label={label} title={label}
+  return <div className="wb-pane-resize wb-pane-divider" role="separator" tabIndex={0} aria-label={label} title={label}
     aria-orientation="vertical" aria-valuemin={resize.minWidth} aria-valuemax={resize.maxWidth} aria-valuenow={Math.round(resize.width)}
     data-resizing={resize.resizing || undefined} onPointerDown={resize.onPointerDown} onKeyDown={resize.onKeyDown} onDoubleClick={resize.onDoubleClick} />
 }

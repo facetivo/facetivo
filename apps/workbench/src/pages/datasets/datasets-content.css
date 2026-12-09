@@ -45,13 +45,11 @@
 .wb-datasets-body[data-inspecting] > .wb-dataset-directory {
   width: var(--pane-width);
   flex: none;
-  border-inline-end: 1px solid rgb(var(--border-light));
 }
 
 .wb-datasets-workspace[data-compact] .wb-datasets-body > .wb-dataset-directory {
   width: 100%;
   flex: 1;
-  border-inline-end: 0;
 }
 
 .wb-dataset-directory,

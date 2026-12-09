@@ -235,15 +235,11 @@
   flex: none;
   min-height: 0;
   overflow: hidden;
-  border-right: 1px solid rgb(var(--border-light));
-  transition:
-    width var(--theme-motion-fast, 160ms) ease,
-    border-right-color var(--theme-motion-fast, 160ms) ease;
+  transition: width var(--theme-motion-fast, 160ms) ease;
 }
 
 .wb-main[data-pane='closed'] .wb-pane {
   width: 0;
-  border-right-color: transparent;
 }
 
 .wb-pane-inner {
@@ -897,20 +893,6 @@
   display: grid;
   flex: 1;
   min-height: 0;
-}
-
-/* The handle is the seam, and it is also the line: at rest it is the hairline the two panes used
-   to share, and pointing at it is what says it can be moved. */
-.wb-doc-split {
-  border-right: 1px solid rgb(var(--border-light));
-  background: transparent;
-  cursor: col-resize;
-  touch-action: none;
-}
-
-.wb-doc-split:hover,
-.wb-doc-split:active {
-  background: rgb(var(--link) / 0.28);
 }
 
 /* The editor paints itself: this is the box it is given, and the hairline that separates the page
@@ -2209,29 +2191,8 @@
 /* The artifacts column is resizable: a 6px grip draws the divider the panel used
  * to border itself with, and reads as a drag target on hover. */
 .wb-resize {
-  position: relative;
   width: 6px;
   flex-shrink: 0;
-  cursor: col-resize;
-  outline: none;
-}
-
-.wb-resize::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 50%;
-  width: 1px;
-  transform: translateX(-50%);
-  background: rgb(var(--border-light));
-  transition: background-color var(--theme-motion-fast) ease, width var(--theme-motion-fast) ease;
-}
-
-.wb-resize:hover::after,
-.wb-resize:focus-visible::after {
-  width: 2px;
-  background: rgb(var(--border-medium));
 }
 
 /* Expanded, the panel is the chat column: the thread steps aside instead of being
@@ -5327,12 +5288,7 @@
   padding: 0.75rem 0.5rem 2rem;
 }
 
-.wb-explore-fields {
-  border-right: 1px solid rgb(var(--border-light));
-}
-
 .wb-explore-config {
-  border-left: 1px solid rgb(var(--border-light));
   padding-left: 0.875rem;
   padding-right: 0.875rem;
 }

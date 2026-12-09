@@ -32,7 +32,7 @@
 
 .wb-directory-commands {
   display: flex;
-  flex: 0 0 var(--pane-width);
+  flex: 0 0 calc(var(--pane-width) + var(--wb-pane-handle-width) / 2 + 1px);
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
@@ -176,45 +176,48 @@
 }
 
 .wb-pane-resize {
-  position: relative;
-  width: 8px;
-  flex: 0 0 8px;
+  width: var(--wb-pane-handle-width);
+  flex: 0 0 var(--wb-pane-handle-width);
   align-self: stretch;
   z-index: 2;
-  cursor: col-resize;
-  touch-action: none;
-  background: transparent;
 }
 
-.wb-pane-resize::after {
+.wb-pane-divider {
+  --wb-divider-color: rgb(var(--border-light));
+  --wb-divider-active-color: rgb(var(--focus-control));
+  position: relative;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.wb-pane-divider::after {
   content: '';
   position: absolute;
-  top: 50%;
+  inset-block: 0;
   left: 50%;
-  width: 2px;
-  height: 1.5rem;
-  border-radius: 1px;
-  background: rgb(var(--link));
-  opacity: 0;
-  transform: translate(-50%, -50%);
+  width: 1px;
+  background: var(--wb-divider-color);
+  transform: translateX(-50%);
   pointer-events: none;
 }
 
-.wb-pane-resize:hover,
-.wb-pane-resize:focus-visible,
-.wb-main[data-resizing] .wb-pane-resize {
-  background: rgb(var(--link) / 0.08);
+.wb-pane-divider:focus-visible {
+  outline: none;
 }
 
-.wb-pane-resize:hover::after,
-.wb-pane-resize:focus-visible::after,
-.wb-main[data-resizing] .wb-pane-resize::after {
-  opacity: 1;
+.wb-pane-divider:is(:active, [data-resizing])::after,
+.wb-pane-divider:not(.wb-main[data-resizing] *):is(:hover, :focus-visible)::after {
+  width: 2px;
+  background: var(--wb-divider-active-color);
 }
 
-.wb-pane-resize:focus-visible {
-  outline: 2px solid rgb(var(--link));
-  outline-offset: -2px;
+@media (forced-colors: active) {
+  .wb-pane-divider {
+    --wb-divider-color: GrayText;
+    --wb-divider-active-color: Highlight;
+  }
+
+  .wb-pane-divider::after { forced-color-adjust: none; }
 }
 
 .wb-main[data-focus] .wb-pane,

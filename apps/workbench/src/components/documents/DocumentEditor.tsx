@@ -1095,7 +1095,7 @@ export default function DocumentEditor({
           </div>
           {twoUp ? (
             <div
-              className="wb-doc-split"
+              className="wb-doc-split wb-pane-divider"
               role="separator"
               aria-orientation="vertical"
               aria-label={t('docs.split')}
