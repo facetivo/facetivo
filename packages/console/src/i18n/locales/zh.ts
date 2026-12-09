@@ -58,6 +58,7 @@ export const zh: Record<MessageKey, string> = {
   'docs.noDrafts': '暂无草稿',
   'docs.lastEdited': '上次编辑',
   'docs.noPublishedContent': '暂无已发布内容',
+  'docs.emptyDocumentBody': '这篇文档没有正文。',
   'docs.searchLoaded': '在已加载文档中查找…',
   'docs.recentLoaded': '此空间最近更新的文档',
   'workbench.chartUnavailable': '当前上下文没有可展示的图表快照。',

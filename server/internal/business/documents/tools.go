@@ -214,7 +214,7 @@ func NewDocumentWriteTool(d *Service) tooling.Tool {
 				}
 				home := rt.GroupID
 				page, err := d.Create(ctx, rt.Actor,
-					DocumentInput{Title: &title, Format: &format, GroupID: &home})
+					DocumentInput{Title: &title, Format: &format, GroupID: &home, DraftOnly: true})
 				if err != nil {
 					return nil, err
 				}

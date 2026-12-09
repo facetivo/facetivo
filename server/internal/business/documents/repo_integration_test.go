@@ -62,7 +62,7 @@ func TestCreateDocumentReturnsInsertedPage(t *testing.T) {
 	}
 
 	// The outline names an unpublished page using only the reader's own draft.
-	blank, err := repo.CreateDocument(ctx, ownerID, &groupID, "new-report", 1, DocumentWrite{})
+	blank, err := repo.CreateDocument(ctx, ownerID, &groupID, "new-report", 1, DocumentWrite{DraftOnly: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,6 +71,17 @@ func TestCreateDocumentReturnsInsertedPage(t *testing.T) {
 	}
 	if _, err := repo.SaveDocumentDraft(ctx, second.ID, ownerID, "Unpublished rename", body, second.Version, DocumentDraftRevision{}, false); err != nil {
 		t.Fatal(err)
+	}
+	emptyPublished, err := repo.CreateDocument(ctx, ownerID, &groupID, "published-with-no-body", 2, DocumentWrite{Title: ptr("Empty published page")})
+	if err != nil || !emptyPublished.Published || blank.Published {
+		t.Fatalf("publication state was not persisted: %+v %v", emptyPublished, err)
+	}
+	if _, err := repo.SaveDocumentDraft(ctx, emptyPublished.ID, ownerID, "Private draft name", body, emptyPublished.Version, DocumentDraftRevision{}, false); err != nil {
+		t.Fatal(err)
+	}
+	reading, err := repo.Library(ctx, DocumentListParams{OwnerID: ownerID, GroupID: groupID, VisibleGroups: []string{groupID}, Page: 1, PageSize: 20}, "published-with-no-body", "reading")
+	if err != nil || len(reading.Items) != 1 || reading.Items[0].Title != emptyPublished.Title || reading.Items[0].HasDraft {
+		t.Fatalf("reading library showed the draft of an empty publication: %+v %v", reading, err)
 	}
 	for _, view := range []struct{ user, expectedTitle string }{{ownerID, "Draft report"}, {readerID, blank.Title}} {
 		outline, err := repo.ListDocumentNodes(ctx, DocumentListParams{OwnerID: view.user, GroupID: groupID, VisibleGroups: []string{groupID}, Page: 1, PageSize: 20})

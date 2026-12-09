@@ -141,7 +141,7 @@ export function DocsPage() {
     press('document.create', { format })
     try {
       const { document: created } = await api.createDocument({
-        title: '', parentId, format, groupId: homeKey === '' ? null : homeKey,
+        title: '', parentId, format, groupId: homeKey === '' ? null : homeKey, draftOnly: true,
       })
       void client.invalidateQueries({ queryKey: ['documents'] })
       navigate(documentHref(created.id, true))

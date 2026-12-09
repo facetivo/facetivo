@@ -26,7 +26,7 @@ type Repo struct {
 func NewRepo(pool *sql.DB) *Repo { return &Repo{db: platformdb.Fenced(pool)} }
 
 const documentColumns = `id, owner_id, group_id, parent_id, position, title, slug, format, visibility,
-	body, body_sha256, version, created_at, updated_at`
+	body, body_sha256, published, version, created_at, updated_at`
 
 // DocumentWrite is what one save carries. Pointers are what the caller left out rather than what
 // they set to empty: clearing a title and not mentioning it are different edits, and a save that
@@ -50,6 +50,7 @@ type DocumentWrite struct {
 	ParentID *string
 	// DraftRevision identifies the actor's draft when publishing it.
 	DraftRevision *DocumentDraftRevision
+	DraftOnly     bool
 }
 
 // ListDocumentNodes is every page the reader may see: their own, and the pages of the groups they
@@ -143,7 +144,7 @@ func (r *Repo) ListDocumentNodes(ctx context.Context, p DocumentListParams) (Doc
 		       node.updated_at
 		FROM tree node
 		LEFT JOIN document_drafts mine ON mine.document_id = node.id AND mine.owner_id = $1
-		  AND node.body_sha256 = `+bodyDigestSQL("''")+`
+		  AND NOT node.published
 		ORDER BY node.position, node.created_at, node.id`,
 		p.OwnerID, platformdb.UUIDArray(p.VisibleGroups), p.GroupID, pageSize, (page-1)*pageSize)
 	if err != nil {
@@ -186,10 +187,10 @@ type LibraryResult struct {
 
 func (r *Repo) Library(ctx context.Context, p DocumentListParams, search, filter string) (LibraryResult, error) {
 	// Only the current writer's draft contributes a title, timestamp or match.
-	// Reading uses the published version when a body exists, just like the document reader.
+	// Reading uses the published version whenever one exists, just like the document reader.
 	source := ` FROM documents d
 		LEFT JOIN document_drafts mine ON mine.document_id = d.id AND mine.owner_id = $1
-		  AND ($4 <> 'reading' OR d.body_sha256 = ` + bodyDigestSQL("''") + `)
+			  AND ($4 <> 'reading' OR NOT d.published)
 		WHERE ` + documentHome + `
 		AND ($4 <> 'drafts' OR mine.document_id IS NOT NULL)
 		AND ($5 = '' OR strpos(lower(d.slug), lower($5)) > 0 OR strpos(lower(d.title), lower($5)) > 0
@@ -285,13 +286,17 @@ func (r *Repo) CreateDocument(ctx context.Context, ownerID string, groupID *stri
 		return nil, err
 	}
 	defer tx.Rollback()
+	body := textOr(in.Body)
+	if in.DraftOnly {
+		body = ""
+	}
 	row := tx.QueryRowContext(ctx, `
 		INSERT INTO documents (id, owner_id, group_id, parent_id, position, title, slug, format,
-			visibility, body, body_sha256, version, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, `+bodyDigestSQL("$10")+`, 1, $11, $11)
+				visibility, body, body_sha256, published, version, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, `+bodyDigestSQL("$10")+`, $12, 1, $11, $11)
 		RETURNING `+documentColumns,
 		id, ownerID, groupID, in.ParentID, position, textOr(in.Title), slug, string(format),
-		string(visibility), textOr(in.Body), now)
+		string(visibility), body, now, !in.DraftOnly)
 	created, err := scanDocument(row)
 	if err != nil {
 		switch {
@@ -302,8 +307,17 @@ func (r *Repo) CreateDocument(ctx context.Context, ownerID string, groupID *stri
 		}
 		return nil, fmt.Errorf("create document: %w", err)
 	}
-	if err := insertDocumentVersion(ctx, tx, created, ownerID, nil); err != nil {
-		return nil, err
+	if created.Published {
+		if err := insertDocumentVersion(ctx, tx, created, ownerID, nil); err != nil {
+			return nil, err
+		}
+	} else if in.Body != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO document_drafts
+			(document_id, owner_id, title, body, body_sha256, base_version, seq, updated_at)
+			VALUES ($1, $2, $3, $4, `+bodyDigestSQL("$4")+`, $5, 1, $6)`, id, ownerID, created.Title,
+			*in.Body, created.Version, now); err != nil {
+			return nil, fmt.Errorf("create initial draft: %w", err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit document creation: %w", err)
@@ -343,6 +357,7 @@ func (r *Repo) UpdateDocument(ctx context.Context, id string, in DocumentWrite,
 			format      = COALESCE($3, format),
 			slug        = COALESCE($8, slug),
 			visibility  = COALESCE($7, visibility),
+			published   = published OR $1::text IS NOT NULL OR $2::text IS NOT NULL,
 			version     = version + 1,
 			-- Deciding who may read a page is not writing it: the text was published when it was
 			-- published, and a flip that moved that time would be the page claiming an edit.
@@ -355,7 +370,7 @@ func (r *Repo) UpdateDocument(ctx context.Context, id string, in DocumentWrite,
 	if err != nil {
 		return nil, fmt.Errorf("update document: %w", err)
 	}
-	if previous.Title != updated.Title || previous.Body != updated.Body || previous.Format != updated.Format {
+	if previous.Published != updated.Published || previous.Title != updated.Title || previous.Body != updated.Body || previous.Format != updated.Format {
 		if err := insertDocumentVersion(ctx, tx, updated, in.ActorID, nil); err != nil {
 			return nil, err
 		}
@@ -446,7 +461,7 @@ func scanDocument(row scanner) (*domain.Document, error) {
 	var item domain.Document
 	err := row.Scan(&item.ID, &item.OwnerID, &item.GroupID, &item.ParentID, &item.Position,
 		&item.Title, &item.Slug, &item.Format, &item.Visibility, &item.Body, &item.BodySHA256,
-		&item.Version, &item.CreatedAt, &item.UpdatedAt)
+		&item.Published, &item.Version, &item.CreatedAt, &item.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, platformdb.ErrNotFound
 	}

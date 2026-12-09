@@ -197,10 +197,10 @@ func (r *Repo) RestoreVersion(ctx context.Context, id, actorID string, version, 
 	}
 	row := tx.QueryRowContext(ctx, `UPDATE documents d SET
 		title = v.title, body = v.body, format = v.format, body_sha256 = `+bodyDigestSQL("v.body")+`,
-		version = d.version + 1, updated_at = $4
+		published = true, version = d.version + 1, updated_at = $4
 		FROM document_versions v WHERE d.id = $1 AND `+historyEditable+` AND v.document_id = d.id AND v.version=$3
 		RETURNING d.id, d.owner_id, d.group_id, d.parent_id, d.position, d.title, d.slug, d.format, d.visibility,
-			d.body, d.body_sha256, d.version, d.created_at, d.updated_at`, id, actorID, version, time.Now().UTC())
+			d.body, d.body_sha256, d.published, d.version, d.created_at, d.updated_at`, id, actorID, version, time.Now().UTC())
 	updated, err := scanDocument(row)
 	if err != nil {
 		return nil, err

@@ -355,7 +355,7 @@ export default function DocumentEditor({
         applied.current = { id, version: expected.expectedVersion, draftSeq: saved.seq, draftUpdatedAt: saved.updatedAt }
         if (cached) {
           client.setQueryData(['document', id], { ...cached, draft: saved })
-          if (cached.document.body === '' && cached.draft?.title !== saved.title) {
+          if (!cached.document.published && cached.draft?.title !== saved.title) {
             void client.invalidateQueries({ queryKey: ['documents', cached.document.groupId ?? ''], exact: true })
           }
         }
@@ -525,7 +525,7 @@ export default function DocumentEditor({
         }
         applyServer(useDraft ? fresh : { ...fresh, draft: null }, useDraft)
         void client.invalidateQueries({ queryKey: ['documents', 'library'] })
-        if (!useDraft && fresh.document.body === '') {
+        if (!useDraft && !fresh.document.published) {
           void client.invalidateQueries({ queryKey: ['documents', fresh.document.groupId ?? ''], exact: true })
         }
         setAskingDiscard(false)
@@ -719,19 +719,17 @@ export default function DocumentEditor({
       setChangingVisibility(false)
     }
   }
-  // A page that was never published has no published body, so reading it would show an empty room and
-  // offer nothing to run — which is not a reading of anything. The draft is what exists; the band says
-  // so, because the alternative is a page that looks published and is not.
-  const unpublished = reading && published !== null && published.body === '' && draft !== null
+  const unpublished = published?.published === false
+  const readingDraft = reading && unpublished && draft !== null
   const shown = reading
-    ? unpublished
+    ? readingDraft
       ? (draft?.body ?? '')
       : (published?.body ?? '')
     : preview
   // The copy on screen, and the digest that goes with it. Consent is about a body, so the digest has to
   // belong to the text the reader is looking at — not to a draft they cannot see, which would let one
   // body's answer run another.
-  const stored = reading ? (unpublished ? draft : published) : (draft ?? published)
+  const stored = reading ? (readingDraft ? draft : published) : (draft ?? published)
   const authoring = !reading && stored !== null && shown !== stored.body
 
   // What this body needs the browser to do, and whether it may do it. Both are decided here rather
@@ -816,26 +814,15 @@ export default function DocumentEditor({
     )
   }
 
-  // The time belongs to whatever is on screen: the draft while it is being written, the published
-  // page while it is being read. Whether that copy is published is not written in words — the
-  // Publish button appearing is the whole statement, and a word beside a time is a word nobody
-  // reads twice.
-  const lastSavedAt = unpublished
-    ? (draft?.updatedAt ?? page.data.document.updatedAt)
-    : !reading && hasDraft
-      ? draftAt
-      : page.data.document.updatedAt
-  // And the time says what it is a time *of*: only a draft is saved, a page is published. The
-  // reading room's timestamp called "saved" would be the draft's word for a page whose draft the
-  // reader never saw — and an editor with nothing typed into it yet has nothing saved either.
-  const showingDraft = unpublished || (!reading && hasDraft)
+  const showingDraft = readingDraft || (!reading && hasDraft)
+  const lastSavedAt = showingDraft ? draftAt : unpublished ? '' : page.data.document.updatedAt
   const stampKey = showingDraft ? 'docs.savedAt' : 'docs.publishedAt'
 
   // Avoid rendering the document title twice when the body already starts with it.
   const titled = shown.split('\n').find((line) => line.trim() !== '')
   const heading = titled ? /^#\s+(.*)$/.exec(titled.trim()) : null
   const speaksForItself =
-    format === 'markdown' && heading !== null && heading[1].trim() === (reading ? (unpublished ? draft?.title : published?.title) ?? '' : title).trim()
+    format === 'markdown' && heading !== null && heading[1].trim() === (reading ? (readingDraft ? draft?.title : published?.title) ?? '' : title).trim()
 
   // A markdown page and an HTML page are the same column of text read two ways, so there is one
   // rendering and two rooms to put it in.
@@ -853,13 +840,13 @@ export default function DocumentEditor({
     </Suspense>
   )
 
-  const readingTitle = (unpublished ? draft?.title : published?.title) || t('docs.untitled')
+  const readingTitle = (readingDraft ? draft?.title : published?.title) || t('docs.untitled')
   const article = <article className="wb-doc-reading-text" data-self-titled={speaksForItself || undefined}>
     <header className="wb-document-article-head">
       <h1 ref={reading ? articleTitle : undefined} tabIndex={reading ? -1 : undefined} className="wb-doc-read-title">{reading ? readingTitle : title || t('docs.untitled')}</h1>
-      {reading && lastSavedAt && (unpublished || published?.body) ? <time dateTime={lastSavedAt} title={dateTime(lastSavedAt)}>{t(stampKey, { when: relative(lastSavedAt) })}</time> : null}
+      {reading && lastSavedAt ? <time dateTime={lastSavedAt} title={dateTime(lastSavedAt)}>{t(stampKey, { when: relative(lastSavedAt) })}</time> : null}
     </header>
-    {shown ? content : reading ? <p className="wb-pane-empty">{t('docs.noPublishedContent')}</p> : null}
+    {shown ? content : reading && (!unpublished || readingDraft) ? <p className="wb-pane-empty">{t('docs.emptyDocumentBody')}</p> : null}
   </article>
   const head = (
     <header ref={headerElement} className="wb-doc-head wb-document-editor wb-document-pagehead" data-mode={reading ? 'read' : 'edit'}>
@@ -901,7 +888,7 @@ export default function DocumentEditor({
             },
           }] : []),
           { label: t(readOnly ? 'docs.visibility' : 'docs.settings'), icon: <SettingsIcon size={15} />, onSelect: () => setSettingsOpen(true) },
-          ...(published?.canEdit ? [{ label: t('history.title'), icon: <ClockIcon size={15} />, onSelect: () => setHistoryOpen(true) }] : []),
+          ...(published?.canEdit && !unpublished ? [{ label: t('history.title'), icon: <ClockIcon size={15} />, onSelect: () => setHistoryOpen(true) }] : []),
           ...(reading ? [{ label: t('docs.copySource'), icon: <CopyIcon size={15} />, onSelect: async () => {
             const copied = await copyText(shown)
             push(copied ? 'success' : 'error', t(copied ? 'workbench.copied' : 'docs.copySourceFailed'))
@@ -933,7 +920,7 @@ export default function DocumentEditor({
                   ? t(publicationFailed ? 'docs.publishFailed' : 'docs.failed')
                   : draftWriting ? t('docs.savingDraft') : unsaved
                     ? t('docs.unsaved')
-                    : !showingDraft && !published?.body
+                    : !showingDraft && unpublished
                       ? t('docs.noPublishedContent')
                       : lastSavedAt
                         ? t(showingDraft ? 'docs.draftSavedAt' : stampKey, { when: relative(lastSavedAt) })
@@ -991,7 +978,7 @@ export default function DocumentEditor({
         </div> : null}
 
         {reading && (unpublished || writable && hasDraft) ? <div className="wb-doc-unpublished">
-          <span>{t(unpublished ? 'docs.neverPublished' : 'docs.savedDraftNotice')}</span>
+          <span>{t(readingDraft ? 'docs.neverPublished' : unpublished ? 'docs.noPublishedContent' : 'docs.savedDraftNotice')}</span>
           {writable && hasDraft ? <Button size="sm" variant="ghost" disabled={state === 'saving' || draftWriting} onClick={() => openDraftDialog('discard')}>
             {t('docs.discardDraft')}
           </Button> : null}
@@ -1214,7 +1201,7 @@ export default function DocumentEditor({
           </>
         }
       >
-        <p className="doc-delete-text">{t(published?.body ? 'docs.discardBody' : 'docs.discardFirstDraftBody')}</p>
+        <p className="doc-delete-text">{t(unpublished ? 'docs.discardFirstDraftBody' : 'docs.discardBody')}</p>
         {discardProblem ? <p role="alert">{discardProblem}</p> : null}
       </Modal>
 

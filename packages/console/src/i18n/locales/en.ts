@@ -62,6 +62,7 @@ export const en = {
   'docs.noDrafts': 'No drafts yet.',
   'docs.lastEdited': 'Last edited',
   'docs.noPublishedContent': 'No published content',
+  'docs.emptyDocumentBody': 'This document has no body text.',
   'docs.searchLoaded': 'Find in loaded documents…',
   'docs.recentLoaded': 'Recently updated in this space',
   'workbench.chartUnavailable': 'No chart snapshot is available in this context.',

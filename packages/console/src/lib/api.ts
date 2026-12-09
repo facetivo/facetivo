@@ -1344,11 +1344,12 @@ export const workbenchApi = {
     forgetMeta(id)
   },
 
-  // A page may be created with its first draft in the same request; a body left out starts it empty.
+  // The editor can start a new page without publishing it.
   createDocument: (payload: {
     title?: string
     body?: string
     format?: DocumentFormat
+    draftOnly?: boolean
     parentId?: string | null
     /** The group whose tree the page is created in; null or absent is the caller's own. */
     groupId?: string | null

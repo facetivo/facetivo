@@ -74,6 +74,7 @@ type DocumentInput struct {
 	// was, which on a create is private: a page is opened to the deployment by an act, not by
 	// forgetting to say.
 	Visibility *string `json:"visibility"`
+	DraftOnly  bool    `json:"draftOnly"`
 
 	ExpectedVersion int64                  `json:"expectedVersion"`
 	DraftRevision   *DocumentDraftRevision `json:"draftRevision"`
@@ -283,7 +284,7 @@ func (s *Service) Create(ctx context.Context, actor *domain.User, in DocumentInp
 		}
 		created, err := s.repo.CreateDocument(ctx, actor.ID, group, chosen, position,
 			DocumentWrite{Title: &title, Body: in.Body, Format: format, ParentID: parent,
-				Visibility: visibility})
+				Visibility: visibility, DraftOnly: in.DraftOnly})
 		if err != nil {
 			return nil, translateDocument(err)
 		}
@@ -302,7 +303,7 @@ func (s *Service) Create(ctx context.Context, actor *domain.User, in DocumentInp
 		}
 		created, err = s.repo.CreateDocument(ctx, actor.ID, group, candidate, position,
 			DocumentWrite{Title: &title, Body: in.Body, Format: format, ParentID: parent,
-				Visibility: visibility})
+				Visibility: visibility, DraftOnly: in.DraftOnly})
 		if err == nil {
 			return created, nil
 		}

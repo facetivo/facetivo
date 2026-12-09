@@ -873,6 +873,7 @@ export interface Document {
   body: string
   /** The digest of `body`, written with it: what "this page, this text" means to a run consent. */
   bodySha256: string
+  published: boolean
   version: number
   createdAt: string
   updatedAt: string

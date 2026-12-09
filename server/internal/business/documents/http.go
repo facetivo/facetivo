@@ -186,6 +186,7 @@ type documentMeta struct {
 	Format     domain.DocumentFormat     `json:"format"`
 	Visibility domain.DocumentVisibility `json:"visibility"`
 	BodySHA256 string                    `json:"bodySha256"`
+	Published  bool                      `json:"published"`
 	Version    int64                     `json:"version"`
 	CreatedAt  time.Time                 `json:"createdAt"`
 	UpdatedAt  time.Time                 `json:"updatedAt"`
@@ -198,7 +199,7 @@ func metaOf(item *domain.Document, canEdit bool) documentMeta {
 	return documentMeta{
 		ID: item.ID, OwnerID: item.OwnerID, GroupID: item.GroupID, ParentID: item.ParentID,
 		Position: item.Position, Title: item.Title, Slug: item.Slug, Format: item.Format,
-		Visibility: item.Visibility, BodySHA256: item.BodySHA256, Version: item.Version,
+		Visibility: item.Visibility, BodySHA256: item.BodySHA256, Version: item.Version, Published: item.Published,
 		CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt, CanEdit: canEdit,
 	}
 }

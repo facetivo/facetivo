@@ -85,6 +85,7 @@ type Document struct {
 	// BodySHA256 is the digest of Body, written with it. A page is allowed to run by body, not by
 	// address: the same slug can be rewritten by a run and still be the page somebody was reading.
 	BodySHA256 string    `json:"bodySha256"`
+	Published  bool      `json:"published"`
 	Version    int64     `json:"version"`
 	CreatedAt  time.Time `json:"createdAt"`
 	UpdatedAt  time.Time `json:"updatedAt"`

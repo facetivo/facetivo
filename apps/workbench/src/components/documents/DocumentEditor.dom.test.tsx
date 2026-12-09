@@ -29,7 +29,7 @@ vi.mock('./SourceEditor', () => ({ default: ({ value, onChange, label }: { value
 const published: Document = {
   id: 'doc', ownerId: 'account-a', groupId: null, parentId: null, position: 0,
   title: 'Published', slug: 'published', format: 'markdown', visibility: 'private',
-  body: 'published body', bodySha256: 'published-hash', version: 1, canEdit: true,
+  body: 'published body', bodySha256: 'published-hash', version: 1, canEdit: true, published: true,
   createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
 }
 const draftOf = (body: string, seq = 1): DocumentDraft => ({
@@ -468,6 +468,18 @@ it('source, split and preview controls preserve the source instance, dirty text,
   expect(screen.getByRole('textbox', { name: 'docs.bodyLabel' })).toBe(editor)
   expect(editor).toHaveValue('Keep source state')
   expect(screen.getByText('docs.unsaved')).toBeInTheDocument()
+})
+
+it('reads the published title and timestamp even when the published body is empty', async () => {
+  const document = { ...published, title: 'Published without a body', body: '' }
+  vi.mocked(api.getDocument).mockResolvedValue({ document, draft: { ...draftOf('Draft body'), title: 'Draft title' } })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })
+  const router = createMemoryRouter([{ path: '/doc', element: <DocumentEditor id="doc" onSaved={() => {}} /> }], { initialEntries: ['/doc'] })
+  render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>)
+  expect(await screen.findByRole('heading', { name: document.title })).toBeVisible()
+  expect(screen.getByText('docs.publishedAt')).toBeVisible()
+  expect(screen.getByText('docs.savedDraftNotice')).toBeVisible()
+  expect(screen.queryByText('Draft body')).toBeNull()
 })
 
 it('reading never publishes an unseen draft and review opens the correct editable copy', async () => {
