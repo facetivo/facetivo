@@ -1145,8 +1145,13 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
     </div>
   </div> : null
 
+  const editParams = new URLSearchParams(directorySearch)
+  editParams.set(modeKey, 'edit')
+  const desktopEditHref = `${space.href(`/dashboard/${encodeURIComponent(id)}`)}?${editParams}`
   return boardPane(heading, actions, <>
-    {phone && canAccessDraft && (fromExplore || requestedMode === 'edit' || requestedMode === 'preview') ? <MobileEditNotice /> : null}
+    {phone && canAccessDraft && (unpublished || fromExplore || requestedMode === 'edit' || requestedMode === 'preview') ? <MobileEditNotice
+      href={unpublished && !fromExplore ? desktopEditHref : undefined}
+      description={unpublished ? t('dashboards.unpublishedMobileEdit') : undefined} /> : null}
     {editToolbar}
     {previewRequested && !previewingDraft ? <div className="wb-dashboard-inline-status" role="status">
       {t('dashboards.previewUnavailable')}

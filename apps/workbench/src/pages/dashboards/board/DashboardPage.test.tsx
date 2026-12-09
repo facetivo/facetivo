@@ -202,6 +202,16 @@ it('returns to the board editor without edits and previews changes without savin
   expect(mocks.save).not.toHaveBeenCalled()
 })
 
+it('offers a desktop edit link when an unpublished dashboard opens on a phone', async () => {
+  mocks.phone = true
+  mocks.dashboard.mockResolvedValue({ dashboard: { ...board, published: false } })
+  mocks.draft.mockResolvedValue({ draft: { ...board, dashboardId: board.id, name: 'Mobile draft', baseVersion: board.version, version: 6 } })
+  mount('/s/me/dashboard/test?q=operations')
+  expect(await screen.findByRole('heading', { name: 'Mobile draft' })).toBeVisible()
+  expect(screen.getByText('dashboards.unpublishedMobileEdit')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'workbench.copyEditLink' })).toBeEnabled()
+})
+
 it('shows the published dashboard and explains the fallback when a preview has no draft', async () => {
   mount('/s/me/dashboard/test?dashboardMode=preview')
   expect(await screen.findByText('dashboards.previewUnavailable')).toBeVisible()

@@ -2811,6 +2811,7 @@ export const zh: Record<MessageKey, string> = {
   'dashboards.previewingDraft': '草稿预览',
   'dashboards.previewingUnsavedDraft': '未保存的修改预览',
   'dashboards.previewUnavailable': '当前会话无法打开这份草稿。这里显示的是已发布的看板。',
+  'dashboards.unpublishedMobileEdit': '这份看板尚未发布。可在桌面端继续编辑。',
   'dashboards.viewPublished': '查看已发布版本',
   'dashboards.continueEditing': '继续编辑',
   'dashboards.emptyBoardTitle': '添加第一个面板',

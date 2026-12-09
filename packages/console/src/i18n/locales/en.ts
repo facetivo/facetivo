@@ -2841,6 +2841,7 @@ export const en = {
   'dashboards.previewingDraft': 'Draft preview',
   'dashboards.previewingUnsavedDraft': 'Preview of unsaved changes',
   'dashboards.previewUnavailable': 'This draft is unavailable in this session. Showing the published dashboard.',
+  'dashboards.unpublishedMobileEdit': 'This dashboard is an unpublished draft. Continue editing on desktop.',
   'dashboards.viewPublished': 'View published',
   'dashboards.continueEditing': 'Continue editing',
   'dashboards.emptyBoardTitle': 'Add the first panel',
