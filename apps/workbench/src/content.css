@@ -79,6 +79,7 @@
 }
 
 .wb-page-host input.wb-resource-title:focus {
+  border-color: transparent;
   outline: 2px solid rgb(var(--focus-control));
   outline-offset: 1px;
 }

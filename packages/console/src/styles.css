@@ -2039,6 +2039,11 @@ select:focus-visible {
   --modal-max-height: 92vh;
 }
 
+/* When every control is unavailable, the dialog itself keeps keyboard focus. */
+:is(.modal, .drawer)[tabindex='-1']:focus {
+  outline: none;
+}
+
 @keyframes modal-in {
   from {
     opacity: 0;
@@ -5214,6 +5219,7 @@ select:focus-visible {
   width: 100%;
 }
 
+/* Focus uses the field's existing edge. */
 .input:focus-visible,
 .textarea:focus-visible,
 .select:focus-visible,
@@ -5221,7 +5227,7 @@ select:focus-visible {
 .combo-search:focus-visible,
 .search-input:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
-  outline-offset: 1px;
+  outline-offset: calc(-1 * var(--focus-ring-width));
 }
 
 .input.input-invalid,
