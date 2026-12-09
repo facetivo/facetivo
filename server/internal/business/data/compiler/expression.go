@@ -344,12 +344,13 @@ func (r *resolver) analyzeBinary(e domain.Expr, path string, inside bool) (expre
 		var sqls []*queryplan.Expr
 		values := []expression{}
 		for i, entry := range list.Args {
-			value, ok := r.analyze(entry, fmt.Sprintf("%s.args[1].args[%d]", path, i), inside)
+			entryPath := fmt.Sprintf("%s.args[1].args[%d]", path, i)
+			value, ok := r.analyze(entry, entryPath, inside)
 			if !ok {
 				return expression{}, false
 			}
-			if boundary := timeBoundary(entry, left, path); boundary != nil {
-				value.plan, value.returns = boundary, left.returns
+			if err := bindTimeBoundary(entry, &value, left); err != nil {
+				return r.error(entryPath, err.Error())
 			}
 			if value.returns != domain.TypeNull && value.returns != left.returns {
 				return r.error(path, "in values must match the left operand type")
@@ -389,8 +390,8 @@ func (r *resolver) analyzeBinary(e domain.Expr, path string, inside bool) (expre
 			if !comparison(e.Op) {
 				break
 			}
-			if boundary := timeBoundary(pair.literal, pair.column, path); boundary != nil {
-				pair.value.plan, pair.value.returns = boundary, pair.column.returns
+			if err := bindTimeBoundary(pair.literal, pair.value, pair.column); err != nil {
+				return r.error(path, err.Error())
 			}
 			if (pair.column.moment.Layout != "" || pair.column.moment.EpochUnit != "") &&
 				pair.value.returns != pair.column.returns && pair.value.returns != domain.TypeNull {

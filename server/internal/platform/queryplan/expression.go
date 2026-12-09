@@ -15,7 +15,6 @@ const (
 	Literal         Operation = "literal"
 	TemporalLiteral Operation = "temporal_literal"
 	ClockLiteral    Operation = "clock_literal"
-	TimeBoundary    Operation = "time_boundary"
 	Word            Operation = "word" // Compiler-selected syntax such as a date unit.
 	Parentheses     Operation = "parentheses"
 	Field           Operation = "field"

@@ -11,10 +11,12 @@ import (
 func TestTemporalRewriteKeepsThePartitionFieldAndUsesTheColumnClock(t *testing.T) {
 	column := Ref("sales", "partition")
 	at := Moment{DataType: datasource.TypeText, Layout: "20060102", Zone: "Asia/Shanghai"}
-	boundary := Node(TimeBoundary, "", &Expr{Op: Literal, Type: datasource.TypeDate, Value: "2026-12-02"})
-	boundary.Moment = at
+	boundary, err := EncodeTimeBoundary(Expr{Op: TemporalLiteral, Type: datasource.TypeDate, Value: "2026-12-02"}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
 	clock := &Expr{Op: ClockLiteral, Moment: at, Shifts: []TimeShift{{Unit: domain.GrainDay, Count: -1}}}
-	from := Node(Compare, domain.OpGte, column, boundary)
+	from := Node(Compare, domain.OpGte, column, &boundary)
 	to := Node(Compare, domain.OpLt, column, clock)
 	plan := Bound{Where: []*Expr{from, to}}
 	now := time.Date(2026, 12, 2, 20, 0, 0, 0, time.UTC)

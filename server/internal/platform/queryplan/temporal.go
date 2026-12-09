@@ -28,10 +28,21 @@ func TemporalLiteralLayout(kind, value string) (string, bool) {
 	return "", false
 }
 
-// encodeTimeBoundary encodes only a constant. A physical time or partition column stays bare.
-func encodeTimeBoundary(literal Expr, at Moment) (Expr, error) {
-	layout, _ := TemporalLiteralLayout(literal.Type, literal.Value)
+// EncodeTimeBoundary encodes only a constant. A physical time or partition column stays bare.
+func EncodeTimeBoundary(literal Expr, at Moment) (Expr, error) {
+	layout, typedTime := TemporalLiteralLayout(literal.Type, literal.Value)
 	literal.Op = Literal
+	if !typedTime {
+		// Quoted calendar digits often come from SQL or a structured filter. Only accept a
+		// value in the declared layout and preserve its digits when making it a SQL number.
+		value, err := time.Parse(at.Layout, literal.Value)
+		_, numeric := querylang.NumberLiteral(literal.Value)
+		if err != nil || !numeric || value.Format(at.Layout) != literal.Value {
+			return literal, fmt.Errorf("use a typed date or timestamp literal or a number in the stored time layout %q", at.Layout)
+		}
+		literal.Type = at.DataType
+		return literal, nil
+	}
 	if at.Layout == "" && at.EpochUnit == "" {
 		if at.DataType == datasource.TypeText {
 			literal.Type = datasource.TypeText
@@ -87,8 +98,8 @@ func encodeTimeBoundary(literal Expr, at Moment) (Expr, error) {
 	return literal, nil
 }
 
-// RewriteTime materializes comparison constants for the storage representation selected by
-// binding. Each query and its subqueries share the same clock. The caller owns the bound plan.
+// RewriteTime materializes clock expressions in the storage representation selected by binding.
+// Each query and its subqueries share the same clock. The caller owns the bound plan.
 func RewriteTime(plan Bound, now time.Time) map[string]string {
 	return rewriteTime(now, plan.Walk)
 }
@@ -106,15 +117,7 @@ func rewriteTime(now time.Time, roots func(func(*Expr))) map[string]string {
 			return
 		}
 		visited[node] = true
-		switch node.Op {
-		case TimeBoundary:
-			value, err := encodeTimeBoundary(*node.Args[0], node.Moment)
-			if err != nil {
-				fields[node.Failure.Path] = err.Error()
-				return
-			}
-			*node = value
-		case ClockLiteral:
+		if node.Op == ClockLiteral {
 			loc, err := time.LoadLocation(node.Moment.Zone)
 			if err != nil {
 				fields[node.Failure.Path] = node.Failure.Message

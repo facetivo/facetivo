@@ -14,10 +14,9 @@ type Moment struct {
 	// `instant` — a moment every clock agrees on — or a `datetime`, a reading of some clock. No
 	// other field repeats that: a second answer could disagree with the type.
 	DataType string
-	// Layout is the Go layout a text column writes its moments in — `2006-01-02`. Empty for the
-	// other two.
+	// Layout is the Go layout a text or number column writes its moments in, such as `2006010215`.
 	Layout string
-	// EpochUnit is what a number counts: s, ms, us or ns. Empty for the other two.
+	// EpochUnit is what an epoch number counts: s, ms, us or ns.
 	EpochUnit string
 	// Zone is the IANA name of the zone whose clock a reading came from — what a person declared
 	// because no type can say it. Empty means nobody has said, and the statement is written exactly

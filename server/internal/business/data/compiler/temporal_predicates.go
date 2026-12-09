@@ -33,17 +33,19 @@ func sortableMoment(moment queryplan.Moment) bool {
 	return layout == "" || (strings.HasPrefix(layout, ".") && len(layout) <= 10 && strings.Trim(layout[1:], "0") == "")
 }
 
-// timeBoundary records the storage representation of a comparison constant.
-func timeBoundary(literal domain.Expr, column expression, path string) *queryplan.Expr {
+// bindTimeBoundary converts a comparison literal before shard routing reads the predicate.
+func bindTimeBoundary(literal domain.Expr, value *expression, column expression) error {
 	if literal.Kind != domain.ExprLiteral {
-		return nil
-	}
-	if _, ok := queryplan.TemporalLiteralLayout(literal.Type, literal.Value); !ok {
 		return nil
 	}
 	at := column.moment
 	if at.DataType == "" {
 		at.DataType = column.returns
+	}
+	_, typedTime := queryplan.TemporalLiteralLayout(literal.Type, literal.Value)
+	storedNumber := literal.Type == datasource.TypeText && at.DataType == datasource.TypeNumber && at.Layout != ""
+	if !typedTime && !storedNumber {
+		return nil
 	}
 	if at.Layout == "" && at.EpochUnit == "" && at.DataType != datasource.TypeText {
 		return nil
@@ -51,7 +53,10 @@ func timeBoundary(literal domain.Expr, column expression, path string) *querypla
 	if at.Zone == "" && column.field != nil {
 		at.Zone = column.field.column.TimeZone()
 	}
-	plan := operation(path, "", queryplan.TimeBoundary, "", literalPlan(literal, path))
-	plan.Moment = at
-	return plan
+	boundary, err := queryplan.EncodeTimeBoundary(*value.plan, at)
+	if err != nil {
+		return err
+	}
+	value.plan, value.returns = &boundary, boundary.Type
+	return nil
 }
