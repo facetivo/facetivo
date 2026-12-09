@@ -499,6 +499,7 @@ export const en = {
   'externalTools.searchOperations': 'Search operations',
   'externalTools.discover': 'Discover operations',
   'externalTools.rediscover': 'Rediscover operations',
+  'externalTools.retryDiscovery': 'Retry discovery',
   'externalTools.operationsEmpty': 'Discover operations to choose which ones Agents can use.',
   'externalTools.noImportedOperations': 'No operations in this OpenAPI document.',
   'externalTools.publish': 'Publish selection',

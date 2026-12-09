@@ -495,6 +495,7 @@ export const zh: Record<MessageKey, string> = {
   'externalTools.searchOperations': '搜索操作',
   'externalTools.discover': '发现操作',
   'externalTools.rediscover': '重新发现操作',
+  'externalTools.retryDiscovery': '重试发现操作',
   'externalTools.operationsEmpty': '发现操作后，可选择允许 Agent 使用的操作。',
   'externalTools.noImportedOperations': '这份 OpenAPI 文档中没有操作。',
   'externalTools.publish': '发布所选操作',

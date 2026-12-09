@@ -93,7 +93,7 @@ function ToolConnectionDrawer({ connection, editable, onClose, onCreated }: {
   const [editing, setEditing] = useState(!connection)
   const [changes, setChanges] = useState<Record<string, boolean>>({})
   const [activity, setActivity] = useState<'save' | 'discover' | 'delete' | 'publish' | 'authorize'>()
-  const [error, setError] = useState('')
+  const [failure, setFailure] = useState<{ action: NonNullable<typeof activity>; message: string }>()
   const [fields, setFields] = useState<Record<string, string>>({})
   const [showDelete, setShowDelete] = useState(false)
   const [conflict, setConflict] = useState(false)
@@ -124,14 +124,14 @@ function ToolConnectionDrawer({ connection, editable, onClose, onCreated }: {
     if (lock.current) return
     lock.current = true
     setActivity(kind)
-    setError('')
+    setFailure(undefined)
     setFields({})
     try { await task() }
     catch (problem) {
       const issues = fieldText(problem)
       if (kind === 'save') setFields(issues)
       if (typeof problem === 'object' && problem !== null && 'status' in problem && problem.status === 409) setConflict(true)
-      setError(problem instanceof AuthorizationPopupBlocked ? t('externalTools.popupBlocked') : errorText(problem))
+      setFailure({ action: kind, message: problem instanceof AuthorizationPopupBlocked ? t('externalTools.popupBlocked') : errorText(problem) })
     } finally {
       lock.current = false
       setActivity(undefined)
@@ -201,12 +201,12 @@ function ToolConnectionDrawer({ connection, editable, onClose, onCreated }: {
       footer={editing ? <>
         <Button type="button" variant="ghost" disabled={busy} onClick={() => {
           if (!saved) onClose()
-          else { setInput(externalToolInput(saved)); setEditing(false); setFields({}); setError(''); setConflict(false) }
+          else { setInput(externalToolInput(saved)); setEditing(false); setFields({}); setFailure(undefined); setConflict(false) }
         }}>{t('common.cancel')}</Button>
         <Button type="submit" form={formId} variant="primary" loading={activity === 'save'} disabled={busy || conflict || !settingsDirty}>{t('common.save')}</Button>
       </> : saved && editable ? <Button type="button" variant="primary" onClick={publish}
         loading={activity === 'publish'} disabled={!changed || busy || conflict}>{t('externalTools.publish')}</Button> : undefined}>
-      {error ? <div className="external-tool-error" role="alert"><p>{error}</p>
+      {failure && failure.action !== 'discover' ? <div className="external-tool-error" role="alert"><p>{failure.message}</p>
         {conflict ? <Button type="button" size="sm" onClick={reload} disabled={busy}>{t('docs.reload')}</Button> : null}
       </div> : null}
       {editing ? <form id={formId} noValidate onSubmit={save} className="external-tool-fields dialog-stack">
@@ -218,14 +218,15 @@ function ToolConnectionDrawer({ connection, editable, onClose, onCreated }: {
         <section className="external-tool-summary" aria-label={t('externalTools.connectionSettings')}>
           <div><div className="external-tool-summary-type">{protocolName(saved.kind)} · {t(`externalTools.${saved.auth.mode}`)}</div>
             <div className="external-tool-summary-url" title={saved.endpoint}>{saved.endpoint}</div></div>
-          {editable ? <Button type="button" size="sm" disabled={busy || changed} onClick={() => { setError(''); setFields({}); setEditing(true) }}>
+          {editable ? <Button type="button" size="sm" disabled={busy || changed} onClick={() => { setFailure(undefined); setFields({}); setEditing(true) }}>
             {t('common.edit')}
           </Button> : null}
         </section>
         {saved.callbackUrl ? <div className="external-tool-callback"><OAuthCallbackURL value={saved.callbackUrl} /></div> : null}
         <OperationList operations={operations} changes={changes} toggle={toggle} editable={editable}
           blocked={busy || changed || conflict} oauth={saved.auth.mode === 'oauth'} authorize={authorize}
-          discover={saved.kind === 'mcp' ? discover : undefined} activity={activity} />
+          discover={saved.kind === 'mcp' ? discover : undefined} activity={activity}
+          discoveryError={failure?.action === 'discover' ? failure.message : undefined} reload={conflict ? reload : undefined} />
       </> : null}
     </Drawer>
     <DiscardChangesDialog {...navigation.discardPrompt} />
@@ -237,7 +238,7 @@ function ToolConnectionDrawer({ connection, editable, onClose, onCreated }: {
   </>
 }
 
-function OperationList({ operations, changes, toggle, editable, blocked, oauth, authorize, discover, activity }: {
+function OperationList({ operations, changes, toggle, editable, blocked, oauth, authorize, discover, activity, discoveryError, reload }: {
   operations: ExternalToolOperation[]
   changes: Record<string, boolean>
   toggle: (operation: ExternalToolOperation) => void
@@ -247,6 +248,8 @@ function OperationList({ operations, changes, toggle, editable, blocked, oauth, 
   authorize: () => void
   discover?: () => void
   activity?: string
+  discoveryError?: string
+  reload?: () => void
 }) {
   const { t, locale } = useI18n()
   const [search, setSearch] = useState('')
@@ -259,9 +262,14 @@ function OperationList({ operations, changes, toggle, editable, blocked, oauth, 
         {editable && oauth ? <Button type="button" size="sm" onClick={authorize} disabled={blocked}
           loading={activity === 'authorize'}>{t('externalTools.authorizeConnection')}</Button> : null}
         {editable && discover ? <Button type="button" size="sm" onClick={discover} icon={<RefreshIcon size={14} />}
-          loading={activity === 'discover'} disabled={blocked}>{t(operations.length ? 'externalTools.rediscover' : 'externalTools.discover')}</Button> : null}
+          loading={activity === 'discover'} disabled={blocked}>
+          {t(discoveryError && !reload ? 'externalTools.retryDiscovery' : operations.length ? 'externalTools.rediscover' : 'externalTools.discover')}
+        </Button> : null}
       </div>
     </div>
+    {discoveryError ? <div className="external-tool-error" role="alert"><p>{discoveryError}</p>
+      {reload ? <Button type="button" size="sm" onClick={reload}>{t('docs.reload')}</Button> : null}
+    </div> : null}
     {operations.length ? <PanelSearch value={search} onChange={setSearch} placeholder={t('externalTools.searchOperations')} icon={<SearchIcon size={15} />} /> : null}
     {visible.length ? <ul className="external-tool-operation-list">
       {visible.map((item) => <li key={item.id} className="external-tool-operation">
@@ -275,6 +283,6 @@ function OperationList({ operations, changes, toggle, editable, blocked, oauth, 
         {item.supported === false ? <InfoTip label={t('externalTools.unsupported')}>{t('externalTools.unsupported')}</InfoTip> : item.description ?
           <InfoTip label={item.name}>{item.description}</InfoTip> : null}
       </li>)}
-    </ul> : <p className="field-hint">{t(operations.length ? 'common.nothingMatches' : discover ? 'externalTools.operationsEmpty' : 'externalTools.noImportedOperations')}</p>}
+    </ul> : operations.length || !discoveryError ? <p className="field-hint">{t(operations.length ? 'common.nothingMatches' : discover ? 'externalTools.operationsEmpty' : 'externalTools.noImportedOperations')}</p> : null}
   </section>
 }
