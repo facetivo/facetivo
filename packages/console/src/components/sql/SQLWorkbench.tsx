@@ -271,18 +271,20 @@ export function SQLWorkbench({
       {compact ? historyPane : null}
       <div className="sql-workbench-center">
         <div className="sql-workbench-toolbar">
-          <Button variant="primary" size="sm" icon={<PlayIcon size={14} />} loading={submit.isPending}
-            disabled={!canRun || !sql.trim()} onClick={() => execute(false)} title={t('sql.runHint')}>
-            {t('sql.run')}
-          </Button>
-          {script ? <Button size="sm" disabled={!canRun || !sql.trim() || submit.isPending} onClick={() => execute(true)}>{t('sql.runScript')}</Button> : null}
+          <div className="sql-workbench-run-actions">
+            <Button variant="primary" size="sm" icon={<PlayIcon size={14} />} loading={submit.isPending}
+              disabled={!canRun || !sql.trim()} onClick={() => execute(false)} title={t('sql.runHint')}>
+              {t('sql.run')}
+            </Button>
+            {script ? <Button size="sm" disabled={!canRun || !sql.trim() || submit.isPending} onClick={() => execute(true)}>{t('sql.runScript')}</Button> : null}
+            {actions && canRun ? actions(selectedSQL, !sql.trim()) : null}
+          </div>
           <div className="sql-workbench-limit"><label htmlFor={previewLimitId}>{t('sql.previewLimit')}</label>
             <Select id={previewLimitId} value={rows} onChange={(event) => setRows(Number(event.target.value))}>
               {[100, 500, 1000, 2000].map((count) => <option key={count} value={count}>{count.toLocaleString(locale)}</option>)}
             </Select>
             <InfoTip label={t('sql.previewLimit')}>{t('sql.previewLimitHint')}</InfoTip>
           </div>
-          {actions && canRun ? actions(selectedSQL, !sql.trim()) : null}
         </div>
         {scopeNotice ?? (movedDraft ? <p className="sql-workbench-scope-notice" role="status">{t('sql.scopeChangedDraft')}</p> : null)}
         {issue ? <p className="sql-workbench-error" role="alert">{issue}</p> : null}
