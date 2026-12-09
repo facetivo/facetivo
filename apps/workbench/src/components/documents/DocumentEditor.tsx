@@ -14,7 +14,6 @@ import {
   CodeIcon,
   SettingsIcon,
   ShareIcon,
-  TrashIcon,
   NotePenIcon,
 } from '@console/components/icons'
 import Markdown from '../content/Markdown'
@@ -86,6 +85,7 @@ export default function DocumentEditor({
   onSaved,
   headSlot,
   directoryHref,
+  readingHref,
   variant = 'page',
   initialEdit = false,
   readOnly = false,
@@ -106,6 +106,7 @@ export default function DocumentEditor({
   showOpenDocument?: boolean
   headSlot?: HTMLElement | null
   directoryHref?: string
+  readingHref?: string
   // Where the page is being shown, not what it is: `page` is the whole window, `panel` is the
   // column beside a conversation. It changes the chrome's padding and nothing else — how many
   // surfaces fit is measured, because a panel can be dragged and maximized.
@@ -155,6 +156,7 @@ export default function DocumentEditor({
   // Discarding is the one action here that cannot be undone, so it asks in a dialog rather than on
   // the second click of a button — there is no second click to speak of once it is in a menu.
   const [askingDiscard, setAskingDiscard] = useState(false)
+  const [discardProblem, setDiscardProblem] = useState('')
   const draftTimer = useRef(0)
   // What the editor holds, kept where a cleanup can still read it. Leaving the page is a cancel:
   // the timer that would have written the last paragraph is thrown away with the component, so the
@@ -163,6 +165,7 @@ export default function DocumentEditor({
   const dirty = useRef(false)
   const [unsaved, setUnsaved] = useState(false)
   const navigation = useUnsavedNavigation(!readOnly && (unsaved || state === 'saving'))
+  const { afterSave } = navigation
   const readOnlyNow = useRef(readOnly)
   readOnlyNow.current = readOnly
   const writes = useRef<Promise<unknown>>(Promise.resolve())
@@ -182,6 +185,10 @@ export default function DocumentEditor({
   // remembering the last mode meant clicking a page could put you in an editor because you happened
   // to have edited something else earlier. The mode lives for as long as this page is open.
   const [mode, setMode] = useState<DocMode>(initialEdit && !readOnly ? 'edit' : 'read')
+  const returnToReading = useCallback(() => {
+    setMode('read')
+    if (readingHref) afterSave(readingHref, { replace: true, preventScrollReset: true })
+  }, [afterSave, readingHref])
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   // A page that could not read its data says so here, on the pane's own edge. It is the
@@ -202,6 +209,8 @@ export default function DocumentEditor({
   const rootElement = useRef<HTMLElement>(null)
   const headerElement = useRef<HTMLElement>(null)
   const titleField = useRef<HTMLInputElement>(null)
+  const articleTitle = useRef<HTMLHeadingElement>(null)
+  const wasEditing = useRef(false)
   const sourceFocus = useRef<HTMLElement | null>(null)
   const panes = useRef<HTMLDivElement>(null)
   const watch = useRef<ResizeObserver | null>(null)
@@ -417,6 +426,7 @@ export default function DocumentEditor({
         setProblem('')
         setHasDraft(!unchanged)
         setDraftAt('')
+        if (unchanged) returnToReading()
         onSaved(saved)
         return true
       } catch (error) {
@@ -432,7 +442,7 @@ export default function DocumentEditor({
     })
     writes.current = operation
     if (await operation && dirty.current) queueDraft()
-  }, [client, errorText, hasDraft, onSaved, id, version, state, markDirty, queueDraft, reading])
+  }, [client, errorText, hasDraft, onSaved, id, version, state, markDirty, queueDraft, reading, returnToReading])
 
   // The conversation and its artifact share a window. Only the editor receiving the shortcut may act.
   const ownsShortcut = useCallback((event: KeyboardEvent) => {
@@ -495,26 +505,39 @@ export default function DocumentEditor({
   const reload = async (useDraft: boolean) => {
     if (readOnly || barrier.current) return
     barrier.current = 'reload'
+    setDiscardProblem('')
     setPublicationFailed(false)
     writeEpoch.current += 1
     window.clearTimeout(draftTimer.current)
     setState('saving')
     const operation = writes.current.then(async () => {
       try {
-        if (!useDraft) await api.discardDraft(id)
         const fresh = await api.getDocument(id)
-        applyServer(fresh, useDraft)
+        if (!useDraft) {
+          await api.discardDraft(id)
+          await client.cancelQueries({ queryKey: ['document', id] })
+        }
+        applyServer(useDraft ? fresh : { ...fresh, draft: null }, useDraft)
         void client.invalidateQueries({ queryKey: ['documents', 'library'] })
         if (!useDraft && fresh.document.body === '') {
           void client.invalidateQueries({ queryKey: ['documents', fresh.document.groupId ?? ''], exact: true })
         }
         setAskingDiscard(false)
         setAskingReload(false)
+        if (!useDraft) {
+          returnToReading()
+          void client.invalidateQueries({ queryKey: ['document', id], exact: true })
+        }
         return true
       } catch (error) {
-        markDirty(true)
-        setState('failed')
-        setProblem(errorText(error))
+        if (useDraft) {
+          markDirty(true)
+          setState('failed')
+          setProblem(errorText(error))
+        } else {
+          setState(state)
+          setDiscardProblem(errorText(error))
+        }
         return false
       } finally {
         barrier.current = null
@@ -525,6 +548,11 @@ export default function DocumentEditor({
   }
 
   const discard = () => reload(false)
+  const closeDiscard = () => {
+    if (barrier.current) return
+    setAskingDiscard(false)
+    setDiscardProblem('')
+  }
 
   const restoreVersion = async (revision: number, expectedVersion: number) => {
     if (readOnly || !page.data?.document.canEdit || barrier.current || dirty.current || hasDraft || page.data.draft) {
@@ -541,7 +569,7 @@ export default function DocumentEditor({
         const cached = client.getQueryData<{ document: Document; draft: DocumentDraft | null }>(['document', id])
         // A draft created in another tab remains separate from the restored published version.
         applyServer({ document: saved, draft: cached?.draft ?? null }, true)
-        setMode('read')
+        returnToReading()
         void client.invalidateQueries({ queryKey: ['documents'] })
         void client.invalidateQueries({ queryKey: ['document', id] })
         onSaved(saved)
@@ -598,8 +626,8 @@ export default function DocumentEditor({
     if (barrier.current || state === 'conflict') return
     window.clearTimeout(draftTimer.current)
     if (!await writeDraft() || dirty.current) return
-    setMode('read')
-  }, [state, writeDraft])
+    returnToReading()
+  }, [state, writeDraft, returnToReading])
 
   const saveAndLeave = async () => {
     if (barrier.current || state === 'conflict') return
@@ -632,6 +660,8 @@ export default function DocumentEditor({
   const writable = !readOnly && (published?.canEdit ?? false)
   useEffect(() => {
     if (variant === 'page' && writable && !reading) titleField.current?.focus({ preventScroll: true })
+    if (reading && wasEditing.current) articleTitle.current?.focus({ preventScroll: true })
+    wasEditing.current = writable && !reading
   }, [id, variant, writable, reading])
   const canChangeAudience = !reading && writable && published?.groupId === null && published.ownerId === user?.id
   const groupName = published?.groupId ? space?.groups.find((group) => group.id === published.groupId)?.name : undefined
@@ -800,7 +830,7 @@ export default function DocumentEditor({
   const readingTitle = (unpublished ? draft?.title : published?.title) || t('docs.untitled')
   const article = <article className="wb-doc-reading-text" data-self-titled={speaksForItself || undefined}>
     <header className="wb-document-article-head">
-      <h1 className="wb-doc-read-title">{reading ? readingTitle : title || t('docs.untitled')}</h1>
+      <h1 ref={reading ? articleTitle : undefined} tabIndex={reading ? -1 : undefined} className="wb-doc-read-title">{reading ? readingTitle : title || t('docs.untitled')}</h1>
       {reading && lastSavedAt && (unpublished || published?.body) ? <time dateTime={lastSavedAt} title={dateTime(lastSavedAt)}>{t(stampKey, { when: relative(lastSavedAt) })}</time> : null}
     </header>
     {shown ? content : reading ? <p className="wb-pane-empty">{t('docs.noPublishedContent')}</p> : null}
@@ -826,7 +856,9 @@ export default function DocumentEditor({
           {t(hasDraft ? 'docs.reviewDraft' : 'docs.modeEdit')}
         </Button> : null}
         {writable && !reading ? <>
-          <Button size="sm" variant="ghost" title={t('docs.quitHint')} disabled={state === 'saving'} onClick={() => void leaveEditing()}>{t('docs.quitEditing')}</Button>
+          <Button size="sm" variant="ghost" disabled={state === 'saving' || state === 'conflict'} onClick={() => void leaveEditing()}>
+            {t(hasDraft ? 'docs.quitEditing' : 'docs.backToReading')}
+          </Button>
           <Button size="sm" variant="primary" onClick={() => void publish()}
             disabled={!hasDraft || state === 'saving' || state === 'conflict'}
             title={t(hasDraft ? 'docs.publishHint' : 'docs.publishNothing')}>
@@ -849,8 +881,6 @@ export default function DocumentEditor({
             push(copied ? 'success' : 'error', t(copied ? 'workbench.copied' : 'docs.copySourceFailed'))
           } }] : []),
           ...(wantsFrame ? [{ label: t('docs.trustSettings'), onSelect: () => setTrustOpen(true) }] : []),
-          ...(!reading && hasDraft ? [{ label: t('docs.discardDraft'), icon: <TrashIcon size={15} />, tone: 'danger' as const,
-            disabled: Boolean(barrier.current), onSelect: () => setAskingDiscard(true) }] : []),
         ]} />
       </div>
     </header>
@@ -867,21 +897,26 @@ export default function DocumentEditor({
             {roomForTwo ? <button type="button" aria-pressed={twoUp} onClick={() => chooseLayout('split')}>{t('docs.viewSplit')}</button> : null}
             <button type="button" aria-pressed={widePreview} onClick={() => chooseLayout('preview')}>{t('docs.viewPreview')}</button>
           </div>
-          <span className="wb-doc-state" data-state={state} title={lastSavedAt ? dateTime(lastSavedAt) : undefined} role="status">
-            {state === 'saving'
-              ? t(barrier.current === 'publish' ? 'docs.saving' : 'docs.loading')
-              : state === 'conflict'
-              ? t('docs.conflict')
-              : state === 'failed'
-                ? t(publicationFailed ? 'docs.publishFailed' : 'docs.failed')
-                : draftWriting ? t('docs.savingDraft') : unsaved
-                  ? t('docs.unsaved')
-                  : !showingDraft && !published?.body
-                    ? t('docs.noPublishedContent')
-                    : lastSavedAt
-                      ? t(showingDraft ? 'docs.draftSavedAt' : stampKey, { when: relative(lastSavedAt) })
-                      : showingDraft ? t('docs.draft') : ''}
-          </span>
+          <div className="wb-doc-draft-actions">
+            <span className="wb-doc-state" data-state={state} title={lastSavedAt ? dateTime(lastSavedAt) : undefined} role="status">
+              {state === 'saving'
+                ? t(barrier.current === 'publish' ? 'docs.saving' : 'docs.loading')
+                : state === 'conflict'
+                ? t('docs.conflict')
+                : state === 'failed'
+                  ? t(publicationFailed ? 'docs.publishFailed' : 'docs.failed')
+                  : draftWriting ? t('docs.savingDraft') : unsaved
+                    ? t('docs.unsaved')
+                    : !showingDraft && !published?.body
+                      ? t('docs.noPublishedContent')
+                      : lastSavedAt
+                        ? t(showingDraft ? 'docs.draftSavedAt' : stampKey, { when: relative(lastSavedAt) })
+                        : showingDraft ? t('docs.draft') : ''}
+            </span>
+            {writable && hasDraft ? <Button size="sm" variant="ghost" disabled={state === 'saving'} onClick={() => setAskingDiscard(true)}>
+              {t('docs.discardDraft')}
+            </Button> : null}
+          </div>
         </div> : null}
         <Modal open={settingsOpen} size="sm" title={t(readOnly ? 'docs.visibility' : 'docs.documentSettings')}
           onClose={() => { setSettingsOpen(false); setVisibilityProblem('') }}>
@@ -920,9 +955,12 @@ export default function DocumentEditor({
           </button>
         ) : null}
 
-        {unpublished ? (
-          <p className="wb-doc-unpublished">{t('docs.neverPublished')}</p>
-        ) : null}
+        {reading && (unpublished || writable && hasDraft) ? <div className="wb-doc-unpublished">
+          <span>{t(unpublished ? 'docs.neverPublished' : 'docs.savedDraftNotice')}</span>
+          {writable && hasDraft ? <Button size="sm" variant="ghost" disabled={state === 'saving'} onClick={() => setAskingDiscard(true)}>
+            {t('docs.discardDraft')}
+          </Button> : null}
+        </div> : null}
         {/* Reading somebody else's page says nothing: the actions that are missing are the sentence,
             and a band announcing their absence read as a fault rather than as a state. */}
         {/* A page running because its writer is trusted says so, and says how to stop: a standing
@@ -1096,7 +1134,7 @@ export default function DocumentEditor({
           <Button disabled={state === 'saving'} onClick={() => void reload(true)}>{t('docs.useServerDraft')}</Button>
           <Button variant="danger" disabled={state === 'saving'} onClick={() => void reload(false)}>{t('docs.usePublished')}</Button>
         </>}
-      >{problem ? <p role="alert">{problem}</p> : null}</Modal>
+      >{discardProblem || problem ? <p role="alert">{discardProblem || problem}</p> : null}</Modal>
       <Modal
         open={!readOnly && navigation.blocker.state === 'blocked'}
         onClose={navigation.cancel}
@@ -1109,12 +1147,13 @@ export default function DocumentEditor({
       >{problem ? <p role="alert">{problem}</p> : null}</Modal>
       <Modal
         open={!readOnly && askingDiscard}
-        onClose={() => { if (!barrier.current) setAskingDiscard(false) }}
+        onClose={closeDiscard}
+        busy={state === 'saving'}
         size="sm"
         title={t('docs.discardTitle')}
         footer={
           <>
-            <Button variant="secondary" disabled={state === 'saving'} onClick={() => setAskingDiscard(false)}>
+            <Button variant="secondary" disabled={state === 'saving'} onClick={closeDiscard}>
               {t('common.cancel')}
             </Button>
             <Button variant="danger" loading={state === 'saving'} onClick={() => void discard()}>
@@ -1123,8 +1162,8 @@ export default function DocumentEditor({
           </>
         }
       >
-        <p className="doc-delete-text">{t('docs.discardBody')}</p>
-        {problem ? <p role="alert">{problem}</p> : null}
+        <p className="doc-delete-text">{t(published?.body ? 'docs.discardBody' : 'docs.discardFirstDraftBody')}</p>
+        {discardProblem ? <p role="alert">{discardProblem}</p> : null}
       </Modal>
 
     </div>

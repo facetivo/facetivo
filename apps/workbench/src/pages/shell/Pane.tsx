@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent, PointerEvent, ReactNode, Ref, RefObject } from 'react'
 import { useBeforeUnload, useBlocker, useLocation, useNavigate } from 'react-router-dom'
 import type { NavigateOptions } from 'react-router-dom'
@@ -53,13 +53,14 @@ export function useUnsavedNavigation(dirty: boolean, changesEditor = navigationC
   })
   const cancel = () => { if (blocker.state === 'blocked') blocker.reset() }
   const discard = () => { if (blocker.state === 'blocked') blocker.proceed() }
+  const afterSave = useCallback((target: string, options?: NavigateOptions) => {
+    accepted.current = true
+    navigate(target, options)
+  }, [navigate])
   return {
     blocker, cancel, discard,
     discardPrompt: { open: blocker.state === 'blocked', onKeepEditing: cancel, onDiscard: discard },
-    afterSave: (target: string, options?: NavigateOptions) => {
-      accepted.current = true
-      navigate(target, options)
-    },
+    afterSave,
   }
 }
 

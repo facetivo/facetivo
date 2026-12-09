@@ -35,6 +35,10 @@ export function DocsPage() {
   const { pathname, search: locationSearch, hash: locationHash, state: locationState } = useLocation()
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
+  const initialEdit = params.get('edit') === '1'
+  const readingParams = new URLSearchParams(params)
+  readingParams.delete('edit')
+  const readingHref = initialEdit ? `${pathname}${readingParams.size ? `?${readingParams}` : ''}${locationHash}` : undefined
   const requestedView = params.get('view')
   const view = requestedView === 'outline' || (!readOnly && requestedView === 'drafts') ? requestedView : 'all'
   const search = params.get('q') ?? ''
@@ -219,7 +223,7 @@ export function DocsPage() {
         {outline ? tree : <DocumentLibrary drafts={view === 'drafts'} search={search} hrefFor={documentHref} />}
       </div>}
     >
-      {id ? <DocumentEditor key={id} id={id} readOnly={readOnly} initialEdit={params.get('edit') === '1'} directoryHref={directoryHref}
+      {id ? <DocumentEditor key={id} id={id} readOnly={readOnly} initialEdit={initialEdit} directoryHref={directoryHref} readingHref={readingHref}
         headSlot={head.node} onSaved={() => undefined} /> : null}
     </WorkPane>
   )

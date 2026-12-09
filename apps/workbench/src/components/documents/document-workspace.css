@@ -54,7 +54,16 @@
   background: rgb(var(--surface-secondary));
 }
 
-.wb-document-toolbar .wb-doc-state { margin-inline-start: auto; }
+.wb-doc-draft-actions,
+.wb-doc-unpublished {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+}
+
+.wb-doc-draft-actions { margin-inline-start: auto; }
+.wb-doc-unpublished { justify-content: space-between; }
 .wb-document-editor .wb-doc-state {
   flex: 0 1 auto;
   max-width: 100%;
@@ -191,7 +200,7 @@
 
 @media (max-width: 480px) {
   .wb-document-toolbar { gap: 0.25rem 0.5rem; padding-inline: 0.625rem; }
-  .wb-document-toolbar .wb-doc-state { flex: 0 0 auto; max-width: 100%; margin-inline-start: 0; }
+  .wb-doc-draft-actions { margin-inline-start: 0; }
 
   .wb-document-editor .wb-doc-preview {
     padding: 1rem;
