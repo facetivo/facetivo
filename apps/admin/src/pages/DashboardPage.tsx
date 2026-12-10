@@ -34,6 +34,7 @@ export function DashboardPage() {
     { key: 'dashboard.suspended', value: data?.suspendedUsers, tone: 'suspended' },
   ]
   const numbers = new Intl.NumberFormat(locale)
+  const percentages = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 1 })
   const value = (count?: number) => overview.isPending ? <span className="skeleton-bar skeleton-stat" /> : count === undefined ? '—' : numbers.format(count)
 
   return (
@@ -65,7 +66,8 @@ export function DashboardPage() {
             {overview.isPending ? <AdminLoading /> : data ? (
               <div className="role-bars">
                 {data.roleBreakdown.map((role) => {
-                  const share = total === 0 ? 0 : Math.round((role.memberCount / total) * 100)
+                  const share = total === 0 ? 0 : role.memberCount / total
+                  const label = share > 0 && share < 0.001 ? `<${percentages.format(0.001)}` : percentages.format(share)
                   return (
                     <div className="role-bar-row" key={role.key}>
                       <div className="role-bar-label">
@@ -75,10 +77,10 @@ export function DashboardPage() {
                       <div className="role-bar-track">
                         <span
                           className={`role-bar-fill role-bar-${role.key}`}
-                          style={{ width: `${Math.max(share, role.memberCount > 0 ? 3 : 0)}%` }}
+                          style={{ width: `${share * 100}%` }}
                         />
                       </div>
-                      <span className="role-bar-share">{share}%</span>
+                      <span className="role-bar-share">{label}</span>
                     </div>
                   )
                 })}

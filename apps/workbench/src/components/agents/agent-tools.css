@@ -1,10 +1,9 @@
-.agent-tool-overview {
-  display: grid;
+.agent-tool-catalog {
   min-width: 0;
-  padding-block: 0.5rem;
+  padding-block: 0.375rem 0.5rem;
 }
 
-.agent-tool-overview-head {
+.agent-tool-catalog-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -13,94 +12,17 @@
   padding-block: 0.25rem 0.75rem;
 }
 
-.agent-tool-overview-count {
+.agent-tool-catalog-head > .wb-pane-search {
+  flex: 1 1 12rem;
+  max-width: 22rem;
   margin: 0;
-  color: rgb(var(--text-secondary));
-  font-size: var(--font-size-sm);
 }
 
-.agent-tool-preview,
-.agent-tool-selection-items {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.agent-tool-preview > li {
-  border-block-start: 1px solid rgb(var(--border-light));
-}
-
-.agent-tool-preview summary {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  min-block-size: 2.5rem;
-  gap: 0.5rem;
-  padding: 0.375rem 0.25rem;
-  list-style: none;
-  font-size: var(--font-size-sm);
-  font-weight: 600;
-  overflow-wrap: anywhere;
-  cursor: pointer;
-}
-
-.agent-tool-preview summary::-webkit-details-marker { display: none; }
-.agent-tool-preview summary:hover { background: rgb(var(--surface-hover)); }
-.agent-tool-preview summary > svg { color: rgb(var(--text-secondary)); transform: rotate(-90deg); }
-.agent-tool-preview details[open] > summary > svg { transform: none; }
-
-.agent-tool-preview summary > small {
-  color: rgb(var(--text-secondary));
-  font-size: var(--font-size-xs);
-  font-weight: 400;
-  text-align: end;
-}
-
-.agent-tool-selection-items {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
-  gap: 0.25rem 1rem;
-  padding-block: 0.25rem 0.75rem;
-  padding-inline: 1.625rem 0.25rem;
-}
-
-.agent-tool-selection-item {
-  display: flex;
-  align-items: center;
-  gap: 0.375rem;
-  min-block-size: 1.75rem;
-  font-size: var(--font-size-sm);
-  overflow-wrap: anywhere;
-}
-
-.agent-tool-selection-item > svg { flex: none; color: rgb(var(--accent)); }
-.agent-tool-selection-item .icon-btn { flex: none; width: 1.5rem; height: 1.5rem; padding: 0; }
-
+.agent-tool-count,
 .agent-tool-empty {
   margin: 0;
-  align-self: center;
   color: rgb(var(--text-secondary));
   font-size: var(--font-size-sm);
-}
-
-.agent-tool-picker-drawer > .drawer-body { overflow: hidden; }
-.agent-tool-picker-drawer > .drawer-footer { justify-content: flex-end; }
-
-.agent-tool-catalog {
-  min-height: 0;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-}
-
-.agent-tool-catalog > .wb-pane-search { flex: none; margin: 0; }
-
-.agent-tool-catalog-groups {
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
 }
 
 .agent-tool-category {
@@ -109,7 +31,6 @@
 }
 
 .agent-tool-category-head,
-.agent-tool-category-toggle,
 .agent-tool-catalog-rows > li,
 .agent-tool-catalog-choice,
 .agent-tool-catalog-readout {
@@ -121,10 +42,16 @@
 }
 
 .agent-tool-category-head { padding-inline: 0.5rem 0.125rem; }
+.agent-tool-category-head:hover { background: rgb(var(--surface-hover)); }
 
 .agent-tool-category-toggle {
+  display: grid;
+  min-width: 0;
+  min-height: var(--wb-list-row-height);
   flex: 1;
-  justify-content: space-between;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem;
   padding: 0.25rem;
   border: 0;
   background: transparent;
@@ -133,26 +60,34 @@
   font-size: var(--font-size-sm);
   font-weight: 600;
   text-align: start;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 
-.agent-tool-category-toggle svg { flex: none; color: rgb(var(--text-secondary)); }
-.agent-tool-category-toggle[aria-expanded='true'] svg { transform: rotate(180deg); }
+.agent-tool-category-toggle svg { color: rgb(var(--text-secondary)); transform: rotate(-90deg); }
+.agent-tool-category-toggle[aria-expanded='true'] svg { transform: none; }
+.agent-tool-category-toggle small {
+  color: rgb(var(--text-secondary));
+  font-size: var(--font-size-xs);
+  font-weight: 400;
+  text-align: end;
+}
 .agent-tool-category > h3 { font-size: var(--font-size-sm); margin: 0.5rem; }
 
 .agent-tool-catalog-rows {
-  margin: 0 0 0.5rem;
-  padding: 0 0 0 1.5rem;
+  width: 100%;
+  margin: 0 0 0.375rem;
+  padding-inline-start: 1.75rem;
   list-style: none;
 }
 
-.agent-tool-catalog-rows > li { padding-inline: 0.5rem 0.125rem; justify-content: space-between; }
+.agent-tool-catalog-rows > li { padding-inline: 0.25rem; justify-content: space-between; }
 .agent-tool-catalog-rows > li + li { border-block-start: 1px solid rgb(var(--border-light)); }
-.agent-tool-catalog-choice { flex: 1; font-size: var(--font-size-sm); cursor: pointer; }
-.agent-tool-catalog-choice > span,
-.agent-tool-catalog-readout > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agent-tool-catalog-readout { flex: 1; font-size: var(--font-size-sm); }
+.agent-tool-catalog-choice,
+.agent-tool-catalog-readout { flex: 1; font-size: var(--font-size-sm); overflow-wrap: anywhere; }
+.agent-tool-catalog-choice { cursor: pointer; }
 .agent-tool-catalog-mark { display: flex; flex: none; width: 1rem; color: rgb(var(--accent)); }
+.agent-tool-catalog-rows .info-tip-trigger { flex: none; }
 
 .agent-tool-catalog input[type='checkbox'] {
   width: 1rem;
@@ -162,11 +97,14 @@
   accent-color: rgb(var(--button-primary));
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .agent-tool-catalog-rows > li > .info-tip-trigger { opacity: 0; }
-  .agent-tool-catalog-rows > li:is(:hover, :focus-within) > .info-tip-trigger,
-  .agent-tool-catalog-rows > li > .info-tip-trigger[aria-expanded='true'] { opacity: 1; }
+.agent-external-tools {
+  margin-block-start: 1.25rem;
+  border-block-start: 1px solid rgb(var(--border-light));
 }
-
-.agent-external-tools { margin-block-start: 0.75rem; border-block-start: 1px solid rgb(var(--border-light)); }
-.agent-tool-interactive { overflow: hidden; max-width: 35%; color: rgb(var(--text-secondary)); font-size: var(--font-size-xs); text-overflow: ellipsis; white-space: nowrap; }
+.agent-tool-interactive {
+  flex: 0 1 auto;
+  max-width: 35%;
+  color: rgb(var(--text-secondary));
+  font-size: var(--font-size-xs);
+  overflow-wrap: anywhere;
+}

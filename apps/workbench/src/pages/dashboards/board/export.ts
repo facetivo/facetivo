@@ -10,7 +10,7 @@ const PIECES = [
   '.wb-dashboard-flow > .field-hint',
   '.wb-dashboard-filters',
   '.wb-dashboard-drill',
-  '.wb-dashboard-empty',
+  '.wb-dashboard-empty-state',
   '.wb-dashboard-section',
   '.wb-dashboard-section-rule',
   '.wb-dashboard-card',

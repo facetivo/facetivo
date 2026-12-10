@@ -20,6 +20,11 @@
   flex: 1;
 }
 
+:is(.ag-workspace, .wb-page-host) .ag-header .wb-resource-title {
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+
 .ag-header-actions {
   display: flex;
   flex: none;
@@ -74,7 +79,7 @@
 }
 
 .ag-section {
-  padding-block: 0.75rem;
+  padding-block: 1rem;
 }
 
 .ag-section + .ag-section { border-top: 1px solid rgb(var(--border-light)); }
@@ -85,7 +90,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  margin-bottom: 0.5rem;
+  margin-bottom: 0.625rem;
 }
 
 .ag-identity-actions {
@@ -102,6 +107,7 @@
   margin: 0;
   font-size: var(--font-size-base);
   font-weight: 600;
+  line-height: 1.375;
 }
 
 .ag-section-status {

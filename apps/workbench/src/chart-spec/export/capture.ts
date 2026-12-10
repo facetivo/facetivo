@@ -26,6 +26,7 @@ export const BOARD_HIDDEN = [
   '.wb-dashboard-undo',
   '.wb-dashboard-inline-status',
   '.wb-dashboard-section-head .wb-dashboard-card-act',
+  '.wb-dashboard-empty-state > :is(p, button)',
 ].join(',')
 
 export interface CaptureOptions {

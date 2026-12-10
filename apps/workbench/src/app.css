@@ -5241,16 +5241,6 @@
   opacity: 1;
 }
 
-.wb-dashboard-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 1rem;
-  margin: 4rem 2rem;
-  color: rgb(var(--text-tertiary));
-  font-size: 0.875rem;
-}
-
 /* Fields picked from a list, as checkboxes in a row. */
 
 .dashboard-field {

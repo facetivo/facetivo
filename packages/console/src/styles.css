@@ -857,7 +857,7 @@ select:focus-visible {
   border-radius: var(--cui-radii-sm);
 }
 
-.code-field:focus-within {
+.code-field:focus-within:not(:has(.code-field-resize:focus)) {
   border-color: var(--cui-color-stroke-intense);
 }
 
@@ -904,13 +904,23 @@ select:focus-visible {
   content: '';
 }
 
-.code-field-resize:is(:hover, :active, :focus-visible)::before {
+.code-field-resize:is(:hover, :active)::before {
   background: var(--cui-color-text-default);
 }
 
 .code-field-resize:focus-visible {
-  outline: 2px solid var(--cui-color-outline);
-  outline-offset: -2px;
+  outline: none;
+}
+
+.code-field-resize:focus-visible::before {
+  background: var(--focus-ring-color);
+}
+
+@media (forced-colors: active) {
+  .code-field-resize:focus-visible::before {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
 }
 
 @media (any-pointer: coarse) {
@@ -1383,7 +1393,7 @@ select:focus-visible {
 
 .role-bar-row {
   display: grid;
-  grid-template-columns: 7rem minmax(0, 1fr) 2rem;
+  grid-template-columns: 7rem minmax(0, 1fr) 3rem;
   align-items: center;
   gap: 0.625rem;
 }
@@ -3150,8 +3160,8 @@ select:focus-visible {
 }
 
 .table-scroll[tabindex]:focus-visible {
-  outline: 2px solid var(--cui-color-outline);
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: calc(-1 * var(--focus-ring-width));
 }
 
 .audit-th {

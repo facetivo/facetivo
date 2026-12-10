@@ -36,6 +36,8 @@
   background: var(--cui-color-background-secondary);
 }
 
+.combo.dataset-domain-compact { display: none; }
+
 .dataset-domain-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -65,16 +67,27 @@
 
 .dataset-domain-heading {
   display: flex;
-  justify-content: space-between;
+  flex-wrap: wrap;
   align-items: flex-start;
-  gap: 10px;
+  gap: 0.5rem 1rem;
   padding-block: 8px;
 }
 
-.dataset-domain-heading > div { min-width: 0; overflow-wrap: anywhere; }
+.dataset-domain-summary {
+  flex: 1 1 18rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 
-.dataset-domain-heading p {
+.dataset-domain-summary p {
   margin: 4px 0;
+}
+
+.dataset-domain-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  min-width: 0;
 }
 
 .dataset-domain-groups {
@@ -148,9 +161,6 @@
     gap: 4px;
   }
 
-  .dataset-domain-layout > .dataset-domain-picker {
-    flex-direction: row;
-    align-items: flex-start;
-    overflow-x: auto;
-  }
+  .dataset-domain-picker { display: none; }
+  .combo.dataset-domain-compact { display: flex; margin-block: 0.25rem 0.5rem; }
 }

@@ -303,6 +303,10 @@
   background: rgb(var(--surface-nav-selected));
 }
 
+@media (max-width: 700px) {
+  .wb-dataset-domain-body .dataset-domain-compact { margin-inline: var(--dataset-directory-inset); }
+}
+
 @container (max-width: 480px) {
   .wb-dataset-inspector > .tabs {
     justify-content: space-between;

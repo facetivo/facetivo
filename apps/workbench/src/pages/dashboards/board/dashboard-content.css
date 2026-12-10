@@ -267,30 +267,21 @@
   height: 1.5rem;
 }
 
-.wb-dashboard-content .wb-dashboard-empty {
-  align-items: flex-start;
-  margin: var(--wb-section-gap) 0;
-  font-size: 0.8125rem;
-}
-
-.wb-dashboard-empty-editor {
+.wb-dashboard-empty-state {
   display: grid;
   justify-items: start;
-  gap: 0.75rem;
+  gap: 0.5rem;
   max-width: 36rem;
-  margin-block: var(--wb-section-gap);
-  padding: 1.125rem 1.25rem;
-  border: 1px dashed rgb(var(--border-medium));
-  border-radius: var(--theme-surface-radius);
+  margin-block-start: var(--wb-section-gap);
 }
 
-.wb-dashboard-empty-editor h2 {
+.wb-dashboard-empty-state h2 {
   margin: 0;
-  font-size: 1rem;
-  font-weight: 650;
+  font-size: var(--font-size-sm);
+  font-weight: 600;
 }
 
-.wb-dashboard-empty-editor p {
+.wb-dashboard-empty-state p {
   margin: 0;
   color: rgb(var(--text-secondary));
   font-size: var(--font-size-sm);

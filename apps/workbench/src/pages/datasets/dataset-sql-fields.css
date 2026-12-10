@@ -119,6 +119,14 @@
 .sql-workbench-resize:is(:hover, :focus-visible)::before {
   background: rgb(var(--link));
 }
+.sql-workbench-resize:focus-visible { outline: none; }
+
+@media (forced-colors: active) {
+  .sql-workbench-resize:focus-visible::before {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+}
 .sql-workbench-page .sql-workbench-empty {
   margin: 0;
   padding: 1.5rem 0.75rem;

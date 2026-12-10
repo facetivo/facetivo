@@ -1185,13 +1185,13 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
       </div> : null}
       {!readOnly && saveProblem ? <p className="field-error" role="alert">{saveProblem}</p> : null}
       {visibleBoard.description ? <p className="wb-dashboard-description">{visibleBoard.description}</p> : null}
-      {sectionBlocks.length === 0 ? (
-        editingLayout ? <div className="wb-dashboard-empty-editor">
-          <h2>{t('dashboards.emptyBoardTitle')}</h2>
-          <p>{t('dashboards.emptyBoardHint')}</p>
-          <Button size="sm" icon={<PlusIcon size={15} />} onClick={openAdd}>{t('dashboards.addDataPanel')}</Button>
-        </div> : <p className="wb-dashboard-empty">{t('dashboards.emptySection')}</p>
-      ) : (
+      {sectionBlocks.length === 0 ? <section className="wb-dashboard-empty-state">
+        <h2>{t('dashboards.emptySection')}</h2>
+        {editingLayout ? <p>{t('dashboards.emptyBoardHint')}</p> : null}
+        {!readOnly && !previewingDraft && sharedReady ? <Button size="sm" icon={<PlusIcon size={15} />} onClick={openAdd}>
+          {t('dashboards.addFirstPanel')}
+        </Button> : null}
+      </section> : (
         // The board's palette is set on the board, so every chart on it reads the same colours and
         // nothing outside it changes.
         <div className="wb-dashboard-board" data-palette={palette}>

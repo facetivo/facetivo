@@ -145,14 +145,14 @@ export function DatasetsPage() {
               retry={() => void domainQuery.refetch()} /> : null}
             {domain ? (
               <div className="dataset-domain-heading">
-                <div>
+                <div className="dataset-domain-summary">
                   <h2>{domain.name}</h2>
                   {domain.description ? <p>{domain.description}</p> : null}
                   {domain.kind === 'sharded'
                     ? <p className="muted">{t('datasets.domainKindSharded')} · {t('datasets.shardDomainQueryHint')}</p>
                     : <p className="muted">{sourceQuery.data?.find((item) => item.id === domain.dataSourceId)?.name}</p>}
                 </div>
-                {canUpdate ? <div className="toolbar-actions">
+                {canUpdate ? <div className="dataset-domain-actions">
                   <Button onClick={() => setAccessDomain(domain)}>{t('datasets.domainAccess')}</Button>
                   <Button onClick={() => setDomainDialog(domain)}>{t('datasets.domainEdit')}</Button>
                 </div> : null}
