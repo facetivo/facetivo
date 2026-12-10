@@ -1317,18 +1317,6 @@ export const workbenchApi = {
   documentLibrary: (query: { group: string; q?: string; filter?: 'drafts' | 'reading'; page: number; pageSize: number }) =>
     workbenchRequest<Paginated<DocumentLibraryEntry>>(`/documents${toQuery({ ...query, view: 'library' })}`),
 
-  // Which documents run as written without asking: one document as it is, one writer's, one space's.
-  // Kept by the server, so the answer is the same in every browser this person signs in from.
-  documentTrusts: () =>
-    workbenchRequest<{ items: { type: 'user' | 'group' | 'document'; id: string; bodySha256?: string }[] }>(
-      '/document-trust',
-    ),
-  setDocumentTrust: (type: 'user' | 'group' | 'document', id: string, trusted: boolean) =>
-    workbenchRequest<void>('/document-trust', {
-      method: 'PUT',
-      body: JSON.stringify({ type, id, trusted }),
-    }),
-
   // One call, and the polled one: the metadata every few seconds, the text only when its digest
   // moved. See `getDocument` above.
   getDocument,

@@ -46,7 +46,7 @@ export function DocumentView({
           </button>
         ) : null}
       </div>
-      {/* Tool results show only static previews; the document page handles permission to run. */}
+      {/* The tool card summarizes the result. Open the document for its interactive renderer. */}
       {body && format === 'html' ? (
         <div className="tool-doc-body tool-doc-frame">
           <HtmlDocument text={body} />

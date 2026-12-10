@@ -505,8 +505,8 @@ settled is the cost storing them exists to remove. An id that is gone — delete
 readable by this reader — rejects like a missing one, which is the page's cue to fall back to a
 statement, so a page that reads both ways wants the same fields from each.
 
-Only a page its reader has let run can ask, and the first look at an html page is its markup: write
-it so the page already says something before the first answer arrives.
+HTML documents run in a sandbox when opened or previewed. Render the report layout before the
+first answer arrives, and show a loading state beside each chart while its data is pending.
 
 What you write happens immediately — there is no proposal to accept. It lands in the page's own
 editor as an edit, so its owner can take it back with Ctrl+Z the way they take back typing, and it

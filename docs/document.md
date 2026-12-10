@@ -26,145 +26,30 @@ snippet from another wiki, anything that needs a table with a `rowspan` or a `<d
 folds. Markdown cannot express those, and converting the page into markdown just to store it would
 mean the reader seeing something other than what the author wrote.
 
-## Where the trust boundary is
+## Rendering HTML documents
 
-An HTML page is somebody else's markup, and the application drawing it is same-origin with the
-console, the session cookie and every tool call. So the body is never trusted, and the rule is the
-one the chat renderer already keeps:
-
-**nothing is sanitized on the way in; everything is sanitized on the way out.**
-
-Storing sanitized text would mean the page somebody saved is not the page they wrote: the editor
-would hand back a lossy copy on the next load, and every tightening of the rules would silently
-rewrite pages already written. Sanitizing at render keeps the body the author's text and the
-sanitizer a property of the build — it can be tightened tomorrow without touching a row.
-
-The renderer walks a tree instead of setting markup: parse, allow what a document is made of, turn
-the rest into elements. There is no `innerHTML` on that path, so a hole in the allowlist degrades
-to something ugly rather than to something running.
-
-## What survives, and what does not
-
-| Kept | Dropped, with its contents |
-| --- | --- |
-| structure: headings, lists, tables with `colspan`/`rowspan`, `figure`/`figcaption`, `details`/`summary`, `dl`, `section`, `article`, `blockquote`, `pre`, `hr` | `script` — its text is not part of the document |
-| marks: `em`, `strong`, `code`, `mark`, `abbr`, `kbd`, `sub`, `sup`, `del`, `ins` | `style`, and every `style` attribute — a colour is not worth an injection surface, and a page must not restyle the application |
-| text, links (`http`, `https`, `mailto`), images (`http`, `https`) | `iframe`, `object`, `embed`, `video` — nothing loaded from elsewhere as a frame |
-| `id`, for a link inside the page | form controls: `input`, `button`, `select`, `textarea` |
-| | `class` — an application class on somebody's `<div>` is how a page impersonates a control |
-| | every `on*` handler, and any URL whose scheme is not on the list: `javascript:`, `data:`, `vbscript:` |
-| | `svg` and `math`, which bring their own `script` and `foreignObject` surfaces |
-
-The table describes the scrubbed reading. A page that needs something it drops — a script or a
-stylesheet — is offered the other reading, and is drawn in a frame instead; that is the section after
-next.
-
-Two details are not obvious from that table.
-
-`id` is kept but prefixed — `id="setup"` is drawn as `id="user-content-setup"` — because an element
-that claims an id the application already uses is the first step of DOM clobbering. A link written
-`href="#setup"` is rewritten to match, so anchors inside a page still land where they say.
-
-Links open away from the application, and images are fetched with `referrer-policy: no-referrer`:
-reading a page does not tell the far end which page it was.
-
-Static HTML opens directly as an article. When a body needs to run scripts or apply its own styles,
-the reading pane offers to run that version and explains the choice. The Workbench document URL
-uses the document ID, so readers can follow the same link after its reference name changes.
-
-## Reading a page as written
-
-A page whose behaviour is its point — sortable tables, filters, a chart drawn by script, a layout that
-needs its own stylesheet — is not served by that allowlist. So the same body has a second reading: it
-is handed whole to a frame.
+Opening an HTML document runs its scripts and styles in a sandbox. Editing and version history
+use the same renderer when displaying a preview. The reading view shows the published body, or
+the draft when the document has never been published and the reader can access it. Conversation
+tool cards show a static summary.
 
 ```html
 <iframe sandbox="allow-scripts" srcdoc="…"></iframe>
 ```
 
-The wall is `allow-scripts` **without** `allow-same-origin`. That pair gives the frame an opaque
-origin, and an opaque origin has no cookie jar, no `localStorage` and no reach into the parent
-document. Measured inside a frame running this document:
+The frame has an opaque origin. It cannot access the session cookie, local storage or the
+parent document. The Content Security Policy permits inline scripts and HTTPS script resources,
+such as the ECharts bundle. It blocks `fetch`, XHR and other connections with
+`connect-src 'none'`. Live queries go through the host using the reader's session and the
+document's workspace. The sandbox also blocks form submission, popups and top-level navigation.
 
-| Probe | Value |
-| --- | --- |
-| `location.origin` | `null` |
-| `document.cookie` | throws `SecurityError` |
-| `localStorage.length` | throws `SecurityError` |
-| `parent.document.title` | throws `SecurityError` |
-| `window.open()` | `null` |
-| `fetch(…)` | blocked — `connect-src 'none'` |
+The server stores the source verbatim and records a digest so clients can reuse cached body text
+when polling document metadata. Publication and workspace permissions determine which body the
+reader can access.
 
-Adding `allow-same-origin` to that attribute would hand the page this application's origin and undo
-every line of the table. It is absent on purpose, and it must stay absent.
+The frame reports its content height to the document pane. Fragment links update the frame's own
+hash. If a chart was initialized while hidden, call `chart.resize()` when showing it.
 
-The frame carries a policy of its own: inline and `https:` scripts and styles, images and fonts from
-anywhere, no `fetch` and no `XHR` (`connect-src 'none'`), no form submission, no `base`. A report
-carries its data; reaching a server is what a dataset is for, not what a page's script is for. Live
-data arrives through the window that hosts the frame, and only that way — see *Asking for data*.
-
-**The prompt is not the boundary.** The prompt says what is about to happen — this page will run code
-— and what it records is the digests of the bodies that were on screen, not the page they belong to. A slug
-is an address, and an address is not what runs: the same page can be rewritten by a run, by another
-tab, or by the person editing it, and each of those is a body nobody has agreed to yet. So a page
-that changed asks again, in the words that say it changed. What the click does *not* do is grant
-anything: the frame could reach nothing before it and can reach nothing after it. The reader is being
-informed, not trusted.
-
-The digest is written by the server, in the same statement that writes the body (`documents.body_sha256`,
-`document_drafts.body_sha256`), so there is one way to produce the pair and no way for them to
-disagree: one hash per write rather than one per keystroke, and the number belongs to the stored
-page rather than to whichever window happens to be looking at it. It is SHA-256 and not a cheap
-hash because the thing being defended against can compute — a body shaped to collide with an allowed
-one would inherit its consent.
-
-The reader's own typing is the one exception, and not really one: the source is on screen beside the
-preview, so body that has not been stored yet is text its author is looking at — and what they send
-is allowed as it is stored, so the page does not stop three seconds after they typed. Anything that
-arrives from somewhere else — a run, another tab — is a stored body with a digest, and has to be
-allowed on its own.
-
-A page keeps a short list of the digests it has been allowed at rather than only the last one: what
-was published and what is being drafted are two bodies, and discarding a draft goes back to one that
-was already allowed rather than asking about a page nobody changed.
-
-A digest belongs to the body **on screen**, and that is not always the draft. Reading shows what is
-published, so allowing a page that is being read allows the published body: a draft nobody can see
-must not be able to answer for the text in front of them, and it must not be able to borrow that
-answer either. The one case where reading has no published body to show is a page that has never been
-published at all — a page a run has just written. There the draft is the only body there is, so it is
-what is shown and what the digest belongs to, with a row in the band saying that this is a draft and
-not the page; the alternative is an empty room with nothing to run and no way to ask.
-
-What the frame gives up with the permission: forms do not submit, windows do not open, the application
-cannot be navigated, nothing downloads, and `alert`/`confirm` are ignored. What it keeps: it draws, it
-computes, and it can take as long as it likes.
-
-There is no stop control, and none is missing. Stopping would take back the picture and leave the
-execution — the code has run, and nothing in this pane can un-run it. A button that looked like an
-undo would be a promise the pane cannot keep, so the answer stands: a body that has been confirmed
-reads as written for the rest of the session, and a new session asks again.
-
-Its height is reported back to the pane with `postMessage`, measured from the page's **body** rather
-than from the frame's scroll height — the scroll height is never smaller than the frame itself, so
-measuring it makes the height a ratchet that only grows and a page that got shorter keeps the frame
-it once needed. The pane asks once on load as well, because the first report can arrive before it is
-listening. The message has no origin to check — a sandboxed frame has none — so the check is the
-window it came from.
-
-Two consequences of a frame whose own URL is `about:srcdoc` are worth naming:
-
-- **A fragment link would leave the page.** `href="#part-two"` resolves against the *parent's* URL,
-  so clicking it loads the application inside the frame instead of jumping. Clicks on fragment links
-  are intercepted and applied to the document's own fragment, which is also what a page's
-  `onhashchange` routing listens for — so a single-page report navigates normally.
-- **The frame resizes as the page grows.** A chart drawn while its view was hidden measured nothing,
-  and has to be told the view is back — the same call a window resize would ask for. That is the
-  page's job, and a report that forgets it looks broken through no fault of the frame.
-
-`script-src https:` is how a report loads ECharts or D3 from a CDN, and a page that does reaches it:
-the sandbox is about what a page can touch in *this* application, not about the network the page was
-written against.
 
 ## A filter shared by charts in an HTML report
 
@@ -215,7 +100,7 @@ Agent tools resolve the document's `slug` within the conversation's personal or 
 
 ## Asking for data
 
-A page that has been confirmed may ask for live data:
+A running HTML document can ask for live data:
 
 ```js
 const answer = await facetivo.ask(
@@ -299,13 +184,8 @@ and dataset timeouts. The result retains up to 2,000 rows and 2 MiB of row data.
 For background runs, the worker checks access before executing and the server checks it again
 before returning rows. The frame holds no credentials.
 
-**Why a channel rather than a request.** The frame has no cookie (`null` origin) and no network
-(`connect-src 'none'`), so it cannot fetch anything; that is the property the sandbox rests on, and
-the first thing a live-data feature would have to give up. Instead the window opens one
-`MessageChannel` per frame and transfers one port into it. The port matters: an opaque origin reports
-`event.origin === 'null'`, which is no origin at all, so a message on `window` cannot be attributed to
-the frame that sent it and two frames on one page would be indistinguishable. A port is a private
-handle, and no other frame can reach it.
+The host opens a private `MessageChannel` for each frame. The frame calls `facetivo` over that
+channel, and the host makes the authenticated request. Each frame receives its own replies.
 
 Asks made before the port arrives are queued, so a page never has to know about the handshake: the
 shim in the head defines `facetivo` before the page's first line runs.

@@ -1,9 +1,8 @@
 // The one wire between a page running in a frame and this application.
 //
 // A frame with `allow-scripts` and no `allow-same-origin` has an opaque origin: no cookie, no
-// storage, and `connect-src 'none'` — it cannot reach the network at all, and that is the property
-// the whole sandbox rests on. So a page that wants live data cannot fetch it; it can only ask the
-// window that hosts it. That window issues the requested operation as the *reader*.
+// storage, and `connect-src 'none'`. Live dataset queries go through the host window,
+// which issues the requested operation as the *reader*.
 //
 // The ask does not travel over `window`: an opaque origin reports `event.origin === 'null'`, which
 // is no origin at all, so a message on `window` cannot be attributed to the frame that sent it —

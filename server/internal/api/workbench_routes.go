@@ -188,8 +188,6 @@ func (a *API) mountWorkbench(routes surfaceRoutes) {
 
 	// Which documents run as written is a setting about a document, a writer or a place — never a
 	// property of the document being read.
-	routes.handle("GET /document-trust", a.requireAuth(a.documents.Trusts))
-	routes.handle("PUT /document-trust", a.requireAuth(a.documents.SetTrust))
 
 	routes.handle("GET /documents", a.requireAuth(a.documents.List))
 	routes.handle("POST /documents", a.requireAuth(a.documents.Create))

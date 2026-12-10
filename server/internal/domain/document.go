@@ -82,8 +82,7 @@ type Document struct {
 	// Format is how the body is read, not what it is stored as: both formats are text.
 	Format DocumentFormat `json:"format"`
 	Body   string         `json:"body"`
-	// BodySHA256 is the digest of Body, written with it. A page is allowed to run by body, not by
-	// address: the same slug can be rewritten by a run and still be the page somebody was reading.
+	// BodySHA256 lets readers reuse the cached text when a metadata poll returns the same digest.
 	BodySHA256 string    `json:"bodySha256"`
 	Published  bool      `json:"published"`
 	Version    int64     `json:"version"`
@@ -125,8 +124,7 @@ type DocumentDraft struct {
 	OwnerID    string `json:"ownerId"`
 	Title      string `json:"title"`
 	Body       string `json:"body"`
-	// BodySHA256 is the digest of Body, so a reader who allowed one draft is asked again about the
-	// next one even when nobody published in between.
+	// BodySHA256 lets readers reuse the cached draft text across metadata polls.
 	BodySHA256 string `json:"bodySha256"`
 	// BaseVersion is the published version this draft was started from, so publishing can tell an
 	// edit that sat on top of an old page from one that is current.

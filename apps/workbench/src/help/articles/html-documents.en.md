@@ -5,7 +5,7 @@ An HTML document can render an exported report or an interactive page. A report 
 ## Create and check a report
 
 1. Select **Documents → New page → HTML page**. Paste the source of the report or ask a document-enabled Agent to produce a draft in the current space.
-2. Open **Preview**. If the report needs scripts, review the confirmation and enable them only for a page or workspace you trust.
+2. Open **Preview** to run the report in a sandbox. The same preview is available in version history.
 3. Exercise the report’s controls. For a shared region or date filter, change its value and check that each intended chart updates.
 4. Publish from the editor. Confirm that an intended reader can open the page and query the data with their own permissions.
 
@@ -21,4 +21,4 @@ For a long query, call `facetivo.submit(sql, { label, domainId })` to get a `run
 
 ## When a chart is blank
 
-Check script permission, dataset access, and the query error shown in the document. Copy the details if you need to ask the author or Agent for help. A preview that works for an author may still need data access granted to the reader.
+Check dataset access and the query error shown in the document. Copy the details if you need to ask the author or Agent for help. A preview that works for an author may still need data access granted to the reader.

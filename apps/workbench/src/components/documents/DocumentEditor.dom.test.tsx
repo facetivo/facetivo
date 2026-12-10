@@ -1,13 +1,11 @@
 import type { ReactNode } from 'react'
-import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { workbenchApi as api } from '@console/lib/api'
 import type { Document, DocumentDraft } from '@console/types'
 import DocumentEditor from './DocumentEditor'
-import { allow, allowedBy, declineBody, declinedBody } from './runConsent'
-import { useDocumentTrust, type Trust } from '../../state/documentTrust'
 import DocumentsPanel from './DocumentsPanel'
 
 vi.mock('@console/i18n', () => ({ useI18n: () => ({
@@ -19,9 +17,6 @@ vi.mock('@console/state/auth', () => ({ useAuth: () => ({ user: { id: 'account-a
 vi.mock('@console/state/theme', () => ({ useTheme: () => ({ choice: 'light' }) }))
 vi.mock('../../state/space', () => ({ useSpaceOrNull: () => null }))
 vi.mock('../content/Markdown', () => ({ default: ({ text }: { text: string }) => <div>{text}</div> }))
-vi.mock('./HtmlPane', () => ({ default: ({ running, text }: { running: boolean; text: string }) =>
-  <div data-html-source={text}>{running ? 'Running' : 'Static'}</div>,
-}))
 vi.mock('./SourceEditor', () => ({ default: ({ value, onChange, label }: { value: string; onChange: (value: string) => void; label: string }) =>
   <textarea aria-label={label} value={value} onChange={(event) => onChange(event.target.value)} />,
 }))
@@ -64,7 +59,6 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} })
   vi.spyOn(api, 'getDocument').mockResolvedValue({ document: published, draft: null })
-  vi.spyOn(api, 'documentTrusts').mockResolvedValue({ items: [] })
 })
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 
@@ -113,7 +107,8 @@ it('previews published document history and restores after confirmation', async 
   expect(screen.queryByRole('dialog', { name: 'history.title' })).toBeNull()
 })
 
-it('runs only the selected historical HTML with a fresh opt-in after leaving its preview', async () => {
+
+it('opens historical HTML in a sandbox and unmounts it when switching to source', async () => {
   const first = { version: 1, title: 'First HTML', createdAt: published.createdAt, format: 'html' as const,
     body: '<p>First report</p><script>document.body.dataset.report = "first"</script>' }
   const second = { version: 2, title: 'Second HTML', createdAt: published.createdAt, format: 'html' as const,
@@ -123,45 +118,26 @@ it('runs only the selected historical HTML with a fresh opt-in after leaving its
   vi.spyOn(api, 'getDocument').mockResolvedValue({ document: { ...published, version: 3 }, draft: null })
   vi.spyOn(api, 'documentVersions').mockResolvedValue({ items: versions.map(({ body: _body, ...version }) => version), currentVersion: 3 })
   vi.spyOn(api, 'documentVersion').mockImplementation(async (_id, revision) => ({ version: versions.find((version) => version.version === revision)! }))
-  const setTrust = vi.spyOn(api, 'setDocumentTrust')
-  allow('account-a', 'doc', published.bodySha256)
   await openEditor()
 
   pageAction('history.title')
-  let history = within(screen.getByRole('dialog', { name: 'history.title' }))
+  const history = within(screen.getByRole('dialog', { name: 'history.title' }))
   expect(await history.findByText(newest.body)).toBeVisible()
-  expect(history.queryByRole('button', { name: 'history.runHtml' })).toBeNull()
   fireEvent.click(history.getByRole('button', { name: /First HTML/ }))
-  expect(await history.findByText('Static')).toHaveAttribute('data-html-source', first.body)
-  expect(history.queryByText('Running')).toBeNull()
-  fireEvent.click(history.getByRole('button', { name: 'history.runHtml' }))
-  expect(history.getByText('Running')).toHaveAttribute('data-html-source', first.body)
+  const frame = await history.findByTitle('history.htmlFrame')
+  expect(frame).toHaveAttribute('sandbox', 'allow-scripts')
+  expect(frame.getAttribute('srcdoc')).toContain(first.body)
 
   fireEvent.click(history.getByRole('button', { name: 'history.source' }))
   expect(history.getByText(first.body)).toBeVisible()
-  expect(history.queryByText('Running')).toBeNull()
+  expect(history.queryByTitle('history.htmlFrame')).toBeNull()
   fireEvent.click(history.getByRole('button', { name: 'history.preview' }))
-  expect(await history.findByText('Static')).toBeVisible()
-  fireEvent.click(history.getByRole('button', { name: 'history.runHtml' }))
-  expect(history.getByText('Running')).toBeVisible()
+  expect((await history.findByTitle('history.htmlFrame')).getAttribute('srcdoc')).toContain(first.body)
 
   fireEvent.click(history.getByRole('button', { name: /Second HTML/ }))
-  expect(await history.findByText('Static')).toHaveAttribute('data-html-source', second.body)
-  expect(history.queryByText('Running')).toBeNull()
-  fireEvent.click(history.getByRole('button', { name: /First HTML/ }))
-  expect(await history.findByText('Static')).toHaveAttribute('data-html-source', first.body)
-  fireEvent.click(history.getByRole('button', { name: 'history.runHtml' }))
-  fireEvent.click(history.getAllByRole('button', { name: 'common.close' })[0])
-
-  pageAction('history.title')
-  history = within(screen.getByRole('dialog', { name: 'history.title' }))
-  fireEvent.click(await history.findByRole('button', { name: /First HTML/ }))
-  expect(await history.findByText('Static')).toBeVisible()
-  expect(history.queryByText('Running')).toBeNull()
-  expect(allowedBy('account-a', 'doc')).toEqual([published.bodySha256])
-  expect(setTrust).not.toHaveBeenCalled()
+  await waitFor(() => expect(history.getByTitle('history.htmlFrame').getAttribute('srcdoc')).toContain(second.body))
+  expect(history.getByTitle('history.htmlFrame').getAttribute('srcdoc')).not.toContain(first.body)
 })
-
 it('shows document history with a draft and leaves its unsaved text in place', async () => {
   const historical = { version: 1, title: 'Older page', createdAt: published.createdAt }
   const newest = { version: 2, title: 'Published', createdAt: published.updatedAt }
@@ -287,16 +263,6 @@ it('requires explicit review before an older draft can replace a newer publicati
     draftRevision: { seq: stale.seq, updatedAt: stale.updatedAt }, rebaseDraft: true })
 })
 
-it('session run consent and denial are isolated by account without inheriting legacy unscoped storage', () => {
-  sessionStorage.setItem('facetivo.docRun.doc', 'legacy-hash')
-  allow('account-a', 'doc', 'body-hash')
-  declineBody('account-a', 'doc', 'declined-hash')
-  expect(allowedBy('account-a', 'doc')).toEqual(['body-hash'])
-  expect(allowedBy('account-b', 'doc')).toEqual([])
-  expect(declinedBody('account-b', 'doc')).toBe('')
-  expect(declinedBody('account-a', 'doc')).toBe('declined-hash')
-})
-
 it('failed draft writes on forced unmount recover text from account-isolated copies', async () => {
   const saves = vi.spyOn(api, 'saveDraft').mockRejectedValue(new Error('offline'))
   const first = await openEditor()
@@ -306,25 +272,6 @@ it('failed draft writes on forced unmount recover text from account-isolated cop
   const second = await openEditor()
   expect(second.editor).toHaveValue('recover these words')
   expect(screen.getByRole('button', { name: 'docs.publish' })).toBeEnabled()
-})
-
-it('trust queries do not inherit caches after account switches and old in-flight revocations do not modify new account caches', async () => {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })
-  vi.mocked(api.documentTrusts).mockResolvedValueOnce({ items: [{ type: 'user', id: 'writer' }] }).mockResolvedValue({ items: [] })
-  const pending = deferred<void>()
-  vi.spyOn(api, 'setDocumentTrust').mockReturnValue(pending.promise)
-  const { result, rerender } = renderHook(({ account }) => useDocumentTrust(account), {
-    initialProps: { account: 'account-a' },
-    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
-  })
-  await waitFor(() => expect(result.current.trustsWriter('writer')).toBe(true))
-  let revoke!: Promise<unknown>
-  act(() => { revoke = result.current.setTrustAsync('user', 'writer', false) })
-  rerender({ account: 'account-b' })
-  expect(result.current.trustsWriter('writer')).toBe(false)
-  await act(async () => { pending.resolve(); await revoke })
-  expect(client.getQueryData(['document-trust', 'account-b'])).toEqual({ items: [] })
-  expect(result.current.trustsWriter('writer')).toBe(false)
 })
 
 it('failed document deletion preserves the confirmation dialog and error for retry', async () => {
@@ -360,31 +307,25 @@ it('failed document moves preserve the target and dialog without claiming succes
   expect(move).toHaveBeenCalledTimes(2)
 })
 
-it('the current document explicitly shows document, writer and space trust and stops running after each is revoked', async () => {
-  vi.mocked(api.getDocument).mockResolvedValue({ document: { ...published, groupId: 'group', format: 'html', body: '<style>p { color: red }</style><p>Document</p>' }, draft: null })
-  let trusts: Trust[] = [
-    { type: 'document', id: 'doc', bodySha256: 'published-hash' },
-    { type: 'user', id: 'account-a' },
-    { type: 'group', id: 'group' },
-  ]
-  vi.mocked(api.documentTrusts).mockImplementation(async () => ({ items: trusts }))
-  const set = vi.spyOn(api, 'setDocumentTrust').mockImplementation(async (type, id, trusted) => {
-    if (!trusted) trusts = trusts.filter((one) => one.type !== type || one.id !== id)
-  })
-  await openEditor()
-  await screen.findByText('Running')
-  pageAction('docs.trustSettings')
-  for (const label of ['docs.scopeDocument', 'docs.scopeWriter', 'docs.scopeSpace']) {
-    const row = within(screen.getByRole('dialog')).getByText(label).closest('p')!
-    fireEvent.click(within(row).getByRole('button', { name: 'docs.trustedWriterStop' }))
-    await waitFor(() => expect(within(row).getByRole('button', { name: 'docs.trustedWriterStop' })).toBeDisabled())
-  }
-  expect(set.mock.calls).toEqual([
-    ['document', 'doc', false], ['user', 'account-a', false], ['group', 'group', false],
-  ])
-  await screen.findByText('Static')
-})
 
+it('renders published HTML on open and uses the draft only in the editor preview', async () => {
+  const body = '<p>Published HTML</p><script>document.body.dataset.report = "published"</script>'
+  const draft = draftOf('<p>Draft HTML</p>')
+  vi.mocked(api.getDocument).mockResolvedValue({ document: { ...published, format: 'html', body }, draft })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })
+  const router = createMemoryRouter([{ path: '/doc', element: <DocumentEditor id="doc" onSaved={() => {}} /> }], { initialEntries: ['/doc'] })
+  render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>)
+
+  const frame = await screen.findByTitle('docs.scriptsFrame')
+  expect(frame).toHaveAttribute('sandbox', 'allow-scripts')
+  expect(frame.getAttribute('srcdoc')).toContain(body)
+  expect(frame.getAttribute('srcdoc')).not.toContain(draft.body)
+  expect(screen.queryByRole('dialog')).toBeNull()
+
+  fireEvent.click(screen.getByRole('button', { name: 'docs.reviewDraft' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'docs.viewPreview' }))
+  await waitFor(() => expect(screen.getByTitle('docs.scriptsFrame').getAttribute('srcdoc')).toContain(draft.body))
+})
 it('filters only loaded branches, retains ancestors and matching descendants, and restores folder state on clear', () => {
   const nodes = [
     { ...published, id: 'root', title: 'Guide', slug: 'guide' },

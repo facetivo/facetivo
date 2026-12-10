@@ -170,8 +170,6 @@ func TestRouterSurfaces(t *testing.T) {
 		{"GET", "/objects/123"},
 		{"GET", "/objects/123/body"},
 		{"DELETE", "/objects/123"},
-		{"GET", "/document-trust"},
-		{"PUT", "/document-trust"},
 		{"GET", "/documents"},
 		{"POST", "/documents"},
 		{"GET", "/documents/123"},

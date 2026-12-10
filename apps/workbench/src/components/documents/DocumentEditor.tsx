@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, workbenchApi as api } from '@console/lib/api'
@@ -24,41 +24,25 @@ import { useToast } from '@console/state/toast'
 import { Button, Field, Menu, Modal, Select } from '@console/components/ui'
 import VersionHistory from '../VersionHistory'
 import { copyText } from '../../clipboard'
-import { allow, allowedBy, declineBody, declinedBody, revokeAllowed } from './runConsent'
-import { useDocumentTrust } from '../../state/documentTrust'
-import { RunDocumentDialog, type RunScope } from './RunDocumentDialog'
-import { decideRun } from './runDecision'
-import { inspectMarkup, needsFrame } from './inspectMarkup'
 import type { AskFailure } from './ScriptedDocument'
 import './document-workspace.css'
 
 // The editor is a dependency the size of a small application, and it is only needed on this page.
 const SourceEditor = lazy(() => import('./SourceEditor'))
 
-// Reading a page as HTML means parsing it, and a parser is its own dependency. A markdown page
-// never asks for it, so it arrives with the first page declared as markup. The pane comes with it:
-// what to do with markup — and whether to run it — is that pane's business, not the editor's.
+// Load the sandbox renderer when an HTML document is opened.
 const HtmlPane = lazy(() => import('./HtmlPane'))
 
 function HistoricalHtmlPreview({ version, body, groupId }: { version: number; body: string; groupId: string }) {
   const { t } = useI18n()
-  const hintId = useId()
-  const [running, setRunning] = useState(false)
   const [failure, setFailure] = useState<AskFailure | null>(null)
 
   return <>
-    <div className="wb-doc-history-controls">
-      <p id={hintId}>{t('history.runHtmlHint')}</p>
-      <Button size="sm" aria-describedby={hintId} onClick={() => {
-        setFailure(null)
-        setRunning(!running)
-      }}>{t(running ? 'history.staticHtml' : 'history.runHtml')}</Button>
-    </div>
-    {running && failure ? <p className="field-error" role="status">{failure.label
+    {failure ? <p className="field-error" role="status">{failure.label
       ? t('docs.askFailedAt', { label: failure.label, code: failure.code })
       : t('docs.askFailed', { code: failure.code })}</p> : null}
     <Suspense fallback={<p role="status">{t('history.loadingPreview')}</p>}>
-      <HtmlPane text={body} running={running} onFailure={setFailure}
+      <HtmlPane text={body} onFailure={setFailure}
         frameTitle={t('history.htmlFrame', { version })} queryGroupId={groupId} />
     </Suspense>
   </>
@@ -179,7 +163,6 @@ export default function DocumentEditor({
   conflicted.current = state === 'conflict'
   const pendingWrites = useRef(0)
   const [askingReload, setAskingReload] = useState(false)
-  const [trustOpen, setTrustOpen] = useState(false)
   const previewTimer = useRef(0)
   // How much of the page the editor gets. A document is read as much as it is written, and a chart
   // in a half-width preview is a chart nobody can read — so the split is the reader's to set, and
@@ -199,12 +182,6 @@ export default function DocumentEditor({
   // application's notice about somebody's document, so it sits outside the document: inside it, it
   // would cover the text it is describing and read as part of the page.
   const [askFailure, setAskFailure] = useState<AskFailure | null>(null)
-  // Storage is the answer for "may this page run"; this is what makes the render after an answer
-  // happen now rather than at the next keystroke.
-  const [, bump] = useState(0)
-  // The question is asked in a dialog, and a dialog that reopened on every render would be worse
-  // than the row it replaced: this is the reader asking for it again after saying no.
-  const [askAgain, setAskAgain] = useState(false)
   const reading = readOnly || mode === 'read' || page.data?.document.canEdit === false
   // The preview beside the source is the page; widening it is a way of reading that page, not a
   // third room. Which is why the control for it sits in the preview's own corner.
@@ -363,7 +340,6 @@ export default function DocumentEditor({
           }
         }
         markDirty(latest.current.title !== sent.title || latest.current.body !== sent.body)
-        if (saved.bodySha256) allow(user?.id ?? '', id, saved.bodySha256)
         if (changedElsewhere && !barrier.current) {
           markDirty(true)
           setState('conflict')
@@ -384,7 +360,7 @@ export default function DocumentEditor({
     })
     writes.current = write
     return write
-  }, [client, draftWriteVersion, errorText, id, markDirty, user?.id])
+  }, [client, draftWriteVersion, errorText, id, markDirty])
 
   const queueDraft = useCallback(() => {
     markDirty(true)
@@ -733,84 +709,6 @@ export default function DocumentEditor({
       ? (draft?.body ?? '')
       : (published?.body ?? '')
     : preview
-  // The copy on screen, and the digest that goes with it. Consent is about a body, so the digest has to
-  // belong to the text the reader is looking at — not to a draft they cannot see, which would let one
-  // body's answer run another.
-  const stored = reading ? (readingDraft ? draft : published) : (draft ?? published)
-  const authoring = !reading && stored !== null && shown !== stored.body
-
-  // What this body needs the browser to do, and whether it may do it. Both are decided here rather
-  // than in the pane, because the answer is a row in the notice band above the document — and a row
-  // that scrolls with the text it is about is a row that ends up mixed into it.
-  const needs = useMemo(() => (format === 'html' ? inspectMarkup(shown) : null), [format, shown])
-  const wantsFrame = needs !== null && needsFrame(needs)
-  const account = user?.id ?? ''
-  const allowed = allowedBy(account, id)
-  const digest = stored?.bodySha256 ?? ''
-  // A space that was trusted runs its pages without asking — that is the preference, and it is
-  // read every render so turning it off in the space menu takes effect on the next one.
-  // Three standing answers can let a document run: this text, this writer's documents, or this
-  // place's. All are the server's, and all are the reader's to revoke.
-  const documentTrust = useDocumentTrust(user?.id)
-  const writer = published?.ownerId ?? ''
-  const decision = decideRun({
-    wantsFrame,
-    authoring,
-    trustedDocument: documentTrust.trustsDocument(published?.id, digest),
-    trustedWriter: documentTrust.trustsWriter(writer),
-    trustedSpace: documentTrust.trustsSpace(published?.groupId),
-    allowed,
-    digest,
-    declined: declinedBody(account, id),
-    askAgain,
-  })
-  const running = decision.running
-  const askOpen = decision.ask
-  // Three answers, each remembered where it belongs: this body (a session), this space (a
-  // preference), or this page for now (a decline, which the row above can reopen).
-  const answerRun = async (choice: 'once' | 'always' | 'never', scope: RunScope = 'document') => {
-    try {
-      if (choice === 'always') {
-        if (scope === 'document') await documentTrust.setTrustAsync('document', id, true)
-        else if (scope === 'writer' && writer) await documentTrust.setTrustAsync('user', writer, true)
-        else if (scope === 'space' && published?.groupId)
-          await documentTrust.setTrustAsync('group', published.groupId, true)
-        else if (scope === 'space' && writer)
-          await documentTrust.setTrustAsync('user', writer, true)
-      }
-      if (choice !== 'never' && digest) allow(account, id, digest)
-      if (choice === 'never' && digest) declineBody(account, id, digest)
-      setAskAgain(false)
-      bump((count) => count + 1)
-    } catch {
-      bump((count) => count + 1)
-    }
-  }
-  const revokeTrust = async (type: 'document' | 'user' | 'group', principal: string) => {
-    try {
-      await documentTrust.setTrustAsync(type, principal, false)
-      revokeAllowed(account, id)
-      if (digest) declineBody(account, id, digest)
-      setAskAgain(false)
-      bump((count) => count + 1)
-    } catch {
-      bump((count) => count + 1)
-    }
-  }
-  // A body of this page was allowed, but not this one: the row says so rather than pretending to be
-  // the first time.
-  const changed = !running && allowed.length > 0 && !allowed.includes(digest)
-  // A handler is code, so it is disclosed as code. Styling is not, and saying "runs code" about a
-  // page that only wanted its own colours would be a warning about nothing.
-  const offer =
-    decision.offer && needs !== null
-      ? needs.script || needs.handler
-        ? changed
-          ? t('docs.scriptsChanged')
-          : t('docs.scriptsNotice')
-        : t('docs.stylesNotice')
-      : null
-
   if (page.isPending) return <div className="wb-doc wb-document-editor" ref={attachRoot} aria-busy="true"><p role="status">{t('docs.loading')}</p></div>
   if (!page.data) {
     return (
@@ -838,7 +736,7 @@ export default function DocumentEditor({
       {format === 'html' ? (
         <HtmlPane
           text={shown}
-          running={running}
+          queryGroupId={published?.groupId ?? ''}
           onFailure={setAskFailure}
         />
       ) : (
@@ -900,7 +798,6 @@ export default function DocumentEditor({
             const copied = await copyText(shown)
             push(copied ? 'success' : 'error', t(copied ? 'workbench.copied' : 'docs.copySourceFailed'))
           } }] : []),
-          ...(wantsFrame ? [{ label: t('docs.trustSettings'), onSelect: () => setTrustOpen(true) }] : []),
         ]} />
       </div>
     </header>
@@ -950,7 +847,7 @@ export default function DocumentEditor({
             <dt>{t('docs.visibility')}</dt><dd>{audience}</dd>
           </dl>}
         </Modal>
-        {historyOpen && published?.canEdit ? <VersionHistory<DocumentVersionSummary, DocumentVersion> key={`${account}:${id}`}
+        {historyOpen && published?.canEdit ? <VersionHistory<DocumentVersionSummary, DocumentVersion> key={`${user?.id ?? ''}:${id}`}
           kind="document" id={id} currentVersion={published.version}
           canRestore={writable && state !== 'saving'} blockedByDraft={Boolean(draft || hasDraft || unsaved || state === 'conflict')}
           titleOf={(item) => item.title} listVersions={(before) => api.documentVersions(id, before)}
@@ -992,37 +889,11 @@ export default function DocumentEditor({
         </div> : null}
         {/* Reading somebody else's page says nothing: the actions that are missing are the sentence,
             and a band announcing their absence read as a fault rather than as a state. */}
-        {/* A page running because its writer is trusted says so, and says how to stop: a standing
-            answer somebody gave weeks ago should not be invisible from the page it applies to. */}
         {page.isError ? <p role="alert">{errorText(page.error)} <Button onClick={() => void page.refetch()}>{t('docs.reload')}</Button></p> : null}
         {!reading && state === 'failed' ? <div className="wb-document-write-error" role="alert">
           <span>{problem || t('docs.failed')}</span>
           {!publicationFailed ? <Button size="sm" loading={draftWriting} onClick={() => void writeDraft()}>{t('docs.retryDraft')}</Button> : null}
         </div> : null}
-        {decision.reason === 'writer' ? (
-          <p className="wb-doc-offer" data-trust="writer">
-            <span>{t('docs.trustedWriterRunning')}</span>
-            <button type="button" disabled={documentTrust.pending} onClick={() => void revokeTrust('user', writer)}>
-              {t('docs.trustedWriterStop')}
-            </button>
-          </p>
-        ) : null}
-        {offer ? (
-          <p className="wb-doc-offer">
-            <span>{offer}</span>
-            <button
-              type="button"
-              disabled={digest === ''}
-              onClick={() => {
-                setAskAgain(true)
-                bump((count) => count + 1)
-              }}
-            >
-              {t('docs.scriptsRun')}
-            </button>
-          </p>
-        ) : null}
-
         {/* Two of these lines are the server's — the code, the sentence, the refused paths — and two
             are the page's: the name it gave the control, and the question it built. The page's are
             marked as its own, because a report that mixes evidence with a description is one a model
@@ -1122,36 +993,6 @@ export default function DocumentEditor({
         </div>
       )}
 
-      <RunDocumentDialog
-        open={askOpen && !(historyOpen && published?.canEdit)}
-        key={`${account}:${id}:${digest}`}
-        pending={documentTrust.pending}
-        error={documentTrust.error ? errorText(documentTrust.error) : undefined}
-        scripts={needs !== null && (needs.script || needs.handler)}
-        changed={changed}
-        onRunOnce={() => answerRun('once')}
-        onRunAlways={(scope) => answerRun('always', scope)}
-        onDecline={() => answerRun('never')}
-      />
-
-      <Modal
-        open={trustOpen}
-        onClose={() => { if (!documentTrust.pending) setTrustOpen(false) }}
-        size="sm"
-        title={t('docs.trustSettings')}
-      >
-        {documentTrust.error ? <p role="alert">{errorText(documentTrust.error)} <Button onClick={() => void documentTrust.retry()}>{t('docs.reload')}</Button></p> : null}
-        {documentTrust.loading ? <p role="status">{t('docs.loading')}</p> : (
-          ([
-            { type: 'document' as const, id, label: t('docs.scopeDocument') },
-            { type: 'user' as const, id: writer, label: t('docs.scopeWriter') },
-            { type: published?.groupId ? 'group' as const : 'user' as const, id: published?.groupId || writer, label: t('docs.scopeSpace') },
-          ]).map((scope) => <p key={scope.label}>
-            <span>{scope.label}</span>{' '}
-            <Button variant="secondary" disabled={!documentTrust.hasTrust(scope.type, scope.id) || documentTrust.pending} onClick={() => void revokeTrust(scope.type, scope.id)}>{t('docs.trustedWriterStop')}</Button>
-          </p>)
-        )}
-      </Modal>
       <Modal
         open={!readOnly && reviewedVersion !== null}
         busy={draftWriting}

@@ -115,7 +115,7 @@ func TestDocumentInstructionsKeepReaderAndSandboxBoundaries(t *testing.T) {
 	for _, contract := range []string{
 		"It runs as whoever is", "the page holds no credential", "opaque origin",
 		"submit a form", "open a window", "fetch/XHR", "permits HTTPS resource loads",
-		"not blanket network isolation", "Only a page its reader has let run can ask",
+		"not blanket network isolation", "HTML documents run in a sandbox when opened or previewed",
 		"For a direct ask, options.timeoutMs", "does not cancel the server's query",
 	} {
 		if !strings.Contains(instructions, contract) {

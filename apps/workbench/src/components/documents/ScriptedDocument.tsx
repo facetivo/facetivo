@@ -4,7 +4,6 @@ import type { DatasetAnswer } from '@console/types'
 import type { ThemeChoice } from '@console/state/theme'
 import { FRAME_BRIDGE, openBridge } from './frameBridge'
 import type { FrameAnswer } from './frameBridge'
-import { useSpace } from '../../state/space'
 import { reportQueryNotices, type AskFailure } from './reportQueryNotices'
 import { documentQueries } from './documentQuery'
 export type { AskFailure } from './reportQueryNotices'
@@ -191,10 +190,8 @@ export default function ScriptedDocument({
   theme: ThemeChoice
   /** A refusal the pane should show — or `null`, once there is nothing to show. */
   onFailure?: (failure: AskFailure | null) => void
-  queryGroupId?: string
+  queryGroupId: string
 }) {
-  const { homeKey } = useSpace()
-  const groupId = queryGroupId ?? homeKey
   const frame = useRef<HTMLIFrameElement>(null)
   const unlink = useRef<(() => void) | null>(null)
   const [height, setHeight] = useState(320)
@@ -208,7 +205,7 @@ export default function ScriptedDocument({
     [text, theme],
   )
 
-  useLayoutEffect(() => () => unlink.current?.(), [page, groupId])
+  useLayoutEffect(() => () => unlink.current?.(), [page, queryGroupId])
   useEffect(() => {
     onFailure?.(null)
     return () => onFailure?.(null)
@@ -227,7 +224,7 @@ export default function ScriptedDocument({
 
   return (
     <iframe
-      key={groupId}
+      key={queryGroupId}
       ref={frame}
       className="wb-doc-frame"
       title={title}
@@ -244,7 +241,7 @@ export default function ScriptedDocument({
         const notices = reportQueryNotices(onFailure)
         const requests = new AbortController()
         const disconnect = openBridge(element, {
-          ...documentQueries(groupId, requests.signal, notices),
+          ...documentQueries(queryGroupId, requests.signal, notices),
           object: async (objectId) => {
             // Read as the reader too, through the same request a chart fence makes. Nothing is
             // stored here: the id was put into the page when it was written, and what sits behind it
