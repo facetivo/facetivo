@@ -98,7 +98,7 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: var(--wb-content-gap) var(--wb-gutter) var(--wb-section-gap);
+  padding: var(--wb-content-gap) var(--layout-inset) var(--wb-section-gap);
 }
 
 .wb-dashboard-arrange {
@@ -341,7 +341,7 @@
   display: flex;
   flex-direction: column;
   gap: 0.375rem;
-  width: var(--explore-fields-width);
+  width: round(nearest, var(--explore-fields-width), var(--layout-column));
   padding-block-end: 0.75rem;
   background: rgb(var(--surface-primary));
 }
@@ -353,7 +353,7 @@
 .wb-explore-content .wb-explore-config {
   display: flex;
   flex-direction: column;
-  width: var(--explore-config-width);
+  width: round(nearest, var(--explore-config-width), var(--layout-column));
   container: panel-settings / inline-size;
   padding: 0;
   overflow: hidden;
@@ -661,12 +661,16 @@
 }
 
 .wb-explore-content .wb-explore-canvas {
-  --explore-canvas-inset: var(--wb-gutter);
+  --explore-canvas-inset: var(--layout-inset);
   flex: 1;
   min-width: 0;
   min-height: 0;
   border: 0;
   overflow: auto;
+}
+
+.wb-explore-body > .wb-pane-resize {
+  margin-inline: calc(-0.5 * var(--wb-pane-handle-width));
 }
 
 .wb-explore-content :is(.wb-explore-slots, .wb-explore-preview) {

@@ -1,7 +1,7 @@
 :where([data-directory-index], [data-list-view]) {
   --directory-inset: var(--wb-page-inset);
   --directory-gap: var(--wb-content-gap);
-  --directory-index-row-height: 2.875rem;
+  --directory-index-row-height: var(--layout-row-standard);
 }
 
 .resource-directory {
@@ -247,7 +247,7 @@
 
 @media (max-width: 767px) {
   :is(.wb-dashboard-content, .wb-document-library) :is(.wb-directory-entry, .resource-directory-list .resource-directory-row) {
-    --wb-list-row-height: 2.75rem;
+    --wb-list-row-height: var(--layout-row-standard);
   }
 }
 

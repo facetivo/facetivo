@@ -449,7 +449,7 @@ function ConnectorEditor({ connectorId, onClose, route, connectorDetails, initia
                 onChange={(e) => patch('name', e.target.value)} placeholder={t('connector.namePlaceholder')} />
             </Field>
           {draft.kind === 'wecom' ? <>
-            <div className="connector-core-row">
+            <div className="form-row">
               <Field label={t('connector.botId')} htmlFor="connector-bot-id" error={fields.botId}>
                 <Input id="connector-bot-id" required value={draft.im.botId} autoComplete="off"
                   onChange={(event) => { clearConnectionTest(); patch('im', { botId: event.target.value }) }} />

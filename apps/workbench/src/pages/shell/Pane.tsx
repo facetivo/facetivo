@@ -106,14 +106,19 @@ export function usePanelResize({ storageKey, availableWidth, initialWidth = 280,
   const [preferences, setPreferences] = useState<Record<string, number>>(() => ({ [storageKey]: read() }))
   const preferred = preferences[storageKey] ?? read()
   const maximum = Math.max(minWidth, Math.min(maxWidth, availableWidth - contentMinWidth - PANEL_HANDLE_WIDTH))
-  const width = Math.max(minWidth, Math.min(preferred, maximum))
+  const columns = Number.parseInt(getComputedStyle(document.documentElement).getPropertyValue('--layout-column-count'), 10)
+  const columnWidth = columns > 0 ? window.innerWidth / columns : 0
+  const lastColumn = columnWidth ? Math.floor(maximum / columnWidth) * columnWidth : maximum
+  const firstColumn = columnWidth ? Math.min(lastColumn, Math.ceil(minWidth / columnWidth) * columnWidth) : minWidth
+  const desired = columnWidth ? Math.round(preferred / columnWidth) * columnWidth : preferred
+  const width = Math.max(firstColumn, Math.min(desired, lastColumn))
   const [resizing, setResizing] = useState(false)
   const stopRef = useRef<(() => void) | null>(null)
   useEffect(() => {
     try { localStorage.setItem(storageKey, String(preferred)) } catch { /* Keep the in-memory preference. */ }
   }, [storageKey, preferred])
   useEffect(() => () => stopRef.current?.(), [])
-  const change = (next: number) => setPreferences((current) => ({ ...current, [storageKey]: Math.max(minWidth, Math.min(maximum, next)) }))
+  const change = (next: number) => setPreferences((current) => ({ ...current, [storageKey]: Math.max(firstColumn, Math.min(lastColumn, next)) }))
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return
     event.preventDefault()
@@ -139,12 +144,13 @@ export function usePanelResize({ storageKey, availableWidth, initialWidth = 280,
     window.addEventListener('blur', stop)
   }
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const step = event.key === 'ArrowLeft' ? -16 : event.key === 'ArrowRight' ? 16 : 0
+    const increment = columnWidth || 16
+    const step = event.key === 'ArrowLeft' ? -increment : event.key === 'ArrowRight' ? increment : 0
     if (!step && event.key !== 'Home' && event.key !== 'End') return
     event.preventDefault()
-    change(event.key === 'Home' ? minWidth : event.key === 'End' ? maximum : width + step * (side === 'right' ? -1 : 1))
+    change(event.key === 'Home' ? firstColumn : event.key === 'End' ? lastColumn : width + step * (side === 'right' ? -1 : 1))
   }
-  return { width, minWidth, maxWidth: maximum, resizing, onPointerDown, onKeyDown, onDoubleClick: () => change(initialWidth) }
+  return { width, minWidth: firstColumn, maxWidth: lastColumn, resizing, onPointerDown, onKeyDown, onDoubleClick: () => change(initialWidth) }
 }
 
 export function PanelResize({ resize, label }: { resize: ReturnType<typeof usePanelResize>; label: string }) {

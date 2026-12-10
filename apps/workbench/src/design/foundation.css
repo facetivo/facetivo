@@ -2,10 +2,10 @@
   --wb-content-gap: 1rem;
   --wb-section-gap: 1.5rem;
   --wb-control-height: 2rem;
-  --wb-list-row-height: 2.25rem;
+  --wb-list-row-height: var(--layout-row-dense);
   --wb-editor-max: 58rem;
   --wb-page-head-height: 3rem;
-  --wb-page-inset: clamp(1rem, 2.3vw, 2rem);
+  --wb-page-inset: var(--layout-inset);
   --wb-pane-handle-width: 8px;
 
   --white: 255 255 255;
@@ -63,8 +63,8 @@
   --theme-field-height: 2.5rem;
 
   --header-height: 3.25rem;
-  --rail-width: 13rem;
-  --rail-width-collapsed: 3.5rem;
+  --rail-width: var(--sidebar-expanded);
+  --rail-width-collapsed: var(--sidebar-collapsed);
   --pane-width: 20rem;
   --thread-max-width: 48rem;
   --artifacts-width: 320px;

@@ -140,21 +140,12 @@
 }
 
 .wb-document-editor .wb-doc-reading {
-  padding: 1.5rem 1.75rem 3rem;
+  padding: 1.5rem var(--layout-inset) 3rem;
   background: rgb(var(--surface-primary));
-}
-
-.wb-document-editor .wb-doc-reading-text {
-  max-width: 48rem;
-  margin: 0 auto;
 }
 
 .doc-tree a.wb-row-main {
   text-decoration: none;
-}
-
-.wb-document-editor .wb-doc-reading[data-format='html'] .wb-doc-reading-text {
-  max-width: none;
 }
 
 .wb-document-editor .wb-doc-reading .wb-markdown {
@@ -186,16 +177,15 @@
 }
 
 .wb-document-editor .wb-doc-preview {
-  padding: 1.25rem 1.5rem 2rem;
+  padding: 1.25rem var(--layout-inset) 2rem;
 }
 
 .wb-document-editor .wb-doc-preview-wrap[hidden] { display: none; }
 
 @container (max-width: 720px) {
   .wb-document-editor .wb-doc-reading {
-    padding: 1.25rem 1rem 2rem;
+    padding-block: 1.25rem 2rem;
   }
-
 }
 
 @media (max-width: 480px) {
@@ -203,7 +193,7 @@
   .wb-doc-draft-actions { margin-inline-start: 0; }
 
   .wb-document-editor .wb-doc-preview {
-    padding: 1rem;
+    padding-block: 1rem;
   }
 }
 
@@ -245,4 +235,3 @@
   font-size: var(--font-size-xs);
 }
 .wb-doc-reading-text[data-self-titled] .wb-markdown > h1:first-child { display: none; }
-.wb-doc-preview[data-format='html'] .wb-doc-reading-text { max-width: none; }

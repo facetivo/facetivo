@@ -72,7 +72,7 @@ export function ToolConnectionFields({ value, change, saved, errors, identities,
       ? t('externalTools.specInvalid') : undefined : undefined, [value.spec, specFormat, t])
   const endpointLabel = t(value.kind === 'openapi' ? 'externalTools.origin' : 'externalTools.endpoint')
   return <>
-    <div className="external-tool-form-grid">
+    <div className="form-row">
       <Field label={t('externalTools.name')} error={errors.name}><Input ref={nameRef} value={value.name} required maxLength={120}
         onChange={(event) => update('name', event.target.value)} /></Field>
       <Field label={t('externalTools.protocol')} error={errors.kind}><Select value={value.kind} disabled={Boolean(saved)}
@@ -105,7 +105,7 @@ export function ToolConnectionFields({ value, change, saved, errors, identities,
         </option>)}
       </Select>
     </Field>
-    {mode === 'basic' ? <div className="external-tool-form-grid">
+    {mode === 'basic' ? <div className="form-row">
       <Field label={t('externalTools.username')} error={errors['auth.username']}
         validation={/[:\r\n]/.test(username) ? t('externalTools.usernameInvalid') : undefined}><Input value={username} required autoComplete="off"
         onChange={(event) => updateAuth('username', event.target.value)} /></Field>
@@ -118,7 +118,7 @@ export function ToolConnectionFields({ value, change, saved, errors, identities,
     </Field> : null}
     {mode === 'oauth' ? <fieldset className="external-tool-oauth dialog-stack">
       <legend className="wb-visually-hidden">{t('externalTools.oauthSetup')}</legend>
-      <div className="external-tool-form-grid">
+      <div className="form-row">
         <Field label={t('externalTools.authorizationUrl')} error={errors['auth.authorizationUrl']} validation={URLIssue(value.auth.authorizationUrl)}>
           <Input type="url" value={value.auth.authorizationUrl ?? ''} required={oauthDetails} onChange={(event) => updateAuth('authorizationUrl', event.target.value || undefined)} />
         </Field>

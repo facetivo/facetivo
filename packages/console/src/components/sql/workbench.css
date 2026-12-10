@@ -7,7 +7,7 @@
   color: var(--cui-color-text-default);
 }
 
-.wb-main.sql-workbench-page { min-height: 0; padding: 16px 20px; overflow: auto; }
+.wb-main.sql-workbench-page { min-height: 0; padding: 1rem var(--layout-inset); overflow: auto; }
 
 .sql-workbench-target, .sql-workbench-actions, .sql-workbench-toolbar, .sql-workbench-run-actions,
 .sql-workbench-results-head, .sql-workbench-table-tools,
@@ -43,7 +43,7 @@
 .sql-workbench-body { display: flex; min-width: 0; flex: 1; gap: 12px; align-items: stretch; }
 .sql-workbench-center { display: flex; flex: 1; min-width: 0; flex-direction: column; }
 .sql-workbench-catalog, .sql-workbench-history {
-  flex: 0 0 clamp(175px, 18vw, 256px);
+  flex: 0 0 calc(round(nearest, clamp(11rem, 18vw, 16rem), var(--layout-column)) - var(--layout-column-gap));
   min-width: 0;
   max-height: calc(100dvh - 8rem);
   overflow: auto;
@@ -161,7 +161,6 @@
 }
 .sql-workbench-null { color: var(--cui-color-text-muted); font-style: italic; }
 @media (max-width: 900px) {
-  .wb-main.sql-workbench-page { padding: 12px; }
   .sql-workbench-body { flex-direction: column; }
   .sql-workbench-catalog, .sql-workbench-history { flex: none; max-height: 14rem; }
   .sql-workbench-catalog .sql-workbench-object-list { max-height: 7rem; }

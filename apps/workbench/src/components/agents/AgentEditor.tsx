@@ -866,7 +866,7 @@ export default function AgentEditor({
                   ? <p className="ag-note">{t('workbench.noModels')}</p> : null}
                 {!providersPending && (providerChoices.length > 0 || Boolean(form.providerId)) ? (
                   <>
-                    <div className="ag-grid">
+                    <div className="form-row">
                       <Field
                         label={t('agents.provider')}
                         htmlFor="ag-provider"

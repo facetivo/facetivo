@@ -41,11 +41,11 @@
 .dataset-domain-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
+  gap: var(--layout-column-gap);
 }
 
 .dataset-domain-layout:has(> .dataset-domain-picker) {
-  grid-template-columns: minmax(9rem, 12rem) minmax(0, 1fr);
+  grid-template-columns: minmax(0, calc(round(nearest, 12rem, var(--layout-column)) - var(--layout-column-gap))) minmax(0, 1fr);
 }
 
 .dataset-domain-layout > .dataset-domain-picker {
@@ -125,7 +125,7 @@
 }
 
 .dataset-admin-rows > .access-row {
-  height: 2.75rem;
+  height: var(--layout-row-standard);
   margin: 0;
   padding-block: 0;
   border: 0;

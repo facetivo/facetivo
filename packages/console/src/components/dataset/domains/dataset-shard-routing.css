@@ -1,5 +1,5 @@
 .dataset-domain-form[data-sharded] {
-  min-block-size: min(31rem, 62dvh);
+  min-block-size: round(up, min(31rem, 62dvh), var(--layout-row-unit));
 }
 
 .dataset-domain-form__tabs {
@@ -16,9 +16,9 @@
 
 .dataset-shard-mappings {
   display: grid;
-  grid-template-columns: minmax(9rem, 0.8fr) minmax(0, 2fr);
+  grid-template-columns: minmax(0, calc(round(nearest, 30%, var(--layout-column)) - var(--layout-column-gap))) minmax(0, 1fr);
   align-items: start;
-  gap: 0.75rem 1.25rem;
+  gap: var(--layout-column-gap);
 }
 
 .dataset-shard-mappings__error {

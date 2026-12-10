@@ -7,7 +7,7 @@
   grid-template:
     'head resize artifacts' auto
     'body resize artifacts' minmax(0, 1fr)
-    / minmax(0, 1fr) auto auto;
+    / minmax(0, 1fr) 0 auto;
 }
 
 .wb-chat-pane > .wb-main-head {
@@ -20,6 +20,7 @@
 
 .wb-chat-pane > .wb-resize {
   grid-area: resize;
+  justify-self: center;
 }
 
 .wb-chat-pane > .wb-artifacts {
@@ -118,19 +119,21 @@
 
 .wb-content-chat .wb-thread {
   width: 100%;
-  max-width: calc(var(--thread-max-width) + var(--wb-gutter-wide) * 2);
-  margin: 0 auto;
-  padding: var(--wb-content-gap, 1.25rem) var(--wb-gutter-wide);
+  --thread-measure: min(100%, round(down, calc(var(--thread-max-width) + 2 * var(--layout-inset)), var(--layout-column)));
+  max-width: var(--thread-measure);
+  margin-inline-start: round(down, calc((100% - var(--thread-measure)) / 2), var(--layout-column));
+  padding: var(--wb-content-gap, 1.25rem) var(--layout-inset);
 }
 
 .wb-content-chat .wb-landing {
   width: 100%;
-  max-width: 51rem;
-  margin-inline: auto;
+  --landing-measure: min(100%, round(down, 51rem, var(--layout-column)));
+  max-width: var(--landing-measure);
+  margin-inline-start: round(down, calc((100% - var(--landing-measure)) / 2), var(--layout-column));
   align-items: stretch;
   justify-content: flex-start;
   gap: 1.125rem;
-  padding: 2rem var(--wb-gutter-wide) 2rem;
+  padding: 2rem var(--layout-inset);
 }
 
 .wb-landing-intro {
@@ -720,12 +723,6 @@
 .wb-chat-pane .wb-pagepick .wb-pane-search { margin: 0; }
 .wb-chat-pane .wb-pagepick-row { min-height: var(--wb-list-row-height); padding-inline: 0.5rem; }
 .wb-chat-pane .wb-tabs { background: rgb(var(--surface-primary)); }
-.wb-chat-pane .wb-tab[data-active] {
-  background: rgb(var(--surface-nav-selected));
-  box-shadow: none;
-  color: rgb(var(--link));
-}
-
 .wb-chat-recent {
   display: grid;
   gap: 0.125rem;

@@ -32,7 +32,7 @@
 
 .wb-directory-commands {
   display: flex;
-  flex: 0 0 calc(var(--pane-width) + var(--wb-pane-handle-width) / 2 + 1px);
+  flex: 0 0 var(--wb-pane-span);
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
@@ -183,6 +183,12 @@
   z-index: 2;
 }
 
+/* The hit area straddles the column line without adding width to the split. */
+.wb-main-body > .wb-pane-resize,
+.wb-datasets-body > .wb-pane-resize {
+  margin-inline: calc(-0.5 * var(--wb-pane-handle-width));
+}
+
 .wb-pane-divider {
   --wb-divider-color: rgb(var(--border-light));
   --wb-divider-active-color: rgb(var(--focus-control));
@@ -231,13 +237,13 @@
 }
 
 .wb-page-host .content {
-  padding: 1rem 1.25rem;
+  padding: 1rem var(--layout-inset);
   gap: var(--wb-content-gap);
 }
 
 .wb-page-host .wb-settings {
-  max-width: var(--wb-editor-max);
-  padding: 1.25rem;
+  max-width: none;
+  padding: 1rem var(--layout-inset);
   gap: var(--wb-section-gap);
 }
 
@@ -246,6 +252,13 @@
   border-radius: 0;
   padding: 0;
   background: transparent;
+  flex: none;
+  gap: 0.75rem;
+  block-size: calc-size(auto, round(up, size, var(--layout-row-unit)));
+}
+
+.wb-space-profile-fields {
+  block-size: calc-size(auto, round(up, size, var(--layout-row-unit)));
 }
 
 .wb-page-host .wb-settings-section + .wb-settings-section {
@@ -257,15 +270,10 @@
   gap: 0.25rem;
 }
 
-.wb-space-profile-fields {
-  display: grid;
-  grid-template-columns: minmax(10rem, 0.65fr) minmax(0, 1fr);
-  gap: 1rem;
-}
-
 .wb-space-profile .wb-settings-head {
   border-bottom: 1px solid rgb(var(--border-light));
   padding-bottom: 0.875rem;
+  block-size: calc-size(auto, round(up, size, var(--layout-row-unit)));
 }
 
 .wb-space-profile .textarea {
@@ -384,13 +392,5 @@
 
   .wb-app-frame .wb-page-host .wb-main-head:has(> .wb-band-tools) > .wb-main-slot {
     height: 2rem;
-  }
-
-  .wb-page-host .wb-settings {
-    padding: 1rem;
-  }
-
-  .wb-space-profile-fields {
-    grid-template-columns: minmax(0, 1fr);
   }
 }

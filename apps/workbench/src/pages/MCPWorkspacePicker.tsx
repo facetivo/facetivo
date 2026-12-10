@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from 'react'
 import { InfoIcon, SearchIcon } from '@console/components/icons'
-import { Field, Input, Select } from '@console/components/ui'
+import { Input } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import type { MCPWorkspace, MCPWorkspaceSelection } from '@console/lib/api'
 import { mcpToolLabel } from './mcpToolLabel'
@@ -54,7 +54,7 @@ export function MCPWorkspacePicker({ workspaces, selection, onChange, disabled }
   const switchWorkspace = (id: string, control: HTMLElement) => {
     setWorkspaceId(id)
     const layout = layoutRef.current
-    const navigator = control.closest('.mcp-workspace-rail, .mcp-workspace-switcher')
+    const navigator = control.closest('.mcp-workspace-rail')
     if (layout && navigator && navigator.getBoundingClientRect().top > layout.getBoundingClientRect().top + 1) {
       layout.scrollIntoView({ block: 'start' })
     }
@@ -67,7 +67,7 @@ export function MCPWorkspacePicker({ workspaces, selection, onChange, disabled }
 
   return <div className="mcp-workspaces">
     <div ref={layoutRef} className="mcp-workspace-layout" data-multiple={choices.length > 1 || undefined}>
-      {choices.length > 1 && <>
+      {choices.length > 1 && (
         <nav className="mcp-workspace-rail" aria-labelledby={`${pickerId}-workspaces`}>
           <h2 className="field-label" id={`${pickerId}-workspaces`}>{t('mcp.workspaces')}</h2>
           <ul>
@@ -78,7 +78,7 @@ export function MCPWorkspacePicker({ workspaces, selection, onChange, disabled }
                 <button type="button" aria-pressed={active.workspace.id === workspace.id} aria-labelledby={nameId}
                   aria-describedby={names.size > 0 ? countId : undefined} disabled={disabled}
                   onClick={(event) => switchWorkspace(workspace.id, event.currentTarget)}>
-                  <span id={nameId}>{label}</span>
+                  <span id={nameId} className="mcp-workspace-name">{label}</span>
                   {names.size > 0 && <span id={countId} className="mcp-workspace-count">
                     {t('mcp.workspaceSelectionCount', { count: names.size })}
                   </span>}
@@ -87,19 +87,7 @@ export function MCPWorkspacePicker({ workspaces, selection, onChange, disabled }
             })}
           </ul>
         </nav>
-        <div className="mcp-workspace-switcher">
-          <Field label={t('mcp.workspaces')}>
-            <Select value={active.workspace.id} disabled={disabled}
-              onChange={(event) => switchWorkspace(event.currentTarget.value, event.currentTarget)}>
-              {choices.map(({ workspace, label, names }) => (
-                <option key={workspace.id} value={workspace.id}>
-                  {names.size > 0 ? `${label} (${t('mcp.workspaceSelectionCount', { count: names.size })})` : label}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        </div>
-      </>}
+      )}
       <WorkspaceTools key={active.workspace.id} workspace={active.workspace} workspaceName={active.label}
         disabled={disabled} selected={active.names} onChange={changeWorkspace} />
     </div>

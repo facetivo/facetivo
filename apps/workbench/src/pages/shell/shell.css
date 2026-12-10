@@ -7,15 +7,29 @@
 }
 
 .wb-global-head {
-  display: flex;
-  align-items: center;
   flex: none;
-  min-width: 0;
-  min-height: calc(3rem + env(safe-area-inset-top));
-  gap: 0.75rem;
-  padding: env(safe-area-inset-top) 1rem 0;
   border-bottom: 1px solid rgb(var(--border-light));
   background: rgb(var(--surface-primary));
+}
+
+.wb-global-head-inner {
+  /* Reserve full viewport columns for the current brand and, on phones, its navigation button. */
+  --wb-header-brand-width: 7rem;
+  --wb-header-start: max(var(--layout-half-gutter), env(safe-area-inset-left));
+  display: grid;
+  grid-template-columns: calc(round(up, var(--wb-header-brand-width), var(--layout-column)) - var(--wb-header-start)) minmax(0, 1fr) auto;
+  align-items: center;
+  min-width: 0;
+  min-height: calc(3rem - 1px + round(up, env(safe-area-inset-top), var(--layout-row-unit)));
+  padding-block-start: env(safe-area-inset-top);
+  padding-left: var(--wb-header-start);
+  padding-right: max(var(--layout-half-gutter), env(safe-area-inset-right));
+}
+
+.wb-header-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--layout-column-gap);
 }
 
 .wb-brand, .wb-space-trigger, .wb-account-trigger, .wb-global-account, .wb-people-link {
@@ -27,6 +41,8 @@
 
 .wb-brand {
   flex: none;
+  min-height: var(--layout-row-dense);
+  padding-inline: var(--layout-column-gap);
   color: rgb(var(--text-primary));
   font-size: 1rem;
   font-weight: 700;
@@ -34,9 +50,10 @@
 }
 
 .wb-header-space {
+  justify-self: start;
   min-width: 0;
-  max-width: min(24rem, 48vw);
-  padding-inline-start: 0.625rem;
+  max-width: min(100%, 24rem, 48vw);
+  padding-inline-start: calc(var(--layout-half-gutter) - 1px);
   border-inline-start: 1px solid rgb(var(--border-light));
 }
 
@@ -114,8 +131,7 @@
 }
 
 .wb-global-account {
-  margin-inline-start: auto;
-  flex: none;
+  margin-inline-start: var(--layout-column-gap);
 }
 
 .wb-people-link:hover, .wb-people-link[aria-current='page'] {
@@ -252,16 +268,12 @@
 }
 
 @media (max-width: 767px) {
-  .wb-global-head {
-    gap: 0.5rem;
-    padding-right: max(0.5rem, env(safe-area-inset-right));
-    padding-left: max(0.5rem, env(safe-area-inset-left));
-  }
+  .wb-global-head-inner { --wb-header-brand-width: 10rem; }
+  .wb-brand { padding-inline: 0.25rem; }
   .wb-global-head .wb-pane-switch { width: 2.5rem; height: 2.5rem; }
   .wb-header-space {
-    flex: 1;
+    justify-self: stretch;
     max-width: none;
-    padding-inline-start: 0.375rem;
   }
   .wb-header-space .menu-trigger { min-height: 2.5rem; }
   .wb-space-menu .menu-item { height: 2.5rem; }
@@ -280,6 +292,7 @@
 }
 
 @media (max-width: 420px) {
+  .wb-global-head-inner { --wb-header-brand-width: 5.5rem; }
   .wb-global-head .wb-brand > span { display: none; }
 }
 

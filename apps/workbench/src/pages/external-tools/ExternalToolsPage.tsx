@@ -193,7 +193,7 @@ function ToolConnectionDrawer({ connection, editable, onClose, onCreated }: {
   })
 
   return <>
-    <Drawer open title={saved?.name ?? t('externalTools.new')} className="configuration-drawer" busy={busy} onClose={onClose}
+    <Drawer open title={saved?.name ?? t('externalTools.new')} className="configuration-drawer external-tool-drawer" busy={busy} onClose={onClose}
       initialFocusRef={saved ? undefined : nameRef}
       headerActions={saved && editable && !editing ? <IconButton label={t('externalTools.delete')} onClick={() => setShowDelete(true)} disabled={busy}>
         <TrashIcon size={15} />

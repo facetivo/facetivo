@@ -3,7 +3,7 @@
 }
 
 .admin-resource-list .admin-resource-row {
-  height: 2.75rem;
+  height: var(--layout-row-standard);
   gap: 0.5rem;
   margin: 0;
   padding: 0 0.5rem;

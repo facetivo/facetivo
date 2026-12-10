@@ -131,7 +131,7 @@ function GroupPanel() {
       <div className="wb-settings-head">
         <h2 id="space-profile-title" className="wb-settings-title">{t('spaces.settingsGroup')}</h2>
       </div>
-      <div className="wb-space-profile-fields">
+      <div className="wb-space-profile-fields form-row">
         <Field label={t('groups.name')} htmlFor="space-name" error={errors.name} validation={nameIssue}><Input id="space-name" name="name" autoComplete="off" required disabled={readonly || saving} value={name} onChange={(event) => setName(event.target.value)} /></Field>
         <Field label={t('spaces.description')} htmlFor="space-description" error={errors.description} validation={descriptionIssue}><Input id="space-description" name="description" autoComplete="off" disabled={readonly || saving} value={description} onChange={(event) => setDescription(event.target.value)} /></Field>
       </div>

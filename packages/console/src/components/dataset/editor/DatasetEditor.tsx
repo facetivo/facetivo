@@ -623,9 +623,7 @@ export function DatasetEditor({
               <Button variant="ghost" className="btn-danger-text" disabled={saving} onClick={() => onDelete(dataset)}>
                 {t('common.delete')}
               </Button>
-            ) : (
-              <span />
-            )}
+            ) : null}
             <Button variant="ghost" onClick={onClose} disabled={saving}>
               {t('common.cancel')}
             </Button>

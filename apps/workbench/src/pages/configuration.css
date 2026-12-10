@@ -7,7 +7,7 @@
 }
 
 .configuration-drawer {
-  width: min(36rem, 100%);
+  --drawer-width: 36rem;
   container-type: inline-size;
 }
 
@@ -45,12 +45,6 @@
 
 .configuration-drawer > .drawer-footer {
   justify-content: flex-end;
-}
-
-@media (max-width: 540px) {
-  .configuration-drawer > :is(.drawer-header, .drawer-body, .drawer-footer) {
-    padding-inline: 1rem;
-  }
 }
 
 .configuration-inline-meta,
@@ -112,8 +106,7 @@
   padding-bottom: 0.75rem;
 }
 
-.configuration-summary:focus-visible,
-.configuration-tabs button:focus-visible {
+.configuration-summary:focus-visible {
   outline: 2px solid rgb(var(--focus-control));
   outline-offset: 2px;
 }
@@ -158,17 +151,15 @@
 
 .configuration-tabs {
   display: inline-flex;
-  gap: 0.125rem;
-  padding: 0.1875rem;
-  border-radius: var(--theme-control-radius);
-  background: rgb(var(--surface-secondary));
+  gap: 0.25rem;
+  border-block-end: 1px solid rgb(var(--border-light));
 }
 
 .configuration-tabs button {
   min-height: var(--wb-control-height, 2rem);
   padding: 0.25rem 0.75rem;
   border: 0;
-  border-radius: 0.375rem;
+  border-block-end: 2px solid transparent;
   background: transparent;
   color: rgb(var(--text-secondary));
   font: inherit;
@@ -177,9 +168,8 @@
 }
 
 .configuration-tabs button[aria-selected='true'] {
-  background: rgb(var(--surface-primary));
+  border-block-end-color: var(--cui-color-accent);
   color: rgb(var(--text-primary));
-  box-shadow: 0 1px 3px rgb(var(--border-medium) / 0.65);
 }
 
 .preset-body-section > [role='tabpanel']:not([hidden]) {
@@ -227,12 +217,6 @@
 }
 
 .configuration-connectors .connector-section {
-  gap: 0.75rem;
-}
-
-.connector-core-row {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.75rem;
 }
 
@@ -416,7 +400,6 @@
 }
 
 @container (max-width: 540px) {
-  .connector-core-row,
   .configuration-preset .preset-meta-row {
     grid-template-columns: 1fr;
   }

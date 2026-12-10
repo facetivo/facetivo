@@ -1298,7 +1298,20 @@ export function Tabs<T extends string>({
   id?: string
   className?: string
 }) {
+  const tabList = useRef<HTMLDivElement>(null)
   const activeIndex = Math.max(0, items.findIndex((item) => item.value === value))
+  const activeLabel = items[activeIndex]?.label
+  useLayoutEffect(() => {
+    const list = tabList.current
+    if (!list?.clientWidth || list.scrollWidth <= list.clientWidth || activeLabel === undefined) return
+    if (!['auto', 'scroll'].includes(getComputedStyle(list).overflowX)) return
+    const selected = list.querySelectorAll<HTMLButtonElement>('[role="tab"]')[activeIndex]
+    const left = list.getBoundingClientRect().left + list.clientLeft
+    const right = left + list.clientWidth
+    const bounds = selected.getBoundingClientRect()
+    if (bounds.left < left) list.scrollLeft += bounds.left - left
+    else if (bounds.right > right) list.scrollLeft += bounds.right - right
+  }, [activeIndex, activeLabel])
   const move = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
     let next: number
     switch (event.key) {
@@ -1323,7 +1336,7 @@ export function Tabs<T extends string>({
     if (items[next].value !== value) onChange(items[next].value)
   }
   return (
-    <div className={cn('tabs', className)} role="tablist" aria-label={label}>
+    <div ref={tabList} className={cn('tabs', className)} role="tablist" aria-label={label}>
       {items.map((item, index) => (
         <button
           key={item.value}

@@ -156,7 +156,19 @@
   white-space: nowrap;
 }
 
-.sql-workbench-page .sql-workbench:not([data-compact]) .sql-workbench-catalog { flex-basis: clamp(15.5rem, 24vw, 20rem); }
+.sql-workbench-page .sql-workbench:not([data-compact]) .sql-workbench-catalog {
+  flex-basis: round(nearest, clamp(15.5rem, 24vw, 20rem), var(--layout-column));
+}
+
+.sql-workbench-page .sql-workbench:not([data-compact]) .sql-workbench-history {
+  flex-basis: round(nearest, clamp(11rem, 18vw, 16rem), var(--layout-column));
+}
+
+.sql-workbench-page .sql-workbench-head,
+.sql-workbench-page [data-compact] .sql-workbench-catalog,
+.sql-workbench-page [data-compact] .sql-workbench-history {
+  block-size: calc-size(auto, round(up, size, var(--layout-row-unit)));
+}
 
 .sql-workbench-page .sql-workbench[data-compact] { flex-basis: auto; }
 .sql-workbench-page [data-compact] .sql-workbench-body { flex-direction: column; }

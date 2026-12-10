@@ -201,17 +201,21 @@ export function Shell() {
     <div className="wb-app-frame">
       <a className="wb-skip-link" href="#wb-page-content" hidden={phone && navigationOpen}>{t('workbench.skipToContent')}</a>
       <header className="wb-global-head" inert={phone && navigationOpen}>
-        {phone ? <button ref={menuRef} type="button" className="wb-pane-switch" aria-label={t('workbench.layout.navigation')} title={t('workbench.layout.navigation')} aria-expanded={navigationOpen} aria-controls="wb-navigation"
-          onClick={() => setNavigationOpen(!navigationOpen)}><MenuIcon size={18} /></button> : null}
-        <Link className="wb-brand" aria-label="Facetivo" to={spaceHref(rememberedSpace(user?.id))}>
-          <WorkbenchBrand />
-        </Link>
-        <div className="wb-header-space"><SpaceSwitcher keep={spaceSectionPath(section, space.personal)} /></div>
-        <div className="wb-global-account">
-          {!space.personal ? <Link className="wb-people-link" to={space.href('/members')} aria-label={t('spaces.people')}
-            title={t('spaces.people')} aria-current={section === 'members' ? 'page' : undefined}><UsersIcon size={17} /></Link> : null}
-          <UserGuideLink href={space.href('/help')} title={t('guide.workbench')} />
-          <AccountMenu />
+        <div className="wb-global-head-inner">
+          <div className="wb-header-brand">
+            {phone ? <button ref={menuRef} type="button" className="wb-pane-switch" aria-label={t('workbench.layout.navigation')} title={t('workbench.layout.navigation')} aria-expanded={navigationOpen} aria-controls="wb-navigation"
+              onClick={() => setNavigationOpen(!navigationOpen)}><MenuIcon size={18} /></button> : null}
+            <Link className="wb-brand" aria-label="Facetivo" to={spaceHref(rememberedSpace(user?.id))}>
+              <WorkbenchBrand />
+            </Link>
+          </div>
+          <div className="wb-header-space"><SpaceSwitcher keep={spaceSectionPath(section, space.personal)} /></div>
+          <div className="wb-global-account">
+            {!space.personal ? <Link className="wb-people-link" to={space.href('/members')} aria-label={t('spaces.people')}
+              title={t('spaces.people')} aria-current={section === 'members' ? 'page' : undefined}><UsersIcon size={17} /></Link> : null}
+            <UserGuideLink href={space.href('/help')} title={t('guide.workbench')} />
+            <AccountMenu />
+          </div>
         </div>
       </header>
       <div className={`wb-shell${section === 'chat' && artifactsExpanded ? ' wb-artifacts-expanded' : ''}`} ref={shellRef}>

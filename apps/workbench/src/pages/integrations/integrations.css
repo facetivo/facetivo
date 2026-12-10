@@ -193,12 +193,6 @@
   overflow-wrap: anywhere;
 }
 
-@container (max-width: 25rem) {
-  .trigger-section .integration-form-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
 .integration-endpoint {
   min-width: 0;
   min-height: 0;
@@ -245,12 +239,9 @@
 
 .integration-form-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.7rem;
-}
-
-.integration-form-grid[data-outbound-only] {
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: var(--layout-form-columns);
+  gap: var(--layout-column-gap);
+  container: integration-form / inline-size;
 }
 
 .integration-form-grid .field,
@@ -258,8 +249,15 @@
   min-width: 0;
 }
 
-.integration-span {
+.integration-span,
+.integration-form-grid[data-outbound-only] > * {
   grid-column: 1 / -1;
+}
+
+@container integration-form (max-width: 30rem) {
+  .integration-form-grid > * {
+    grid-column: 1 / -1;
+  }
 }
 
 .integration-template-variables {
@@ -632,12 +630,6 @@ a.integration-related-row {
 
 :is(button, a).integration-related-row:hover {
   background: rgb(var(--surface-nav-hover));
-}
-
-@media (max-width: 450px) {
-  .integration-form-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 
 @media (max-width: 480px) {
