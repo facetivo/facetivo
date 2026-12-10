@@ -39,6 +39,17 @@ for StarRocks and ClickHouse. A tighter dataset timeout still applies. StarRocks
 later support cancellation by query ID. A worker whose lease expires leaves the run interrupted
 and does not replay its SQL.
 
+### Temporary dataset queries
+
+`POST /api/workbench/dataset-queries` registers a single dataset SELECT with `sql`,
+`submitKey`, and optional `groupId`, `domainId`, and `maxRows`. It returns 202 with
+`{ runId }`. `GET /api/workbench/dataset-queries/{runId}` returns the status and the
+answer or error once the query finishes. `DELETE` on the same URL releases the finished
+job and its result. The owner can retry retrieval until release or ten minutes after
+completion. `dataset_query_runs` holds the temporary registration and its single answer.
+The SQL editor stores submissions and result sets in `sql_runs` and `sql_run_results`.
+Both queues share workers and connection limits. Query auditing still applies.
+
 One statement against a database the platform does not own, and what it cost.
 
 ## What it is

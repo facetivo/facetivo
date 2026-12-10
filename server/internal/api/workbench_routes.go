@@ -56,6 +56,9 @@ func (a *API) mountWorkbench(routes surfaceRoutes) {
 	routes.scoped("GET /sql/runs/{runID}", a.requireAuth(a.sqlRuns.SQLRuns("workbench", "get")))
 	routes.scoped("POST /sql/runs/{runID}/cancel", a.requireAuth(a.sqlRuns.SQLRuns("workbench", "cancel")))
 	routes.scoped("GET /sql/runs/{runID}/results/{position}", a.requireAuth(a.sqlRuns.SQLRuns("workbench", "result")))
+	routes.scoped("POST /dataset-queries", a.requireAuth(a.sqlRuns.DatasetQuery))
+	routes.scoped("GET /dataset-queries/{runID}", a.requireAuth(a.sqlRuns.DatasetQuery))
+	routes.scoped("DELETE /dataset-queries/{runID}", a.requireAuth(a.sqlRuns.DatasetQuery))
 
 	routes.scoped("GET /datasets", a.requireAuth(a.dataHandler.ListWorkbenchDatasets))
 	routes.scoped("GET /datasets/{datasetID}", a.requireAuth(a.dataHandler.GetWorkbenchDataset))

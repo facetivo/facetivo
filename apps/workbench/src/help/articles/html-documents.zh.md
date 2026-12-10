@@ -17,6 +17,8 @@ HTML 文档可以展示已有的报表页面，也可以让筛选器和图表联
 
 实时数据通过页面的 `facetivo.ask` 执行数据集 SQL。例如 `facetivo.ask('SELECT COUNT(*) AS orders FROM orders', { label: '订单总数' })` 返回当前阅读者可见的列和行。实际数据集引用名从目录复制。同域关联需传 `domainId`。制作页面时处理空结果、查询失败，以及快速切换筛选导致的旧请求迟到。
 
+长查询可以调用 `facetivo.submit(sql, { label, domainId })` 取得 `runId`，再调用 `facetivo.poll(runId)` 读取状态。排队或运行中时隔一段时间再查。成功时读取 `answer`，失败时读取 `error`。取回后调用 `facetivo.release(runId)` 释放临时任务。
+
 ## 图表没有数据时
 
 检查页面脚本是否获准、当前账号能否查询数据集，以及页面显示的查询错误。可以复制诊断详情请作者或 Agent 协助。作者能看到的结果，阅读者也需要依自己的权限查询。

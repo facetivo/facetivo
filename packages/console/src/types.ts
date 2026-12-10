@@ -1474,6 +1474,12 @@ export interface DatasetPreview {
   elapsedMs: number
 }
 
+/** One status read from a temporary dataset query. */
+export type DatasetQueryState =
+  | { status: 'queued' | 'running'; answer?: never; error?: never }
+  | { status: 'succeeded'; answer: DatasetPreview; error?: never }
+  | { status: 'failed' | 'timed_out' | 'interrupted'; answer?: never; error: SQLRunError }
+
 /**
  * Bytes put away under an id, and what the caller said about them.
  *

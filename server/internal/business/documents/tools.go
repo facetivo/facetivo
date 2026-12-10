@@ -447,13 +447,25 @@ an empty result beside the chart it belongs to. Keep SQL structure under the aut
 use predefined predicates for enumerated choices and validate typed values before building a query.
 An ECharts report initializes its charts once, then updates their options when answers arrive.
 
-The same options also carry ` + "`timeoutMs`" + `, how long the page is willing to wait. Left out, it waits
-five minutes; the value is clamped to one second through one hour. Expiry rejects with
-` + "`code: 'timeout'`" + ` but does not cancel the server's query.
+For a direct ask, options.timeoutMs controls how long the page waits for the response. It defaults
+to five minutes and is clamped to one second through one hour. Expiry rejects with
+` + "`code: 'timeout'`" + ` and does not cancel the server's query.
 
-    const answer = await facetivo.ask(
+For a long query, submit it and poll explicitly:
+
+    const { runId } = await facetivo.submit(
       'SELECT ordered_on AS day, SUM(amount) AS revenue FROM "shop-orders-pg" GROUP BY ordered_on ORDER BY day LIMIT 30',
-      { label: 'revenue by day', timeoutMs: 600000 })
+      { label: 'revenue by day' })
+    const state = await facetivo.poll(runId)
+
+Each poll reads the status once. Wait about a second and poll again while the status is queued
+or running. Render state.answer when status is succeeded. For failed, timed_out, or interrupted,
+show state.error and stop. A failed submit or status request rejects.
+Set an overall deadline and stop polling when a newer filter selection supersedes the run.
+Submitted queries execute fresh and retain up to 2,000 rows and 2 MiB of row data.
+Check answer.truncated before treating its rows as the full result. Once the page receives
+a finished answer or error, call facetivo.release(runId) to discard the job and result.
+Unreleased jobs expire ten minutes after completing.
 
 A reader can change a filter and run the query again. It runs as whoever is
 reading — the page holds no credential, and an ask for what they may not see comes back as an

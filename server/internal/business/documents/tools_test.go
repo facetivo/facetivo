@@ -72,12 +72,12 @@ func TestDocumentInstructionsSayHowToReadStoredAnswers(t *testing.T) {
 
 func TestDocumentInstructionsUseSQLAndSecondArgumentOptions(t *testing.T) {
 	instructions := DocumentTools(New(nil, nil, nil)).Instructions()
-	examples := regexp.MustCompile(`(?s)facetivo\.ask\(\s*'([^']+)',\s*(\{[^}]+\})\)`).FindAllStringSubmatch(instructions, -1)
-	if len(examples) != 2 || strings.Count(instructions, "facetivo.ask(") != len(examples) {
+	examples := regexp.MustCompile(`(?s)facetivo\.(ask|submit)\(\s*'([^']+)',\s*(\{[^}]+\})\)`).FindAllStringSubmatch(instructions, -1)
+	if len(examples) != 2 || examples[0][1] != "ask" || examples[1][1] != "submit" {
 		t.Fatalf("all examples must use SQL and second-argument options; got %d", len(examples))
 	}
 	for _, example := range examples {
-		query, err := sqlparse.Parse(example[1])
+		query, err := sqlparse.Parse(example[2])
 		if err != nil {
 			t.Errorf("SQL example cannot be parsed: %v", err)
 			continue
@@ -87,18 +87,18 @@ func TestDocumentInstructionsUseSQLAndSecondArgumentOptions(t *testing.T) {
 		}
 		for _, projection := range query.Select {
 			if projection.As == "" {
-				t.Errorf("SQL example must name projections explicitly: %s", example[1])
+				t.Errorf("SQL example must name projections explicitly: %s", example[2])
 			}
 		}
-		if strings.Count(example[1], " AS ") != len(query.Select) {
-			t.Errorf("SQL example must use explicit AS: %s", example[1])
+		if strings.Count(example[2], " AS ") != len(query.Select) {
+			t.Errorf("SQL example must use explicit AS: %s", example[2])
 		}
-		if !strings.Contains(example[2], "label:") {
-			t.Errorf("options missing label: %s", example[2])
+		if !strings.Contains(example[3], "label:") {
+			t.Errorf("options missing label: %s", example[3])
 		}
 	}
-	if !strings.Contains(examples[1][2], "timeoutMs: 600000") {
-		t.Error("second SQL example missing timeoutMs")
+	if !strings.Contains(instructions, "facetivo.poll(runId)") || !strings.Contains(instructions, "facetivo.release(runId)") {
+		t.Error("async instructions must show polling and release")
 	}
 	for _, obsolete := range []string{
 		"The third argument", "{ select:", "kind: 'column'", "carries the window",
@@ -116,7 +116,7 @@ func TestDocumentInstructionsKeepReaderAndSandboxBoundaries(t *testing.T) {
 		"It runs as whoever is", "the page holds no credential", "opaque origin",
 		"submit a form", "open a window", "fetch/XHR", "permits HTTPS resource loads",
 		"not blanket network isolation", "Only a page its reader has let run can ask",
-		"does not cancel the server's query",
+		"For a direct ask, options.timeoutMs", "does not cancel the server's query",
 	} {
 		if !strings.Contains(instructions, contract) {
 			t.Errorf("instructions missing a safety or waiting contract: %s", contract)

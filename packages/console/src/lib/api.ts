@@ -69,6 +69,7 @@ import type {
   DatasetColumn,
   DatasetKind,
   DatasetPreview,
+  DatasetQueryState,
   DatasetAnswer,
   PanelCompareAnswer,
   PanelCompareQuery,
@@ -891,6 +892,13 @@ export const workbenchApi = {
   submitSQLRun: (input: SQLRunInput) => workbenchRequest<{ run: SQLRun }>('/datasets/sql/runs', {
     method: 'POST', body: JSON.stringify(input),
   }),
+  submitDatasetQuery: (input: Omit<SQLRunInput, 'script'>, signal: AbortSignal) =>
+    workbenchRequest<{ runId: string }>('/dataset-queries', { method: 'POST', body: JSON.stringify(input), signal }),
+  datasetQuery: (id: string, signal: AbortSignal) =>
+    workbenchRequest<DatasetQueryState>(
+      `/dataset-queries/${encodeURIComponent(id)}`, { signal }),
+  releaseDatasetQuery: (id: string, signal: AbortSignal) =>
+    workbenchRequest<void>(`/dataset-queries/${encodeURIComponent(id)}`, { method: 'DELETE', signal }),
   ...sharedEndpoints<WorkbenchDataset>(workbenchRequest),
 
   listDatasetDomains: (home: string) => workbenchRequest<DatasetDomainList>(`/dataset-domains${toQuery({ home })}`),

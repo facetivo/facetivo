@@ -17,6 +17,8 @@ A shared filter is defined on the page. Its script maps the control value to all
 
 Use the document’s `facetivo.ask` bridge for live Dataset SQL. For example, `facetivo.ask('SELECT COUNT(*) AS orders FROM orders', { label: 'Order total' })` returns columns and rows available to the current reader. Copy the actual SQL reference from the dataset catalog. Pass `domainId` for approved same-domain joins. A chart author should handle empty results, failed queries, and stale responses when readers switch filters quickly.
 
+For a long query, call `facetivo.submit(sql, { label, domainId })` to get a `runId`, then call `facetivo.poll(runId)` to read its status. Repeat after a delay while it is queued or running. Read `answer` on success or `error` on failure. After receiving either, call `facetivo.release(runId)` to discard the temporary job.
+
 ## When a chart is blank
 
 Check script permission, dataset access, and the query error shown in the document. Copy the details if you need to ask the author or Agent for help. A preview that works for an author may still need data access granted to the reader.

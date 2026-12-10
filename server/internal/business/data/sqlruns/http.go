@@ -110,7 +110,7 @@ func (h *Handler) SQLRuns(surface, action string) http.HandlerFunc {
 				httpx.Fail(w, r, err)
 				return
 			}
-			run, err := s.submit(ctx, actor, surface, r.PathValue("dataSourceID"), input)
+			run, err := s.submit(ctx, actor, input, surface, r.PathValue("dataSourceID"), false)
 			if err != nil {
 				httpx.Fail(w, r, err)
 				return

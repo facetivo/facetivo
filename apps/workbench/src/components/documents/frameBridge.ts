@@ -3,24 +3,18 @@
 // A frame with `allow-scripts` and no `allow-same-origin` has an opaque origin: no cookie, no
 // storage, and `connect-src 'none'` — it cannot reach the network at all, and that is the property
 // the whole sandbox rests on. So a page that wants live data cannot fetch it; it can only ask the
-// window that hosts it. That window runs the query as the *reader*, through the same service a
-// chart fence uses, and nothing the page says can raise that ceiling.
+// window that hosts it. That window issues the requested operation as the *reader*.
 //
 // The ask does not travel over `window`: an opaque origin reports `event.origin === 'null'`, which
 // is no origin at all, so a message on `window` cannot be attributed to the frame that sent it —
 // two frames on one page would be indistinguishable. The channel below is opened once, per frame,
 // and its far end is transferred in: the port is a private handle, and no other frame can reach it.
 //
-// Three things travel over it, and they are three ways of saying the same thing. A question is asked
-// and answered now; an answer that was put away earlier is read by the id it was given then; and a
-// page asks what it has to choose from, by a prefix and a pair rather than by an id. Drawing a
-// stored answer costs the warehouse nothing, and every kind resolves to the same shape — a page that
-// can fall back from a snapshot to a live query cannot be asked to reshape its data when it does.
-//
-// Nothing is put away *from* a page. The frame has an opaque origin — no storage, no cookie — so
-// anything it stored would be gone on the next load anyway, and storing means an owned row in a
-// table. A page reads what the conversation that wrote it had already put away: by an id, or by the
-// prefix and pairs that were written into its own text.
+// A page can ask for a live answer, submit a run and poll it, or read a saved answer.
+
+import type { DatasetQueryState } from '@console/types'
+
+export const FRAME_RPC_TIMEOUT = 30000
 
 export interface FrameAnswer {
   columns: string[]
@@ -54,10 +48,8 @@ export const FRAME_BRIDGE = `
   var TIMEOUT_MIN = 1000;
   var TIMEOUT_MAX = 3600000;
 
-  // Reading a stored answer is a row lookup, not a query. Thirty seconds is already a sign that
-  // something on this side is wrong, and waiting five minutes for it would be the page covering
-  // for a fault that is not its own.
-  var TIMEOUT_STORED = 30000;
+  // Submission, status and saved-object requests each have a short deadline.
+  var TIMEOUT_RPC = ${FRAME_RPC_TIMEOUT};
 
   function settle(id, message) {
     var slot = waiting[id];
@@ -122,6 +114,15 @@ export const FRAME_BRIDGE = `
     while (queue.length) port.postMessage(queue.shift());
   });
 
+  function query(type, sql, options, ms) {
+    return request({
+      type: type,
+      sql: String(sql),
+      domainId: options && typeof options.domainId === 'string' ? options.domainId : '',
+      label: options && typeof options.label === 'string' ? options.label : ''
+    }, ms);
+  }
+
   window.facetivo = {
     version: 1,
     // ask('select region, count(*) from "shop-orders-pg" group by 1', { label: 'region filter' })
@@ -130,7 +131,7 @@ export const FRAME_BRIDGE = `
     // A statement, not a tree: it names the dataset it reads, so a page says one thing instead of
     // two that have to agree.
     //
-    // The third argument names what is being read — the control, the card, the table. It travels
+    // The options label names what is being read — the control, the card, the table. It travels
     // nowhere on success; when the ask is refused it is what turns "the page could not read its
     // data" into "the region filter could not read its data".
     //
@@ -146,12 +147,19 @@ export const FRAME_BRIDGE = `
       if (options && typeof options.timeoutMs === 'number' && isFinite(options.timeoutMs)) {
         ms = Math.min(TIMEOUT_MAX, Math.max(TIMEOUT_MIN, options.timeoutMs));
       }
-      return request({
-        type: 'ask',
-        sql: String(sql),
-        domainId: options && typeof options.domainId === 'string' ? options.domainId : '',
-        label: options && typeof options.label === 'string' ? options.label : ''
-      }, ms);
+      return query('ask', sql, options, ms);
+    },
+    // submit(sql, { label, domainId }) -> Promise<{ runId }>
+    submit: function (sql, options) {
+      return query('submit', sql, options, TIMEOUT_RPC);
+    },
+    // poll(runId) -> Promise<{ status, answer?, error? }> for one status read.
+    poll: function (runId) {
+      return request({ type: 'poll', runId: String(runId) }, TIMEOUT_RPC);
+    },
+    // release(runId) -> Promise<void> once the finished result has been read.
+    release: function (runId) {
+      return request({ type: 'release', runId: String(runId) }, TIMEOUT_RPC);
     },
     // object('the id an answer was put away under')
     //   -> Promise<{ columns, rows, rowCount, truncated, elapsedMs, computedAt }>
@@ -167,7 +175,7 @@ export const FRAME_BRIDGE = `
     // belong to somebody else, in which case this rejects exactly as a missing one does. That is not
     // a failure to report: it is the page's cue to ask for the same data instead.
     object: function (id) {
-      return request({ type: 'object', objectId: String(id) }, TIMEOUT_STORED);
+      return request({ type: 'object', objectId: String(id) }, TIMEOUT_RPC);
     },
     // objects({ prefix: 'document/<id>/revenue', meta: { period: 'week-45' }, limit: 1 })
     //   -> Promise<{ items: [{ id, kind, prefix, meta, createdAt, size }], more }>
@@ -198,7 +206,7 @@ export const FRAME_BRIDGE = `
         meta: meta,
         limit: limit,
         before: before
-      }, TIMEOUT_STORED);
+      }, TIMEOUT_RPC);
     }
   };
 })();
@@ -209,13 +217,19 @@ export const FRAME_BRIDGE = `
 // answered, and a label is capped before it is ever used.
 const LABEL_LIMIT = 120
 
-interface AskMessage {
-  type: 'ask'
+interface QueryMessage {
+  type: 'ask' | 'submit'
   id: string
   sql: string
   domainId?: string
   /** What the page calls the thing it is reading. Page-authored, and capped before it is used. */
   label?: string
+}
+
+interface RunMessage {
+  type: 'poll' | 'release'
+  id: string
+  runId: string
 }
 
 interface ObjectMessage {
@@ -237,14 +251,20 @@ interface ObjectsMessage {
   before: string
 }
 
-function isAsk(value: unknown): value is AskMessage {
+function isQuery(value: unknown): value is QueryMessage {
   if (!value || typeof value !== 'object') return false
-  const message = value as Partial<AskMessage>
-  return message.type === 'ask' &&
+  const message = value as Partial<QueryMessage>
+  return (message.type === 'ask' || message.type === 'submit') &&
     typeof message.id === 'string' &&
     typeof message.sql === 'string' &&
-    message.sql.trim() !== '' &&
     (message.domainId === undefined || typeof message.domainId === 'string')
+}
+
+function isRunMessage(value: unknown): value is RunMessage {
+  if (!value || typeof value !== 'object') return false
+  const message = value as Partial<RunMessage>
+  return (message.type === 'poll' || message.type === 'release') &&
+    typeof message.id === 'string' && typeof message.runId === 'string'
 }
 
 function isObjectMessage(value: unknown): value is ObjectMessage {
@@ -293,6 +313,9 @@ export interface FrameHeld {
 /** What this application answers a frame with. One per thing a page may name. */
 export interface FrameHandlers {
   ask: (sql: string, label: string, domainId: string) => Promise<FrameAnswer>
+  submit: (sql: string, label: string, domainId: string) => Promise<{ runId: string }>
+  poll: (runId: string) => Promise<DatasetQueryState>
+  release: (runId: string) => Promise<void>
   object: (objectId: string) => Promise<FrameAnswer>
   objects: (filter: {
     prefix: string
@@ -337,9 +360,14 @@ export function openBridge(frame: HTMLIFrameElement, handlers: FrameHandlers): (
 
   port.onmessage = (event: MessageEvent) => {
     const message = event.data
-    if (isAsk(message)) {
+    if (isQuery(message)) {
       const label = typeof message.label === 'string' ? message.label.slice(0, LABEL_LIMIT) : ''
-      void answer(message.id, () => handlers.ask(message.sql, label, message.domainId?.trim() ?? ''))
+      const work = handlers[message.type]
+      void answer<FrameAnswer | { runId: string }>(message.id, () => work(message.sql, label, message.domainId?.trim() ?? ''))
+      return
+    }
+    if (isRunMessage(message)) {
+      void answer<DatasetQueryState | void>(message.id, () => handlers[message.type](message.runId))
       return
     }
     if (isObjectMessage(message)) {

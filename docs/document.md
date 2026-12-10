@@ -242,13 +242,9 @@ const answer = await facetivo.ask(
 )
 ```
 
-Left out, the page waits five minutes — the platform's own default query timeout, so the page does
-not give up before the server does. The value is clamped to one second … one hour. When it does
-expire the promise rejects with `code: 'timeout'`, and the query is **not** cancelled: it finishes
-on the server and its answer is cached, so asking again inside the dataset's lifetime is free.
-
-A question about a series writes its dates into the statement — two dates are two conditions, and the
-answer cache is what makes a second read of the same span cheap.
+`ask()` makes a direct request for the answer. The page's wait defaults to five minutes and
+is clamped to one second through one hour. When the wait expires it rejects with
+`code: 'timeout'`, and the server can still finish the query.
 
 The statement is the same one a `chart` fence carries, and the answer is the same answer a chart
 receives. A rejected ask throws an `Error` carrying `code` — `dataset_not_found`, `forbidden`, and so
@@ -258,10 +254,50 @@ page is the only thing that knows what it built, so those paths are what let it 
 instead of reporting that something went wrong. Nothing else is exposed: no SQL, no connection, no
 record of who else asked.
 
-**It runs as the reader.** The frame asks the window; the window makes the request the reader's own
-session would make, which is the request a chart fence in a markdown page already makes. So what the
-page can show is exactly what the reader may see, and a page cannot ask for more by being clever —
-the page holds no credential, and the ceiling is decided on the other side of the wall.
+### Submitting a background query
+
+`facetivo.submit(sql, { label, domainId })` queues a job and resolves to `{ runId }`.
+`facetivo.poll(runId)` reads its current state once and returns `{ status, answer?, error? }`.
+Call it again after a delay while the status is `queued` or `running`.
+On `succeeded`, `answer` has the same shape as the result of `ask()`. On `failed`,
+`timed_out` or `interrupted`, read `error.code`, `error.message`, and any
+`error.fields`. Invalid submissions and failed status requests reject with an `Error`.
+
+```js
+const { runId } = await facetivo.submit(
+  'select count(*) as orders from "shop-orders-pg"',
+  { label: 'Order total' },
+)
+const deadline = Date.now() + 10 * 60 * 1000
+while (Date.now() < deadline) {
+  const run = await facetivo.poll(runId)
+  if (run.status === 'succeeded') {
+    render(run.answer)
+    await facetivo.release(runId)
+    break
+  }
+  if (run.error) {
+    showError(run.error)
+    await facetivo.release(runId)
+    break
+  }
+  await new Promise(resolve => setTimeout(resolve, 1000))
+}
+```
+
+The document controls the polling interval and how long to wait. Each bridge call has a
+30-second deadline. Leaving the page stops its requests while an already submitted job can
+finish. The submitting frame can poll the result repeatedly until it calls
+`facetivo.release(runId)`. Release discards the finished job and result. Unreleased jobs
+expire ten minutes after finishing. A reload creates a new frame.
+
+These jobs use the temporary dataset query API. They execute fresh under the connection
+and dataset timeouts. The result retains up to 2,000 rows and 2 MiB of row data. Check
+`truncated` before treating returned rows as the full result.
+
+**Both paths run as the reader.** The host uses the reader's session and the document's workspace.
+For background runs, the worker checks access before executing and the server checks it again
+before returning rows. The frame holds no credentials.
 
 **Why a channel rather than a request.** The frame has no cookie (`null` origin) and no network
 (`connect-src 'none'`), so it cannot fetch anything; that is the property the sandbox rests on, and

@@ -6,21 +6,8 @@ import { FRAME_BRIDGE, openBridge } from './frameBridge'
 import type { FrameAnswer } from './frameBridge'
 import { useSpace } from '../../state/space'
 import { reportQueryNotices, type AskFailure } from './reportQueryNotices'
+import { documentQueries } from './documentQuery'
 export type { AskFailure } from './reportQueryNotices'
-
-// A question a page builds can be a page long, and a report is read by a person and a model with
-// better things to spend their context on. Enough to recognise the shape, with the cut marked.
-const QUERY_LIMIT = 600
-
-const clippedQuery = (question: Record<string, unknown>): string => {
-  let text: string
-  try {
-    text = JSON.stringify(question) ?? ''
-  } catch {
-    return ''
-  }
-  return text.length > QUERY_LIMIT ? `${text.slice(0, QUERY_LIMIT)}…` : text
-}
 
 // A page read *as written*: its scripts run, its stylesheets apply, and none of it touches this
 // application.
@@ -207,6 +194,7 @@ export default function ScriptedDocument({
   queryGroupId?: string
 }) {
   const { homeKey } = useSpace()
+  const groupId = queryGroupId ?? homeKey
   const frame = useRef<HTMLIFrameElement>(null)
   const unlink = useRef<(() => void) | null>(null)
   const [height, setHeight] = useState(320)
@@ -220,7 +208,7 @@ export default function ScriptedDocument({
     [text, theme],
   )
 
-  useLayoutEffect(() => () => unlink.current?.(), [page])
+  useLayoutEffect(() => () => unlink.current?.(), [page, groupId])
   useEffect(() => {
     onFailure?.(null)
     return () => onFailure?.(null)
@@ -239,6 +227,7 @@ export default function ScriptedDocument({
 
   return (
     <iframe
+      key={groupId}
       ref={frame}
       className="wb-doc-frame"
       title={title}
@@ -253,41 +242,9 @@ export default function ScriptedDocument({
         element.contentWindow?.postMessage({ facetivoAskHeight: true }, '*')
         unlink.current?.()
         const notices = reportQueryNotices(onFailure)
+        const requests = new AbortController()
         const disconnect = openBridge(element, {
-          ask: async (sql, label, domainId) => {
-            const settleNotice = notices.begin(label ? 'label:' + label : JSON.stringify([domainId, sql]))
-            // The reader's own credentials, through the same request a chart fence makes: a page
-            // asks, and what it is allowed to see is answered by what the reader is allowed to see.
-            try {
-              // The page writes a statement; it names the dataset it reads itself, so nothing is
-              // assembled here.
-              const answer = await api.askStatement(sql, queryGroupId ?? homeKey, domainId)
-              settleNotice(null)
-              return {
-                columns: answer.columns,
-                rows: answer.rows,
-                rowCount: answer.rowCount,
-                truncated: answer.truncated,
-                elapsedMs: answer.elapsedMs,
-              }
-            } catch (error) {
-              const refused = error as {
-                code?: string
-                message?: string
-                fields?: Record<string, string>
-              }
-              settleNotice({
-                code: refused.code ?? 'failed',
-                message: refused.message ?? String(error),
-                fields: refused.fields ?? {},
-                label,
-                query: clippedQuery({ sql, ...(domainId ? { domainId } : {}) }),
-              })
-              // The page still gets its rejection: this is a second reader of the same failure,
-              // not a replacement for the one the page asked for.
-              throw error
-            }
-          },
+          ...documentQueries(groupId, requests.signal, notices),
           object: async (objectId) => {
             // Read as the reader too, through the same request a chart fence makes. Nothing is
             // stored here: the id was put into the page when it was written, and what sits behind it
@@ -331,6 +288,7 @@ export default function ScriptedDocument({
         unlink.current = () => {
           notices.close()
           disconnect()
+          requests.abort()
         }
       }}
       style={{ height }}

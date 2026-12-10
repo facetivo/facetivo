@@ -31,6 +31,7 @@ const (
 	sqlRunBytes     = 4 * 1024 * 1024
 	sqlRunSets      = 32
 	sqlRunRetention = time.Hour
+	queryRetention  = 10 * time.Minute
 	sqlRunLease     = 15 * time.Second
 )
 
@@ -64,6 +65,7 @@ type SQLRun struct {
 
 	actorID      string
 	surface      string
+	temporary    bool
 	binding      string
 	queueTimeout int
 }
@@ -112,7 +114,7 @@ func (s *Service) Start(ctx context.Context) func() {
 	return workers.Wait
 }
 
-func (s *Service) submit(ctx context.Context, actor *domain.User, surface, sourceID string, in SQLRunInput) (*SQLRun, error) {
+func (s *Service) submit(ctx context.Context, actor *domain.User, in SQLRunInput, surface, sourceID string, temporary bool) (*SQLRun, error) {
 	if actor == nil {
 		return nil, httpx.ErrForbidden
 	}
@@ -128,7 +130,7 @@ func (s *Service) submit(ctx context.Context, actor *domain.User, surface, sourc
 	}
 	run := SQLRun{
 		ID: platformdb.NewID(), SQL: in.SQL, GroupID: in.GroupID, DomainID: in.DomainID,
-		SourceID: sourceID, Script: in.Script, MaxRows: min(in.MaxRows, sqlRunRows), surface: surface, actorID: actor.ID,
+		SourceID: sourceID, Script: in.Script, MaxRows: min(in.MaxRows, sqlRunRows), surface: surface, actorID: actor.ID, temporary: temporary,
 	}
 	if run.MaxRows <= 0 {
 		run.MaxRows = 500
@@ -260,10 +262,10 @@ func (s *Service) execute(parent context.Context, run *SQLRun, lease time.Time) 
 				var state string
 				var err error
 				if time.Until(checkLease) > sqlRunLease/2 {
-					state, err = s.repo.leasedSQLRunStatus(monitor, run.ID, checkLease)
+					state, err = s.repo.leasedSQLRunStatus(monitor, run, checkLease)
 				} else {
 					var next time.Time
-					next, state, err = s.repo.heartbeatSQLRun(monitor, run.ID, checkLease)
+					next, state, err = s.repo.heartbeatSQLRun(monitor, run, checkLease)
 					if err == nil {
 						checkLease = next
 					}
@@ -278,6 +280,7 @@ func (s *Service) execute(parent context.Context, run *SQLRun, lease time.Time) 
 		}
 	}()
 	position, size, cut := 0, 0, false
+	var answer *queryAnswer
 	emit := func(result datasource.SQLResult) error {
 		defer func() { position++ }()
 		if position >= sqlRunSets || size >= sqlRunBytes {
@@ -301,6 +304,10 @@ func (s *Service) execute(parent context.Context, run *SQLRun, lease time.Time) 
 		info.RowCount = len(result.Rows)
 		if info.RowCount == 0 {
 			encoded = []byte("[]")
+		}
+		if run.temporary {
+			answer = &queryAnswer{Columns: info.Columns, Rows: encoded, RowCount: info.RowCount, Truncated: info.Truncated}
+			return nil
 		}
 		if err := s.repo.appendSQLResult(ctx, run.ID, info, encoded); err != nil {
 			return err
@@ -327,6 +334,12 @@ func (s *Service) execute(parent context.Context, run *SQLRun, lease time.Time) 
 	}
 	finish, stop := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
 	defer stop()
+	if run.temporary {
+		if err := s.repo.finishDatasetQuery(finish, run, state, problem, answer); err != nil {
+			slog.Error("finish dataset query", "run_id", run.ID, "error", err)
+		}
+		return
+	}
 	var errorResult *SQLRunResult
 	var statementFailure *sqlScriptStatementError
 	if state == "failed" && errors.As(err, &statementFailure) {
