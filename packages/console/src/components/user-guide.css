@@ -4,24 +4,15 @@
 }
 
 .user-guide {
-  width: 100%;
-  max-width: 74rem;
-  margin-inline: auto;
-  padding: clamp(1rem, 3cqi, 2.5rem);
+  padding-block: 1.5rem 2rem;
   color: var(--cui-color-text-default);
 }
 
 .user-guide[data-article='true'] {
   display: grid;
-  grid-template-columns: minmax(11rem, 15rem) minmax(0, 46rem);
+  grid-template-columns: calc(round(nearest, 15rem, var(--layout-column)) - var(--layout-column-gap)) minmax(0, 1fr);
   align-items: start;
-  justify-content: center;
-  gap: clamp(1.5rem, 4cqi, 4rem);
-}
-
-.user-guide-home {
-  max-width: 62rem;
-  margin-inline: auto;
+  gap: var(--layout-column-gap);
 }
 
 .user-guide-search {
@@ -45,8 +36,8 @@
 
 .user-guide-topics {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1.75rem clamp(1rem, 4cqi, 3rem);
+  grid-template-columns: calc(round(down, (100% + var(--layout-column-gap)) / 2, var(--layout-column)) - var(--layout-column-gap)) minmax(0, 1fr);
+  gap: 1.75rem var(--layout-column-gap);
 }
 
 .user-guide-topic h2 {
@@ -154,7 +145,6 @@
 
 .user-guide-article {
   min-width: 0;
-  max-width: 72ch;
   font-size: 0.9375rem;
   line-height: 1.65;
   overflow-wrap: anywhere;
@@ -282,6 +272,13 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  padding-inline: var(--wb-page-inset);
+}
+
+@media (max-width: 767px) {
+  .user-guide-page {
+    --wb-page-inset: calc(var(--layout-half-gutter) + var(--layout-column-gap));
+  }
 }
 
 @container (max-width: 45rem) {
