@@ -1,0 +1,39 @@
+.dataset-expression-builder {
+  min-width: 0;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--cui-color-stroke-default);
+  border-radius: 0.5rem;
+  font-size: 0.8125rem;
+}
+
+.dataset-expression-builder summary {
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.dataset-expression-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: 0.625rem;
+  margin-top: 0.75rem;
+}
+
+.dataset-expression-options:not(:has(> .field:nth-child(3))) {
+  grid-template-columns: repeat(auto-fit, minmax(clamp(35%, 11rem, 100%), 1fr));
+}
+
+.dataset-expression-result {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.dataset-expression-result code {
+  flex: 1 1 11rem;
+  padding: 0.375rem 0.5rem;
+  overflow-wrap: anywhere;
+  background: var(--cui-color-background-muted);
+  border-radius: 0.375rem;
+}

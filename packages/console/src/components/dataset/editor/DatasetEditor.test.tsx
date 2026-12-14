@@ -149,6 +149,37 @@ describe('dataset editing permissions and saving', () => {
     }, expect.any(AbortSignal))
   })
 
+  it('prepares a bilingual percentile measure from the current schema and only writes it on save', async () => {
+    const user = userEvent.setup()
+    const source = { id: 'warehouse', slug: 'warehouse', name: 'Warehouse', engine: 'postgresql' } as DataSource
+    const physical = { ...dataset, dataSourceId: source.id, kind: 'physical' as const, schema: 'public', table: 'orders',
+      columns: [{ ...column, labels: { en: 'Price', zh: '价格' } }, { ...column, name: 'denied', aggregatable: false }],
+      measures: [{ name: 'p95_amount', expression: 'MAX(amount)', description: {}, position: 0 }] }
+    mocks.api.dataset.mockResolvedValue({ dataset: physical })
+    mocks.api.dataSourceSchemas.mockResolvedValue({ items: [{ name: 'public' }] })
+    mocks.api.dataSourceTables.mockResolvedValue({ items: [{ name: 'orders', schema: 'public' }] })
+    mount({ dataset: physical, sources: [source] })
+    await waitFor(() => expect(screen.getByLabelText('datasets.name')).toHaveValue('Original'))
+    await user.click(screen.getByRole('tab', { name: /datasets.tabMeasures/ }))
+    await user.click(screen.getByText('datasets.buildMeasure'))
+    await user.click(screen.getByRole('combobox', { name: 'datasets.formulaField' }))
+    expect(screen.queryByRole('option', { name: 'denied' })).toBeNull()
+    await user.click(screen.getByRole('option', { name: 'Price' }))
+    await user.selectOptions(screen.getByLabelText('dashboards.aggregate'), 'percentile(0.95)')
+    await user.click(screen.getByRole('button', { name: 'datasets.formulaGenerate' }))
+    const drawer = within(screen.getByRole('dialog', { name: 'datasets.measureProperties' }))
+    expect(drawer.getByLabelText('datasets.measureExpression')).toHaveValue('PERCENTILE("amount", 0.95)')
+    expect(mocks.api.updateDataset).not.toHaveBeenCalled()
+    await user.click(drawer.getByRole('button', { name: 'common.close' }))
+    expect(screen.getByDisplayValue('p95_amount_2')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'common.saveChanges' }))
+    expect(mocks.api.updateDataset).toHaveBeenCalledWith(dataset.id, expect.objectContaining({
+      measures: [expect.objectContaining({ name: 'p95_amount' }), expect.objectContaining({
+        name: 'p95_amount_2', expression: 'PERCENTILE("amount", 0.95)', labels: { en: 'P95 · Price', zh: 'P95 · 价格' },
+      })],
+    }))
+  })
+
   it('filters a nested schema by purpose and text and clears both filters before adding a calculated field', async () => {
     const user = userEvent.setup()
     const fixture = { ...dataset, kind: 'virtual' as const, dataSourceId: 'warehouse', statement: 'SELECT payload FROM orders',
@@ -233,6 +264,7 @@ describe('dataset editing permissions and saving', () => {
     expect(screen.getByDisplayValue('revenue')).toBeDisabled()
     expect(screen.getByRole('button', { name: 'datasets.measureProperties' })).toHaveTextContent('SUM(amount)')
     expect(screen.getByRole('button', { name: 'datasets.addMeasure' })).toBeDisabled()
+    expect(screen.queryByText('datasets.buildMeasure')).toBeNull()
     await user.click(screen.getByRole('button', { name: 'datasets.measureProperties' }))
     const measureDrawer = within(screen.getByRole('dialog', { name: 'datasets.measureProperties' }))
     expect(measureDrawer.getByLabelText('datasets.displayName')).toBeDisabled()

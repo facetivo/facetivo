@@ -103,6 +103,8 @@ export const quoteFieldName = (name: string) => '"' + name.replaceAll('"', '""')
 export interface DatasetFieldNode {
   column: DatasetColumn
   path: string
+  /** Unquoted names of the steps in a direct reference, for structured queries. */
+  names?: string[]
   sql?: string
   sqlSegments?: string[]
   role?: FieldRole
@@ -116,15 +118,16 @@ export function fieldDeclaresUsage({ column, role }: Pick<DatasetFieldNode, 'col
 }
 
 export function datasetFieldNodes(columns: DatasetColumn[]): DatasetFieldNode[] {
-  const visit = (column: DatasetColumn, segments: string[], sqlSegments?: string[], role?: FieldRole): DatasetFieldNode => {
+  const visit = (column: DatasetColumn, segments: string[], names?: string[], role?: FieldRole): DatasetFieldNode => {
     const path = segments.join('')
+    const sqlSegments = names?.map(quoteFieldName)
     return {
-      column, path, segments, depth: segments.length - 1, sql: sqlSegments?.join('.'), sqlSegments, role,
+      column, path, segments, depth: segments.length - 1, sql: sqlSegments?.join('.'), sqlSegments, names, role,
       children: schemaChildren(column).map(child => visit(child.column, [...segments, childFieldPath(path, child.column, child.role).slice(path.length)],
-        sqlSegments && !child.role ? [...sqlSegments, quoteFieldName(child.column.name)] : undefined, child.role)),
+        names && !child.role ? [...names, child.column.name] : undefined, child.role)),
     }
   }
-  return columns.map(column => visit(column, [fieldPath('', column.name)], [quoteFieldName(column.name)]))
+  return columns.map(column => visit(column, [fieldPath('', column.name)], [column.name]))
 }
 
 export function allFieldNodes(nodes: DatasetFieldNode[]): DatasetFieldNode[] {

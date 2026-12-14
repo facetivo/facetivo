@@ -28,6 +28,7 @@ import { ColumnTable } from './ColumnTable'
 import { timeFormat } from '../fields/fieldMetadata'
 import { TableGrid } from './TableGrid'
 import { MeasureTable } from './MeasureTable'
+import { ExpressionBuilder } from './ExpressionBuilder'
 
 type Tab = 'source' | 'columns' | 'measures' | 'access'
 
@@ -1007,6 +1008,15 @@ export function DatasetEditor({
           ) : null}
 
           {tab === 'measures' ? (
+            <>
+            <p className="field-hint">{t('datasets.globalScope')}</p>
+            {!formDisabled ? <ExpressionBuilder columns={columns} defaultLocale={contentLocale} kind="measure" local={kind === 'table'}
+              percentiles={kind !== 'table' && Boolean(origin && ['postgresql', 'starrocks', 'clickhouse'].includes(origin.engine))}
+              occupied={[...columns, ...measures].map((one) => one.name)}
+              onApply={(formula) => {
+                setMeasures([...measures, { ...formula, description: {}, tags: [], position: measures.length }])
+                setMeasureExpanded(measures.length)
+              }} /> : null}
             <MeasureTable
               measures={measures}
               legacyMeasures={(detailQuery.data?.dataset ?? dataset)?.measures?.filter((one) => one.bindExpression === false)}
@@ -1025,6 +1035,7 @@ export function DatasetEditor({
                 setMeasures((current) => current.filter((_, at) => at !== index))
               }
             />
+            </>
           ) : null}
 
           {tab === 'access' ? (
