@@ -115,7 +115,7 @@ function tooltipLine(
   share?: string,
 ) {
   const written = value === null || value === undefined ? '—' : figure(value, format, locale)
-  const compared = changes && changes.length > 0 ? ` <span style="opacity:.75">${changes.join(' · ')}</span>` : ''
+  const compared = changes && changes.length > 0 ? ` <span style="opacity:.75">${changes.map(escapeHtml).join(' · ')}</span>` : ''
   return `${marker}${escapeHtml(name)} <b>${escapeHtml(share ?? written)}</b>${share ? ` (${escapeHtml(written)})` : ''}${compared}`
 }
 

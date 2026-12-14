@@ -26,6 +26,7 @@ import { useTheme } from '@console/state/theme'
 import { chartLegend, chartOption, chartPalette, legendMeasures, legendSwatch, type Drawn } from './option'
 import { BoardPalette } from './palette'
 import './chart-legend.css'
+import { tooltipPosition } from './tooltipPosition'
 
 // Only what a fence can draw is registered. The whole of echarts is about a megabyte, and this
 // app draws a table and a single number itself rather than pay for the parts that do.
@@ -95,7 +96,10 @@ export default function Chart({
     })
     // The column is the width, so a collapsed sidebar or a narrower window re-lays-out the axes
     // instead of scaling the picture — the reason a chart is a canvas and not an image.
-    const resize = new ResizeObserver(() => created.resize())
+    const resize = new ResizeObserver(() => {
+      created.dispatchAction({ type: 'hideTip' })
+      created.resize()
+    })
     resize.observe(element)
     // A picture is copied without the pointer's own marks: the tooltip and the axis shadow are a
     // reading aid, not part of the drawing.
@@ -104,7 +108,12 @@ export default function Chart({
       created.dispatchAction({ type: 'updateAxisPointer', currTrigger: 'leave' })
     }
     element.addEventListener('wb:capture', beforeCapture)
+    const hideOnScroll = () => {
+      if (element.matches(':hover')) created.dispatchAction({ type: 'hideTip' })
+    }
+    window.addEventListener('scroll', hideOnScroll, true)
     return () => {
+      window.removeEventListener('scroll', hideOnScroll, true)
       element.removeEventListener('wb:capture', beforeCapture)
       resize.disconnect()
       created.dispose()
@@ -115,8 +124,19 @@ export default function Chart({
   // The palette is read from where the chart is, so switching the theme — the page's or the
   // board's — is a reason to draw again.
   useEffect(() => {
-    const option = allHidden ? { animation: false } : chartOption(drawn, chartPalette(host.current), hidden)
-    chart.current?.setOption(option, { notMerge: true })
+    const element = host.current
+    if (!element) return
+    const option = chartOption(drawn, chartPalette(element), hidden)
+    // Cards, previews and panes all clip their content. The floating value lives
+    // outside them, with a position still expressed in the chart's coordinates.
+    if (option.tooltip && !Array.isArray(option.tooltip)) {
+      option.tooltip = { ...option.tooltip, appendTo: 'body', className: 'wb-chart-tooltip',
+        transitionDuration: 0, confine: false,
+        extraCssText: 'white-space:normal;overflow-wrap:anywhere;max-width:min(28rem,calc(100dvw - 24px));z-index:var(--z-floating)',
+        position: (point, _params, _el, _rect, { contentSize }) =>
+          tooltipPosition(point, contentSize, element.getBoundingClientRect(), window.visualViewport) }
+    }
+    chart.current?.setOption(allHidden ? { animation: false } : option, { notMerge: true })
     // The export waits for this: a canvas that exists is not yet a canvas that has been drawn.
     frame.current?.setAttribute('data-drawn', '')
   }, [drawn, choice, palette, hidden, allHidden])
