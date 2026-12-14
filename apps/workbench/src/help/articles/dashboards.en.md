@@ -25,6 +25,8 @@ Open a field's details to read its type and allowed uses. Use its plus button or
 
 If your Agent has dashboard tools, ask for a specific layout and data source, then open the result in **Artifacts**. The Dashboards page and conversation use the same saved draft. Save your own changes before asking the Agent to extend them. Review the fields, filters, and results before publishing, then share the published address with people who have access to the data.
 
+Use **Download dashboard as PNG** in the header for one image covering the entire scrollable area. It includes expanded groups, filter selections, visible series and the current page of each table. To share a single chart, use **Copy as image** in the card header while reading or previewing. Check what data is visible before sharing.
+
 ## Review and restore versions
 
 On a published dashboard, open **Version history** and select a version to inspect its layout, text, and panel configuration. Once you've resolved any open drafts, **Restore this version** publishes that configuration as a new version. Dashboard panels query current data under the reader's access permissions. Existing dashboards start with the version published when history was enabled.

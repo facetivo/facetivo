@@ -25,7 +25,8 @@ import { MobileEditNotice } from '../../../components/MobileEditNotice'
 import ChartCard from '../../../chart-spec/render/ChartCard'
 import type { ChartChrome } from '../../../chart-spec/render/ChartCard'
 import { BoardPalette } from '../../../chart-spec/render/palette'
-import { ChevronDownIcon, ClockIcon, DownloadIcon, EyeIcon, MoreIcon, PencilIcon, PlusIcon, ShareIcon } from '@console/components/icons'
+import { CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, DashboardIcon, DownloadIcon, EyeIcon, GlobeIcon,
+  MinimizeIcon, MoreIcon, PencilIcon, PlusIcon, SaveIcon, SettingsIcon, ShareIcon, TrashIcon } from '@console/components/icons'
 import { pickText } from '../../../chart-spec/model/text'
 import { press } from '@console/lib/analytics'
 import { useSpace } from '../../../state/space'
@@ -42,12 +43,12 @@ import { PrometheusPanel } from './PrometheusPanel'
 import { useDashboardDatasets } from '../model/datasets'
 import { useDashboardDraft } from '../model/useDashboardDraft'
 import { captureBoard, savePng, waitForBoard } from './export'
-import { clonePanelForBoard, readPanelClipboard, writePanelClipboard } from './panelClipboard'
 import DashboardsPanel from './DashboardsPanel'
 import VersionHistory from '../../../components/VersionHistory'
 import { DashboardVersionPreview } from './DashboardVersionPreview'
 import {
   GRID,
+  PANEL_LIMIT,
   addressWithDefaults,
   parseDashboard,
   parseDashboardBody,
@@ -477,28 +478,14 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
   }
 
   const copyPanel = (panel: DashboardPanel) => {
-    if (!draft || draft.panels.length >= 60) return
+    if (!draft || draft.panels.length >= PANEL_LIMIT) return
     press('panel.copy')
     const peers = draft.panels.filter((one) => one.section === panel.section)
-    const duplicate = clonePanelForBoard(panel, nextRow(peers), t('dashboards.panelCopySuffix'))
+    const suffix = t('dashboards.panelCopySuffix')
+    const title = typeof panel.title === 'string' ? `${panel.title} ${suffix}` : panel.title &&
+      Object.fromEntries(Object.entries(panel.title).map(([language, text]) => [language, `${text} ${suffix}`]))
+    const duplicate = { ...structuredClone(panel), id: newID(), title }
     commit({ ...draft, panels: [...draft.panels, { ...duplicate, ...panelPosition(peers, panel.w, panel.h, draft.grid.columns) }] })
-  }
-
-  const copyPanelToAnotherBoard = (panel: DashboardPanel) => {
-    const stored = writePanelClipboard({ ...panel, section: undefined, dataset: datasetOf(panel, boardSections) || undefined })
-    if (!stored) return
-    setPanelClipboard(stored)
-    press('panel.copy')
-    setPanelNote(t('dashboards.panelCopiedForBoard'))
-    window.setTimeout(() => setPanelNote(''), 2400)
-  }
-
-  const pastePanel = () => {
-    const source = panelClipboard ?? readPanelClipboard()
-    if (!draft || !source || draft.panels.length >= 60) return
-    press('panel.paste')
-    const position = panelPosition(draft.panels.filter((one) => !one.section), source.w, source.h, draft.grid.columns)
-    commit({ ...draft, panels: [...draft.panels, { ...clonePanelForBoard(source, position.y), ...position }] })
   }
 
   // An edit is an edit, not a request. The draft lives in this tab until somebody presses Save, so a
@@ -722,7 +709,6 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
       setConflict(false)
       setRemote(false)
       setDropped(null)
-      setPanelNote('')
       setSaveProblem('')
       setDiscardVersion(null)
       if (unpublished && discardVersion > 0) {
@@ -930,8 +916,6 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
     staleTime: 60_000,
   })
   const addButton = useRef<HTMLButtonElement>(null)
-  const [panelClipboard, setPanelClipboard] = useState<DashboardPanel | null>(readPanelClipboard)
-  const [panelNote, setPanelNote] = useState('')
   // The body as text, for editing somewhere else and pasting back. Held here rather than derived so
   // that a half-typed document survives re-renders.
   const [json, setJson] = useState('')
@@ -1034,62 +1018,67 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
       /> : <h1 className="wb-resource-title" title={visibleBoard.name}>{visibleBoard.name}</h1>}
     </div>
   )
+  const writeDisabled = saving || !sharedReady || !draft.name.trim() || conflict || remote || baseConflict
+  const canDiscardDraft = !readOnly && sharedReady && Boolean(dirty || shared)
+  const showWriteActions = canDiscardDraft && (editingLayout || previewingDraft || embedded || unpublished)
+  const copyLink = async () => {
+    const url = new URL(window.location.href)
+    if (fromExplore) {
+      url.pathname = space.href(`/dashboard/${encodeURIComponent(id)}`)
+      url.searchParams.delete('section')
+    }
+    url.searchParams.delete(modeKey)
+    url.searchParams.delete('q')
+    const copied = await copyText(url.href)
+    push(copied ? 'success' : 'error', t(copied ? 'workbench.copied' : 'workbench.copyLinkFailed'))
+  }
   const actions = (
     <div className="wb-dashboard-actions">
-      {!readOnly && !editingLayout && !previewingDraft ? <Button size="sm" variant="primary" disabled={!sharedReady}
-        icon={<PencilIcon size={16} />} onClick={() => changeMode('edit')}>
-        {t(dirty || shared ? 'dashboards.resumeDraft' : 'common.edit')}
-      </Button> : null}
+      {!readOnly && !editingLayout && !previewingDraft ? <Button size="sm" variant="ghost" disabled={!sharedReady}
+        iconLabel={t(dirty || shared ? 'dashboards.resumeDraft' : 'common.edit')}
+        icon={<PencilIcon size={16} />} onClick={() => changeMode('edit')} /> : null}
       <Button size="sm" variant="ghost" loading={exporting}
         iconLabel={t(exporting ? 'dashboards.exporting' : 'dashboards.exportImage')}
         icon={<DownloadIcon size={16} />} onClick={() => void exportBoard()} />
       {readOnly && canAccessVersions ? <Button size="sm" variant="ghost" iconLabel={t('history.title')} icon={<ClockIcon size={16} />}
         onClick={() => setHistoryOpen(true)} /> : null}
-      {readOnly ? <Button size="sm" variant="ghost" iconLabel={t('workbench.copyLink')} icon={<ShareIcon size={16} />}
-        onClick={async () => {
-          const url = new URL(window.location.href)
-          if (fromExplore) {
-            url.pathname = space.href(`/dashboard/${encodeURIComponent(id)}`)
-            url.searchParams.delete('section')
-          }
-          url.searchParams.delete(modeKey)
-          url.searchParams.delete('q')
-          const copied = await copyText(url.href)
-          push(copied ? 'success' : 'error', t(copied ? 'workbench.copied' : 'workbench.copyLinkFailed'))
-        }} /> : <Menu
+      {readOnly || !editingLayout && !previewingDraft && !unpublished ?
+        <Button size="sm" variant="ghost" iconLabel={t('workbench.copyLink')} icon={<ShareIcon size={16} />} onClick={copyLink} /> : null}
+      {!readOnly ? <Menu
         label={t('dashboards.more')}
         panelWidth={190}
         trigger={<Button size="sm" variant="ghost" iconLabel={t('dashboards.more')} icon={<MoreIcon size={16} />} />}
         items={[
           { label: t('dashboards.menuSettings'), onSelect: () => setSettings({ description: draft.description, theme: draft.theme }) },
-          ...(canAccessVersions ? [{ label: t('history.title'), icon: <ClockIcon size={15} />, onSelect: () => setHistoryOpen(true) }] : []),
+          ...(canAccessVersions ? [{ label: t('history.title'), onSelect: () => setHistoryOpen(true) }] : []),
           { label: t('dashboards.menuJson'), onSelect: () => setJsonOpen(true) },
+          ...(canDiscardDraft ? [{ label: t(dirty ? 'dashboards.revertLocal' : 'dashboards.discardSharedDraft'),
+            disabled: saving, tone: 'danger' as const, onSelect: askToDiscardDraft }] : []),
           ...(canDelete ? [{ label: t('dashboards.menuDelete'), tone: 'danger' as const, onSelect: () => setConfirming(true) }] : []),
         ]}
-      />}
+      /> : null}
+      {!phone && !embedded ? <Button size="sm" variant="ghost" iconLabel={t('dashboards.back')}
+        icon={<CloseIcon size={16} />} onClick={() => navigate(directoryHref)} /> : null}
     </div>
   )
 
-  const writeDisabled = saving || !sharedReady || !draft.name.trim() || conflict || remote || baseConflict
-  const canDiscardDraft = !readOnly && sharedReady && Boolean(dirty || shared)
-  const showWriteActions = canDiscardDraft && (editingLayout || previewingDraft || embedded || unpublished)
   const editToolbar = editingLayout || previewingDraft || canDiscardDraft ? <div className="wb-dashboard-edit-toolbar" role="group" aria-label={t('dashboards.editorActions')}>
     <div className="wb-dashboard-edit-tools">
       {editingLayout ? <Menu label={t('dashboards.addToBoard')}
-        trigger={<Button ref={addButton} size="sm" icon={<PlusIcon size={16} />}>{t('dashboards.addToBoard')}</Button>}
+        trigger={<Button ref={addButton} size="sm" variant="ghost" iconLabel={t('dashboards.addToBoard')} icon={<PlusIcon size={16} />} />}
         items={[
-          { label: t('dashboards.addDataPanel'), disabled: panels.length >= 60, onSelect: openAdd },
-          { label: t('prometheus.addPanel'), disabled: panels.length >= 60, onSelect: () => openPrometheus() },
-          { label: t('dashboards.addTextPanel'), disabled: panels.length >= 60, onSelect: () => openText() },
+          { label: t('dashboards.addDataPanel'), disabled: panels.length >= PANEL_LIMIT, onSelect: openAdd },
+          { label: t('prometheus.addPanel'), disabled: panels.length >= PANEL_LIMIT, onSelect: () => openPrometheus() },
+          { label: t('dashboards.addTextPanel'), disabled: panels.length >= PANEL_LIMIT, onSelect: () => openText() },
           { label: t('dashboards.newSection'), disabled: boardSections.length >= 20, onSelect: () => openSection() },
-          ...(panelClipboard ? [{ label: t('dashboards.pastePanel'), disabled: panels.length >= 60, onSelect: pastePanel }] : []),
         ]} /> : null}
-      {editingLayout && panels.length ? <Button size="sm" className="wb-dashboard-arrange" variant="ghost" aria-pressed={arranging} onClick={() => setArranging(!arranging)}>
-        {t(arranging ? 'dashboards.fitCanvas' : 'dashboards.arrangeLayout')}
-      </Button> : null}
+      {editingLayout && panels.length ? <Button size="sm" className="wb-dashboard-arrange" variant="ghost"
+        iconLabel={t(arranging ? 'dashboards.fitCanvas' : 'dashboards.arrangeLayout')}
+        icon={arranging ? <MinimizeIcon /> : <DashboardIcon />} aria-pressed={arranging} onClick={() => setArranging(!arranging)} /> : null}
       {previewingDraft ? <>
-        <Button size="sm" icon={<PencilIcon size={15} />} onClick={() => changeMode('edit')}>{t('dashboards.continueEditing')}</Button>
-        {!unpublished && !embedded ? <Button size="sm" variant="ghost" onClick={() => changeMode('read')}>{t('dashboards.viewPublished')}</Button> : null}
+        <Button size="sm" variant="ghost" iconLabel={t('dashboards.continueEditing')} icon={<PencilIcon />} onClick={() => changeMode('edit')} />
+        {!unpublished && !embedded ? <Button size="sm" variant="ghost" iconLabel={t('dashboards.viewPublished')}
+          icon={<GlobeIcon />} onClick={() => changeMode('read')} /> : null}
       </> : null}
       <span className="wb-dashboard-draft-label" role="status">
         {t(previewingDraft ? dirty ? 'dashboards.previewingUnsavedDraft' : 'dashboards.previewingDraft' : dirty ? 'dashboards.unsaved' : shared
@@ -1097,13 +1086,11 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
       </span>
     </div>
     <div className="wb-dashboard-save">
-      {canDiscardDraft ? <Button size="sm" variant="ghost" disabled={saving} onClick={askToDiscardDraft}>
-        {t(dirty ? 'dashboards.revertLocal' : 'dashboards.discardSharedDraft')}
-      </Button> : null}
-      {editingLayout ? <Button size="sm" variant="ghost" icon={<EyeIcon size={15} />} onClick={() => changeMode(dirty || shared || unpublished ? 'preview' : 'read')}>
-        {t(dirty || shared || unpublished ? 'dashboards.previewDraft' : 'dashboards.done')}
-      </Button> : null}
-      {showWriteActions && dirty ? <Button size="sm" disabled={writeDisabled} onClick={() => void write(draft)}>{t('dashboards.saveDraft')}</Button> : null}
+      {editingLayout ? <Button size="sm" variant="ghost" icon={dirty || shared || unpublished ? <EyeIcon /> : <CheckIcon />}
+        iconLabel={t(dirty || shared || unpublished ? 'dashboards.previewDraft' : 'dashboards.done')}
+        onClick={() => changeMode(dirty || shared || unpublished ? 'preview' : 'read')} /> : null}
+      {showWriteActions && dirty ? <Button size="sm" variant="ghost" icon={<SaveIcon />} iconLabel={t('dashboards.saveDraft')}
+        disabled={writeDisabled} onClick={() => void write(draft)} /> : null}
       {showWriteActions ? <Button size="sm" variant="primary" disabled={writeDisabled} onClick={() => void write(draft, true)}>{t('dashboards.publish')}</Button> : null}
     </div>
   </div> : null
@@ -1131,7 +1118,6 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
       /> : null}
       <div className="wb-dashboard-flow" ref={dashboardFlow} data-title={visibleBoard?.name} data-editing={editingLayout || undefined}
         data-arranging={editingLayout && arranging || undefined} data-reading-phone={readOnly || undefined}>
-      {!readOnly && panelNote ? <div className="wb-dashboard-inline-status" role="status">{panelNote}</div> : null}
       {!readOnly && (conflict || saving) ? <div className="wb-dashboard-inline-status" role="status">
         {conflict ? <button type="button" className="wb-dashboard-reload" onClick={() => { if (dirty) setReloadOpen(true); else void reload() }}>{t('dashboards.conflict')}</button> : t('dashboards.saving')}
       </div> : null}
@@ -1172,8 +1158,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
                   onPlace={place}
                   onOpen={openPanel}
                   onRemove={drop}
-                  onDuplicate={copyPanel}
-                  onCopy={copyPanelToAnotherBoard}
+                  onDuplicate={panels.length < PANEL_LIMIT ? copyPanel : undefined}
                   onMoveToSection={moveToSection}
                   canMoveToSection={canMove}
                   renderPanel={renderBoardPanel}
@@ -1207,14 +1192,13 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
                           </button>
                           {editingLayout ? <div className="wb-dashboard-section-actions">
                             {addFilter}
-                            {!collapsed ? <Button size="sm" variant="ghost" disabled={panels.length >= 60}
+                            {!collapsed ? <Button size="sm" variant="ghost" disabled={panels.length >= PANEL_LIMIT}
                               iconLabel={t('dashboards.addDataPanel')} icon={<PlusIcon size={16} />}
                               onClick={() => navigate(exploreHref('dataset', undefined, section))} /> : null}
-                            <Menu label={t('dashboards.more')} trigger={<Button size="sm" variant="ghost" iconLabel={t('dashboards.more')} icon={<MoreIcon size={16} />} />}
-                              items={[
-                                { label: t('dashboards.sectionSettings'), onSelect: () => openSection(section) },
-                                { label: t('dashboards.deleteSection'), tone: 'danger', onSelect: () => setSectionDeleting(section) },
-                              ]} />
+                            <Button size="sm" variant="ghost" iconLabel={t('dashboards.sectionSettings')}
+                              icon={<SettingsIcon size={16} />} onClick={() => openSection(section)} />
+                            <Button size="sm" variant="ghost" iconLabel={t('dashboards.deleteSection')}
+                              icon={<TrashIcon size={16} />} onClick={() => setSectionDeleting(section)} />
                           </div> : null}
                         </div>
                         {collapsed ? null : filterBar}
@@ -1230,8 +1214,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
                             onPlace={place}
                             onOpen={openPanel}
                             onRemove={drop}
-                            onDuplicate={copyPanel}
-                            onCopy={copyPanelToAnotherBoard}
+                            onDuplicate={panels.length < PANEL_LIMIT ? copyPanel : undefined}
                             onMoveToSection={moveToSection}
                             canMoveToSection={canMove}
                             renderPanel={renderBoardPanel}

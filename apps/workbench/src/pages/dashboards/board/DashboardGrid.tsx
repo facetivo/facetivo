@@ -1,12 +1,13 @@
 import { useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { useI18n } from '@console/i18n'
 import { Menu, type MenuItem } from '@console/components/ui'
-import { CopyIcon, FolderIcon, MoreIcon, PencilIcon, RefreshIcon, TrashIcon } from '@console/components/icons'
+import { CodeIcon, CopyIcon, FolderIcon, PencilIcon, RefreshIcon, TrashIcon } from '@console/components/icons'
 import type { DashboardPanel, DashboardSection } from '@console/types'
 import type { ChartChrome } from '../../../chart-spec/render/ChartCard'
 import { fieldLabelsOf, pickText, structuredChartTitle } from '../../../chart-spec/model/text'
 import { headerInk } from '../../../chart-spec/model/header'
 import { GRID, clampPlacement, settle } from '../model/dashboard'
+import { CardAction } from './CardAction'
 
 /**
  * The grid, and the two gestures that change it.
@@ -35,7 +36,6 @@ export function DashboardGrid({
   onOpen,
   onRemove,
   onDuplicate,
-  onCopy,
   onMoveToSection,
   canMoveToSection,
   renderPanel,
@@ -50,7 +50,6 @@ export function DashboardGrid({
   onOpen?: (panel: DashboardPanel) => void
   onRemove?: (panel: DashboardPanel) => void
   onDuplicate?: (panel: DashboardPanel) => void
-  onCopy?: (panel: DashboardPanel) => void
   onMoveToSection?: (panel: DashboardPanel, sectionId: string) => void
   canMoveToSection?: (panel: DashboardPanel, sectionId: string) => boolean
   /**
@@ -134,25 +133,11 @@ export function DashboardGrid({
         const title = pickText(panel.title, locale, panel.defaultLocale) ?? chromeOf?.title ??
           (panel.viz.kind === 'text' ? '' :
             structuredChartTitle(panel, fieldLabelsOf(undefined, panel.question, { semantic: true }), locale) ?? t('dashboards.untitledPanel'))
-        const menu: MenuItem[] = [
-          ...(chromeOf?.canRefresh ? [{ label: t('workbench.chartRefresh'), icon: <RefreshIcon size={13} />,
-            onSelect: chromeOf.refresh, disabled: chromeOf.refreshing }] : []),
-          ...(chromeOf?.hasSql ? [{ label: t('workbench.chartSql'), onSelect: chromeOf.toggleSql }] : []),
-          ...(chromeOf?.copyPicture ? [{ label: t('workbench.chartCopyImage'), icon: <CopyIcon size={13} />,
-            onSelect: chromeOf.copyPicture }] : []),
-        ]
-        if (editable) {
-          if (canDetach) menu.push({ label: t('dashboards.removeFromSection'), icon: <FolderIcon size={13} />, onSelect: () => onMoveToSection?.(panel, '') })
-          for (const section of moves) {
-            menu.push({ label: t('dashboards.moveToNamedSection', { name: section.title }), icon: <FolderIcon size={13} />,
-              onSelect: () => onMoveToSection?.(panel, section.id) })
-          }
-          menu.push(
-            { label: t('dashboards.duplicatePanelHere'), onSelect: () => onDuplicate?.(panel) },
-            { label: t('dashboards.copyPanelToAnotherBoard'), onSelect: () => onCopy?.(panel) },
-            { label: t('dashboards.removePanel'), icon: <TrashIcon size={13} />, tone: 'danger', onSelect: () => onRemove?.(panel) },
-          )
-        }
+        const destinations: MenuItem[] = moves.map((section) => ({
+          id: section.id, label: t('dashboards.moveToNamedSection', { name: section.title }),
+          onSelect: () => onMoveToSection?.(panel, section.id),
+        }))
+        if (canDetach) destinations.push({ label: t('dashboards.removeFromSection'), onSelect: () => onMoveToSection?.(panel, '') })
         const header = shown.viz.header
         const headStyle = header
           ? { background: header.fill, color: headerInk(header) }
@@ -182,16 +167,19 @@ export function DashboardGrid({
                   by, and a button inside it turns every drag into a click on release. */}
               <span className="wb-dashboard-card-title" title={title}>{title}</span>
               {preview?.id === panel.id ? <span className="wb-dashboard-card-placement" aria-hidden="true">{shown.w} × {shown.h}</span> : null}
-              {editable || menu.length ? <span className="wb-dashboard-card-tools">
-                {editable ? <button type="button" className="wb-dashboard-card-act"
-                  aria-label={t('dashboards.editPanel')} title={t('dashboards.editPanel')} onClick={() => onOpen?.(panel)}>
-                  <PencilIcon size={13} />
-                </button> : null}
-                {menu.length ? <Menu label={t('dashboards.panelActions', { name: title || t('dashboards.textPanel') })}
-                  panelWidth={220} trigger={<button type="button" className="wb-dashboard-card-act"><MoreIcon size={15} /></button>}
-                  header={chromeOf?.refreshing ? t('workbench.chartReading') : chromeOf?.elapsedMs === undefined ? undefined : `${chromeOf.elapsedMs} ms`}
-                  items={menu} /> : null}
-              </span> : null}
+              <span className="wb-dashboard-card-tools">
+                {editable ? <>
+                  {onOpen && <CardAction label={t('dashboards.editPanel')} onClick={() => onOpen(panel)}><PencilIcon size={14} /></CardAction>}
+                  {onDuplicate && <CardAction label={t('dashboards.duplicatePanel')} onClick={() => onDuplicate(panel)}><CopyIcon size={14} /></CardAction>}
+                  {destinations.length === 1 ? <CardAction label={destinations[0].label} onClick={destinations[0].onSelect}>
+                    <FolderIcon size={14} />
+                  </CardAction> : destinations.length > 1 ? <Menu label={t('dashboards.moveToSection')} items={destinations}
+                    trigger={<button type="button" className="wb-dashboard-card-act" title={t('dashboards.moveToSection')}>
+                      <FolderIcon size={14} />
+                    </button>} /> : null}
+                  {onRemove && <CardAction label={t('dashboards.removePanel')} onClick={() => onRemove(panel)}><TrashIcon size={14} /></CardAction>}
+                </> : chromeOf ? <ReadingTools chrome={chromeOf} /> : null}
+              </span>
             </header>
             <div className="wb-dashboard-card-body" data-kind={shown.viz.kind}>
               {renderPanel(panel, (next) =>
@@ -215,4 +203,19 @@ export function DashboardGrid({
       })}
     </div>
   )
+}
+
+function ReadingTools({ chrome }: { chrome: ChartChrome }) {
+  const { t } = useI18n()
+  const refresh = t('workbench.chartRefresh')
+  const timing = chrome.elapsedMs === undefined ? refresh : `${refresh} · ${chrome.elapsedMs} ms`
+  return <>
+    {chrome.canRefresh && <CardAction label={timing} aria-label={refresh} onClick={chrome.refresh}
+      disabled={chrome.refreshing}><RefreshIcon size={14} /></CardAction>}
+    {chrome.hasSql && <CardAction label={t('workbench.chartSql')} aria-expanded={chrome.sqlOpen}
+      onClick={chrome.toggleSql}><CodeIcon size={15} /></CardAction>}
+    {chrome.copyPicture && <CardAction label={t('workbench.chartCopyImage')} onClick={chrome.copyPicture}>
+      <CopyIcon size={14} />
+    </CardAction>}
+  </>
 }

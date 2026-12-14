@@ -53,16 +53,30 @@
 .wb-dashboard-edit-tools,
 .wb-dashboard-save {
   display: flex;
-  flex-wrap: wrap;
+  min-width: 0;
   align-items: center;
-  gap: 0.375rem;
+  gap: 0.125rem;
 }
 
 .wb-dashboard-save { margin-inline-start: auto; }
 
+.wb-dashboard-edit-toolbar :is(.btn-icon, .icon-btn) {
+  width: var(--wb-control-height);
+  height: var(--wb-control-height);
+}
+
+.wb-edit-history {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.125rem;
+}
+
 .wb-dashboard-draft-label {
+  margin-inline-start: 0.5rem;
+  overflow: hidden;
   color: rgb(var(--text-secondary));
   font-size: var(--font-size-xs);
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -226,8 +240,75 @@
 }
 
 .wb-dashboard-card {
+  container: dashboard-card / inline-size;
   grid-column: var(--dashboard-card-column, auto);
   grid-row: var(--dashboard-card-row, auto);
+}
+
+.wb-dashboard-card-head {
+  position: relative;
+}
+
+.wb-dashboard-card:focus-visible {
+  outline: 2px solid rgb(var(--accent));
+  outline-offset: -2px;
+}
+
+.wb-dashboard-grid[data-dragging] .wb-dashboard-card-tools {
+  display: none;
+}
+
+.wb-dashboard-content .wb-dashboard-card-tools {
+  gap: 0.125rem;
+  max-width: 100%;
+}
+
+.wb-dashboard-content .wb-dashboard-card-tools:empty {
+  display: none;
+}
+
+@container dashboard-card (max-width: 15rem) {
+  .wb-dashboard-content .wb-dashboard-card-head {
+    flex-wrap: wrap;
+    gap: 0.125rem;
+  }
+
+  .wb-dashboard-content .wb-dashboard-card-title:not(:empty) {
+    flex-basis: 100%;
+  }
+
+  .wb-dashboard-content .wb-dashboard-card-tools {
+    flex-wrap: wrap;
+    margin-inline-start: auto;
+  }
+}
+
+@media (hover: hover) {
+  @container dashboard-card (max-width: 15rem) {
+    .wb-dashboard-card:not(:hover, :focus-within) .wb-dashboard-card-tools {
+      position: absolute;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .wb-dashboard-card:is(:hover, :focus-within) .wb-dashboard-card-title {
+      flex-basis: 0;
+    }
+  }
+}
+
+.wb-dashboard-tool-hint {
+  position: fixed;
+  z-index: var(--z-overlay);
+  padding: 0.25rem 0.5rem;
+  max-width: min(16rem, 100vw - 1rem);
+  overflow-wrap: anywhere;
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+  color: rgb(var(--surface-primary));
+  background: rgb(var(--text-primary));
+  border-radius: var(--theme-control-radius);
+  pointer-events: none;
 }
 
 .wb-dashboard-content .wb-dashboard-card-head {

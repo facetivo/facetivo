@@ -21,6 +21,25 @@ function Svg({ size = 16, children, ...rest }: IconProps) {
   )
 }
 
+export const SaveIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" />
+    <path d="M7 3v6h9V3M7 21v-8h10v8" />
+  </Svg>
+)
+
+export const UndoIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="m9 5-5 5 5 5M4 10h10a6 6 0 0 1 6 6v2" />
+  </Svg>
+)
+
+export const RedoIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="m15 5 5 5-5 5m5-5H10a6 6 0 0 0-6 6v2" />
+  </Svg>
+)
+
 export const InfoIcon = (props: IconProps) => (
   <Svg {...props}>
     <circle cx="12" cy="12" r="9" />

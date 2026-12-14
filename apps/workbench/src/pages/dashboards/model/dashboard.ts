@@ -34,6 +34,7 @@ import type { Localized } from '../../../chart-spec/model/text'
 export type FilterValues = Record<string, string[]>
 
 export const GRID = { columns: 12, rowHeight: 32, gap: 12 }
+export const PANEL_LIMIT = 60
 export const dashboardDraftQueryKey = (id: string) => ['dashboard-draft', id] as const
 export const dashboardEditorParams = { editor: 'dashboardEditor', panel: 'dashboardPanel', section: 'dashboardSection', mode: 'dashboardMode' } as const
 
@@ -166,7 +167,7 @@ function validFilter(value: unknown): value is DashboardFilter {
 type ExternalDashboardBody = Omit<DashboardBody, 'grid'> & Partial<Pick<DashboardBody, 'grid'>>
 
 export function isDashboardBody(value: unknown): value is ExternalDashboardBody {
-  if (!object(value) || !Array.isArray(value.panels) || value.panels.length > 60) return false
+  if (!object(value) || !Array.isArray(value.panels) || value.panels.length > PANEL_LIMIT) return false
   const grid = value.grid
   if (grid !== undefined && (!object(grid) || !integer(grid.columns, 1, 12) || !integer(grid.rowHeight, 16, 120) || !integer(grid.gap, 0, 48))) return false
   const columns = object(grid) && typeof grid.columns === 'number' ? grid.columns : GRID.columns
