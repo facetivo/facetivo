@@ -177,14 +177,14 @@ export function Table({
   const head = (slot: Slot, at: number) => {
     if (slot.type === 'change') {
       return (
-        <th key={`c${at}`} scope="col" data-num="">
+        <th key={`c${at}`} scope="col" data-num="" data-metric={headers[slot.column] ?? answer.columns[slot.column]}>
           {t(KIND_TEXT[slot.kind])}
         </th>
       )
     }
     if (slot.type === 'share') {
       return (
-        <th key={`s${at}`} scope="col" data-num="">
+        <th key={`s${at}`} scope="col" data-num="" data-metric={headers[slot.column] ?? answer.columns[slot.column]}>
           {t('dashboards.totalsShare')}
         </th>
       )

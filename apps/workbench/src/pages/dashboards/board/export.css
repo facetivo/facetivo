@@ -1,0 +1,101 @@
+.wb-dashboard-image {
+  position: fixed;
+  top: 0;
+  right: calc(100% + 1rem);
+  padding: 1.5rem;
+  background: rgb(var(--surface-primary));
+  color: rgb(var(--text-primary));
+  pointer-events: none;
+}
+
+.wb-image-heading,
+.wb-image-group {
+  overflow-wrap: anywhere;
+}
+
+.wb-image-heading {
+  margin-bottom: 1rem;
+}
+
+.wb-image-heading h1 {
+  font-size: 1.25rem;
+}
+
+.wb-image-group h2 {
+  font-size: 1rem;
+}
+
+.wb-dashboard-image .wb-dashboard-description,
+.wb-image-group p {
+  margin: 0.25rem 0 0;
+  white-space: pre-wrap;
+  color: rgb(var(--text-secondary));
+  font-size: 0.8125rem;
+}
+
+.wb-dashboard-image .wb-dashboard-grid {
+  grid-auto-rows: auto;
+}
+
+.wb-dashboard-image .wb-dashboard-grid[data-stacked] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.wb-dashboard-image .wb-dashboard-grid[data-stacked] .wb-dashboard-card {
+  grid-area: auto;
+}
+
+.wb-dashboard-image :is(.wb-dashboard-card-title, .wb-chart-legend-label, .wb-chart-number-value) {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.wb-dashboard-image :is(.wb-chart-legend, .wb-chart-legend-values, .wb-chart-legend-measures) {
+  flex-wrap: wrap;
+  max-width: 100%;
+  overflow: visible;
+}
+
+.wb-dashboard-image .wb-chart-legend button {
+  max-width: 100%;
+}
+
+.wb-dashboard-image :is(.wb-dashboard-card-body, .wb-chart, .wb-chart-stack, .wb-dashboard-card-body .wb-chart-scroll, .wb-chart-text) {
+  max-height: none;
+  overflow: visible;
+  clip-path: none;
+}
+
+.wb-dashboard-image :is(.wb-chart-table, .wb-chart-grid) :is(th, td, .wb-chart-sort) {
+  padding-inline: 0.25rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.wb-dashboard-image :is(.wb-chart-table, .wb-chart-grid) :is(th, tfoot td) {
+  position: static;
+}
+
+.wb-dashboard-image :is(.wb-chart-table, .wb-chart-grid):not([data-wrap-values]) :is(td[data-num], .wb-chart-index) {
+  white-space: nowrap;
+}
+
+.wb-dashboard-image :is(.wb-chart-table, .wb-chart-grid) {
+  width: 100%;
+  font-size: 0.75rem;
+}
+
+.wb-dashboard-image .wb-chart-scroll table + table {
+  margin-block-start: 1rem;
+}
+
+.wb-dashboard-image [data-wrap-values] :is(.wb-cell-text, .wb-change, .wb-cell-change) {
+  max-width: 100%;
+  flex-wrap: wrap;
+  white-space: normal;
+}
+
+.wb-dashboard-image .wb-chart-table .wb-chart-sort {
+  padding-inline: 0;
+}

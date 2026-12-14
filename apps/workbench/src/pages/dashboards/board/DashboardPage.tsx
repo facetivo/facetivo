@@ -41,7 +41,7 @@ import { GroupFilters } from './GroupFilters'
 import { PrometheusPanel } from './PrometheusPanel'
 import { useDashboardDatasets } from '../model/datasets'
 import { useDashboardDraft } from '../model/useDashboardDraft'
-import { captureBoard, saveHtml, savePdf, savePng } from './export'
+import { captureBoard, savePng, waitForBoard } from './export'
 import { clonePanelForBoard, readPanelClipboard, writePanelClipboard } from './panelClipboard'
 import DashboardsPanel from './DashboardsPanel'
 import VersionHistory from '../../../components/VersionHistory'
@@ -214,7 +214,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
   const [saving, setSaving] = useState(false)
   const [discardVersion, setDiscardVersion] = useState<number | null>(null)
   const [discardProblem, setDiscardProblem] = useState('')
-  const [exporting, setExporting] = useState<'' | 'png' | 'pdf' | 'html'>('')
+  const [exporting, setExporting] = useState(false)
   const [exportProblem, setExportProblem] = useState('')
   const version = useRef(0)
   const draftVersion = useRef(0)
@@ -278,6 +278,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
     setDiscardVersion(null)
     setDiscardProblem('')
     setHistoryOpen(false)
+    setExportProblem('')
     setSaveProblem('')
     setDeleteProblem('')
     hydrated.current = null
@@ -379,39 +380,28 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
 
   // The board as one file. The page is read from what is on screen, so the export carries the
   // current draft even before it is saved.
-  const exportBoard = async (format: 'png' | 'pdf' | 'html') => {
+  const exportBoard = async () => {
     const element = dashboardFlow.current
-    if (!element) return
-    setExporting(format)
+    if (!element || exporting) return
+    setExporting(true)
     setExportProblem('')
     try {
-      // A board still reading its answers is not the board somebody asked to export: wait for the
-      // panels to settle, but do not hold the export hostage to one that never answers.
-      const deadline = Date.now() + 15_000
-      while (element.querySelector('[data-reading]') && Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, 120))
+      const ready = await waitForBoard(element)
+      if (ready === 'detached' || dashboardFlow.current !== element || currentIdentity.current !== identity) return
+      if (ready !== 'ready') {
+        setExportProblem(t(ready === 'timeout' ? 'dashboards.exportWaiting' : 'dashboards.exportPanelFailed'))
+        return
       }
-      // A chart is loaded on demand: the answer can be here while its canvas is still arriving.
-      const drawDeadline = Date.now() + 5_000
-      while (
-        Date.now() < drawDeadline &&
-        [...element.querySelectorAll('.wb-chart-canvas')].some((host) => !host.querySelector('canvas') || !host.hasAttribute('data-drawn'))
-      ) {
-        await new Promise((resolve) => setTimeout(resolve, 80))
-      }
-      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-      await new Promise((resolve) => setTimeout(resolve, 250))
-      const title = visibleBoard?.name.trim() || 'dashboard'
-      const board = await captureBoard(element, visibleBoard?.name.trim() ?? '')
+      const title = element.dataset.title?.trim() || 'dashboard'
+      const board = await captureBoard(element, title)
+      if (dashboardFlow.current !== element || currentIdentity.current !== identity) return
       if (!board) throw new Error('The board could not be drawn.')
       const base = title.replace(/[\\/:*?"<>|]+/g, '-')
-      if (format === 'png') savePng(board, `${base}.png`)
-      else if (format === 'pdf') savePdf(board, `${base}.pdf`, element.scrollWidth)
-      else saveHtml(board, `${base}.html`, title)
+      await savePng(board, `${base}.png`)
     } catch {
-      setExportProblem(t('dashboards.exportFailed'))
+      if (currentIdentity.current === identity) setExportProblem(t('dashboards.exportFailed'))
     } finally {
-      setExporting('')
+      setExporting(false)
     }
   }
 
@@ -1033,12 +1023,6 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
       </div>)
   }
 
-  const exportItems = [
-    { label: t('dashboards.exportImage'), disabled: exporting !== '', onSelect: () => void exportBoard('png') },
-    { label: t('dashboards.exportPdf'), disabled: exporting !== '', onSelect: () => void exportBoard('pdf') },
-    { label: t('dashboards.exportHtml'), disabled: exporting !== '', onSelect: () => void exportBoard('html') },
-  ]
-
   const heading = (
     <div className="wb-dashboard-heading">
       {editingLayout ? <input
@@ -1056,12 +1040,9 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
         icon={<PencilIcon size={16} />} onClick={() => changeMode('edit')}>
         {t(dirty || shared ? 'dashboards.resumeDraft' : 'common.edit')}
       </Button> : null}
-      {!editingLayout ? <Menu
-        label={t(exporting ? 'dashboards.exporting' : 'dashboards.export')}
-        trigger={<Button size="sm" variant="ghost" loading={Boolean(exporting)}
-          iconLabel={t(exporting ? 'dashboards.exporting' : 'dashboards.export')} icon={<DownloadIcon size={16} />} />}
-        items={exportItems}
-      /> : null}
+      <Button size="sm" variant="ghost" loading={exporting}
+        iconLabel={t(exporting ? 'dashboards.exporting' : 'dashboards.exportImage')}
+        icon={<DownloadIcon size={16} />} onClick={() => void exportBoard()} />
       {readOnly && canAccessVersions ? <Button size="sm" variant="ghost" iconLabel={t('history.title')} icon={<ClockIcon size={16} />}
         onClick={() => setHistoryOpen(true)} /> : null}
       {readOnly ? <Button size="sm" variant="ghost" iconLabel={t('workbench.copyLink')} icon={<ShareIcon size={16} />}
@@ -1083,7 +1064,6 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
           { label: t('dashboards.menuSettings'), onSelect: () => setSettings({ description: draft.description, theme: draft.theme }) },
           ...(canAccessVersions ? [{ label: t('history.title'), icon: <ClockIcon size={15} />, onSelect: () => setHistoryOpen(true) }] : []),
           { label: t('dashboards.menuJson'), onSelect: () => setJsonOpen(true) },
-          ...(editingLayout ? exportItems : []),
           ...(canDelete ? [{ label: t('dashboards.menuDelete'), tone: 'danger' as const, onSelect: () => setConfirming(true) }] : []),
         ]}
       />}
@@ -1136,6 +1116,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
       href={unpublished && !fromExplore ? desktopEditHref : undefined}
       description={unpublished ? t('dashboards.unpublishedMobileEdit') : undefined} /> : null}
     {editToolbar}
+    {exportProblem ? <div className="wb-dashboard-inline-status" role="alert">{exportProblem}</div> : null}
     {previewRequested && !previewingDraft ? <div className="wb-dashboard-inline-status" role="status">
       {t('dashboards.previewUnavailable')}
     </div> : null}
@@ -1148,10 +1129,9 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
         sourceLabel="history.configuration" source={(item) => JSON.stringify({ name: item.name, description: item.description, body: item.body }, null, 2)}
         renderPreview={(item) => <DashboardVersionPreview version={item} />}
       /> : null}
-      <div className="wb-dashboard-flow" ref={dashboardFlow} data-editing={editingLayout || undefined}
+      <div className="wb-dashboard-flow" ref={dashboardFlow} data-title={visibleBoard?.name} data-editing={editingLayout || undefined}
         data-arranging={editingLayout && arranging || undefined} data-reading-phone={readOnly || undefined}>
       {!readOnly && panelNote ? <div className="wb-dashboard-inline-status" role="status">{panelNote}</div> : null}
-      {exportProblem ? <div className="wb-dashboard-inline-status" role="status">{exportProblem}</div> : null}
       {!readOnly && (conflict || saving) ? <div className="wb-dashboard-inline-status" role="status">
         {conflict ? <button type="button" className="wb-dashboard-reload" onClick={() => { if (dirty) setReloadOpen(true); else void reload() }}>{t('dashboards.conflict')}</button> : t('dashboards.saving')}
       </div> : null}

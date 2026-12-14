@@ -380,7 +380,7 @@ it('reads the saved dashboard on a phone without applying or clearing an existin
   expect(screen.queryByText('Draft description')).toBeNull()
   expect(screen.queryByRole('button', { name: 'common.edit' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'dashboards.saveDraft' })).toBeNull()
-  expect(screen.getByRole('button', { name: 'dashboards.export' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'dashboards.exportImage' })).toBeVisible()
   expect(screen.getByRole('button', { name: 'workbench.copyLink' })).toBeVisible()
   expect(dashboardDrafts.get('', board.id)?.name).toBe('Draft name')
 })

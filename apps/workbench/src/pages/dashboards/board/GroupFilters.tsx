@@ -106,7 +106,7 @@ export function GroupFilters({ section, home, editing, collapsed, values, onValu
       const setDefault = (value?: DashboardFilter['default']) =>
         onChange(filters.map((one) => one.id === filter.id ? { ...one, default: value } : one))
       return <div className="wb-group-filter" data-kind={filter.kind} key={filter.id}>
-        <button type="button" className="wb-group-filter-value" aria-haspopup="dialog"
+        <button type="button" className="wb-group-filter-value" data-active={Boolean(selection) || undefined} aria-haspopup="dialog"
           aria-label={`${nameOf(filter)} · ${summary}`} title={`${nameOf(filter)} · ${summary}`}
           onClick={() => { setSelected(filter); setInput(held) }}>
           <span>{nameOf(filter)}</span><strong>{summary}</strong>

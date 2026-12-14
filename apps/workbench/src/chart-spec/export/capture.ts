@@ -11,21 +11,6 @@ export const CARD_HIDDEN = [
   '.wb-chart-icon-button',
 ].join(',')
 
-/** The card-level controls plus the board's own editing furniture. */
-export const BOARD_HIDDEN = [
-  CARD_HIDDEN,
-  '.wb-dashboard-filter-add',
-  '.wb-dashboard-filter-newrow',
-  '.wb-dashboard-filter-row-drop',
-  '.wb-dashboard-filter-drop',
-  '.wb-group-filter-edit',
-  '.wb-dashboard-section-actions',
-  '.wb-dashboard-undo',
-  '.wb-dashboard-inline-status',
-  '.wb-dashboard-section-head .wb-dashboard-card-act',
-  '.wb-dashboard-empty-state > :is(p, button)',
-].join(',')
-
 export interface CaptureOptions {
   /** Elements removed from the clone before it is drawn. */
   hidden?: string

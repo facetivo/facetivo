@@ -74,7 +74,7 @@ export function PrometheusPanel({ panel, group, report }: {
       hasSql: false, sqlOpen: false, toggleSql: () => undefined,
     })
   }, [data, isFetching, refetch])
-  if (query.isPending) return <div className="panel-loading"><Spinner /></div>
+  if (query.isPending) return <div className="panel-loading" data-reading><Spinner /></div>
   if (query.isError) return <p className="field-error wb-prometheus-panel-error" role="alert">{errorText(query.error)}</p>
   return <PrometheusPanelResults outcomes={query.data} panel={panel} bare />
 }

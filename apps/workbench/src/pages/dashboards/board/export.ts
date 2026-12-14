@@ -1,94 +1,124 @@
-// One board, as one file: an image, a PDF or a self-contained HTML page.
-//
-// Export each group or standalone card at its on-screen position and size. The group contains
-// its own header, filters, and panels, so the export keeps their common border.
+import { CARD_HIDDEN, captureElement } from '../../../chart-spec/export/capture'
+import { fitImageTable } from './imageTable'
+import './export.css'
 
-import { BOARD_HIDDEN, captureElement } from '../../../chart-spec/export/capture'
+const PARTS = '.wb-image-heading, .wb-image-group, .wb-dashboard-card, .wb-dashboard-section-empty, .wb-dashboard-empty-state'
 
-const PIECES = [
-  '.wb-dashboard-description',
-  '.wb-dashboard-flow > .field-hint',
-  '.wb-dashboard-filters',
-  '.wb-dashboard-drill',
-  '.wb-dashboard-empty-state',
-  '.wb-dashboard-section',
-  '.wb-dashboard-section-rule',
-  '.wb-dashboard-card',
-].join(',')
+function pending(flow: HTMLElement) {
+  return Boolean(flow.querySelector('[data-reading]')) ||
+    [...flow.querySelectorAll('.wb-chart-canvas')].some((host) =>
+      !host.querySelector('.wb-chart-legend-empty') && (!host.hasAttribute('data-drawn') || !host.querySelector('canvas')))
+}
 
-const STRIP = ['data-editing', 'data-filter-config', 'data-active', 'data-drop', 'data-open', 'data-dragging']
-
-/** The band above the board that names it: a file passed around has no page title to sit under. */
-const TITLE_BAND = 56
-
-/** The board as a canvas, at twice the page's resolution where the board is small enough. */
-export async function captureBoard(element: HTMLElement, title = ''): Promise<HTMLCanvasElement | null> {
-  const origin = element.getBoundingClientRect()
-  const found = [...element.querySelectorAll<HTMLElement>(PIECES)]
-  // A piece inside another piece is drawn by its parent; anything the export hides is skipped.
-  const pieces = found.filter(
-    (one) => !found.some((other) => other !== one && other.contains(one)) && !one.closest(BOARD_HIDDEN),
-  )
-  const width = Math.ceil(element.scrollWidth || origin.width)
-  // The picture ends where the content does, not where a tall window happens to end.
-  const bottom = pieces.reduce((low, one) => {
-    const rect = one.getBoundingClientRect()
-    return rect.height > 0 ? Math.max(low, rect.bottom - origin.top + element.scrollTop) : low
-  }, 0)
-  const band = title ? TITLE_BAND : 0
-  const height = Math.ceil(Math.min(element.scrollHeight || origin.height, bottom + 24)) + band
-  if (width < 1 || height <= band) return null
-
-  const scale = Math.min(2, 16000 / width, 16000 / height)
-  const out = document.createElement('canvas')
-  out.width = Math.max(1, Math.round(width * scale))
-  out.height = Math.max(1, Math.round(height * scale))
-  const ctx = out.getContext('2d')
-  if (!ctx) return null
-  ctx.scale(scale, scale)
-  const page = getComputedStyle(element).backgroundColor
-  ctx.fillStyle = page === 'rgba(0, 0, 0, 0)' ? '#ffffff' : page
-  ctx.fillRect(0, 0, width, height)
-
-  if (title) {
-    // The name starts where the content does, so it lines up with the filter bar and the cards.
-    const left = pieces.reduce(
-      (low, one) => Math.min(low, one.getBoundingClientRect().left - origin.left + element.scrollLeft),
-      Number.POSITIVE_INFINITY,
-    )
-    const x = Number.isFinite(left) ? Math.max(0, left) : 16
-    const style = getComputedStyle(element)
-    ctx.fillStyle = style.color || '#111827'
-    ctx.font = `600 20px ${style.fontFamily || 'system-ui, -apple-system, "Segoe UI", sans-serif'}`
-    ctx.textBaseline = 'middle'
-    const room = width - x * 2
-    let text = title
-    while (text.length > 1 && ctx.measureText(text).width > room) text = text.slice(0, -1)
-    ctx.fillText(text === title ? title : `${text.slice(0, -1)}…`, x, band / 2 + 4)
+/** A refresh can leave the previous answer on screen until its replacement arrives. */
+export async function waitForBoard(flow: HTMLElement) {
+  const deadline = Date.now() + 15_000
+  while (flow.isConnected && pending(flow)) {
+    if (Date.now() >= deadline) return 'timeout'
+    await new Promise((resolve) => setTimeout(resolve, 100))
   }
+  if (!flow.isConnected) return 'detached'
+  flow.querySelectorAll('canvas').forEach((canvas) => canvas.dispatchEvent(new CustomEvent('wb:capture', { bubbles: true })))
+  await document.fonts?.ready
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  if (!flow.isConnected) return 'detached'
+  if (pending(flow)) return 'timeout'
+  return flow.querySelector('.wb-chart-bad, .wb-prometheus-panel-error') ? 'failed' : 'ready'
+}
 
-  for (const piece of pieces) {
-    const rect = piece.getBoundingClientRect()
-    if (rect.width < 1 || rect.height < 1) continue
-    const picture = await captureElement(piece, {
-      hidden: BOARD_HIDDEN,
-      hideCanvases: true,
-      paintCanvases: true,
-      clipCanvases: true,
-      stripAttributes: STRIP,
-      fitRect: true,
-      transparent: true,
-    })
-    if (!picture) continue
-    ctx.drawImage(
-      picture,
-      rect.left - origin.left + element.scrollLeft,
-      rect.top - origin.top + element.scrollTop + band,
-      rect.width,
-      rect.height,
-    )
+/** Build an inert copy of the rendered board. Removing controls on the real board
+ *  changes the available chart size and would disturb the user's scroll position. */
+function snapshot(flow: HTMLElement, title: string) {
+  const page = document.createElement('div')
+  page.inert = true
+  page.className = 'wb-dashboard-content wb-dashboard-image'
+  const header = document.createElement('header')
+  header.className = 'wb-image-heading'
+  const heading = document.createElement('h1')
+  heading.textContent = title
+  header.append(heading)
+  const description = flow.querySelector('.wb-dashboard-description')
+  if (description) header.append(description.cloneNode(true))
+  page.append(header)
+  const source = flow.querySelector<HTMLElement>('.wb-dashboard-board, .wb-dashboard-empty-state')
+  if (!source) return
+  const board = source.cloneNode(true) as HTMLElement
+  const first = source.querySelector('.wb-dashboard-grid, .wb-dashboard-section') ?? source
+  const width = first.getBoundingClientRect().width
+  page.style.width = `${Math.max(320, Math.ceil(width)) + 48}px`
+  page.append(board)
+  const originals = source.querySelectorAll('canvas')
+  board.querySelectorAll('canvas').forEach((canvas, index) => {
+    const live = originals[index]
+    if (live.width && live.height) canvas.getContext('2d')?.drawImage(live, 0, 0)
+  })
+  const grids = source.querySelectorAll<HTMLElement>('.wb-dashboard-grid')
+  board.querySelectorAll<HTMLElement>('.wb-dashboard-grid').forEach((grid, index) => {
+    const live = grids[index]
+    grid.removeAttribute('data-editable')
+    if (getComputedStyle(live).gridTemplateColumns.trim().split(/\s+/).length === 1) grid.dataset.stacked = ''
+  })
+  const cards = source.querySelectorAll<HTMLElement>('.wb-dashboard-card')
+  board.querySelectorAll<HTMLElement>('.wb-dashboard-card').forEach((card, index) => {
+    const live = cards[index]
+    card.style.minHeight = `${live.offsetHeight}px`
+    const frame = card.querySelector<HTMLElement>('.wb-chart-frame')
+    const plot = live.querySelector<HTMLElement>('.wb-chart-frame')
+    if (plot && frame) frame.style.minHeight = `${plot.offsetHeight}px`
+  })
+  board.querySelectorAll('.wb-dashboard-section-head').forEach((head) => {
+    const group = document.createElement('header')
+    group.className = 'wb-image-group'
+    const name = document.createElement('h2')
+    name.textContent = head.querySelector('.wb-dashboard-section-title')?.textContent ?? ''
+    group.append(name)
+    const filters = [...head.querySelectorAll('.wb-group-filter-value[data-active]')].map((filter) => filter.getAttribute('aria-label'))
+    if (filters.length) {
+      const summary = document.createElement('p')
+      summary.textContent = filters.join('   /   ')
+      group.append(summary)
+    }
+    head.replaceWith(group)
+  })
+  board.querySelectorAll(CARD_HIDDEN + ', .wb-chart-pager button, .wb-chart-sort-arrow, .wb-dashboard-empty-state button').forEach((node) => node.remove())
+  board.querySelectorAll('[id]').forEach((node) => node.removeAttribute('id'))
+  return page
+}
+
+/** Paint one card at a time. The full PNG may be taller than the viewport or a single SVG. */
+export async function captureBoard(flow: HTMLElement, title: string): Promise<HTMLCanvasElement | null> {
+  const page = snapshot(flow, title)
+  if (!page) return null
+  document.body.append(page)
+  try {
+    page.querySelectorAll<HTMLTableElement>('.wb-chart-scroll > table').forEach(fitImageTable)
+    const origin = page.getBoundingClientRect()
+    const width = Math.ceil(origin.width)
+    const height = Math.ceil(origin.height)
+    if (width < 1 || height < 1) return null
+    const scale = Math.min(2, 16000 / width, 16000 / height, Math.sqrt(32_000_000 / (width * height)))
+    const out = document.createElement('canvas')
+    out.width = Math.max(1, Math.round(width * scale))
+    out.height = Math.max(1, Math.round(height * scale))
+    const context = out.getContext('2d')
+    if (!context) return null
+    context.scale(scale, scale)
+    context.fillStyle = getComputedStyle(page).backgroundColor
+    context.fillRect(0, 0, width, height)
+    for (const part of page.querySelectorAll<HTMLElement>(PARTS)) {
+      const rect = part.getBoundingClientRect()
+      if (!rect.width || !rect.height) continue
+      const image = await captureElement(part, {
+        hideCanvases: true, paintCanvases: true, clipCanvases: true, fitRect: true, transparent: true,
+      })
+      if (!image) return null
+      context.drawImage(image, rect.left - origin.left, rect.top - origin.top, rect.width, rect.height)
+      image.width = 0
+    }
+    return out
+  } finally {
+    page.remove()
   }
-  return out
 }
 
 function download(blob: Blob, name: string): void {
@@ -100,64 +130,8 @@ function download(blob: Blob, name: string): void {
   URL.revokeObjectURL(url)
 }
 
-export function savePng(board: HTMLCanvasElement, name: string): void {
-  board.toBlob((blob) => {
-    if (blob) download(blob, name)
-  }, 'image/png')
-}
-
-export function saveHtml(board: HTMLCanvasElement, name: string, title: string): void {
-  const image = board.toDataURL('image/png')
-  const html = `<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
-<style>body{margin:0;padding:24px;background:#f3f4f6;font:14px system-ui,-apple-system,"Segoe UI",sans-serif;color:#111827}img{display:block;max-width:100%;height:auto;background:#fff;border-radius:12px;box-shadow:0 1px 3px rgb(0 0 0 / 12%)}</style>
-</head><body><img src="${image}" alt="${escapeHtml(title)}"></body></html>`
-  download(new Blob([html], { type: 'text/html;charset=utf-8' }), name)
-}
-
-export function savePdf(board: HTMLCanvasElement, name: string, cssWidth: number): void {
-  // The page follows the picture's own proportions: it may carry a title band and end before the
-  // board's scroll height, so the board's size is not the picture's.
-  const cssHeight = (cssWidth * board.height) / board.width
-  // A PDF page sized to the picture, with the picture as one JPEG — a board is read whole, not
-  // paginated, and every viewer can print a single page that is as large as the board.
-  const image = board.toDataURL('image/jpeg', 0.92)
-  const binary = atob(image.split(',')[1])
-  const bytes = new Uint8Array(binary.length)
-  for (let at = 0; at < binary.length; at += 1) bytes[at] = binary.charCodeAt(at)
-  const width = Math.max(1, Math.round(cssWidth * 0.75))
-  const height = Math.max(1, Math.round(cssHeight * 0.75))
-  const content = `q\n${width} 0 0 ${height} 0 0 cm\n/Im0 Do\nQ\n`
-  const encoder = new TextEncoder()
-  const chunks: Uint8Array[] = []
-  const offsets: number[] = []
-  let length = 0
-  const push = (part: string | Uint8Array) => {
-    const data = typeof part === 'string' ? encoder.encode(part) : part
-    chunks.push(data)
-    length += data.length
-  }
-  const object = (id: number, body: string) => {
-    offsets[id] = length
-    push(`${id} 0 obj\n${body}\nendobj\n`)
-  }
-  push('%PDF-1.4\n')
-  object(1, '<< /Type /Catalog /Pages 2 0 R >>')
-  object(2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>')
-  object(
-    3,
-    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>`,
-  )
-  offsets[4] = length
-  push(`4 0 obj\n<< /Type /XObject /Subtype /Image /Width ${board.width} /Height ${board.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${bytes.length} >>\nstream\n`)
-  push(bytes)
-  push('\nendstream\nendobj\n')
-  object(5, `<< /Length ${content.length} >>\nstream\n${content}endstream`)
-  const xref = length
-  push(`xref\n0 6\n0000000000 65535 f \n${[1, 2, 3, 4, 5].map((id) => `${String(offsets[id]).padStart(10, '0')} 00000 n \n`).join('')}`)
-  push(`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`)
-  download(new Blob(chunks as unknown as BlobPart[], { type: 'application/pdf' }), name)
-}
-
-function escapeHtml(text: string): string {
-  return text.replace(/[&<>"']/g, (one) => `&#${one.charCodeAt(0)};`)
+export async function savePng(board: HTMLCanvasElement, name: string) {
+  const image = await new Promise<Blob | null>((resolve) => board.toBlob(resolve, 'image/png'))
+  if (!image) throw new Error('Could not encode the dashboard')
+  download(image, name)
 }
