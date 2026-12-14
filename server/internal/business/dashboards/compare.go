@@ -147,6 +147,31 @@ func readComparisonMoment(value any, loc *time.Location, storage queryplan.Momen
 	return time.Time{}, false, false
 }
 
+// Drivers can return a date or an unzoned wall time as midnight with the
+// connection's offset. Converting it to UTC before shifting may turn the first
+// of March into the last day of February. Preserve those calendar components.
+func readBucketMoment(value any, loc *time.Location, storage queryplan.Moment) (time.Time, bool) {
+	if storage.DataType == datasource.TypeDate ||
+		(storage.DataType == datasource.TypeDateTime && storage.Zone == "" && storage.Target == "") {
+		var at time.Time
+		switch v := value.(type) {
+		case time.Time:
+			at = v
+		case *time.Time:
+			if v != nil {
+				at = *v
+			}
+		case string:
+			at, _ = time.Parse(time.RFC3339Nano, v)
+		}
+		if !at.IsZero() {
+			return time.Date(at.Year(), at.Month(), at.Day(), at.Hour(), at.Minute(), at.Second(), at.Nanosecond(), loc), true
+		}
+	}
+	at, _, ok := readComparisonMoment(value, loc, storage)
+	return at, ok
+}
+
 // currentSpan reads the period the panel is showing off the conditions on its time column: a
 // board's date filter, a panel's own span, a moving `last` window. The two ends are read
 // independently and take the intersection, preserving the inclusion of an exact timestamp.
@@ -382,7 +407,7 @@ func align(current, previous *domain.QueryResult, keys []string, timeKey string,
 			if at < 0 || at >= len(row) {
 				return "", false
 			}
-			moment, _, ok := readComparisonMoment(row[at], loc, storage)
+			moment, ok := readBucketMoment(row[at], loc, storage)
 			if !ok {
 				return "", false
 			}
@@ -446,6 +471,7 @@ func (s *Service) compareStructuredPanel(ctx context.Context, actor *domain.User
 		if column, _, ok := filterableField(decl, field); ok {
 			storage = queryplan.MomentOf(column)
 			storage.Zone = column.TimeZone()
+			storage.Target = panel.TimeZone
 			if zone == "" {
 				zone = storage.Zone
 			}

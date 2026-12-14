@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
+	"github.com/facetivo/facetivo/server/internal/platform/datasource"
 	"github.com/facetivo/facetivo/server/internal/platform/queryplan"
 )
 
@@ -183,6 +184,29 @@ func TestAStatementIsNarrowedOnItsOwnAnswer(t *testing.T) {
 	}
 	if strings.Contains(wrapStatement("select 1", `a"b`, span{from: day("2026-01-01"), to: day("2026-01-02"), dateOnly: true}), `"a"b"`) {
 		t.Fatal("a quote in a column name was not doubled")
+	}
+}
+
+func TestComparisonUsesCalendarDatesAcrossMonthEnds(t *testing.T) {
+	clock := time.FixedZone("db", 8*3600)
+	march := time.Date(2028, 3, 1, 0, 0, 0, 0, clock)
+	before := &domain.QueryResult{Columns: []string{"period", "sales"}, Rows: [][]any{
+		{"2028-02-01T00:00:00+08:00", 14}, {"2028-03-01T00:00:00+08:00", 21},
+	}}
+	for _, kind := range []string{datasource.TypeDate, datasource.TypeDateTime} {
+		current := &domain.QueryResult{Columns: before.Columns, Rows: [][]any{
+			{march, 21}, {"2028-04-01T00:00:00+08:00", 22},
+		}}
+		earlier := align(current, before, nil, "period", func(at time.Time) time.Time {
+			return shiftGrain(at, "month", -1)
+		}, time.UTC, queryplan.Moment{DataType: kind})
+		if earlier[0] == nil || earlier[0][1] != 14 || earlier[1] == nil || earlier[1][1] != 21 {
+			t.Fatalf("%s lost calendar months: %v", kind, earlier)
+		}
+	}
+	instant, ok := readBucketMoment(&march, time.UTC, queryplan.Moment{DataType: datasource.TypeInstant})
+	if !ok || !instant.Equal(march) || instant.Hour() != 16 || instant.Day() != 29 {
+		t.Fatalf("lost the instant's offset: %v", instant)
 	}
 }
 

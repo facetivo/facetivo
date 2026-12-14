@@ -178,27 +178,33 @@ export function cell(value: unknown): string {
 // An axis label is read at a glance and there is no room for it. A date arrives as a whole
 // timestamp — the time is midnight when the column is a date, and the zone is the same for every
 // point — so the part that never changes is dropped.
-export function label(value: unknown): string {
+export function label(value: unknown, grain?: string): string {
   const text = cell(value)
+  if (/^\d{4}-\d\d-\d\d(?:[T ]|$)/.test(text)) {
+    if (grain === 'day' || grain === 'week') return text.slice(0, 10)
+    if (grain === 'year') return text.slice(0, 4)
+    if (grain === 'quarter') return `${text.slice(0, 4)} Q${Math.ceil(Number(text.slice(5, 7)) / 3)}`
+    if (grain === 'month') return text.slice(0, 7)
+  }
   const stamp = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/.exec(text)
   if (!stamp) return text
-  const midnight = stamp[2] === '00:00' && /^\d{4}-\d{2}-\d{2}[T ]00:00(:00)?(\.0+)?Z?$/.test(text)
-  return midnight ? stamp[1] : `${stamp[1]} ${stamp[2]}`
+  const midnight = stamp[2] === '00:00' && /^\d{4}-\d{2}-\d{2}[T ]00:00(:00)?(\.0+)?(Z|[+-]\d\d:\d\d)?$/.test(text)
+  return midnight && !['hour', 'minute', 'second'].includes(grain ?? '') ? stamp[1] : `${stamp[1]} ${stamp[2]}`
 }
 
 /** Use the full value when shortening time labels would merge distinct chart categories. */
-export function categoryLabels(values: unknown[]): (value: unknown) => string {
+export function categoryLabels(values: unknown[], grain?: string): (value: unknown) => string {
   const firstByLabel = new Map<string, string>()
   const ambiguous = new Set<string>()
   for (const value of values) {
     const raw = cell(value)
-    const short = label(raw)
+    const short = label(raw, grain)
     const first = firstByLabel.get(short)
     if (first === undefined) firstByLabel.set(short, raw)
     else if (first !== raw) ambiguous.add(short)
   }
   return (value) => {
-    const short = label(value)
+    const short = label(value, grain)
     return ambiguous.has(short) ? cell(value) : short
   }
 }

@@ -2,9 +2,10 @@ import { useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import { Button } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import type { MessageKey } from '@console/i18n'
-import type { DatasetAnswer, PanelCompareAnswer, PanelTone } from '@console/types'
-import type { ChartViz, PanelFormat } from '../model/spec'
-import { change, figure, formatFor, pointsText } from '../model/format'
+import type { DatasetAnswer, DatasetShape, PanelCompareAnswer, PanelTone } from '@console/types'
+import type { ChartPanel, ChartViz, PanelFormat } from '../model/spec'
+import { calendarGrain } from '../model/field'
+import { categoryLabels, change, figure, formatFor, pointsText } from '../model/format'
 import { tableHeadProps } from '../model/header'
 import { lookColumn, ruleFor, type CellLook } from '../model/conditional'
 import { changesAt, compareActive, comparedColumns, pointsScale, type Change } from '../model/compare'
@@ -45,6 +46,8 @@ type Slot =
  */
 export function Table({
   answer,
+  question,
+  shape,
   headers,
   format,
   locale,
@@ -53,6 +56,8 @@ export function Table({
   withRowIndex = true,
 }: {
   answer: DatasetAnswer
+  question?: ChartPanel['question']
+  shape?: DatasetShape
   headers: string[]
   /** How this panel writes its numbers: shortening and unit belong to the panel, not the column. */
   format?: PanelFormat
@@ -74,6 +79,10 @@ export function Table({
   const width = answer.columns.length
 
   const numericAt = useMemo(() => numericColumns(answer.rows, width), [answer.rows, width])
+  const dates = useMemo(() => answer.columns.map((key, index) => {
+    const grain = calendarGrain(question?.select.find((one) => one.key === key)?.expr, shape)
+    return grain && categoryLabels(answer.rows.map((row) => row[index]), grain)
+  }), [answer, question, shape])
   const looks = useMemo(
     () =>
       answer.columns.map((key, column) =>
@@ -158,6 +167,8 @@ export function Table({
   const rightAligned = (column: number) => alignOf(column) === 'right'
   const valueText = (value: unknown, column: number) => {
     if (value === null || value === undefined || value === '') return blank
+    const date = dates[column]
+    if (date) return date(value)
     return figure(value, formatFor(answer.columns[column], { viz, format }), reading)
   }
   // The row the totals are named in: the first column that is not a number.

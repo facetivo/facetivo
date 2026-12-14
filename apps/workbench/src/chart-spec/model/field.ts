@@ -90,6 +90,15 @@ export function dimensionFieldOf(expr: DatasetQueryModel | undefined): { path: s
   if (field && grain.kind === 'literal' && grain.type === 'text' && grain.value) return { path: field, grain: grain.value }
 }
 
+/** Keep timestamp precision for unbucketed instants. SQL drivers can return
+ * both calendar dates and the start of a time bucket as midnight timestamps. */
+export function calendarGrain(expr?: DatasetQueryModel, shape?: DatasetShape): string | undefined {
+  const field = dimensionFieldOf(expr)
+  if (!field) return
+  if (field.grain) return ['year', 'quarter', 'month', 'week', 'day'].includes(field.grain) ? 'day' : field.grain
+  return describeField(shape, field.path).at(-1)?.column.type === 'date' ? 'day' : undefined
+}
+
 export function describeField(shape: DatasetShape | undefined, path: string) {
   const parts = pathParts(path)
   const steps: { column: DatasetColumnShape; key?: MapKey; element?: boolean }[] = []

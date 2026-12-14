@@ -9,6 +9,7 @@ import { Modal } from '@console/components/ui'
 import { ApiError, workbenchApi as api } from '@console/lib/api'
 import type { DatasetAnswer, DatasetShape, PanelCompareAnswer, PanelFilter, QueryFilter } from '@console/types'
 import { categoryLabels, change, figure, formatFor, pointsText } from '../model/format'
+import { dimensionFieldOf } from '../model/field'
 import { Number as NumberView } from './Number'
 import { Cell, ChangeText, KIND_TEXT, scaleVars, Table, TOTALS_TEXT } from './Table'
 import type { ChartPanel, ChartViz, PanelFormat } from '../model/spec'
@@ -500,6 +501,7 @@ export default function ChartCard({
       {failed ? <p className="wb-chart-note wb-chart-bad">{reason(failure, fieldText)}</p> : null}
       {visibleAnswer && headers ? (
         <Body
+          shape={shape}
           panel={panel}
           answer={visibleAnswer}
           headers={headers}
@@ -621,6 +623,7 @@ function reason(error: unknown, fieldText: (error: unknown) => Record<string, st
 // drawn. Both are the panel's answer, so both are decided here.
 function Body({
   panel,
+  shape,
   answer,
   headers,
   compare,
@@ -635,6 +638,7 @@ function Body({
   headers: string[]
   compare: PanelCompareAnswer | null
   filtered: boolean
+  shape?: DatasetShape
   captionless: boolean
   showRowIndex: boolean
   locale: string
@@ -660,6 +664,8 @@ function Body({
 
   const tableOf = () => (
     <Table
+      shape={shape}
+      question={panel.question}
       answer={answer}
       headers={headers}
       format={panel.format}
@@ -826,7 +832,8 @@ function read(
   const labelColumn = (column: number) => {
     const existing = labelsByColumn.get(column)
     if (existing) return existing
-    const label = categoryLabels(answer.rows.map((row) => row[column]))
+    const selection = panel.question?.select.find((one) => one.key === answer.columns[column])
+    const label = categoryLabels(answer.rows.map((row) => row[column]), dimensionFieldOf(selection?.expr)?.grain)
     labelsByColumn.set(column, label)
     return label
   }
