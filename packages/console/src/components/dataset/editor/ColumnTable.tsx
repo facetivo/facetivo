@@ -8,6 +8,7 @@ import type { DatasetColumn } from '@console/types'
 import { DatasetFieldContent } from './DatasetFieldContent'
 import { epochUnits, childFieldPath, fieldPath, fieldType, fieldRoleLabels, fieldTypeLabels, fieldUsageLabels, formatExtras, schemaChildren, timeEncoding, timeFormat } from '../fields/fieldMetadata'
 import { FieldTreeName, fieldNodeMatches, fieldTypeLabel } from '../fields/DatasetFieldTree'
+import { acceptsCatalogColumn, FieldCatalogKindMenu, type FieldCatalogKind } from '../fields/FieldCatalogFilter'
 import { ZonePicker } from './ZonePicker'
 import { nameProblem, timeProblem } from '../../../lib/validation'
 import './column-table.css'
@@ -140,14 +141,19 @@ export function ColumnTable({
   const [selection, setSelection] = useState<{ id: string; focus: boolean } | null>(null)
   const [openBranches, setOpenBranches] = useState<Set<string>>(() => new Set())
   const [search, setSearch] = useState('')
+  const [kind, setKind] = useState<FieldCatalogKind>('all')
   const [searchBranches, setSearchBranches] = useState<Record<string, boolean>>({})
   const rows = treeRows(columns)
   const term = search.trim().toLocaleLowerCase(locale)
+  const filtering = Boolean(term || kind !== 'all')
   const matches = new Set<string>()
   const matchingChildren = new Set<string>()
   for (let index = rows.length - 1; index >= 0; index--) {
     const row = rows[index]
-    if (matches.has(row.id) || fieldNodeMatches(row, term, defaultLocale, locale, t)) {
+    const accepted = acceptsCatalogColumn(row, kind) || !row.schema && !isMap(row.column.dataType) &&
+      (kind === 'temporal' ? isMomentType(row.column.dataType) : kind === 'filterable' ? row.column.dimension || row.column.temporal
+        : (kind === 'dimension' || kind === 'aggregatable') && row.column.temporal)
+    if (matches.has(row.id) || accepted && fieldNodeMatches(row, term, defaultLocale, locale, t)) {
       matches.add(row.id)
       if (row.parent) {
         matches.add(row.parent)
@@ -155,7 +161,7 @@ export function ColumnTable({
       }
     }
   }
-  const isExpanded = (id: string) => term ? searchBranches[id] ?? matchingChildren.has(id) : openBranches.has(id)
+  const isExpanded = (id: string) => filtering ? searchBranches[id] ?? matchingChildren.has(id) : openBranches.has(id)
   const visible = new Set<string>()
   const displayedRows = rows.filter(row => {
     if (!matches.has(row.id) || row.parent && (!visible.has(row.parent) || !isExpanded(row.parent))) return false
@@ -169,7 +175,7 @@ export function ColumnTable({
   }
 
   function toggleBranch(id: string) {
-    if (term) {
+    if (filtering) {
       setSearchBranches(previous => ({ ...previous, [id]: !isExpanded(id) }))
       return
     }
@@ -200,11 +206,13 @@ export function ColumnTable({
 
   return <>
       <div className="dataset-toolbar">
-        {columns.length ? <Input className="column-search" aria-label={t('datasets.content.searchFields')}
+        {columns.length ? <div className="column-filters"><Input className="column-search" aria-label={t('datasets.content.searchFields')}
           placeholder={t('datasets.content.searchFields')} value={search} onChange={event => {
             setSearch(event.target.value)
             setSearchBranches({})
-          }} /> : <span className="muted">{hint ?? t('datasets.readHint')}</span>}
+          }} />
+          <FieldCatalogKindMenu columnsOnly kind={kind} onKind={(next) => { setKind(next); setSearchBranches({}) }} />
+        </div> : <span className="muted">{hint ?? t('datasets.readHint')}</span>}
         <span className="dataset-toolbar-actions">
           {/* Nothing to read from: a hint of its own means the columns come from somewhere else. */}
           {hint === undefined ? (
@@ -234,7 +242,7 @@ export function ColumnTable({
             <th scope="col" aria-label={t('common.actions')} />
           </tr></thead>
           <tbody>
-            {term && !displayedRows.length ? <tr><td colSpan={7}>{t('common.nothingMatches')}</td></tr> : null}
+            {filtering && !displayedRows.length ? <tr><td colSpan={7}>{t('common.nothingMatches')}</td></tr> : null}
             {displayedRows.map((row) => {
               const { id, column, path, role, steps } = row
               const rowName = role ? t(fieldRoleLabels[role]) : column.name || t('datasets.addCalculated')
@@ -260,6 +268,7 @@ export function ColumnTable({
         </table>
         <button type="button" className="table-add" disabled={disabled} onClick={() => {
           setSearch('')
+          setKind('all')
           setSelection({ id: String(columns.length), focus: true })
           onAdd()
         }}>

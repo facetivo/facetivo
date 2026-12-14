@@ -111,7 +111,7 @@ export interface DatasetFieldNode {
   children: DatasetFieldNode[]
 }
 
-export function fieldDeclaresUsage({ column, role }: DatasetFieldNode, usage: keyof typeof fieldUsageLabels) {
+export function fieldDeclaresUsage({ column, role }: Pick<DatasetFieldNode, 'column' | 'role'>, usage: keyof typeof fieldUsageLabels) {
   return role !== 'key' && column[usage]
 }
 

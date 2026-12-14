@@ -231,3 +231,23 @@
   color: var(--cui-color-accent);
   background: var(--cui-color-background-secondary);
 }
+
+.dataset-column-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  max-width: 11rem;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--cui-color-stroke-default);
+  border-radius: var(--cui-radii-sm);
+  color: var(--cui-color-accent);
+  background: var(--cui-color-background-secondary);
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+.dataset-column-filter span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

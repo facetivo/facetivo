@@ -2319,6 +2319,8 @@ export const zh: Record<MessageKey, string> = {
   'datasets.measureExpression': '表达式',
   'datasets.dataDefinitions': '数据口径',
   'datasets.dataDefinitionMetric': '指标',
+  'datasets.unlabeled': '未设显示名',
+  'datasets.removeFieldFilter': '清除“{name}”筛选',
   'datasets.dataDefinitionFilter': '筛选',
   'datasets.dataDefinitionNew': '新建口径',
   'datasets.dataDefinitionEdit': '编辑口径',

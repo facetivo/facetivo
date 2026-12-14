@@ -149,6 +149,27 @@ describe('dataset editing permissions and saving', () => {
     }, expect.any(AbortSignal))
   })
 
+  it('filters a nested schema by purpose and text and clears both filters before adding a calculated field', async () => {
+    const user = userEvent.setup()
+    const fixture = { ...dataset, kind: 'virtual' as const, dataSourceId: 'warehouse', statement: 'SELECT payload FROM orders',
+      columns: [{ ...column, name: 'payload', dataType: 'struct', aggregatable: false, fields: [
+        { ...column, name: 'amount' }, { ...column, name: 'raw', aggregatable: false },
+      ] }, { ...column, name: 'qty', labels: { en: 'Quantity' } }] }
+    mocks.api.dataset.mockResolvedValue({ dataset: fixture })
+    mount({ dataset: fixture })
+    await user.click(await screen.findByRole('tab', { name: /datasets.tabColumns/ }))
+    await user.click(await screen.findByRole('button', { name: /sql.fieldKind/ }))
+    await user.click(screen.getByRole('menuitemradio', { name: 'datasets.flagAggregatable' }))
+    const table = within(screen.getByRole('table'))
+    expect(table.getByText('amount')).toBeVisible()
+    expect(table.queryByText('raw')).toBeNull()
+    await user.type(screen.getByLabelText('datasets.content.searchFields'), 'qty')
+    expect(table.queryByText('amount')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'datasets.addCalculated' }))
+    expect(await screen.findByRole('dialog', { name: 'datasets.addCalculated' })).toBeVisible()
+    expect(screen.queryByText('datasets.removeFieldFilter')).toBeNull()
+  })
+
   it('publishes Aggregate only from Access', async () => {
     const user = userEvent.setup()
     mount()

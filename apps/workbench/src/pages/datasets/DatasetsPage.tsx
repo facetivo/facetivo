@@ -18,6 +18,7 @@ import { datasetFieldNodes, fieldDescription, fieldDisplayName, type DatasetFiel
 import { DatasetFieldReference, FieldPathCopy } from '@console/components/dataset/fields/DatasetFieldReference'
 import { DatasetFieldDrawer, DatasetFieldEmpty, DatasetFieldEntry, DatasetFieldTree } from '@console/components/dataset/fields/DatasetFieldTree'
 import { DatasetDefinitions } from './DatasetDefinitions'
+import { acceptsCatalogColumn, FieldCatalogKindMenu, type FieldCatalogKind } from '@console/components/dataset/fields/FieldCatalogFilter'
 import './datasets-content.css'
 
 const PAGE_SIZE = 20
@@ -234,6 +235,7 @@ function DatasetInspector({ dataset, domainName }: { dataset: WorkbenchDataset; 
   const [selectedPane, setPane] = useState<'columns' | 'measures' | 'about' | 'definitions'>('columns')
   const pane = selectedPane === 'definitions' && !dataset.canQuery ? 'columns' : selectedPane
   const [filter, setFilter] = useState('')
+  const [kind, setKind] = useState<FieldCatalogKind>('all')
   const [selection, setSelection] = useState<{ node?: DatasetFieldNode; measure?: DatasetMeasure }>()
   const nodes = datasetFieldNodes(dataset.columns)
   const term = filter.trim().toLocaleLowerCase(locale)
@@ -250,13 +252,14 @@ function DatasetInspector({ dataset, domainName }: { dataset: WorkbenchDataset; 
   ]
 
   return <>
-    <Tabs id={tabsId} value={pane} onChange={(next) => { setPane(next); setFilter(''); setSelection(undefined) }} label={t('datasets.tabs')} items={panes} />
+    <Tabs id={tabsId} value={pane} onChange={(next) => { setPane(next); setFilter(''); setKind('all'); setSelection(undefined) }} label={t('datasets.tabs')} items={panes} />
     {panes.filter((item) => item.value !== pane).map((item) => <div key={item.value} hidden role="tabpanel"
       id={`${tabsId}-panel-${item.value}`} aria-labelledby={`${tabsId}-tab-${item.value}`} />)}
     <div className="wb-dataset-tab-panel" role="tabpanel" id={`${tabsId}-panel-${pane}`}
       aria-labelledby={`${tabsId}-tab-${pane}`} tabIndex={pane === 'about' ? 0 : undefined}>
       {pane === 'columns' || pane === 'measures' ? <div className="wb-dataset-field-toolbar">
         <PanelSearch value={filter} onChange={setFilter} placeholder={t('datasets.content.searchFields')} icon={<SearchIcon size={15} />} />
+        {pane === 'columns' ? <FieldCatalogKindMenu columnsOnly kind={kind} onKind={setKind} /> : null}
       </div> : null}
       {pane === 'definitions' ? <DatasetDefinitions home={space.homeKey} dataset={dataset.id} defaultLocale={dataset.defaultLocale} canEdit={space.canEdit} />
         : <div className="wb-dataset-inspector-scroll">
@@ -270,6 +273,7 @@ function DatasetInspector({ dataset, domainName }: { dataset: WorkbenchDataset; 
           </dl>
           <details><summary>{t('datasets.content.queryLimits')}</summary><dl><dt>{t('datasets.queryTimeout')}</dt><dd>{bound(dataset.queryTimeoutSeconds)}</dd><dt>{t('datasets.answerTtl')}</dt><dd>{bound(dataset.answerTtlSeconds)}</dd><dt>{t('datasets.refresh')}</dt><dd>{bound(dataset.refreshSeconds)}</dd></dl></details>
         </div> : pane === 'columns' ? <DatasetFieldTree nodes={nodes} defaultLocale={dataset.defaultLocale} search={filter}
+          accept={(node) => acceptsCatalogColumn(node, kind)} filterKey={kind === 'all' ? '' : kind}
           onSelect={node => setSelection({ node })} actions={node => <FieldPathCopy node={node} />} />
           : measures.length ? <ul className="dataset-field-tree">{measures.map(measure => {
             const label = fieldDisplayName(measure, dataset.defaultLocale, locale)

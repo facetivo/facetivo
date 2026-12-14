@@ -2342,6 +2342,8 @@ export const en = {
   'datasets.measureExpression': 'Expression',
   'datasets.dataDefinitions': 'Data definitions',
   'datasets.dataDefinitionMetric': 'Metric',
+  'datasets.unlabeled': 'Missing display name',
+  'datasets.removeFieldFilter': 'Clear “{name}” filter',
   'datasets.dataDefinitionFilter': 'Filter',
   'datasets.dataDefinitionNew': 'New definition',
   'datasets.dataDefinitionEdit': 'Edit definition',

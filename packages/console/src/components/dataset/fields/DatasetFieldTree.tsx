@@ -42,8 +42,9 @@ export function FieldTreeName({ name, title, depth, branch, expanded, onToggle, 
   </div>
 }
 
-export function DatasetFieldTree({ nodes, defaultLocale, search = '', accept = () => true, actions, onSelect, initiallyOpen }: {
+export function DatasetFieldTree({ nodes, defaultLocale, search = '', accept = () => true, actions, onSelect, initiallyOpen, filterKey = '' }: {
   nodes: DatasetFieldNode[]; defaultLocale: string; search?: string
+  filterKey?: string
   accept?: (node: DatasetFieldNode) => boolean; actions?: (node: DatasetFieldNode) => ReactNode
   onSelect: (node: DatasetFieldNode) => void
   initiallyOpen?: string
@@ -51,7 +52,7 @@ export function DatasetFieldTree({ nodes, defaultLocale, search = '', accept = (
   const { t, locale } = useI18n()
   const [branches, setBranches] = useState<Record<string, boolean>>(() => initiallyOpen ? { [initiallyOpen]: true } : {})
   const [filteredBranches, setFilteredBranches] = useState<{ query: string; branches: Record<string, boolean> }>({ query: '', branches: {} })
-  const query = search.trim()
+  const query = filterKey + search.trim()
   const searching = Boolean(query)
   const matchingPaths = new Set<string>()
   const visit = (node: DatasetFieldNode): boolean => {
