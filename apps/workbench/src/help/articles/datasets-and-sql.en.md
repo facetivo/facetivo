@@ -17,6 +17,9 @@ Choose a grouping, measure or condition from field details, or open **Analyze** 
 
 - **Open in SQL** loads the query in the SQL editor. Return to the dataset to continue editing the analysis.
 - **Add to dashboard** creates a draft or opens a new panel in an existing dashboard. Choose an independent panel or a group that uses this dataset. Review the chart before applying it to the draft. Any new panel already in progress is preserved.
+- **Use in a document** provides code for a Markdown chart or an HTML table. You can also insert data directly in the [document editor](./documents).
+
+Chart and document queries store the selected condition values. Check the fields, conditions and workspace before sharing.
 
 ## Choose a query scope
 

@@ -2,17 +2,18 @@ import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { workbenchApi as api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
-import { Button, Combobox, Field, IconButton, Select, Spinner } from '@console/components/ui'
-import { CloseIcon, CodeIcon, DashboardIcon, FunnelIcon, PlayIcon, RefreshIcon } from '@console/components/icons'
+import { Button, Combobox, Field, IconButton, Modal, Select, Spinner } from '@console/components/ui'
+import { CloseIcon, CodeIcon, CopyIcon, DashboardIcon, FunnelIcon, NotePenIcon, PlayIcon, RefreshIcon } from '@console/components/icons'
 import { aggregationLabel } from '@console/components/dataset/fields/aggregations'
 import { ComparisonValue } from '@console/components/dataset/editor/ComparisonValue'
 import { comparisons, comparisonsFor, type Comparison } from '@console/components/dataset/fields/conditions'
-import type { DatasetShape, DatasetSQLCapability } from '@console/types'
+import type { DatasetShape, DatasetSQLCapability, DocumentFormat } from '@console/types'
 import ChartCard from '../../chart-spec/render/ChartCard'
 import { DayPicker, WeekStart } from '../dashboards/CalendarInputs'
 import { GRAINS } from '../../chart-spec/model/field'
+import { copyText } from '../../clipboard'
 import { useSpace } from '../../state/space'
-import { analysisConditions, analysisFields, buildAnalysis, defaultChoice, type AnalysisChoice, type AnalysisCondition } from './analysis'
+import { analysisConditions, analysisFields, analysisSource, buildAnalysis, defaultChoice, type Analysis, type AnalysisChoice, type AnalysisCondition } from './analysis'
 import { AnalysisDashboard } from './AnalysisDashboard'
 import './dataset-analysis.css'
 
@@ -21,6 +22,13 @@ type Destination = {
   onDashboard: (path: string) => void
   choice: AnalysisChoice
   onChange: (choice: AnalysisChoice) => void
+  insert?: never
+} | {
+  onSql?: never
+  onDashboard?: never
+  choice?: never
+  onChange?: never
+  insert: { format: DocumentFormat; apply: (value: string) => void }
 }
 
 export function DatasetAnalysis({ slug, home, ...destination }: Destination & { slug: string; home: string }) {
@@ -38,10 +46,12 @@ export function DatasetAnalysis({ slug, home, ...destination }: Destination & { 
   return <AnalysisEditor key={`${home}:${slug}`} shape={shape.data.dataset} functions={shape.data.sqlFunctions} {...destination} />
 }
 
-function AnalysisEditor({ shape, functions, onSql, onDashboard, choice, onChange }: Destination & { shape: DatasetShape; functions?: DatasetSQLCapability[] }) {
+function AnalysisEditor({ shape, functions, onSql, onDashboard, insert, choice: value, onChange }: Destination & { shape: DatasetShape; functions?: DatasetSQLCapability[] }) {
   const { t, locale } = useI18n()
   const space = useSpace()
   const fields = useMemo(() => analysisFields(shape, functions, { locale, t }), [shape, functions, locale, t])
+  const [local, setLocal] = useState(defaultChoice)
+  const choice = value ?? local
   const [preview, setPreview] = useState<{ sql: string; revision: number }>()
   const [running, setRunning] = useState(false)
   const [edited, setEdited] = useState(false)
@@ -50,9 +60,10 @@ function AnalysisEditor({ shape, functions, onSql, onDashboard, choice, onChange
     if (preview) setEdited(true)
     setPreview(undefined)
     setRunning(false)
-    onChange(next)
+    if (onChange) onChange(next)
+    else setLocal(next)
   }
-  const [dialog, setDialog] = useState<'dashboard'>()
+  const [dialog, setDialog] = useState<'document' | 'dashboard'>()
   const analysis = buildAnalysis(shape, fields, choice, locale)
   const metric = fields.metrics.find((one) => one.value === choice.metric)
   const sql = analysis?.chart.sql
@@ -134,23 +145,54 @@ function AnalysisEditor({ shape, functions, onSql, onDashboard, choice, onChange
       {fields.filterable.length ? <Button type="button" size="sm" variant="ghost" icon={<FunnelIcon />}
         iconLabel={t('datasets.analysisAddCondition')}
         onClick={() => add(fields.filterable.find((one) => missing.includes(one.path))?.value ?? fields.filterable[0].value)} /> : null}
-      <Button type="button" size="sm" className="wb-analysis-destination" variant="ghost" icon={<CodeIcon />}
-        iconLabel={t('datasets.analysisSql')} disabled={!analysis} onClick={() => { if (sql) onSql(sql) }} />
-      {space.canEdit ? <Button type="button" size="sm" className="wb-analysis-dashboard" variant="ghost" icon={<DashboardIcon />}
-        iconLabel={t('datasets.analysisDashboard')} aria-haspopup="dialog" disabled={!analysis} onClick={() => setDialog('dashboard')} /> : null}
+      {onSql ? <>
+        <Button type="button" size="sm" className="wb-analysis-destination" variant="ghost" icon={<CodeIcon />}
+          iconLabel={t('datasets.analysisSql')} disabled={!analysis} onClick={() => { if (sql) onSql(sql) }} />
+        {space.canEdit ? <Button type="button" size="sm" className="wb-analysis-dashboard" variant="ghost" icon={<DashboardIcon />}
+          iconLabel={t('datasets.analysisDashboard')} aria-haspopup="dialog" disabled={!analysis} onClick={() => setDialog('dashboard')} /> : null}
+        <Button type="button" size="sm" variant="ghost" icon={<NotePenIcon />} iconLabel={t('datasets.analysisDocument')}
+          aria-haspopup="dialog" disabled={!analysis} onClick={() => setDialog('document')} />
+      </> : <Button type="button" size="sm" className="wb-analysis-destination" variant="secondary" icon={<NotePenIcon size={14} />} disabled={!analysis}
+        onClick={() => { if (analysis) insert.apply(analysisSource(analysis, insert.format, t)) }}>
+        {t(insert.format === 'markdown' ? 'datasets.analysisInsertChart' : 'datasets.analysisInsertTable')}
+      </Button>}
     </div>
     {!valid ? <p className="wb-analysis-hint" role="status">{t('datasets.analysisFillConditions')}</p>
       : !analysis ? <div role="alert"><p className="field-error">{t('datasets.analysisInvalid')}</p>
         <Button size="sm" onClick={() => setChoice(defaultChoice)}>{t('datasets.analysisReset')}</Button></div>
-      : showing ? <ChartCard panel={analysis.panel}
-        fixedFilters={analysis.panel.filters} refreshKey={preview.revision} inspectable
+      : showing ? <ChartCard panel={insert ? { ...analysis.chart, viz: analysis.panel.viz } : analysis.panel}
+        fixedFilters={insert ? undefined : analysis.panel.filters} refreshKey={preview.revision} inspectable
         onChrome={(chrome) => setRunning(Boolean(chrome?.refreshing))} />
       : <p className="wb-analysis-hint" role="status">{t(edited || preview ? 'datasets.analysisEmpty' : 'datasets.analysisHint')}</p>}
     {sql ? <details className="wb-analysis-sql">
       <summary>Dataset SQL</summary>
       <pre>{sql}</pre>
     </details> : null}
-    {analysis && dialog === 'dashboard' && space.canEdit ? <AnalysisDashboard onOpen={onDashboard} analysis={analysis} datasetName={shape.name}
+    {analysis && dialog === 'document' ? <DocumentSource analysis={analysis} close={() => setDialog(undefined)} /> : null}
+    {analysis && dialog === 'dashboard' && space.canEdit && onDashboard ? <AnalysisDashboard onOpen={onDashboard} analysis={analysis} datasetName={shape.name}
       close={() => setDialog(undefined)} /> : null}
   </section>
+}
+
+function DocumentSource({ analysis, close }: { analysis: Analysis; close: () => void }) {
+  const { t } = useI18n()
+  const [format, setFormat] = useState<DocumentFormat>('markdown')
+  const [notice, setNotice] = useState<{ source: string; copied: boolean }>()
+  const source = analysisSource(analysis, format, t)
+  return <Modal open size="lg" title={t('datasets.analysisDocument')} onClose={close} footer={<>
+    {notice?.source === source ? <span role="status" className={notice.copied ? 'field-hint' : 'field-error'}>
+      {t(notice.copied ? 'shared.copied' : 'datasets.analysisCopyError')}</span> : null}
+    <Button variant="ghost" onClick={close}>{t('common.close')}</Button>
+    <Button variant="primary" icon={<CopyIcon />} onClick={async () => setNotice({ source, copied: await copyText(source) })}>
+      {t('datasets.analysisCopy')}
+    </Button>
+  </>}>
+    <Field label={t('datasets.analysisDocument')} hint={t(format === 'markdown' ? 'datasets.analysisMarkdown' : 'datasets.analysisHtml')}>
+      <Select value={format} onChange={(event) => setFormat(event.target.value as DocumentFormat)}>
+        <option value="markdown">{t('docs.formatMarkdown')}</option>
+        <option value="html">{t('docs.formatHtml')}</option>
+      </Select>
+    </Field>
+    <pre tabIndex={0} className="wb-analysis-source">{source}</pre>
+  </Modal>
 }

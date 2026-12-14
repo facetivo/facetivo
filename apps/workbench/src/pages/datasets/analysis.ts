@@ -1,4 +1,4 @@
-import type { DatasetShape, DatasetSQLCapability, PanelFilter } from '@console/types'
+import type { DatasetShape, DatasetSQLCapability, DocumentFormat, PanelFilter } from '@console/types'
 import type { I18n } from '@console/i18n'
 import { aggregateSQL, countStarOnly, DISTINCT_COUNT, fieldAggregations, fieldChoice, formulaFields } from '@console/components/dataset/fields/aggregations'
 import { comparisons, comparisonsFor, comparisonType, comparisonValue, type Comparison } from '@console/components/dataset/fields/conditions'
@@ -150,3 +150,46 @@ export function buildAnalysis(shape: DatasetShape, fields: ReturnType<typeof ana
 }
 
 export type Analysis = NonNullable<ReturnType<typeof buildAnalysis>>
+
+// A document holds a live definition, never rows or an account-specific preview.
+export function analysisSource({ chart, headers }: Analysis, format: DocumentFormat, t: I18n['t']) {
+  if (format === 'markdown') return ['```chart', JSON.stringify(chart, null, 2), '```'].join('\n')
+  const data = JSON.stringify({ sql: chart.sql, label: chart.title, domainId: chart.domainId, headers,
+    empty: t('datasets.analysisNoRows'), failed: t('datasets.analysisReadFail'), truncated: t('datasets.analysisTruncated'),
+    loading: t('datasets.analysisLoading') }).replaceAll('<', '\\u003c')
+  return `<section aria-live="polite" style="display:flow-root"></section>
+<script>
+(async (root, query) => {
+  const add = (parent, tag, value) => {
+    const el = document.createElement(tag)
+    el.textContent = value ?? ''
+    parent.appendChild(el)
+    return el
+  }
+  add(root, 'h3', query.label)
+  const status = add(root, 'p', query.loading)
+  try {
+    const result = await facetivo.ask(query.sql, { label: query.label, domainId: query.domainId })
+    if (!result.rows.length) { status.textContent = query.empty; return }
+    const table = add(root, 'table')
+    const head = table.createTHead().insertRow()
+    for (const name of query.headers) add(head, 'th', name)
+    const body = table.createTBody()
+    const number = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 14 })
+    for (const values of result.rows) {
+      const row = body.insertRow()
+      values.forEach((value, index) => {
+        const metric = index === values.length - 1 && value != null && value !== '' && Number.isFinite(Number(value))
+        const decimal = metric && !Number.isInteger(Number(value))
+        const cell = add(row, 'td', decimal ? number.format(value) : value)
+        if (metric) cell.style.textAlign = 'right'
+      })
+    }
+    if (result.truncated) status.textContent = query.truncated
+    else status.remove()
+  } catch {
+    status.textContent = query.failed
+  }
+})(document.currentScript.previousElementSibling, ${data})
+</script>`
+}

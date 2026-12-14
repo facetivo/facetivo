@@ -12,6 +12,7 @@ import {
   ClockIcon,
   EyeIcon,
   CopyIcon,
+  DatabaseIcon,
   CodeIcon,
   SettingsIcon,
   ShareIcon,
@@ -30,6 +31,7 @@ import './document-workspace.css'
 
 // The editor is a dependency the size of a small application, and it is only needed on this page.
 const SourceEditor = lazy(() => import('./SourceEditor'))
+const InsertData = lazy(() => import('./InsertData'))
 
 // Load the sandbox renderer when an HTML document is opened.
 const HtmlPane = lazy(() => import('./HtmlPane'))
@@ -121,6 +123,8 @@ export default function DocumentEditor({
   // characters read as markdown and read as html are two different pages, and switching between
   // them is not a conversion.
   const [format, setFormat] = useState<DocumentFormat>('markdown')
+  const [inserting, setInserting] = useState(false)
+  const insertBlock = useRef<(block: string) => boolean>(null)
   // The text the editor holds, and the text the preview draws. They are apart because a keystroke
   // must not re-render a page: parsing the whole document — fences and charts included — on every
   // character is work that starves the editor itself and, at speed, scrambles what it receives.
@@ -814,6 +818,22 @@ export default function DocumentEditor({
             {roomForTwo ? <button type="button" aria-pressed={twoUp} onClick={() => chooseLayout('split')}>{t('docs.viewSplit')}</button> : null}
             <button type="button" aria-pressed={widePreview} onClick={() => chooseLayout('preview')}>{t('docs.viewPreview')}</button>
           </div>
+          {writable && space && (published?.groupId ?? '') === space.homeKey ? <>
+            <Button size="sm" variant="ghost" icon={<DatabaseIcon size={15} />} aria-haspopup="dialog"
+              disabled={state === 'saving' || state === 'conflict'} onClick={() => setInserting(true)}
+              iconLabel={t('datasets.analysisInsert')} />
+            {inserting ? <Suspense fallback={<span role="status">{t('datasets.analysisLoading')}</span>}>
+              <InsertData home={space.homeKey} format={format} close={() => setInserting(false)}
+                apply={(value) => {
+                  if (barrier.current || state === 'conflict' || !insertBlock.current?.(value)) {
+                    push('error', t('datasets.analysisInsertFailed'))
+                    return
+                  }
+                  if (widePreview) chooseLayout(roomForTwo ? 'split' : 'source')
+                  setInserting(false)
+                }} />
+            </Suspense> : null}
+          </> : null}
           <div className="wb-doc-draft-actions">
             <span className="wb-doc-state" data-state={state} title={lastSavedAt ? dateTime(lastSavedAt) : undefined} role="status">
               {state === 'saving'
@@ -958,6 +978,7 @@ export default function DocumentEditor({
           <div className="wb-document-source" hidden={widePreview} onFocusCapture={(event) => { sourceFocus.current = event.target }}>
             <Suspense fallback={<div className="wb-doc-editor" />}>
               {barrier.current === 'reload' ? <p role="status">{t('docs.loading')}</p> : <SourceEditor
+                insertRef={insertBlock}
                 value={text.current}
                 onChange={onBody}
                 theme={choice}

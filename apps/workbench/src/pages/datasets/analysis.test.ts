@@ -6,7 +6,7 @@ import { fieldAggregations } from '@console/components/dataset/fields/aggregatio
 import { comparisonValue } from '@console/components/dataset/fields/conditions'
 import { parseChartSpec } from '../../chart-spec/model/spec'
 import { buildQuestion, readPanelForm } from '../dashboards/model/dashboard'
-import { analysisFields, buildAnalysis, defaultChoice } from './analysis'
+import { analysisFields, analysisSource, buildAnalysis, defaultChoice } from './analysis'
 
 const t: I18n['t'] = (key) => catalogs.en.messages[key]
 const i18n = { locale: 'en' as const, t }
@@ -45,7 +45,7 @@ describe('dataset analysis', () => {
     expect(analysisFields(shape, local, i18n).dimensions[0].value).toBe('region')
   })
 
-it('uses the same Saturday boundary and weekday mask for dataset SQL and the editable question', () => {
+it('uses the same Saturday boundary and weekday mask for dataset SQL, embedded charts and the editable question', () => {
   const options = [...functions, ...['date_sub', 'date_add', 'date_diff'].map((name) => ({ name, signature: name }))]
   const available = analysisFields(shape, options, i18n)
   const choice = { ...defaultChoice, dimension: 'ordered', grain: 'week', weekStart: '6', weekdays: ['1', '2', '3', '4', '5'] }
@@ -54,6 +54,8 @@ it('uses the same Saturday boundary and weekday mask for dataset SQL and the edi
   expect(a.chart.sql).toContain(`DATE_DIFF('day', DATE_TRUNC('week', "ordered"), DATE_TRUNC('day', "ordered")) IN (0, 1, 2, 3, 4)`)
   expect(a.panel.filters).toEqual([{ field: 'ordered', op: 'weekday', values: choice.weekdays }])
   expect(readPanelForm({ ...a.panel, x: 0, y: 0, w: 4, h: 4, id: 'preview' })).toMatchObject({ weekStarts: { ordered: '6' } })
+  expect(analysisSource(a, 'markdown', t)).toContain('DATE_SUB')
+  expect(analysisSource(a, 'html', t)).toContain('DATE_DIFF')
   expect(buildAnalysis(shape, fields, choice, 'en')).toBeUndefined()
   expect(buildAnalysis(shape, available, { ...choice, weekdays: ['0'] }, 'en')).toBeUndefined()
   expect(buildAnalysis(shape, available, { ...choice, weekStart: '9' }, 'en')).toBeUndefined()
@@ -67,7 +69,7 @@ it('uses the same Saturday boundary and weekday mask for dataset SQL and the edi
     expect(analyze(selection)).toBeUndefined()
   })
 
-  it('resolves fixed conditions once for SQL and editable panel filters', () => {
+  it('resolves fixed conditions once for SQL, document code and editable panel filters', () => {
     const a = analyze({ filter: 'paid', conditions: [
       { field: 'line.code', op: 'eq', value: "O'Reilly" },
       { field: 'amount', op: 'gte', value: '9007199254740993' },
@@ -80,6 +82,8 @@ it('uses the same Saturday boundary and weekday mask for dataset SQL and the edi
       { field: 'ordered', op: 'lt', values: ['2026-11-30'] },
     ])
     expect(readPanelForm({ ...a.panel, x: 0, y: 0, w: 4, h: 4, id: 'preview' }).filters).toEqual(a.form.filters)
+    expect(analysisSource(a, 'markdown', t)).toContain("O''Reilly")
+    expect(analysisSource(a, 'html', t)).toContain('9007199254740993')
   })
 
   it('rejects missing values, unavailable fields and comparisons the type does not support', () => {
@@ -144,12 +148,28 @@ it('uses the same Saturday boundary and weekday mask for dataset SQL and the edi
       definitionFilters: [{ name: 'paid' }],
       order: [{ expr: { name: 'ordered', grain: 'month' }, desc: false }],
     })
+    const md = analysisSource(a, 'markdown', t)
+    const parsed = parseChartSpec(md.split('\n').slice(1, -1).join('\n'))
+    expect(parsed).toMatchObject({ ok: true, spec: { panels: [{
+      sql: a.chart.sql, domainId: 'warehouse', viz: { kind: 'line', x: 'ordered_month', series: [{ key: 'definition_units' }] },
+    }] } })
+    const html = analysisSource(a, 'html', t)
+    expect(html).toContain('facetivo.ask(')
+    expect(html).toContain('"domainId":"warehouse"')
+    for (const source of [md, html]) {
+      expect(source).not.toMatch(/hidden_units|private|status = 'paid'|revenue|"rows":|"objectId":/)
+    }
   })
 
-  it('quotes SQL identifiers and avoids colliding with the count alias', () => {
+  it('quotes SQL identifiers, avoids colliding with the count alias, and escapes HTML script data', () => {
     const custom = { ...shape, slug: 'we"ird', columns: [{ ...base, name: 'row_count', labels: { en: '</script><b>Title</b>' } }] }
     const a = buildAnalysis(custom, analysisFields(custom, functions, i18n), { ...defaultChoice, dimension: 'row_count' }, 'en')!
     expect(a.chart.sql).toContain('COUNT(*) AS "row_count_2"\nFROM "we""ird"')
     expect(a.panel.viz.y).toBe('row_count_2')
+    const html = analysisSource(a, 'html', t)
+    expect(html.match(/<\/script>/g)).toHaveLength(1)
+    expect(html).not.toContain('<b>')
+    expect(html).toContain('\\u003c/script>')
+    expect(html).not.toContain('innerHTML')
   })
 })

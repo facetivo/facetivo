@@ -15,6 +15,12 @@ Open **Artifacts → Documents**. Use **Document tree** to see the hierarchy, **
 
 For custom charts and shared filters, see [interactive HTML documents](./html-documents).
 
+## Insert data at the cursor
+
+Place the cursor in the source and select **Insert data** on the toolbar. Choose a queryable dataset from this workspace, a grouping, a measure and any conditions. Check the result with **Preview analysis**. Use **Insert chart** for Markdown or **Insert table** for HTML. You can undo the insertion in the source editor.
+
+The document stores the query and conditions. Queries run with each reader's access when they open the document.
+
 ## Review and restore versions
 
 If you can edit the page, open **Version history** in the page menu and select a version to see its title and content. **Restore this version** publishes the selected content as a new version and keeps the preceding version in the history. Finish or discard any open draft before restoring. Existing documents start with the version published when history was enabled.

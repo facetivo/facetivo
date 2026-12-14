@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useImperativeHandle, useRef, type Ref } from 'react'
 import type { DocumentFormat } from '@console/types'
 import { monaco } from '@console/lib/monacoCore'
 import { observeEditorTheme, syncEditorTheme } from '@console/lib/workbenchEditorTheme'
@@ -12,12 +12,14 @@ import 'monaco-editor/languages/definitions/markdown/register'
 // component does not know which editor is drawing it — or, since a page has a format, in which
 // language it is being tokenised.
 export default function SourceEditor({
+  insertRef,
   value,
   onChange,
   theme,
   label,
   format,
 }: {
+  insertRef?: Ref<(block: string) => boolean>
   value: string
   onChange: (next: string) => void
   theme: 'light' | 'dark'
@@ -26,6 +28,38 @@ export default function SourceEditor({
 }) {
   const host = useRef<HTMLDivElement>(null)
   const editor = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
+  useImperativeHandle(insertRef, () => (block) => {
+    const instance = editor.current
+    const position = instance?.getPosition()
+    const model = instance?.getModel()
+    if (!instance || !position || !model) return false
+    // Insert at the caret even with a selection. Keep existing prose and undo the block as one edit.
+    let offset = model.getOffsetAt(position)
+    const current = model.getValue()
+    // A full HTML document opens with the caret before the doctype. Keep inserted markup in its body.
+    if (model.getLanguageId() === 'html') {
+      const body = /<body\b[^>]*>/i.exec(current)
+      if (body) {
+        const start = body.index + body[0].length
+        const end = current.toLowerCase().lastIndexOf('</body>')
+        offset = Math.min(Math.max(offset, start), end < start ? current.length : end)
+      }
+    }
+    const text = (offset ? '\n\n' : '') + block + (offset < current.length ? '\n\n' : '\n')
+    instance.pushUndoStop()
+    const range = monaco.Range.fromPositions(model.getPositionAt(offset))
+    const ok = instance.executeEdits('insert-data', [{ range, text, forceMoveMarkers: true }], () => {
+      const end = model.getPositionAt(offset + text.length)
+      return [monaco.Selection.fromPositions(end)]
+    })
+    instance.pushUndoStop()
+    if (ok) requestAnimationFrame(() => {
+      if (editor.current !== instance) return
+      instance.focus()
+      instance.revealPositionInCenterIfOutsideViewport(instance.getPosition() ?? position)
+    })
+    return ok
+  }, [])
   // The editor is created once, so the callback it calls has to be the current one rather than the
   // one that existed at creation time.
   const report = useRef(onChange)

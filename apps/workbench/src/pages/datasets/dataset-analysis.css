@@ -74,7 +74,8 @@
   cursor: pointer;
 }
 
-.wb-analysis-sql pre {
+.wb-analysis-sql pre,
+.wb-analysis-source {
   padding: 0.75rem;
   max-height: 42vh;
   overflow: auto;
