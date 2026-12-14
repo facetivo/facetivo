@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { workbenchApi as api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import { Button, Combobox, Field, IconButton, Select, Spinner } from '@console/components/ui'
-import { CloseIcon, CodeIcon, FunnelIcon, PlayIcon, RefreshIcon } from '@console/components/icons'
+import { CloseIcon, CodeIcon, DashboardIcon, FunnelIcon, PlayIcon, RefreshIcon } from '@console/components/icons'
 import { aggregationLabel } from '@console/components/dataset/fields/aggregations'
 import { ComparisonValue } from '@console/components/dataset/editor/ComparisonValue'
 import { comparisons, comparisonsFor, type Comparison } from '@console/components/dataset/fields/conditions'
@@ -11,11 +11,14 @@ import type { DatasetShape, DatasetSQLCapability } from '@console/types'
 import ChartCard from '../../chart-spec/render/ChartCard'
 import { DayPicker, WeekStart } from '../dashboards/CalendarInputs'
 import { GRAINS } from '../../chart-spec/model/field'
+import { useSpace } from '../../state/space'
 import { analysisConditions, analysisFields, buildAnalysis, defaultChoice, type AnalysisChoice, type AnalysisCondition } from './analysis'
+import { AnalysisDashboard } from './AnalysisDashboard'
 import './dataset-analysis.css'
 
 type Destination = {
   onSql: (sql: string) => void
+  onDashboard: (path: string) => void
   choice: AnalysisChoice
   onChange: (choice: AnalysisChoice) => void
 }
@@ -35,8 +38,9 @@ export function DatasetAnalysis({ slug, home, ...destination }: Destination & { 
   return <AnalysisEditor key={`${home}:${slug}`} shape={shape.data.dataset} functions={shape.data.sqlFunctions} {...destination} />
 }
 
-function AnalysisEditor({ shape, functions, onSql, choice, onChange }: Destination & { shape: DatasetShape; functions?: DatasetSQLCapability[] }) {
+function AnalysisEditor({ shape, functions, onSql, onDashboard, choice, onChange }: Destination & { shape: DatasetShape; functions?: DatasetSQLCapability[] }) {
   const { t, locale } = useI18n()
+  const space = useSpace()
   const fields = useMemo(() => analysisFields(shape, functions, { locale, t }), [shape, functions, locale, t])
   const [preview, setPreview] = useState<{ sql: string; revision: number }>()
   const [running, setRunning] = useState(false)
@@ -48,6 +52,7 @@ function AnalysisEditor({ shape, functions, onSql, choice, onChange }: Destinati
     setRunning(false)
     onChange(next)
   }
+  const [dialog, setDialog] = useState<'dashboard'>()
   const analysis = buildAnalysis(shape, fields, choice, locale)
   const metric = fields.metrics.find((one) => one.value === choice.metric)
   const sql = analysis?.chart.sql
@@ -131,6 +136,8 @@ function AnalysisEditor({ shape, functions, onSql, choice, onChange }: Destinati
         onClick={() => add(fields.filterable.find((one) => missing.includes(one.path))?.value ?? fields.filterable[0].value)} /> : null}
       <Button type="button" size="sm" className="wb-analysis-destination" variant="ghost" icon={<CodeIcon />}
         iconLabel={t('datasets.analysisSql')} disabled={!analysis} onClick={() => { if (sql) onSql(sql) }} />
+      {space.canEdit ? <Button type="button" size="sm" className="wb-analysis-dashboard" variant="ghost" icon={<DashboardIcon />}
+        iconLabel={t('datasets.analysisDashboard')} aria-haspopup="dialog" disabled={!analysis} onClick={() => setDialog('dashboard')} /> : null}
     </div>
     {!valid ? <p className="wb-analysis-hint" role="status">{t('datasets.analysisFillConditions')}</p>
       : !analysis ? <div role="alert"><p className="field-error">{t('datasets.analysisInvalid')}</p>
@@ -143,5 +150,7 @@ function AnalysisEditor({ shape, functions, onSql, choice, onChange }: Destinati
       <summary>Dataset SQL</summary>
       <pre>{sql}</pre>
     </details> : null}
+    {analysis && dialog === 'dashboard' && space.canEdit ? <AnalysisDashboard onOpen={onDashboard} analysis={analysis} datasetName={shape.name}
+      close={() => setDialog(undefined)} /> : null}
   </section>
 }

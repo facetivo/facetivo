@@ -49,6 +49,7 @@ import {
   asChartPanel,
   parseDashboardBody,
   parseDashboard,
+  PANEL_LIMIT,
   buildQuestion,
   changeAggregation,
   DISTINCT_COUNT,
@@ -864,6 +865,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
   // moment in between for the button to say it is working on it.
   const apply = () => {
     if (!dashboard || !body || !form || !ready || !viz || (sectionId && !section)) return
+    if (!editing && body.panels.length >= PANEL_LIMIT) return setProblem(t('datasets.analysisFull'))
     setProblem('')
     try {
       // The panel's own id, not the dashboard's: the two are both called `id` in this page's scope,

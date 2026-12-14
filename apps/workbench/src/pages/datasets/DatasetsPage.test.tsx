@@ -12,6 +12,8 @@ import { workbenchApi as api } from '@console/lib/api'
 import { I18nProvider } from '@console/i18n'
 import { DatasetsPage } from './DatasetsPage'
 import { DatasetSQLPage } from './DatasetSQLPage'
+import { dashboardDrafts } from '../../state/dashboardDraft'
+import { emptyForm } from '../dashboards/model/dashboard'
 
 const access = vi.hoisted(() => ({ canEdit: false }))
 vi.mock('../../state/space', () => ({
@@ -39,6 +41,7 @@ const second = { ...dataset, id: 'customers', slug: 'customers', name: 'Customer
 
 beforeEach(() => {
   access.canEdit = false
+  dashboardDrafts.discard('team', 'sales')
   localStorage.clear()
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
@@ -55,6 +58,7 @@ beforeEach(() => {
 
 function mount(path = '/s/team/datasets') {
   const router = createMemoryRouter([
+    { path: '/s/team/dashboard/:id/explore', element: <p>Panel editor</p> },
     { path: '/s/team/datasets', element: <DatasetsPage /> },
     { path: '/s/team/datasets/:id', element: <DatasetsPage /> },
     { path: '/s/team/datasets/sql', element: <DatasetSQLPage /> },
@@ -167,6 +171,84 @@ it('hides query and analysis shortcuts if the dataset can only be inspected', as
   expect(screen.queryByText('Data definitions')).toBeNull()
   expect(screen.queryByText('Use as measure')).toBeNull()
   expect(api.datasetShape).not.toHaveBeenCalled()
+})
+
+it('preserves a new panel already in progress on the chosen dashboard', async () => {
+  access.canEdit = true
+  const pending = { form: { ...emptyForm('other'), title: 'Unfinished' } }
+  dashboardDrafts.setPanel('team', 'sales', 'new', pending)
+  vi.spyOn(api, 'listDashboards').mockResolvedValue({ items: [{ id: 'sales', name: 'Sales', groupId: 'team',
+    description: '', slug: 'sales', version: 1, panelCount: 1, createdBy: 'owner', updatedAt: '' }], page: 1, total: 1, pageSize: 20 })
+  vi.spyOn(api, 'dashboard').mockResolvedValue({ dashboard: {
+    id: 'sales', name: 'Sales', groupId: 'team', description: '', slug: 'sales', version: 3, canEdit: true,
+    createdBy: 'owner', createdAt: '', updatedAt: '', body: { grid: { columns: 12, rowHeight: 32, gap: 12 }, panels: [],
+      sections: [{ id: 'weekly', dataset: 'orders', title: 'Weekly' }] },
+  } })
+  vi.spyOn(api, 'dashboardDraft').mockResolvedValue({ draft: null })
+  const ask = vi.spyOn(api, 'askPanel')
+  vi.mocked(api.datasetShape).mockResolvedValue({ dataset: {
+    name: 'Orders', slug: 'orders', defaultLocale: 'en', measures: [],
+    columns: [{ name: 'Cost', type: 'number', aggregate: true, show: true, filter: false, time: false }],
+  } })
+  const router = mount('/s/team/datasets/orders')
+  const inspector = await screen.findByRole('region', { name: 'Dataset' })
+  fireEvent.click(await within(inspector).findByRole('button', { name: /^Cost/ }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Use as measure' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Add to dashboard' }))
+  const dialog = within(screen.getByRole('dialog'))
+  fireEvent.change(dialog.getByRole('combobox', { name: 'Choose a dashboard' }), { target: { value: 'existing' } })
+  await dialog.findByRole('option', { name: 'Sales' })
+  fireEvent.change(dialog.getByRole('combobox', { name: 'Dashboards' }), { target: { value: 'sales' } })
+  expect(dialog.getByRole('alert')).toHaveTextContent('unfinished new panel')
+  expect(dialog.getByRole('button', { name: 'Open in editor' })).toBeDisabled()
+  const group = await dialog.findByRole('combobox', { name: 'Panel group' })
+  fireEvent.change(group, { target: { value: 'weekly' } })
+  const open = dialog.getByRole('button', { name: 'Open in editor' })
+  await waitFor(() => expect(open).toBeEnabled())
+  fireEvent.click(open)
+  await screen.findByText('Panel editor')
+  expect(dashboardDrafts.getPanel('team', 'sales', 'new:weekly')).toMatchObject({ baseVersion: 3, draftVersion: 0 })
+  expect(dashboardDrafts.getPanel('team', 'sales', 'new')).toEqual(pending)
+  await act(() => router.navigate(-1))
+  expect(await screen.findByRole('tab', { name: 'Analyze' })).toHaveAttribute('aria-selected', 'true')
+  expect(await screen.findByText('SELECT SUM("Cost") AS "sum_Cost" FROM "orders"')).toBeInTheDocument()
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it('offers only groups for this dataset and preserves a different group’s work in progress', async () => {
+  access.canEdit = true
+  const board = { id: 'sales', name: 'Sales', groupId: 'team', description: '', slug: 'sales', version: 1,
+    panelCount: 0, createdBy: 'owner', createdAt: '', updatedAt: '', canEdit: true }
+  const body = { grid: { columns: 12, rowHeight: 32, gap: 12 }, panels: [] }
+  vi.spyOn(api, 'listDashboards').mockResolvedValue({ items: [board], page: 1, total: 1, pageSize: 20 })
+  vi.spyOn(api, 'dashboard').mockResolvedValue({ dashboard: { ...board, body } })
+  vi.spyOn(api, 'dashboardDraft').mockResolvedValue({ draft: null })
+  dashboardDrafts.set('team', 'sales', { name: 'Sales', description: '', baseVersion: 1, body: { ...body, sections: [
+    { id: 'weekly', dataset: 'orders', title: 'Weekly' }, { id: 'year', dataset: 'orders', title: 'Annual' },
+    { id: 'customers', dataset: 'customers', title: 'Customer groups' },
+  ] } })
+  const pending = { form: { ...emptyForm('orders'), title: 'Pending' } }
+  dashboardDrafts.setPanel('team', 'sales', 'new:year', pending)
+  const router = mount('/s/team/datasets/orders')
+  fireEvent.click(await screen.findByRole('tab', { name: 'Analyze' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Add to dashboard' }))
+  const dialog = within(screen.getByRole('dialog'))
+  fireEvent.change(dialog.getByRole('combobox', { name: 'Choose a dashboard' }), { target: { value: 'existing' } })
+  await dialog.findByRole('option', { name: 'Sales' })
+  fireEvent.change(dialog.getByRole('combobox', { name: 'Dashboards' }), { target: { value: 'sales' } })
+  const group = await dialog.findByRole('combobox', { name: 'Panel group' })
+  expect(dialog.queryByText('Customer groups')).toBeNull()
+  const open = dialog.getByRole('button', { name: 'Open in editor' })
+  fireEvent.change(group, { target: { value: 'year' } })
+  expect(open).toBeDisabled()
+  fireEvent.change(group, { target: { value: 'weekly' } })
+  await waitFor(() => expect(open).toBeEnabled())
+  fireEvent.click(open)
+  expect(await screen.findByText('Panel editor')).toBeVisible()
+  expect(router.state.location.search).toBe('?section=weekly')
+  expect(dashboardDrafts.getPanel('team', 'sales', 'new:weekly')?.form.dataset).toBe('orders')
+  expect(dashboardDrafts.getPanel('team', 'sales', 'new:year')).toEqual(pending)
+  expect(dashboardDrafts.getPanel('team', 'sales', 'new')).toBeNull()
 })
 
 it('uses the shared directory row and keeps a track for dataset identity at narrow widths', async () => {

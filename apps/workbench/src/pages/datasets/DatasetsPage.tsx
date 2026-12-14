@@ -240,6 +240,10 @@ export function DatasetsPage() {
               action={<Button size="sm" loading={detailQuery.isFetching} onClick={() => void detailQuery.refetch()}>{t('common.retry')}</Button>} />
           </div> : null}
           {detail ? <DatasetInspector key={`${home}:${detail.id}`} dataset={detail} domainName={domainName} openSql={openSql}
+            openDashboard={async (path, choice) => {
+              await rememberAnalysis(choice)
+              navigate(space.href(path))
+            }}
             initial={view.analysis?.home === home && view.analysis.id === detail.id ? view.analysis.choice : undefined} /> : null}
         </>}
       </section> : null}
@@ -247,10 +251,11 @@ export function DatasetsPage() {
   </main>
 }
 
-function DatasetInspector({ dataset, domainName, openSql, initial }: {
+function DatasetInspector({ dataset, domainName, openSql, openDashboard, initial }: {
   dataset: WorkbenchDataset
   domainName: string
   openSql: (sql: string, choice: AnalysisChoice) => void
+  openDashboard: (path: string, choice: AnalysisChoice) => void
   initial?: AnalysisChoice
 }) {
   const { t, locale } = useI18n()
@@ -295,7 +300,8 @@ function DatasetInspector({ dataset, domainName, openSql, initial }: {
         {pane === 'columns' ? <FieldCatalogKindMenu columnsOnly kind={kind} onKind={setKind} /> : null}
       </div> : null}
       {pane === 'analysis' ? <div className="wb-dataset-inspector-scroll">
-        <DatasetAnalysis slug={dataset.slug} home={space.homeKey} onSql={(sql) => openSql(sql, choice)} choice={choice} onChange={setChoice} />
+        <DatasetAnalysis slug={dataset.slug} home={space.homeKey} onSql={(sql) => openSql(sql, choice)}
+          onDashboard={(path) => openDashboard(path, choice)} choice={choice} onChange={setChoice} />
       </div> : pane === 'definitions' ? <DatasetDefinitions home={space.homeKey} source={dataset} canEdit={space.canEdit} onAnalyze={analyze} />
         : <div className="wb-dataset-inspector-scroll">
         {pane === 'about' ? <div className="wb-dataset-about">

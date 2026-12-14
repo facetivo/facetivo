@@ -87,6 +87,10 @@
   line-height: 1.6;
 }
 
+@media (max-width: 767px) {
+  .wb-analysis-actions .wb-analysis-dashboard { display: none; }
+}
+
 @container dataset-analysis (max-width: 30rem) {
   .wb-analysis-condition { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
   .wb-analysis-condition > :first-child { grid-column: 1 / 3; }
