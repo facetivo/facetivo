@@ -19,6 +19,10 @@ In a team workspace open to everyone, any signed-in user can create dashboards, 
 
 Open a field's details to read its type and allowed uses. Use its plus button or drag it into the panel to add it. Use the remove control on the selected field to take it out. Dataset rules determine whether a nested field can be used. Preview totals after expanding arrays because each element can contribute a row to the calculation.
 
+## Arrange panels
+
+Drag the header to move a panel or its lower right corner to resize it. On a narrow canvas, choose **Arrange layout** first. With a card focused, use arrow keys to move it, Shift and an arrow key to resize it, or Shift + End for full width. Cards fill gaps within their own group. A wide card moves up when all its columns have room. Undoing a removal restores the previous layout.
+
 ## Save, share, and work with an Agent
 
 **Apply to dashboard** keeps a panel in the board you're editing. Select **Save draft** to let collaborators continue your work. Select **Publish** to update the published version. Opening a published board shows that version first. Collaborators can open its shared draft to continue editing.

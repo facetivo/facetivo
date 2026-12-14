@@ -523,47 +523,58 @@ export function clampPlacement(panel: DashboardPanel, columns = GRID.columns): D
   }
 }
 
-/**
- * Where everything ends up after one panel moved.
- *
- * The moved panel is passed in rather than looked up by id: a caller that has just dragged it holds
- * the new placement and not the old one, and a lookup would silently settle the panel back where it
- * started.
- */
-export function settle(
-  panels: DashboardPanel[],
-  moved: DashboardPanel,
-  columns = GRID.columns,
-): DashboardPanel[] {
-  const placed: DashboardPanel[] = [clampPlacement(moved, columns)]
-  const rest = panels
-    .filter((one) => one.id !== moved.id)
-    .sort((a, b) => a.y - b.y || a.x - b.x)
+export function firstRow(panels: DashboardPanel[]): number {
+  return panels.length ? Math.min(...panels.map((panel) => panel.y)) : 0
+}
 
-  for (const panel of rest) {
-    let next = clampPlacement(panel, columns)
-    // A guard, not a rule: a dashboard is bounded by its panel count, so this can only be reached by a
-    // placement that cannot settle, and an infinite loop on a page is worse than a stack of cards.
-    for (let guard = 0; guard < 400; guard += 1) {
-      if (!placed.some((one) => overlaps(one, next))) break
-      next = { ...next, y: next.y + 1 }
-    }
-    placed.push(next)
+/** Keep horizontal placement and reading order. Each column holds the bottom of the last
+ *  panel occupying it. A spanning panel stops as soon as any of its columns is blocked.
+ *  The first row can determine a group's order on an existing board. Capture it before
+ *  removing or moving a panel, even when the top panel is the one being removed. */
+export function compactPanels(panels: DashboardPanel[], section?: string, change?: { moved?: DashboardPanel; removed?: string }): DashboardPanel[] {
+  const { moved, removed } = change ?? {}
+  const original = moved && panels.find((panel) => panel.id === moved.id)
+  const movingDown = original && moved && moved.y > original.y
+  const members = panels.filter((panel) => (panel.section ?? '') === (section ?? ''))
+  const start = firstRow(members)
+  if (removed) {
+    const at = members.findIndex((panel) => panel.id === removed)
+    if (at < 0) return panels
+    members.splice(at, 1)
   }
+  if (moved) {
+    const at = members.findIndex((panel) => panel.id === moved.id)
+    if (at < 0) members.push(moved)
+    else members[at] = moved
+  }
+  members.sort((a, b) => {
+    if (a.y !== b.y) return a.y - b.y
+    // Dropping on the next row should let it move up. Resizing in place takes precedence.
+    if (a === moved) return movingDown ? 1 : -1
+    if (b === moved) return movingDown ? -1 : 1
+    return a.x - b.x
+  })
+  const bottom: number[] = []
+  const placed = new Map<string, DashboardPanel>()
+  for (const panel of members) {
+    let y = start
+    for (let x = panel.x; x < panel.x + panel.w; x++) y = Math.max(y, bottom[x] ?? 0)
+    for (let x = panel.x; x < panel.x + panel.w; x++) bottom[x] = y + panel.h
+    placed.set(panel.id, panel.y === y ? panel : { ...panel, y })
+  }
+  const order = removed ? panels.filter((panel) => panel.id !== removed) : moved && !original ? [...panels, moved] : panels
+  return order.map((panel) => placed.get(panel.id) ?? panel)
+}
 
-  // The caller's order is kept — the grid reads coordinates, not the array, and a stored order that
-  // reshuffled on every drag would be noise in the document. The moved panel is in the answer even
-  // when the list it came with did not contain it.
-  const byID = new Map(placed.map((one) => [one.id, one]))
-  const order = panels.some((one) => one.id === moved.id) ? panels : [...panels, moved]
-  return order.map((one) => byID.get(one.id) ?? one)
+export function settle(panels: DashboardPanel[], moved: DashboardPanel, columns = GRID.columns) {
+  return compactPanels(panels, moved.section, { moved: clampPlacement(moved, columns) })
 }
 
 /** Place a new panel in the first available space in its grid. */
 export function panelPosition(panels: DashboardPanel[], width: number, height: number, columns: number) {
   const w = Math.min(width, columns)
   const end = nextRow(panels)
-  for (let y = 0; y < end; y++) {
+  for (let y = firstRow(panels); y < end; y++) {
     for (let x = 0; x + w <= columns; x++) {
       if (!panels.some((panel) => overlaps(panel, { x, y, w, h: height }))) return { x, y, w, h: height }
     }

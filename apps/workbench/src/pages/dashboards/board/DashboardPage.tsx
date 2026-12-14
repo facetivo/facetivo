@@ -63,6 +63,8 @@ import {
   weekdayKey,
   groupConditions,
   groupCalendars,
+  compactPanels,
+  firstRow,
   nextRow,
   panelPosition,
   readFilters,
@@ -485,7 +487,8 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
     const members = draft.panels.filter((one) => (one.section ?? '') === sectionId)
     const moved = { ...panel, ...panelPosition(members, panel.w, panel.h, draft.grid.columns),
       section: sectionId || undefined, dataset: sectionId ? undefined : dataset || undefined }
-    commit({ ...draft, panels: draft.panels.map((one) => one.id === panel.id ? moved : one) })
+    const remaining = compactPanels(draft.panels, panel.section, { removed: panel.id })
+    commit({ ...draft, panels: compactPanels([...remaining, moved], moved.section) })
   }
 
   const copyPanel = (panel: DashboardPanel) => {
@@ -607,7 +610,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
           key: 'ungrouped',
           section: null as DashboardSection | null,
           panels: ungrouped,
-          minY: Math.min(...ungrouped.map((panel) => panel.y)),
+          minY: firstRow(ungrouped),
         }]
       : []),
     ...boardSections.map((section) => {
@@ -616,7 +619,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
         key: section.id,
         section,
         panels,
-        minY: section.y ?? (panels.length > 0 ? Math.min(...panels.map((panel) => panel.y)) : Number.POSITIVE_INFINITY),
+        minY: section.y ?? (panels.length > 0 ? firstRow(panels) : Number.POSITIVE_INFINITY),
       }
     }),
   ].sort((left, right) => left.minY - right.minY || (left.section ? (right.section ? 0 : -1) : right.section ? 1 : 0))
@@ -852,19 +855,18 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
 
   const place = (moved: DashboardPanel) => {
     if (!draft) return
-    // A section has its own grid and its own rows. Settling across the whole board would push
-    // panels in other sections around even though they do not share coordinates.
-    const scope = draft.panels.filter((panel) =>
-      moved.section ? panel.section === moved.section : !panel.section,
-    )
-    const settled = new Map(settle(scope, moved, draft.grid.columns).map((panel) => [panel.id, panel]))
-    commit({ ...draft, panels: draft.panels.map((panel) => settled.get(panel.id) ?? panel) })
+    const next = settle(draft.panels, moved, draft.grid.columns)
+    if (next.every((panel, i) => {
+      const before = draft.panels[i]
+      return panel.x === before.x && panel.y === before.y && panel.w === before.w && panel.h === before.h
+    })) return
+    commit({ ...draft, panels: next })
   }
 
   const drop = (panel: DashboardPanel) => {
     if (!draft) return
     press('panel.remove')
-    const next = { ...draft, panels: draft.panels.filter((one) => one.id !== panel.id) }
+    const next = { ...draft, panels: compactPanels(draft.panels, panel.section, { removed: panel.id }) }
     commit(next)
     setRemoved(next)
   }
@@ -1269,7 +1271,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
                             panels={block.panels}
                             grid={visibleBoard.grid}
                             editable={editingLayout}
-                            yOffset={Math.min(...block.panels.map((panel) => panel.y))}
+                            yOffset={firstRow(block.panels)}
                             sections={boardSections}
                             onPlace={place}
                             onOpen={openPanel}

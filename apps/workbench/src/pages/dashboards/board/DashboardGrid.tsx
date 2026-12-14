@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { useI18n } from '@console/i18n'
 import { Menu, type MenuItem } from '@console/components/ui'
 import { CodeIcon, CopyIcon, FolderIcon, PencilIcon, RefreshIcon, TrashIcon } from '@console/components/icons'
@@ -65,7 +65,7 @@ export function DashboardGrid({
   const [chrome, setChrome] = useState<Record<string, ChartChrome | null>>({})
 
   const begin = (panel: DashboardPanel, mode: Drag['mode']) => (event: ReactPointerEvent<HTMLElement>) => {
-    if (!editable) return
+    if (!editable || !onPlace || !event.isPrimary || event.button !== 0) return
     // A button inside the head is a command, not a grip: pressing it must not start a drag.
     if ((event.target as HTMLElement).closest('button')) return
     const host = gridRef.current
@@ -91,24 +91,47 @@ export function DashboardGrid({
     const next =
       drag.mode === 'move'
         ? { ...drag.origin, x: drag.origin.x + across, y: drag.origin.y + down }
-        : { ...drag.origin, w: drag.origin.w + across, h: drag.origin.h + down }
-    setPreview(clampPlacement(next, grid.columns))
+        : { ...drag.origin, w: Math.min(grid.columns - drag.origin.x, drag.origin.w + across), h: drag.origin.h + down }
+    const placed = clampPlacement(next, grid.columns)
+    const { x, y, w, h } = drag.origin
+    setPreview(placed.x === x && placed.y === y && placed.w === w && placed.h === h ? null : placed)
   }
 
-  // While a card is being dragged, the others make room immediately. Waiting for the drop made
-  // the dragged card look as if it had gone behind the card it was over.
-  const arranged = useMemo(
-    () => [...(drag && preview ? settle(panels, preview, grid.columns) : panels)]
-      .sort((left, right) => left.y - right.y || left.x - right.x),
-    [drag, preview, panels, grid.columns],
-  )
+  // Keep the DOM order fixed while a header has pointer capture, even when the cards swap rows.
+  const ordered = useMemo(() => [...panels].sort((a, b) => a.y - b.y || a.x - b.x), [panels])
+  const arranged = useMemo(() => preview ? settle(ordered, preview, grid.columns) : ordered, [ordered, preview, grid.columns])
 
-  const end = () => {
-    // A press that never moved is a click, and a click on a panel opens it rather than restating
-    // where it already is.
-    if (drag && preview) onPlace?.(preview)
+  const keyboardMove = (event: KeyboardEvent<HTMLElement>, panel: DashboardPanel) => {
+    if (event.target !== event.currentTarget || !editable || !onPlace || event.altKey || event.metaKey || event.ctrlKey) return
+    const dx = Number(event.key === 'ArrowRight') - Number(event.key === 'ArrowLeft')
+    const dy = Number(event.key === 'ArrowDown') - Number(event.key === 'ArrowUp')
+    const fill = event.shiftKey && event.key === 'End'
+    if (!dx && !dy && !fill) return
+    event.preventDefault()
+    const next = { ...panel }
+    if (fill) {
+      next.x = 0
+      next.w = grid.columns
+    } else if (event.shiftKey) {
+      next.w = Math.min(grid.columns - panel.x, panel.w + dx)
+      next.h += dy
+    } else if (dy) {
+      // In a compact layout an up/down step crosses the neighbouring card, even if it is tall.
+      const rows = panels.filter((peer) => (peer.y - panel.y) * dy > 0 &&
+        peer.x < panel.x + panel.w && peer.x + peer.w > panel.x).map((peer) => peer.y)
+      if (!rows.length) return
+      next.y = dy > 0 ? Math.min(...rows) : Math.max(...rows)
+    } else next.x += dx
+    onPlace(clampPlacement(next, grid.columns))
+  }
+
+  const cancel = () => {
     setDrag(null)
     setPreview(null)
+  }
+  const end = () => {
+    if (editable && drag && preview) onPlace?.(preview)
+    cancel()
   }
 
   return (
@@ -123,10 +146,10 @@ export function DashboardGrid({
         gap: `${grid.gap}px`,
       } as CSSProperties}
     >
-      {arranged.map((panel) => {
+      {ordered.map((panel, index) => {
         const moves = sections.filter((section) => canMoveToSection?.(panel, section.id))
         const canDetach = canMoveToSection?.(panel, '')
-        const shown = preview && preview.id === panel.id ? preview : panel
+        const shown = arranged[index]
         // A text panel may have no title at all: its body is the title, and an empty header is
         // better than the platform's word for a panel nobody named.
         const chromeOf = chrome[panel.id]
@@ -146,12 +169,17 @@ export function DashboardGrid({
           <section
             key={panel.id}
             className="wb-dashboard-card"
+            tabIndex={editable ? 0 : undefined}
+            aria-label={title || t('dashboards.textPanel')}
+            aria-description={editable ? t('dashboards.positionKeys') : undefined}
+            onKeyDown={(event) => keyboardMove(event, panel)}
             data-kind={shown.viz.kind}
+            data-reading={chromeOf?.refreshing || undefined}
             data-active={preview?.id === panel.id ? '' : undefined}
             data-dragging={preview?.id === panel.id ? '' : undefined}
             style={{
               '--dashboard-card-column': `${shown.x + 1} / span ${shown.w}`,
-              '--dashboard-card-row': `${Math.max(1, shown.y - yOffset + 1)} / span ${shown.h}`,
+            '--dashboard-card-row': `${Math.max(1, shown.y - yOffset + 1)} / span ${shown.h}`,
             } as CSSProperties}
           >
             <header
@@ -161,7 +189,7 @@ export function DashboardGrid({
               onPointerDown={begin(panel, 'move')}
               onPointerMove={move}
               onPointerUp={end}
-              onPointerCancel={end}
+              onPointerCancel={cancel} onLostPointerCapture={cancel}
             >
               {/* The name is text, not a button: the whole strip is the handle a card is dragged
                   by, and a button inside it turns every drag into a click on release. */}
@@ -195,7 +223,7 @@ export function DashboardGrid({
                 onPointerDown={begin(panel, 'resize')}
                 onPointerMove={move}
                 onPointerUp={end}
-                onPointerCancel={end}
+                onPointerCancel={cancel} onLostPointerCapture={cancel}
               />
             ) : null}
           </section>

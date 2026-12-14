@@ -2821,6 +2821,7 @@ export const en = {
   'dashboards.undo': 'Undo',
   'dashboards.exportWaiting': 'Some panels are still loading. Try downloading the image again shortly.',
   'dashboards.exportPanelFailed': 'Some panels failed to load. Refresh them before downloading the image.',
+  'dashboards.positionKeys': 'Arrow keys move, Shift + arrows resize, Shift + End fills the row',
   'dashboards.lookbackLabel': 'Last {count} {unit}',
   'dashboards.fixedRangeLabel': 'Custom range',
   'dashboards.weekCount': '{count} days/week',

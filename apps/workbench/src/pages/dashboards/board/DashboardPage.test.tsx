@@ -391,6 +391,53 @@ const panel: DashboardPanel = { id: 'panel', title: 'Actual panel', dataset: 'or
   question: { select: [{ key: 'region', expr: { kind: 'column', name: 'region' } }] },
   x: 0, y: 0, w: 6, h: 7, viz: { kind: 'number' } }
 
+it('restores and redoes a removal with all compacted positions as a single edit', async () => {
+  const user = userEvent.setup()
+  const first = { ...panel, dataset: undefined, section: 'sales' }
+  const below = { ...first, id: 'below', title: 'Below', y: 7 }
+  const peer = { ...panel, id: 'peer', title: 'Peer', y: 10 }
+  const body = { ...board.body, panels: [first, below, peer], sections: [{ id: 'sales', title: 'Sales', dataset: 'orders', y: 0 }] }
+  mocks.dashboard.mockResolvedValue({ dashboard: { ...board, body } })
+  mount()
+  await nameEditor(user)
+  const card = screen.getByRole('region', { name: 'Actual panel' })
+  await user.click(within(card).getByRole('button', { name: 'dashboards.removePanel' }))
+  const compacted = [{ ...below, y: 0 }, peer]
+  expect(dashboardDrafts.get('', board.id)?.body.panels).toEqual(compacted)
+  await user.click(screen.getByRole('button', { name: 'dashboards.restorePanel' }))
+  expect(dashboardDrafts.get('', board.id)).toBeNull()
+  expect(screen.getByRole('region', { name: 'Actual panel' })).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'dashboards.redo' }))
+  expect(dashboardDrafts.get('', board.id)?.body.panels).toEqual(compacted)
+  await user.click(screen.getByRole('button', { name: 'dashboards.saveDraft' }))
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(board.id,
+    expect.objectContaining({ body: expect.objectContaining({ panels: compacted }) })))
+})
+
+it('resizes via the keyboard and undoes one layout edit while keeping peers in other groups in place', async () => {
+  const user = userEvent.setup()
+  const peer = { ...panel, id: 'peer', x: 6 }
+  const grouped = { ...panel, id: 'grouped', section: 'section', dataset: undefined }
+  const body = { ...board.body, panels: [panel, peer, grouped], sections: [{ id: 'section', title: 'Group', dataset: 'orders', y: 12 }] }
+  mocks.dashboard.mockResolvedValue({ dashboard: { ...board, body } })
+  mount()
+  await nameEditor(user)
+  const card = screen.getAllByRole('region', { name: 'Actual panel' })[0]
+  card.focus()
+  await user.keyboard('{Shift>}{End}{/Shift}')
+  const changed = [{ ...panel, w: 12 }, { ...peer, y: 7 }, grouped]
+  expect(dashboardDrafts.get('', board.id)?.body.panels).toEqual(changed)
+  await user.click(screen.getByRole('button', { name: 'dashboards.undo' }))
+  expect(dashboardDrafts.get('', board.id)).toBeNull()
+  expect(screen.queryByRole('button', { name: 'dashboards.saveDraft' })).toBeNull()
+  await user.keyboard('{Control>}y{/Control}')
+  expect(dashboardDrafts.get('', board.id)?.body.panels).toEqual(changed)
+  await user.click(screen.getByRole('button', { name: 'dashboards.saveDraft' }))
+  await waitFor(() => expect(dashboardDrafts.get('', board.id)).toBeNull())
+  expect(mocks.save).toHaveBeenCalledWith(board.id, expect.objectContaining({ body: expect.objectContaining({ panels: changed }) }))
+  expect(screen.getByRole('button', { name: 'dashboards.undo' })).toBeDisabled()
+})
+
 it('retains a previous local edit when undoing on a board opened with an unsaved panel', async () => {
   const user = userEvent.setup()
   const planned = { name: 'Local', body: { ...board.body, panels: [panel] }, description: '', baseVersion: 3, draftVersion: 0 }

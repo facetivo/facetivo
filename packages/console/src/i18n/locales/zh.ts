@@ -2791,6 +2791,7 @@ export const zh: Record<MessageKey, string> = {
   'dashboards.undo': '撤销',
   'dashboards.exportWaiting': '还有面板正在加载，请稍后再下载长图。',
   'dashboards.exportPanelFailed': '部分面板加载失败，请刷新后再下载长图。',
+  'dashboards.positionKeys': '方向键移动，按住 Shift 调整大小，Shift + End 铺满整行',
   'dashboards.lookbackLabel': '最近 {count} {unit}',
   'dashboards.fixedRangeLabel': '指定范围',
   'dashboards.weekCount': '每周 {count} 天',
