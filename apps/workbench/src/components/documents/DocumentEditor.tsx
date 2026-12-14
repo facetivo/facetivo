@@ -10,6 +10,7 @@ import { useSpaceOrNull } from '../../state/space'
 import {
   ArrowUpRightIcon,
   ClockIcon,
+  EyeIcon,
   CopyIcon,
   CodeIcon,
   SettingsIcon,
@@ -774,9 +775,8 @@ export default function DocumentEditor({
           {t(hasDraft ? 'docs.reviewDraft' : 'docs.modeEdit')}
         </Button> : null}
         {writable && !reading ? <>
-          <Button size="sm" variant="ghost" disabled={state === 'saving' || state === 'conflict'} onClick={() => void leaveEditing()}>
-            {t(hasDraft ? 'docs.quitEditing' : 'docs.backToReading')}
-          </Button>
+          <Button size="sm" variant="ghost" disabled={state === 'saving' || state === 'conflict'} onClick={() => void leaveEditing()}
+            iconLabel={t(hasDraft ? 'docs.quitEditing' : 'docs.backToReading')} icon={<EyeIcon size={15} />} />
           <Button size="sm" variant="primary" onClick={() => void publish()}
             disabled={!hasDraft || state === 'saving' || state === 'conflict' || needsReview}
             title={t(hasDraft ? 'docs.publishHint' : 'docs.publishNothing')}>

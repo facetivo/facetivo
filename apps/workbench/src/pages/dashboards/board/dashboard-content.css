@@ -308,11 +308,6 @@
   flex: none;
 }
 
-@container (max-width: 38rem) {
-  .wb-explore-content .wb-panel-back { padding-inline: 0.375rem; }
-  .wb-panel-back > span { display: none; }
-}
-
 .wb-explore-content .wb-explore-actions .wb-pane-switch[aria-pressed='true'] {
   background: rgb(var(--surface-nav-selected));
   color: rgb(var(--text-primary));

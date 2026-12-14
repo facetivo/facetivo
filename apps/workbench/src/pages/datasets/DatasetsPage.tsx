@@ -6,7 +6,7 @@ import { workbenchApi as api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import { Button, EmptyState, IconButton, Spinner, Tabs } from '@console/components/ui'
 import type { WorkbenchDataset, DatasetMeasure } from '@console/types'
-import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, PanelLeftIcon, RefreshIcon, SchemaIcon, SearchIcon } from '@console/components/icons'
+import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, CodeIcon, PanelLeftIcon, RefreshIcon, SchemaIcon, SearchIcon } from '@console/components/icons'
 import LoadMore from '../../components/LoadMore'
 import { useDirectoryQuery, nextPage } from '../../paging'
 import { PageHead, PanelResize, PanelSearch, useContainerWidth, usePaneNavigationFocus, usePanelResize, usePaneOpen } from '../shell/Pane'
@@ -164,7 +164,7 @@ export function DatasetsPage() {
         </> : null}
         <IconButton label={t('common.close')} title={t('datasets.catalogAll')} onClick={close}><CloseIcon size={16} /></IconButton>
       </div> : null}
-      <Button ref={sqlRef} size="sm" onClick={openSql}>{t('sql.open')}</Button>
+      <Button ref={sqlRef} size="sm" variant="ghost" iconLabel={t('sql.open')} icon={<CodeIcon size={16} />} onClick={() => openSql()} />
       {!compact || refreshFailed ? <IconButton label={t(refreshFailed ? 'common.retry' : 'common.refresh')} onClick={refresh}
         disabled={listQuery.isFetching || domainsQuery.isFetching || detailQuery.isFetching}><RefreshIcon size={15} /></IconButton> : null}
     </>}>

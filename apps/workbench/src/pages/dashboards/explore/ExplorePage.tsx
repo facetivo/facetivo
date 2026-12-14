@@ -1339,9 +1339,9 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
     <main ref={mainRef} className="wb-main wb-explore wb-explore-content" data-focus={focused || undefined}
       data-resizing={fieldsResize.resizing || configResize.resizing || undefined}
       style={{ '--explore-fields-width': `${fieldsResize.width}px`, '--explore-config-width': `${configResize.width}px` } as CSSProperties}>
-      <PageHead toggle={<Button size="sm" variant="ghost" icon={<ChevronLeftIcon size={16} />} className="wb-panel-back"
-        aria-label={t('dashboards.returnToBoard')} title={t('dashboards.returnToBoard')}
-        onClick={() => navigate(returnToBoard)}><span>{t('dashboards.returnToBoard')}</span></Button>}
+      <PageHead toggle={<IconButton label={t('dashboards.returnToBoard')} onClick={() => navigate(returnToBoard)}>
+        <ChevronLeftIcon size={16} />
+      </IconButton>}
         action={<div className="wb-dashboard-actions wb-explore-actions">
           {!compact ? <>
             <button type="button" className="wb-pane-switch" aria-label={t('dashboards.mobileFields')} title={t('dashboards.mobileFields')}

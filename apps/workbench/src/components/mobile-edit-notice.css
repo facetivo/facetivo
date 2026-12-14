@@ -4,9 +4,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem 0.75rem;
-  padding: 0.625rem var(--wb-page-inset);
+  padding-block: 0.625rem;
   border-block-end: 1px solid var(--cui-color-stroke-default);
-  background: var(--cui-color-background-muted);
   color: var(--cui-color-text-muted);
   font-size: 0.8125rem;
   line-height: 1.5;

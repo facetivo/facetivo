@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { CopyIcon } from '@console/components/icons'
+import { CheckIcon, CopyIcon } from '@console/components/icons'
 import { Button } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { copyText } from '../clipboard'
@@ -15,7 +15,8 @@ export function MobileEditNotice({ href, description }: { href?: string; descrip
 
   return <div className="wb-mobile-edit-notice">
     <p>{description ?? t('workbench.editOnDesktop')}</p>
-    <Button size="sm" icon={<CopyIcon size={14} />} onClick={() => void copy()}>{t('workbench.copyEditLink')}</Button>
+    <Button type="button" size="sm" variant="ghost" iconLabel={t('workbench.copyEditLink')} onClick={() => void copy()}
+      icon={result === 'copied' ? <CheckIcon size={16} /> : <CopyIcon size={16} />} />
     <span role="status" className={result === 'failed' ? 'field-error' : 'wb-visually-hidden'}>
       {result === 'failed' ? t('workbench.copyLinkFailed') : result === 'copied' ? t('shared.copied') : ''}
     </span>

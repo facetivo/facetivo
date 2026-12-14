@@ -222,9 +222,9 @@ function PrometheusExploreEditor({ dashboard, draftVersion, editing, target }: {
   return <main ref={ref} className="wb-main wb-explore wb-explore-content wb-prometheus-explore"
     data-resizing={left.resizing || right.resizing || undefined}
     style={{ '--explore-fields-width': `${left.width}px`, '--explore-config-width': `${right.width}px` } as CSSProperties}>
-    <PageHead toggle={<Button size="sm" variant="ghost" icon={<ChevronLeftIcon size={16} />} className="wb-panel-back"
-      aria-label={t('dashboards.returnToBoard')} title={t('dashboards.returnToBoard')}
-      onClick={() => navigate(target)}><span>{t('dashboards.returnToBoard')}</span></Button>}
+    <PageHead toggle={<IconButton label={t('dashboards.returnToBoard')} onClick={() => navigate(target)}>
+        <ChevronLeftIcon size={16} />
+      </IconButton>}
       action={<div className="wb-dashboard-actions wb-explore-actions">
         <Button size="sm" variant="primary" disabled={!ready} onClick={apply}>{t('dashboards.savePanel')}</Button>
       </div>}>
