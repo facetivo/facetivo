@@ -6,6 +6,29 @@ export const EXPANDED_COUNT_KEY = 'expanded_row_count'
 export const ROW_COUNT = '$rows'
 export const ROW_COUNT_KEY = 'row_count'
 
+// How a moment is stored decides what it can be cut into: a string can be sliced to a day or a
+// month but a week is not a substring of anything, and a date has no hours. The server refuses the
+// rest; offering them here would be offering a refusal.
+export const GRAIN_CHOICES: Record<string, string[]> = {
+  date: ['day', 'week', 'month', 'quarter', 'year'],
+  datetime: ['hour', 'day', 'week', 'month', 'quarter', 'year'],
+  instant: ['hour', 'day', 'week', 'month', 'quarter', 'year'],
+  time: ['minute', 'hour'],
+  text: ['day', 'month', 'year'],
+  number: ['hour', 'day', 'week', 'month', 'quarter', 'year'],
+}
+
+export const GRAINS = {
+  '': 'dashboards.grainRaw',
+  minute: 'dashboards.grainMinute',
+  hour: 'dashboards.grainHour',
+  day: 'dashboards.grainDay',
+  week: 'dashboards.grainWeek',
+  month: 'dashboards.grainMonth',
+  quarter: 'dashboards.grainQuarter',
+  year: 'dashboards.grainYear',
+} as const
+
 export function isScalarField(type: string): boolean {
   return scalarTypes.includes(type)
 }
@@ -81,7 +104,47 @@ export function fieldPathOf(expr: DatasetQueryModel | undefined): string | undef
   }
 }
 
-export function dimensionFieldOf(expr: DatasetQueryModel | undefined): { path: string; grain?: string } | undefined {
+export interface DimensionField {
+  path: string
+  grain?: string
+  weekStart?: string
+}
+
+/** Shift the chosen first day to ISO Monday, then shift the week boundary back. */
+export function weekShift(weekStart?: string): number {
+  return weekStart && /^[2-7]$/.test(weekStart) ? 8 - Number(weekStart) : 0
+}
+
+export function weekExpression(day: DatasetQueryModel, shift: number): DatasetQueryModel {
+  const unit: DatasetQueryModel = { kind: 'literal', type: 'text', value: 'day' }
+  const amount: DatasetQueryModel = { kind: 'literal', type: 'number', value: String(shift) }
+  const moved: DatasetQueryModel = { kind: 'call', fn: 'date_add', args: [unit, amount, day] }
+  const week: DatasetQueryModel = { kind: 'call', fn: 'date_trunc', args: [{ ...unit, value: 'week' }, moved] }
+  return { kind: 'call', fn: 'date_sub', args: [unit, amount, week] }
+}
+
+function isUnit(expr: DatasetQueryModel | undefined, value: string) {
+  return expr?.kind === 'literal' && expr.type === 'text' && expr.value === value
+}
+
+// Read only the symmetric calendar expression the editor writes. Other date arithmetic is
+// not a grouping declaration and must not be flattened into a column on a subsequent edit.
+function shiftedWeek(expr: DatasetQueryModel): DimensionField | undefined {
+  const [unit, amount, week] = expr.args ?? []
+  if (expr.args?.length !== 3 || !isUnit(unit, 'day') || amount?.kind !== 'literal' ||
+    amount.type !== 'number' || !/^[1-6]$/.test(amount.value ?? '')) return
+  if (week?.kind !== 'call' || week.fn !== 'date_trunc' || week.args?.length !== 2 || !isUnit(week.args[0], 'week')) return
+  const moved = week.args[1]
+  if (moved?.kind !== 'call' || moved.fn !== 'date_add' || moved.args?.length !== 3 || !isUnit(moved.args[0], 'day')) return
+  const [, shift, day] = moved.args
+  if (shift?.kind !== 'literal' || shift.type !== 'number' || shift.value !== amount.value) return
+  const path = day?.kind === 'call' && day.fn === 'date_trunc' && day.args?.length === 2 && isUnit(day.args[0], 'day')
+    ? fieldPathOf(day.args[1]) : day?.grain === 'day' ? fieldPathOf(day) : undefined
+  if (path) return { path, grain: 'week', weekStart: String(8 - Number(amount.value)) }
+}
+
+export function dimensionFieldOf(expr: DatasetQueryModel | undefined): DimensionField | undefined {
+  if (expr?.kind === 'call' && expr.fn === 'date_sub') return shiftedWeek(expr)
   const path = fieldPathOf(expr)
   if (path) return { path, grain: expr?.grain }
   if (expr?.kind !== 'call' || expr.fn !== 'date_trunc' || expr.args?.length !== 2) return

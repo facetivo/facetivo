@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { DashboardBody, DashboardFilter, DashboardPanel } from '@console/types'
 import { dashboardDrafts } from '../../../state/dashboardDraft'
-import { mapKeySuffix, ROW_COUNT } from '../../../chart-spec/model/field'
-import { buildQuestion, datasetOf, DISTINCT_COUNT, emptyForm, figure, isDashboardBody, groupConditions, newDefinitionMeasure, parseDashboardBody, readPanelForm } from './dashboard'
+import { dimensionFieldOf, mapKeySuffix, ROW_COUNT } from '../../../chart-spec/model/field'
+import { buildQuestion, panelQueryShape, isPanelForm, datasetOf, DISTINCT_COUNT, emptyForm, figure, isDashboardBody, groupConditions, newDefinitionMeasure, parseDashboardBody, readPanelForm } from './dashboard'
 
 const panel: DashboardPanel = { id: 'one', x: 0, y: 0, w: 6, h: 7, dataset: 'orders',
   question: { select: [{ key: 'amount', expr: { kind: 'column', name: 'amount' } }] }, viz: { kind: 'number' } }
@@ -240,5 +240,38 @@ describe('complete cross-page drafts', () => {
   it('corrupt sessionStorage data does not enter the editor', () => {
     sessionStorage.setItem('facetivo.dashboard.draft:::broken', JSON.stringify({ name: 'Broken', description: '', body: { panels: [null] }, baseVersion: 1, revision: 1 }))
     expect(dashboardDrafts.get('', 'broken')).toBeNull()
+  })
+})
+
+describe('custom weekly dimensions', () => {
+  it.each(['ordered_at', 'customer.ordered_at'])('keeps the original field, timezone and alias after reopening %s', (path) => {
+    const form = { ...emptyForm('orders'), timezone: 'Asia/Shanghai', rows: [path + '@week'], measures: [ROW_COUNT],
+      dimensionAliases: { [path + '@week']: 'period' }, weekStarts: { [path]: '6' } }
+    const question = buildQuestion(form)
+    const bucket = question.select[0].expr
+    expect(dimensionFieldOf(bucket)).toEqual({ path, grain: 'week', weekStart: '6' })
+    expect(bucket.fn).toBe('date_sub')
+    expect(bucket.args?.[1].value).toBe('2')
+    expect(bucket.args?.[2].args?.[1].args?.[2].zone).toBe('Asia/Shanghai')
+    expect(question.order?.[0].expr).toEqual(bucket)
+    const saved = { ...panel, timezone: form.timezone, question, viz: figure(form) }
+    expect(isDashboardBody({ ...body, panels: [saved] })).toBe(true)
+    const reopened = readPanelForm(saved)
+    expect(reopened).toMatchObject({ weekStarts: form.weekStarts, dimensionAliases: form.dimensionAliases, rows: form.rows })
+    expect(buildQuestion(reopened)).toEqual(question)
+    expect(panelQueryShape(reopened)).not.toBe(panelQueryShape({ ...reopened, weekStarts: undefined }))
+    expect(isPanelForm({ ...reopened, weekStarts: { [path]: '8' } })).toBe(false)
+    const modified = structuredClone(bucket)
+    modified.args![1] = { kind: 'literal', type: 'number', value: '3' }
+    expect(dimensionFieldOf(modified)).toBeUndefined()
+  })
+
+  it('leaves Monday and other grains as ordinary column buckets', () => {
+    const form = { ...emptyForm('orders'), rows: ['ordered@week'], measures: [ROW_COUNT] }
+    const iso = buildQuestion(form)
+    expect(buildQuestion({ ...form, weekStarts: { ordered: '1' } })).toEqual(iso)
+    expect(iso.select[0].expr).toEqual({ kind: 'column', name: 'ordered', grain: 'week' })
+    expect(buildQuestion({ ...form, rows: ['ordered@month'], weekStarts: { ordered: '6' } }).select[0].expr)
+      .toEqual({ kind: 'column', name: 'ordered', grain: 'month' })
   })
 })

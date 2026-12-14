@@ -26,7 +26,7 @@ import type {
 } from '@console/types'
 import { SLOTS, parseChartSpec } from '../../../chart-spec/model/spec'
 import { arrayParents, dimensionFieldOf, EXPANDED_COUNT, EXPANDED_COUNT_KEY, ROW_COUNT, ROW_COUNT_KEY,
-  fieldExpression, fieldPathOf, isNestedField, isScalarField } from '../../../chart-spec/model/field'
+  fieldExpression, fieldPathOf, isNestedField, isScalarField, weekExpression, weekShift } from '../../../chart-spec/model/field'
 import type { ChartKind, ChartPanel, PanelFormat } from '../../../chart-spec/model/spec'
 import type { Localized } from '../../../chart-spec/model/text'
 
@@ -266,6 +266,8 @@ export function isPanelForm(value: unknown): value is PanelForm {
     (value.stack === undefined || ['grouped', 'stacked', 'percent'].includes(String(value.stack))) &&
     (value.order === undefined || object(value.order) && typeof value.order.by === 'string' && typeof value.order.desc === 'boolean') &&
     (value.limit === undefined || integer(value.limit, 1, 1_000_000)) &&
+    (value.weekStarts === undefined || object(value.weekStarts) &&
+      Object.values(value.weekStarts).every((day) => typeof day === 'string' && /^[1-7]$/.test(day))) &&
     [value.dimensionAliases, value.measureAliases].every((aliases) => aliases === undefined || object(aliases) &&
       Object.values(aliases).every((alias) => typeof alias === 'string' && alias.trim().length > 0))
 }
@@ -706,12 +708,18 @@ export function dimensionKey(spec: string, aliases?: PanelForm['dimensionAliases
     (isNestedField(spec) ? columnKey(spec) : spec.replace('@', '_'))
 }
 
-function dimensionExpression(spec: string): DatasetQueryModel {
+function dimensionExpression(spec: string, form: PanelForm): DatasetQueryModel {
   const [path, grain] = spec.split('@')
   const value = fieldExpression(path)
   if (!grain) return value
-  if (value.kind === 'column') return { ...value, grain }
-  return { kind: 'call', fn: 'date_trunc', args: [{ kind: 'literal', type: 'text', value: grain }, value] }
+  const shift = grain === 'week' ? weekShift(form.weekStarts?.[path]) : 0
+  // The inner day reads the field in its declared format and panel zone before shifting.
+  const unit = shift ? 'day' : grain
+  const bucket: DatasetQueryModel = value.kind === 'column' ? { ...value, grain: unit }
+    : { kind: 'call', fn: 'date_trunc', args: [{ kind: 'literal', type: 'text', value: unit }, value] }
+  if (!shift) return bucket
+  if (form.timezone) bucket.zone = form.timezone
+  return weekExpression(bucket, shift)
 }
 
 /** The editable fields of a dashboard panel, including its query and display settings. */
@@ -719,6 +727,8 @@ export interface PanelForm {
   dataset: string
   expandArrays?: string[]
   dimensionAliases?: Record<string, string>
+  /** ISO day number by field path. Missing values follow the dataset's Monday week. */
+  weekStarts?: Record<string, string>
   measureAliases?: Record<string, string>
   /**
    * The values down the side, outermost first.
@@ -930,6 +940,10 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
   const columns = panel.viz.split ? [specOf(panel.viz.split)] : []
   const axes = [...rows, ...columns]
   const dimensionKeys = panel.viz.split && !keys.includes(panel.viz.split) ? [...keys, panel.viz.split] : keys
+  const weekStarts = Object.fromEntries(select.flatMap(({ key, expr }) => {
+    const field = dimensionFieldOf(expr)
+    return dimensionKeys.includes(key) && field?.weekStart ? [[field.path, field.weekStart]] : []
+  }))
   const dimensionAliases = Object.fromEntries(dimensionKeys.map((key) => [specOf(key), key])
     .filter(([spec, key]) => dimensionKey(spec) !== key))
   // An axis is left out by its key, not by its spelling: a bucketed axis is `ordered_at@day` in the
@@ -956,6 +970,7 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
     measures: panel.viz.kind === 'boxplot' ? measures.slice(0, 1) : measures,
     rows,
     columns,
+    ...(Object.keys(weekStarts).length ? { weekStarts } : {}),
     ...(Object.keys(dimensionAliases).length ? { dimensionAliases } : {}),
     ...(Object.keys(measureAliases).length ? { measureAliases } : {}),
     stack: panel.viz.stack,
@@ -1061,10 +1076,7 @@ export function buildQuestion(form: PanelForm): DatasetPanelQuestion {
   // level the panel names — the rows first, then whatever it put across the top.
   const levels = form.kind === 'number' || form.kind === 'gauge' ? [] : levelsOf(scoped)
 
-  // A level may carry a grain — `ordered_at@month` — and then it is not the column but the bucket of
-  // it. The grain is a field of the column, not a function around it: the tree has said `grain`
-  // since the beginning, and every dialect already knows how to round a moment.
-  const select: DatasetQuerySelect[] = levels.map((key) => ({ expr: dimensionExpression(key), key: dimensionKey(key, form.dimensionAliases) }))
+  const select: DatasetQuerySelect[] = levels.map((key) => ({ expr: dimensionExpression(key, form), key: dimensionKey(key, form.dimensionAliases) }))
   // Taken: a key names one column, and the dataset writes it as an alias. Naming the same value
   // twice — once as an axis, once as a number — is a question the server refuses.
   const taken = new Set(select.map(({ key }) => key))
@@ -1121,7 +1133,7 @@ export function buildQuestion(form: PanelForm): DatasetPanelQuestion {
     question.order = [
       by
         ? { expr: measureExpr(by).expr, desc: form.order?.desc ?? false }
-        : { expr: dimensionExpression(levels[0]), desc: form.order?.desc ?? false },
+        : { expr: select[0].expr, desc: form.order?.desc ?? false },
     ]
   }
   return question
@@ -1146,7 +1158,7 @@ export function panelSlotShape(form: PanelForm) {
 
 export function panelQueryShape(form: PanelForm) {
   return JSON.stringify([form.dataset, form.kind, form.rows, form.columns, form.measures, form.expandArrays,
-    form.order, form.limit, form.definitionFilters])
+    form.order, form.limit, form.definitionFilters, form.weekStarts, form.weekStarts ? form.timezone : undefined])
 }
 
 /**

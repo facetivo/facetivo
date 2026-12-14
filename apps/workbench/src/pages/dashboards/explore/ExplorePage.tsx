@@ -39,7 +39,7 @@ import { fieldDisplayName, fieldTooltip, fieldUsageLabels, measureFromShape, mea
 import { DatasetFieldDrawer, DatasetFieldTree, fieldNodeMatches } from '@console/components/dataset/fields/DatasetFieldTree'
 import ChartCard from '../../../chart-spec/render/ChartCard'
 import { fieldLabelsOf, outputLabel, pickText, structuredChartTitle, type Localized } from '../../../chart-spec/model/text'
-import { arrayParents, EXPANDED_COUNT, ROW_COUNT, fieldParents, fieldPathLabel, fieldPathOf, isScalarField, mapKeySuffix, mapKeysOf } from '../../../chart-spec/model/field'
+import { GRAIN_CHOICES, GRAINS, arrayParents, dimensionFieldOf, EXPANDED_COUNT, ROW_COUNT, fieldParents, fieldPathLabel, fieldPathOf, isScalarField, mapKeySuffix, mapKeysOf } from '../../../chart-spec/model/field'
 import { useDashboardDatasets } from '../model/datasets'
 import { useColumnValues } from '../model/useColumnValues'
 import '../board/dashboard-content.css'
@@ -77,7 +77,7 @@ import { CompareSection, CURRENCIES, FieldsSection, Group, StyleSection } from '
 import { buildFieldCatalog, catalogColumns, fieldsForRole, unexpandedArrays, type CatalogField, type ColumnRole } from './panelFields'
 import { MapKeyEditor } from './MapKeyEditor'
 import { ChartTypes } from './ChartTypes'
-
+import { WeekStart } from '../CalendarInputs'
 
 // What a moment can be rounded to. The words are the platform's; each engine writes them its own
 // way, which is the whole reason `bucket` exists as a function and not as a format string.
@@ -91,29 +91,6 @@ const AGGREGATE_LABELS: Record<string, MessageKey> = {
   min: 'dashboards.aggregateMin',
   percentile: 'dashboards.aggregateP90',
 }
-
-// How a moment is stored decides what it can be cut into: a string can be sliced to a day or a
-// month but a week is not a substring of anything, and a date has no hours. The server refuses the
-// rest; offering them here would be offering a refusal.
-const GRAIN_CHOICES: Record<string, string[]> = {
-  date: ['day', 'week', 'month', 'quarter', 'year'],
-  datetime: ['hour', 'day', 'week', 'month', 'quarter', 'year'],
-  instant: ['hour', 'day', 'week', 'month', 'quarter', 'year'],
-  time: ['minute', 'hour'],
-  text: ['day', 'month', 'year'],
-  number: ['hour', 'day', 'week', 'month', 'quarter', 'year'],
-}
-
-const GRAINS = {
-  '': 'dashboards.grainRaw',
-  minute: 'dashboards.grainMinute',
-  hour: 'dashboards.grainHour',
-  day: 'dashboards.grainDay',
-  week: 'dashboards.grainWeek',
-  month: 'dashboards.grainMonth',
-  quarter: 'dashboards.grainQuarter',
-  year: 'dashboards.grainYear',
-} as const
 
 const OP_TEXT: Record<PanelFilter['op'], MessageKey> = {
   eq: 'dashboards.opEq',
@@ -517,6 +494,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
   const shape = shapeQuery.data?.dataset
   const membershipSupported = Boolean(shapeQuery.data?.sqlFunctions?.some((one) => one.name === 'array_contains'))
   const timeBucketingSupported = Boolean(shapeQuery.data?.sqlFunctions?.some((one) => one.name === 'date_trunc'))
+  const weekStartSupported = ['date_add', 'date_sub'].every((fn) => shapeQuery.data?.sqlFunctions?.some((one) => one.name === fn))
   const elementGrain = Boolean(form?.expandArrays?.length)
   const mapScope = `${address}:${form?.dataset ?? ''}`
   const mapKeys = useMemo(() => {
@@ -818,7 +796,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
       (one) => one.key === key,
     )
     if (!entry?.expr) return false
-    if (entry.expr.kind === 'definition' || entry.expr.kind === 'call' && entry.expr.fn !== 'date_trunc') return true
+    if (entry.expr.kind === 'definition' || entry.expr.kind === 'call' && !dimensionFieldOf(entry.expr)) return true
     if (measures.some((one) => one.name === entry.expr?.name)) return true
     const group = question?.group ?? []
     const grouped = group.some(
@@ -1306,6 +1284,12 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
             >
               <Menu label={nameOf} items={choices}
                 trigger={<button id={trigger} type="button" className="wb-explore-chip-pick-main"><ChevronDownIcon size={11} />{summary}</button>} />
+              {grain === 'week' && weekStartSupported ? <WeekStart field={nameOf} value={form.weekStarts?.[column]}
+                onChange={(day) => {
+                  const weekStarts = { ...form.weekStarts, [column]: day }
+                  if (day === '1') delete weekStarts[column]
+                  patch({ weekStarts: Object.keys(weekStarts).length ? weekStarts : undefined })
+                }} /> : null}
               <button
                 type="button"
                 className="wb-explore-chip-drop"

@@ -751,6 +751,9 @@ function syncLayers() {
 
 function onLayerKeyDown(event: KeyboardEvent) {
   if (event.defaultPrevented) return
+  // A customizable native select sends key events from the focused option.
+  // Its picker handles Escape and Tab before the enclosing dialog does.
+  if (event.target instanceof HTMLOptionElement) return
   const top = layers.at(-1)
   if (event.key === 'Escape' && top) {
     event.preventDefault()

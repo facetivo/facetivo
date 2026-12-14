@@ -1,0 +1,48 @@
+/* Match the open list to the Workbench popover, including when the OS uses
+   the opposite color scheme. Older pickers still receive an opaque option. */
+.wb-calendar-select option {
+  background-color: rgb(var(--surface-popover));
+  color: rgb(var(--text-primary));
+}
+
+@supports (appearance: base-select) {
+  .wb-calendar-select {
+    appearance: base-select;
+    align-items: center;
+    white-space: nowrap;
+  }
+
+  .wb-calendar-select::picker-icon {
+    display: none;
+  }
+
+  .wb-calendar-select::picker(select) {
+    appearance: base-select;
+    margin-block: 0.25rem;
+    padding: 0.25rem;
+    color: rgb(var(--text-primary));
+    background: rgb(var(--surface-popover));
+    border: 1px solid rgb(var(--border-light));
+    border-radius: 0.5rem;
+    box-shadow: 0 8px 24px var(--cui-color-shadow);
+    max-height: min(21rem, 50dvh);
+    max-width: calc(100dvw - 1rem);
+    overscroll-behavior: contain;
+  }
+
+  .wb-calendar-select option {
+    padding: 0.375rem 0.5rem;
+    border-radius: var(--theme-control-radius);
+    font: inherit;
+    min-height: 2rem;
+  }
+
+  .wb-calendar-select option:checked {
+    background: rgb(var(--surface-nav-selected));
+    color: rgb(var(--link));
+  }
+
+  .wb-calendar-select option:is(:hover, :focus-visible) {
+    background: rgb(var(--surface-active));
+  }
+}
