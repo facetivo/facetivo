@@ -170,6 +170,19 @@ beforeEach(() => {
   mocks.values.mockResolvedValue({ rows: [['east'], ['west']] })
 })
 
+it('leaves native undo in the title input and coalesces a burst of typing in panel history', async () => {
+  const user = userEvent.setup()
+  mount()
+  await user.click(await screen.findByRole('tab', { name: 'dashboards.tabContent' }))
+  const input = panelTitle()
+  await user.type(input, ' by month')
+  expect(fireEvent.keyDown(input, { key: 'z', ctrlKey: true })).toBe(true)
+  expect(input).toHaveValue('Regional totals by month')
+  await user.click(screen.getByRole('button', { name: 'dashboards.undo' }))
+  expect(panelTitle()).toHaveValue(form.title)
+  expect(screen.getByRole('button', { name: 'dashboards.undo' })).toBeDisabled()
+})
+
 it('switches configuration tabs with the keyboard while preserving the title draft', async () => {
   const user = userEvent.setup()
   mount()

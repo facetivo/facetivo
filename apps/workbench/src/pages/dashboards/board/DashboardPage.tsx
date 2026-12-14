@@ -38,6 +38,7 @@ import { copyText } from '../../../clipboard'
 import './dashboard-content.css'
 import { dashboardDrafts } from '../../../state/dashboardDraft'
 import { DashboardGrid } from './DashboardGrid'
+import { EditHistoryButtons, useEditHistory } from '../model/useEditHistory'
 import { GroupFilters } from './GroupFilters'
 import { PrometheusPanel } from './PrometheusPanel'
 import { useDashboardDatasets } from '../model/datasets'
@@ -50,6 +51,7 @@ import {
   GRID,
   PANEL_LIMIT,
   addressWithDefaults,
+  filterChanges,
   parseDashboard,
   parseDashboardBody,
   asChartPanel,
@@ -157,7 +159,16 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
   const location = useLocation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const [params, setParams] = useSearchParams()
+  const [urlParams, setParams] = useSearchParams()
+  // Router navigation may commit after the local history edit. In that render
+  // the new filter definitions must not read old values or overwrite an undo
+  // with defaults before the URL has caught up.
+  const [pendingAddress, setPendingAddress] = useState<{ key: string; query: URLSearchParams }>()
+  const params = pendingAddress?.key === location.key ? pendingAddress.query : urlParams
+  const replaceAddress = (query: URLSearchParams) => {
+    setPendingAddress({ key: location.key, query })
+    setParams(query, { replace: true, preventScrollReset: true })
+  }
   const search = embedded ? '' : params.get('q') ?? ''
   const directoryPath = space.href('/dashboard')
   const directorySearch = search ? `?${new URLSearchParams({ q: search })}` : ''
@@ -196,7 +207,11 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
   const unpublished = dashboard?.published === false
   const baseConflict = Boolean(shared && dashboard && shared.baseVersion !== dashboard.version)
 
-  const [draft, setDraft] = useState<Draft | null>(null)
+  const history = useEditHistory<Draft | null>(null)
+  const { value: draft, reset: setDraft } = history
+  // The URL holds reader choices. Keep the affected entries with the open editor's
+  // history only, outside the saved draft and its dirty-state comparison.
+  const filterHistory = useRef(new WeakMap<Draft, URLSearchParams>())
   const [mode, setMode] = useState<BoardMode>('read')
   const requestedMode = params.get(modeKey)
   const editingLayout = !readOnly && mode === 'edit' && sharedReady
@@ -211,9 +226,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
   const visibleBoard = dashboard && !showDraft ? fromBoard(dashboard) : draft
   /** A version on the server that this page has not adopted: somebody else saved. */
   const [remote, setRemote] = useState(false)
-  /** The panel somebody just removed, and where it was: enough to put it back. */
-  const [dropped, setDropped] = useState<{ panel: DashboardPanel; at: number; dataset: string } | null>(null)
-  const [droppedAt, setDroppedAt] = useState(0)
+  const [removed, setRemoved] = useState<Draft | null>(null)
   const [saving, setSaving] = useState(false)
   const [discardVersion, setDiscardVersion] = useState<number | null>(null)
   const [discardProblem, setDiscardProblem] = useState('')
@@ -250,17 +263,15 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
     event.returnValue = ''
   })
 
-  const changeMode = (next: BoardMode) => {
+  const changeMode = (next: BoardMode, updated?: URLSearchParams) => {
     setMode(next)
     if (next !== 'edit') setArranging(false)
-    if ((!embedded || requestedMode) && requestedMode !== (next === 'read' ? null : next)) {
-      setParams((current) => {
-        const query = new URLSearchParams(current)
-        if (next === 'read') query.delete(modeKey)
-        else query.set(modeKey, next)
-        return query
-      }, { replace: true, preventScrollReset: true })
+    const query = updated ?? new URLSearchParams(params)
+    if (!embedded || requestedMode) {
+      if (next === 'read') query.delete(modeKey)
+      else query.set(modeKey, next)
     }
+    if (query.toString() !== params.toString()) replaceAddress(query)
   }
 
   useEffect(() => {
@@ -271,7 +282,6 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
     setDirty(false)
     setConflict(false)
     setRemote(false)
-    setDropped(null)
     setSettings(undefined)
     setTextEditing(null)
     setSectionEditing(null)
@@ -286,7 +296,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
     setDeleteProblem('')
     hydrated.current = null
     acceptedNavigation.current = false
-  }, [identity])
+  }, [identity, setDraft])
 
   // The local revision takes precedence over live updates until the author saves or reloads it.
   useEffect(() => {
@@ -320,7 +330,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
     draftVersion.current = incomingVersion
     setDraft(fromBoard(shared ?? dashboard))
     setRemote(false)
-  }, [dashboard, shared, sharedReady, identity, space.homeKey, id, dirty, editingSubform, queryClient, readOnly, showDraft, unpublished, embedded, requestedMode])
+  }, [dashboard, shared, sharedReady, identity, space.homeKey, id, dirty, editingSubform, queryClient, readOnly, showDraft, unpublished, embedded, requestedMode, setDraft])
 
   const write = async (next: Draft, publish = false) => {
     if (readOnly || writing.current || !sharedReady || baseConflict || !next.name.trim()) return
@@ -457,7 +467,6 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
       standalone.push(moved)
       return moved
     })
-    clearFilterValues((section.filters ?? []).map((filter) => filter.id))
     commit({ ...draft, sections, panels })
   }
 
@@ -492,21 +501,65 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
 
   // An edit is an edit, not a request. The draft lives in this tab until somebody presses Save, so a
   // drag is one unsaved layout rather than twenty writes nobody asked for.
-  const commit = (next: Draft) => {
-    if (readOnly) return
+  const storeDraft = (next: Draft) => {
     dashboardDrafts.set(space.homeKey, id, { name: next.name, description: next.description,
       body: bodyOf(next), baseVersion: version.current, draftVersion: draftVersion.current })
-    setDraft(next)
     setDirty(true)
     setSaveProblem('')
   }
+  const transitionFilters = (next: Draft, restoring: boolean) => {
+    if (!draft) return
+    const changes = filterChanges(draft.sections, next.sections)
+    if (!changes.length) return
+    const saved = filterHistory.current.get(draft) ?? new URLSearchParams()
+    const target = restoring ? filterHistory.current.get(next) : undefined
+    const query = new URLSearchParams(params)
+    for (const { id, existed, reset } of changes) {
+      for (const key of [filterKey(id), weekdayKey(id)]) {
+        const current = params.getAll(key)
+        saved.delete(key)
+        if (existed) for (const value of current) saved.append(key, value)
+        if (!reset && !restoring) continue
+        const values = target?.getAll(key) ?? []
+        if (current.length === values.length && current.every((value, i) => value === values[i])) continue
+        query.delete(key)
+        for (const value of values) query.append(key, value)
+      }
+    }
+    filterHistory.current.set(draft, saved)
+    if (query.toString() !== params.toString()) return query
+  }
+  const commit = (next: Draft, options?: { group?: string; editMode?: boolean }) => {
+    if (readOnly) return
+    if (next.panels.some((panel) => panel.y > 400)) {
+      push('error', t('dashboards.placementOverflow'))
+      return
+    }
+    const query = transitionFilters(next, false)
+    if (options?.editMode) changeMode('edit', query)
+    else if (query) replaceAddress(query)
+    history.edit(next, options?.group)
+    storeDraft(next)
+  }
+  const restoreEdit = (next: Draft) => {
+    const query = transitionFilters(next, true)
+    if (query) replaceAddress(query)
+    // A panel applied in another editor is already an unsaved draft when this page opens.
+    // Only the current server revision can be considered clean.
+    const baseline = shared ?? dashboard
+    if (!remote && !conflict && baseline && JSON.stringify(next) === JSON.stringify(fromBoard(baseline))) {
+      dashboardDrafts.clear(space.homeKey, id)
+      setDirty(false)
+      setSaveProblem('')
+    } else storeDraft(next)
+  }
 
-  // The offer to undo lasts a few seconds; after that the removal is what the page holds.
   useEffect(() => {
-    if (!dropped) return
-    const id = window.setTimeout(() => setDropped(null), 8000)
-    return () => window.clearTimeout(id)
-  }, [dropped, droppedAt])
+    if (!removed) return
+    if (removed !== draft) { setRemoved(null); return }
+    const timer = window.setTimeout(() => setRemoved(null), 8000)
+    return () => window.clearTimeout(timer)
+  }, [removed, draft])
 
   // Validate the complete structure of JSON files and text before allowing data into the draft or renderer.
   const applyJson = (text: string) => {
@@ -520,8 +573,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
         panels: body.panels,
         sections: body.sections,
         theme: body.theme ?? draft.theme,
-      })
-      changeMode('edit')
+      }, { editMode: true })
     } catch (error) {
       setJsonProblem(error instanceof Error ? error.message : String(error))
     }
@@ -618,13 +670,6 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
 
   const changeGroupFilters = (section: DashboardSection, next: DashboardFilter[]) => {
     if (!draft) return
-    clearFilterValues((section.filters ?? []).flatMap((old) => {
-      const changed = next.find((one) => one.id === old.id)
-      const nextDefault = changed?.default
-      const defaultChanged = nextDefault !== undefined && JSON.stringify(nextDefault) !== JSON.stringify(old.default)
-      return !changed || changed.slot.field !== old.slot.field || changed.kind !== old.kind ||
-        changed.op !== old.op || defaultChanged || JSON.stringify(changed.weekdays) !== JSON.stringify(old.weekdays) ? [old.id] : []
-    }))
     commit({ ...draft, sections: boardSections.map((one) => one.id === section.id ? { ...one, filters: next } : one) })
   }
 
@@ -727,7 +772,6 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
       setDirty(false)
       setConflict(false)
       setRemote(false)
-      setDropped(null)
       setSaveProblem('')
       setDiscardVersion(null)
       if (unpublished && discardVersion > 0) {
@@ -794,7 +838,6 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
         changeMode('read')
         setConflict(false)
         setRemote(false)
-        setDropped(null)
         setSaveProblem('')
         setReadingSections({})
         push('success', t('history.restored'))
@@ -821,24 +864,14 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
   const drop = (panel: DashboardPanel) => {
     if (!draft) return
     press('panel.remove')
-    const at = draft.panels.findIndex((one) => one.id === panel.id)
-    setDropped({ panel, at, dataset: datasetOf(panel, boardSections) })
-    setDroppedAt(Date.now())
-    commit({ ...draft, panels: draft.panels.filter((one) => one.id !== panel.id) })
+    const next = { ...draft, panels: draft.panels.filter((one) => one.id !== panel.id) }
+    commit(next)
+    setRemoved(next)
   }
 
   const undoDrop = () => {
-    if (!draft || !dropped) return
-    const panels = [...draft.panels]
-    const orphaned = dropped.panel.section && !boardSections.some((one) => one.id === dropped.panel.section)
-    const restored = orphaned
-      ? { ...dropped.panel, section: undefined, dataset: dropped.dataset || undefined } : dropped.panel
-    const peers = panels.filter((one) => one.section === restored.section)
-    const fitted = settle(peers, restored, draft.grid.columns)
-    const positions = new Map(fitted.map((one) => [one.id, one]))
-    panels.splice(Math.min(dropped.at, panels.length), 0, restored)
-    commit({ ...draft, panels: panels.map((one) => positions.get(one.id) ?? one) })
-    setDropped(null)
+    const previous = history.undo()
+    if (previous) restoreEdit(previous)
   }
 
   const exploreHref = (kind: 'dataset' | 'prometheus', panelId?: string, section?: DashboardSection) => {
@@ -1033,7 +1066,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
         value={draft.name}
         aria-label={t('dashboards.name')}
         maxLength={120}
-        onChange={(event) => commit({ ...draft, name: event.target.value })}
+        onChange={(event) => commit({ ...draft, name: event.target.value }, { group: 'title' })}
       /> : <h1 className="wb-resource-title" title={visibleBoard.name}>{visibleBoard.name}</h1>}
     </div>
   )
@@ -1091,6 +1124,8 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
           { label: t('dashboards.addTextPanel'), disabled: panels.length >= PANEL_LIMIT, onSelect: () => openText() },
           { label: t('dashboards.newSection'), disabled: boardSections.length >= 20, onSelect: () => openSection() },
         ]} /> : null}
+      {editingLayout ? <EditHistoryButtons history={history} root={dashboardFlow} onRestore={restoreEdit}
+        disabled={saving || reloading || editingSubform || historyOpen} /> : null}
       {editingLayout && panels.length ? <Button size="sm" className="wb-dashboard-arrange" variant="ghost"
         iconLabel={t(arranging ? 'dashboards.fitCanvas' : 'dashboards.arrangeLayout')}
         icon={arranging ? <MinimizeIcon /> : <DashboardIcon />} aria-pressed={arranging} onClick={() => setArranging(!arranging)} /> : null}
@@ -1256,12 +1291,11 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
       )}
 
 
-      {/* A removal is a save that already happened: the only honest offer is to write it back. */}
-      {!readOnly && dropped ? (
+      {editingLayout && removed === draft && history.canUndo ? (
         <div className="wb-dashboard-undo" role="status">
           <span>{t('dashboards.panelRemoved')}</span>
           <Button size="sm" variant="ghost" onClick={undoDrop}>
-            {t('dashboards.undo')}
+            {t('dashboards.restorePanel')}
           </Button>
         </div>
       ) : null}
@@ -1456,8 +1490,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
         dirty={settings.description !== draft.description || (settings.theme?.palette ?? 'default') !== (draft.theme?.palette ?? 'default')}
         onSave={() => {
           if (settings.description !== draft.description || (settings.theme?.palette ?? 'default') !== (draft.theme?.palette ?? 'default')) {
-            commit({ ...draft, ...settings })
-            changeMode('edit')
+            commit({ ...draft, ...settings }, { editMode: true })
           }
           setSettings(undefined)
         }}>

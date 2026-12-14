@@ -299,6 +299,29 @@ export function isPanelForm(value: unknown): value is PanelForm {
       Object.values(aliases).every((alias) => typeof alias === 'string' && alias.trim().length > 0))
 }
 
+// A reader selection belongs to the field and operation that interpret it.
+// A new default previews the new value. Removing a default only changes how
+// the board will open; the current reader may still be using that value.
+export function filterChanges(before: DashboardSection[] = [], after: DashboardSection[] = []) {
+  if (before === after) return []
+  const signatures = (sections: DashboardSection[]) => new Map(sections.flatMap((section) =>
+    (section.filters ?? []).map((filter) => [filter.id, {
+      binding: JSON.stringify([section.dataset, filter.slot.field, filter.kind, filter.op ?? defaultFilterOps[filter.kind]]),
+      preset: filter.default || filter.weekdays?.length ? JSON.stringify([filter.default, filter.weekdays]) : undefined,
+    }] as const)))
+  const from = signatures(before)
+  const to = signatures(after)
+  return [...new Set([...from.keys(), ...to.keys()])].flatMap((id) => {
+    const old = from.get(id)
+    const next = to.get(id)
+    const rebound = old?.binding !== next?.binding
+    if (!rebound && old?.preset === next?.preset) return []
+    return [{ id, existed: Boolean(old), reset: rebound || next?.preset !== undefined }]
+  })
+}
+
+const defaultFilterOps = { date: 'range', text: 'contains', number: 'eq', enum: 'in' } as const
+
 export const weekdayKey = (id: string) => filterKey(id) + '.days'
 
 export function filterKey(id: string): string {

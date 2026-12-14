@@ -2,13 +2,30 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { DashboardBody, DashboardFilter, DashboardPanel } from '@console/types'
 import { dashboardDrafts } from '../../../state/dashboardDraft'
 import { dimensionFieldOf, mapKeySuffix, ROW_COUNT } from '../../../chart-spec/model/field'
-import { buildQuestion, panelQueryShape, isPanelForm, datasetOf, DISTINCT_COUNT, emptyForm, figure, isDashboardBody, groupConditions, newDefinitionMeasure, parseDashboardBody, readPanelForm } from './dashboard'
+import { filterChanges, buildQuestion, panelQueryShape, isPanelForm, datasetOf, DISTINCT_COUNT, emptyForm, figure, isDashboardBody, groupConditions, newDefinitionMeasure, parseDashboardBody, readPanelForm } from './dashboard'
 
 const panel: DashboardPanel = { id: 'one', x: 0, y: 0, w: 6, h: 7, dataset: 'orders',
   question: { select: [{ key: 'amount', expr: { kind: 'column', name: 'amount' } }] }, viz: { kind: 'number' } }
 const body: DashboardBody = { grid: { columns: 12, rowHeight: 32, gap: 12 }, panels: [panel] }
 
 beforeEach(() => { dashboardDrafts.setReader(''); sessionStorage.clear(); dashboardDrafts.clear('', 'test'); dashboardDrafts.clear('group', 'test') })
+
+it('invalidates selections on a new field, operator or default and keeps them on default removal', () => {
+  const filter: DashboardFilter = { id: 'region', slot: { field: 'region' }, kind: 'enum' }
+  const group = { id: 'sales', dataset: 'orders', title: 'Orders', filters: [filter] }
+  const changed = (patch: Partial<DashboardFilter>) =>
+    filterChanges([group], [{ ...group, filters: [{ ...filter, ...patch }] }]).filter((one) => one.reset).map((one) => one.id)
+  expect(changed({ name: 'New name', op: 'in' })).toEqual([])
+  expect(changed({ slot: { field: 'channel' } })).toEqual(['region'])
+  expect(changed({ kind: 'text' })).toEqual(['region'])
+  expect(changed({ op: 'not_in' })).toEqual(['region'])
+  expect(changed({ default: ['east'] })).toEqual(['region'])
+  expect(filterChanges([group], [{ ...group, dataset: 'deliveries' }])).toEqual([{ id: 'region', existed: true, reset: true }])
+  expect(filterChanges([], [group])).toEqual([{ id: 'region', existed: false, reset: true }])
+  const initial = { ...group, filters: [{ ...filter, default: ['east'] }] }
+  expect(filterChanges([initial], [group])).toEqual([{ id: 'region', existed: true, reset: false }])
+  expect(filterChanges([initial], [])).toEqual([{ id: 'region', existed: true, reset: true }])
+})
 
 describe('dashboard external input validation', () => {
   it('accepts the complete internal shape and fills the default grid', () => {

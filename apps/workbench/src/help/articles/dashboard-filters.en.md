@@ -25,7 +25,7 @@ Each group uses one published dataset. Create separate groups for different data
 3. On supported fields, choose **Day of week** to limit which rows count. For example, group the chart by week and set **Week starts on** to Saturday. Choose **Mon–Fri** in the group filter. Each week retains its Saturday label and counts only Monday through Friday.
 4. Select **Apply**. A `+1` beside a range means a weekday selection also applies. Open the control to see the full selection.
 
-While editing, save the current range or a relative rule as the default. Save the draft and publish. Opening the dashboard resolves a relative default at that time. A copied address keeps the dates and weekdays selected when you copied it.
+While editing, save the current range or a relative rule as the default. **No default** keeps your current selection. To remove the selection, open the filter and choose **Clear**. Save the draft and publish. Opening the dashboard resolves a relative default at that time. A copied address keeps the dates and weekdays selected when you copied it.
 
 ## If a filter does not behave as expected
 

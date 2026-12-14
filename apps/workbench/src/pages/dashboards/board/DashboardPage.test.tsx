@@ -391,6 +391,19 @@ const panel: DashboardPanel = { id: 'panel', title: 'Actual panel', dataset: 'or
   question: { select: [{ key: 'region', expr: { kind: 'column', name: 'region' } }] },
   x: 0, y: 0, w: 6, h: 7, viz: { kind: 'number' } }
 
+it('retains a previous local edit when undoing on a board opened with an unsaved panel', async () => {
+  const user = userEvent.setup()
+  const planned = { name: 'Local', body: { ...board.body, panels: [panel] }, description: '', baseVersion: 3, draftVersion: 0 }
+  dashboardDrafts.set('', board.id, planned)
+  mount()
+  const name = await nameEditor(user)
+  await user.type(name, ' edit')
+  await user.click(screen.getByRole('button', { name: 'dashboards.undo' }))
+  expect(dashboardDrafts.get('', board.id)).toMatchObject(planned)
+  expect(name).toHaveValue('Local')
+  expect(screen.getByRole('button', { name: 'dashboards.saveDraft' })).toBeEnabled()
+})
+
 it('shows names and timestamps from the current space and opens the selected dashboard', async () => {
   mocks.list.mockResolvedValue({ items: [{ ...board, panelCount: 2 }], total: 1, page: 1, pageSize: 20 })
   const user = userEvent.setup()
@@ -438,6 +451,99 @@ it('keeps matching dashboards in their folder path through search and detail loa
   await user.clear(search)
   expect(await screen.findByRole('button', { name: 'Archive' })).toBeVisible()
   expect(within(screen.getByRole('list', { name: 'Regions' })).getByRole('link', { name: /^Original/ })).toHaveAttribute('aria-current', 'page')
+})
+
+it('undoes filter deletion with the original selection while preserving other reader inputs and navigation', async () => {
+  const group = { id: 'sales', title: 'Sales', dataset: 'orders', filters: [
+    { id: 'region', name: 'Region', slot: { field: 'region' }, kind: 'enum' as const, default: ['south'] },
+    { id: 'team', name: 'Team', slot: { field: 'team' }, kind: 'enum' as const },
+  ] }
+  mocks.dashboard.mockResolvedValue({ dashboard: { ...board, body: { ...board.body, sections: [group], panels: [
+    { ...panel, dataset: undefined, section: group.id },
+  ] } } })
+  const user = userEvent.setup()
+  const router = mount('/s/me/dashboard/test?dashboardMode=edit&f.region=east&f.region=west&q=desk')
+  const params = () => new URLSearchParams(router.state.location.search)
+  await nameEditor(user)
+  await user.click(screen.getAllByRole('button', { name: 'dashboards.groupFilterSettings' })[0])
+  await user.click(await screen.findByText('dashboards.removeFilter'))
+  expect(params().has('f.region')).toBe(false)
+  await user.click(screen.getByRole('button', { name: /^Team ·/ }))
+  const values = within(screen.getByRole('dialog', { name: 'Team' }))
+  await user.click(await values.findByRole('checkbox', { name: 'east' }))
+  await user.click(values.getByRole('button', { name: 'dashboards.apply' }))
+  await user.click(screen.getByRole('button', { name: 'dashboards.undo' }))
+  expect(screen.getByRole('button', { name: 'Region · east, west' })).toBeVisible()
+  expect(mocks.chart).toHaveBeenLastCalledWith(expect.objectContaining({ filters: [
+    { field: 'region', op: 'in', values: ['east', 'west'] }, { field: 'team', op: 'in', values: ['east'] },
+  ] }))
+  expect(params().getAll('f.region')).toEqual(['east', 'west'])
+  expect(dashboardDrafts.get('', board.id)).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'dashboards.redo' }))
+  expect(params().has('f.region')).toBe(false)
+  expect(params().get('f.team')).toBe('east')
+  expect(params().get('q')).toBe('desk')
+  expect(params().get('dashboardMode')).toBe('edit')
+  expect(mocks.save).not.toHaveBeenCalled()
+})
+
+it('keeps the active selection when removing a saved default, including undo and redo', async () => {
+  const group = { id: 'sales', title: 'Sales', dataset: 'orders', filters: [
+    { id: 'region', slot: { field: 'region' }, kind: 'enum' as const, default: ['east'] },
+    { id: 'dates', slot: { field: 'ordered_on' }, kind: 'date' as const, default: 'previousWeek', weekdays: ['1', '2'] },
+  ] }
+  mocks.dashboard.mockResolvedValue({ dashboard: { ...board, body: { ...board.body, sections: [group], panels: [
+    { ...panel, dataset: undefined, section: group.id },
+  ] } } })
+  const user = userEvent.setup()
+  const router = mount('/s/me/dashboard/test?dashboardMode=edit&f.region=west&f.dates=2026-07-01..2026-08-02&f.dates.days=3&f.dates.days=5')
+  await nameEditor(user)
+  const original = router.state.location.search
+  const expectSelection = () => {
+    expect(router.state.location.search).toBe(original)
+    expect(mocks.chart).toHaveBeenLastCalledWith(expect.objectContaining({ filters: [
+      { field: 'region', op: 'in', values: ['west'] },
+      { field: 'ordered_on', op: 'gte', values: ['2026-07-01'] },
+      { field: 'ordered_on', op: 'lt', values: ['2026-08-03'] },
+      { field: 'ordered_on', op: 'weekday', values: ['3', '5'] },
+    ] }))
+  }
+  for (const index of [0, 1]) {
+    await user.click(screen.getAllByRole('button', { name: 'dashboards.groupFilterSettings' })[index])
+    await user.click(await screen.findByText('dashboards.defaultNone'))
+    expectSelection()
+    const saved = dashboardDrafts.get('', board.id)?.body.sections?.[0].filters?.[index]
+    expect(saved).toBeDefined()
+    expect(saved?.default).toBeUndefined()
+    expect(saved?.weekdays).toBeUndefined()
+    await user.click(screen.getByRole('button', { name: 'dashboards.undo' }))
+    expectSelection()
+    await user.click(screen.getByRole('button', { name: 'dashboards.redo' }))
+    expectSelection()
+  }
+  await user.click(screen.getByRole('button', { name: 'dashboards.resetGroupFilters' }))
+  expect(router.state.location.search).toBe('?dashboardMode=edit')
+})
+
+it('restores weekday selections and explicit clears on a group deletion through keyboard history', async () => {
+  const group = { id: 'sales', title: 'Sales', dataset: 'orders', filters: [
+    { id: 'dates', slot: { field: 'ordered_on' }, kind: 'date' as const, default: 'previousWeek' },
+    { id: 'region', slot: { field: 'region' }, kind: 'enum' as const, default: ['west'] },
+  ] }
+  mocks.dashboard.mockResolvedValue({ dashboard: { ...board, body: { ...board.body, sections: [group] } } })
+  const user = userEvent.setup()
+  const router = mount('/s/me/dashboard/test?dashboardMode=edit&f.dates=2026-07-01..2026-08-02&f.dates.days=1&f.dates.days=3&f.region=')
+  const params = () => new URLSearchParams(router.state.location.search)
+  await nameEditor(user)
+  await user.click(screen.getByRole('button', { name: 'dashboards.deleteSection' }))
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'common.delete' }))
+  expect([...params().keys()]).toEqual(['dashboardMode'])
+  fireEvent.keyDown(document.body, { ctrlKey: true, key: 'z' })
+  await waitFor(() => expect(params().getAll('f.dates.days')).toEqual(['1', '3']))
+  expect(params().get('f.dates')).toBe('2026-07-01..2026-08-02')
+  expect(params().get('f.region')).toBe('')
+  fireEvent.keyDown(document.body, { ctrlKey: true, shiftKey: true, key: 'z' })
+  await waitFor(() => expect([...params().keys()]).toEqual(['dashboardMode']))
 })
 
 it('resolves enum values from the group dataset and applies them only to that group', async () => {

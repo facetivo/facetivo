@@ -78,6 +78,7 @@ import { CompareSection, CURRENCIES, FieldsSection, Group, StyleSection } from '
 import { buildFieldCatalog, catalogColumns, fieldsForRole, unexpandedArrays, type CatalogField, type ColumnRole } from './panelFields'
 import { MapKeyEditor } from './MapKeyEditor'
 import { ChartTypes } from './ChartTypes'
+import { EditHistoryButtons, useEditHistory } from '../model/useEditHistory'
 import { DayPicker, RecentInput, WeekStart } from '../CalendarInputs'
 import { dayNames, days, parseSpan, units, weekdays, weekend } from '../model/calendar'
 
@@ -412,7 +413,9 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
   boardParams.delete('section')
   const returnToBoard = embedded?.returnTo ?? space.href(`/dashboard/${id}${boardParams.size ? `?${boardParams}` : ''}`)
 
-  const [form, setForm] = useState<PanelForm | null>(null)
+  const { ref: mainRef, width: containerWidth } = useContainerWidth<HTMLElement>()
+  const history = useEditHistory<PanelForm | null>(null)
+  const { value: form, edit: setForm, reset: openForm } = history
   const [columnsOpenFor, setColumnsOpenFor] = useState('')
   const [needle, setNeedle] = useState('')
   const mapPickerId = useId()
@@ -426,7 +429,6 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
   const [sourceOpen, setSourceOpen] = useState(false)
   const [sourceDraft, setSourceDraft] = useState('')
   const [mobileTab, setMobileTab] = useState<'fields' | 'preview' | 'config'>('preview')
-  const { ref: mainRef, width: containerWidth } = useContainerWidth<HTMLElement>()
   const [fieldsOpen, setFieldsOpen] = usePaneOpen('explore.fields', true)
   const [configOpen, setConfigOpen] = usePaneOpen('explore.config', true)
   const [focused, setFocused] = useState(false)
@@ -480,7 +482,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
     openedDraftVersion.current = restored?.draftVersion ?? (local ? local.draftVersion ?? 0 : shared?.version ?? 0)
     const opened = restored?.form ?? original
     const resolved = section ? { ...opened, dataset: section.dataset, timezone: '' } : opened
-    setForm(resolved)
+    openForm(resolved)
     setEditingCondition(null)
     setPendingArray(undefined)
     setRenaming(undefined)
@@ -488,7 +490,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
     setSourceOpen(!section && !resolved.dataset)
     setProblem('')
   }, [dashboard, body, editing, section, sectionId, homeKey, id, panelId, draftKey, address, boardDraft?.baseVersion,
-    shared?.version, sharedQuery.isSuccess, local, originalForm])
+    shared?.version, sharedQuery.isSuccess, local, originalForm, openForm])
 
   const datasetsQuery = useDashboardDatasets(homeKey, sourceOpen)
   const datasets = datasetsQuery.data ?? []
@@ -627,7 +629,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
   const fieldLabel = useCallback((name: string) => fieldPathLabel(shape, name, label), [shape, label])
   const displayedDetails = fieldDetails?.dataset === form?.dataset ? fieldDetails : undefined
 
-  const patch = (next: Partial<PanelForm>) => setForm((current) => (current ? { ...current, ...next } : current))
+  const patch = (next: Partial<PanelForm>, group?: string) => setForm((current) => (current ? { ...current, ...next } : current), group)
 
   const moveDimension = (name: string, to: 'rows' | 'columns') => {
     if (!form) return
@@ -719,7 +721,9 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
     if (!form || section || !sourceDraft) return
     if (sourceDraft !== form.dataset) {
       const next = emptyForm(sourceDraft)
-      setForm({ ...next, title: form.title, defaultLocale: form.defaultLocale })
+      // The first source opens the editor. Later source switches can be undone.
+      const choose = form.dataset ? setForm : openForm
+      choose({ ...next, title: form.title, defaultLocale: form.defaultLocale })
       setNeedle('')
       setPendingMap(undefined)
       setPendingArray(undefined)
@@ -1343,6 +1347,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
         <ChevronLeftIcon size={16} />
       </IconButton>}
         action={<div className="wb-dashboard-actions wb-explore-actions">
+          <EditHistoryButtons history={history} root={mainRef} />
           {!compact ? <>
             <button type="button" className="wb-pane-switch" aria-label={t('dashboards.mobileFields')} title={t('dashboards.mobileFields')}
               aria-expanded={fieldsVisible} aria-controls="wb-explore-fields" disabled={focused} onClick={() => setFieldsOpen(!fieldsOpen)}>
@@ -1806,7 +1811,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
                 placeholder={(language) => (!languageValue(form.title, language).trim() && pickText(form.title, language, form.defaultLocale)) ||
                   (preview && structuredChartTitle(preview, displayLabels, language, shape?.defaultLocale)) ||
                   t('dashboards.panelTitlePlaceholder')}
-                onChange={(title) => patch({ title })} />
+                onChange={(title) => patch({ title }, 'title')} />
 
               <FieldsSection
                 keys={keysOfAnswer}
