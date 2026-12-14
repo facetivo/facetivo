@@ -29,6 +29,19 @@ export const GRAINS = {
   year: 'dashboards.grainYear',
 } as const
 
+export type MomentInput = 'date' | 'time' | 'datetime-local'
+
+/** The input follows the stored value, independently of a chart's display grain. */
+export function momentInput(field?: DatasetColumnShape): MomentInput {
+  if (field?.type === 'datetime' || field?.type === 'instant') return 'datetime-local'
+  if (field?.type === 'time') return 'time'
+  if (field?.time && (field.type === 'number' || field.type === 'text')) {
+    const layout = field.format?.layout
+    if ((typeof layout === 'string' && /15|03/.test(layout)) || field.format?.unit) return 'datetime-local'
+  }
+  return 'date'
+}
+
 export function isScalarField(type: string): boolean {
   return scalarTypes.includes(type)
 }

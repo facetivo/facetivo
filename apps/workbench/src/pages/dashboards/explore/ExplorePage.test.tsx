@@ -69,7 +69,7 @@ it('only offers time bucketing when the dataset supports it and keeps relative f
   await user.click(filters.getByRole('button', { name: /partition_time/ }))
   const dialog = within(screen.getByRole('dialog', { name: 'dashboards.editCondition' }))
   await user.selectOptions(dialog.getByRole('combobox', { name: 'dashboards.filterOp' }), 'last')
-  expect(dialog.getByRole('option', { name: 'dashboards.lastDay' })).toHaveValue('now-24h')
+  expect(dialog.getByRole('option', { name: 'dashboards.lastDay' })).toHaveValue('24h')
 })
 
 it('keeps a saved time grain intact and lets local-table panels remove it explicitly', async () => {

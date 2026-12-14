@@ -42,6 +42,75 @@ func TestPanelCalendarRangeIncludesTheLastDayInThePanelZone(t *testing.T) {
 	}
 }
 
+func TestRollingCalendarDatesUseExactlyTheRequestedNumberOfDays(t *testing.T) {
+	now := time.Date(2028, 3, 30, 12, 30, 0, 0, time.UTC)
+	column := domain.DatasetColumn{Name: "recorded_on", DataType: datasource.TypeDate,
+		Temporal: true, Filterable: true, Dimension: true}
+	for rule, want := range map[string]string{"now-1d": "2028-03-30", "now-7d": "2028-03-24", "now-2w": "2028-03-17",
+		"now-1m": "2028-02-29", "now-1q": "2027-12-31", "now-1y": "2027-03-31"} {
+		conditions := []panelCondition{{Field: column.Name, Op: "last", Values: []string{rule}}}
+		sql := boundarySQLAt(t, structuredPanelQuery{}, column, conditions, now)
+		if !strings.Contains(sql, `"recorded_on" >= '`+want+`' AND "recorded_on" <= '2028-03-30'`) {
+			t.Errorf("%s expected %s to 2028-03-30: %s", rule, want, sql)
+		}
+		current, ok := currentSpan(conditions, column.Name, now, time.UTC, queryplan.MomentOf(column))
+		if !ok || current.period().From != want || current.period().To != "2028-03-31" || current.toInclusive {
+			t.Errorf("comparison of %s changed the period: %+v", rule, current.period())
+		}
+	}
+}
+
+func TestPanelTimePickerAndWeekdayBounds(t *testing.T) {
+	clock := domain.DatasetColumn{Name: "starts_at", DataType: datasource.TypeTime, Filterable: true, Dimension: true}
+	panel := structuredPanelQuery{TimeZone: "Asia/Shanghai"}
+	sql := boundarySQL(t, panel, clock, []panelCondition{{Field: clock.Name, Op: "range", Values: []string{"08:15", "16:40:23"}}})
+	if !strings.Contains(sql, "08:15") || !strings.Contains(sql, "16:40:23") || !strings.Contains(sql, "<=") {
+		t.Fatalf("time picker bounds lost precision: %s", sql)
+	}
+	column := domain.DatasetColumn{Name: "recorded_at", DataType: datasource.TypeDateTime, Format: []byte(`{"tz":"UTC"}`),
+		Temporal: true, Filterable: true, Dimension: true}
+	days := panelCondition{Field: column.Name, Op: "weekday", Values: []string{"1", "2", "3", "4", "5"}}
+	bounds := []panelCondition{days, {Field: column.Name, Op: "range", Values: []string{"2026-11-07", "2026-11-13"}}}
+	sql = boundarySQL(t, panel, column, bounds)
+	for _, want := range []string{"date_trunc('week'", "date_trunc('day'", "Asia/Shanghai", " IN (0, 1, 2, 3, 4)"} {
+		if !strings.Contains(sql, want) {
+			t.Fatalf("wrong weekday calendar, missing %s in %s", want, sql)
+		}
+	}
+	period, ok := currentSpan(bounds, column.Name, time.Now(), panelLocation(panel.TimeZone, ""), queryplan.MomentOf(column))
+	if !ok || period.from.Weekday() != time.Saturday || period.to.Weekday() != time.Saturday ||
+		!reflect.DeepEqual(withoutTime(bounds, column.Name), []panelCondition{days}) {
+		t.Fatalf("day selection changed the comparison period or was dropped: %+v", period)
+	}
+	for _, kind := range []string{comparePrevious, compareYoY} {
+		prev, _ := previousSpan(period, kind, "week", true)
+		if prev.from.Weekday() != time.Saturday || prev.to.Weekday() != time.Saturday {
+			t.Fatalf("lost the Saturday boundary: %+v", prev)
+		}
+	}
+}
+
+func TestWeekdaysRequireACalendarColumnAndAnISOSelection(t *testing.T) {
+	column := domain.DatasetColumn{Name: "at", DataType: datasource.TypeDate, Temporal: true, Filterable: true, Dimension: true}
+	decl := &domain.Dataset{Columns: []domain.DatasetColumn{column}}
+	for _, days := range [][]string{nil, {"0"}, {"8"}, {"1", "1"}, {"01"}, {"Tue"}} {
+		if _, err := panelPredicates(structuredPanelQuery{}, []panelCondition{{Field: column.Name, Op: "weekday", Values: days}}, decl, nil); err == nil {
+			t.Errorf("accepted invalid weekday set %v", days)
+		}
+	}
+	decl.SourceEngine = "local"
+	if supportsWeekdays(decl, column) {
+		t.Fatal("the local executor lacks date_diff")
+	}
+	decl.SourceEngine = string(datasource.PostgreSQL)
+	for _, kind := range []string{datasource.TypeTime, datasource.TypeText, datasource.TypeBoolean} {
+		column.DataType = kind
+		if supportsWeekdays(decl, column) {
+			t.Errorf("offered a weekday for %s", kind)
+		}
+	}
+}
+
 func TestPanelBrowserTimestampsAndExactUpperBound(t *testing.T) {
 	column := domain.DatasetColumn{Name: "recorded_at", DataType: datasource.TypeDateTime, Format: []byte(`{"tz":"UTC"}`),
 		Temporal: true, Filterable: true, Dimension: true}

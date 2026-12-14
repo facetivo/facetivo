@@ -219,7 +219,10 @@ func (s *Service) checkDashboardSources(ctx context.Context, actor *domain.User,
 			}
 			switch filter.Kind {
 			case "date":
-				ok = col.DataType != "time" && (col.Temporal || col.DataType == "date" || col.DataType == "datetime" || col.DataType == "instant")
+				ok = col.DataType == "time" || panelCalendarField(col)
+				if len(filter.Weekdays) > 0 {
+					ok = supportsWeekdays(decl, col)
+				}
 			case "number":
 				ok = col.DataType == "number" && !col.Temporal
 			case "enum":
@@ -678,6 +681,9 @@ func checkGroupFilter(fields map[string]string, path string, filter domain.Dashb
 	if filter.Op != "" && !slices.Contains(allowed, filter.Op) {
 		fields[path+".op"] = "Select a comparison supported by this filter."
 	}
+	if len(filter.Weekdays) > 0 && (filter.Kind != "date" || !validWeekdays(filter.Weekdays)) {
+		fields[path+".weekdays"] = "Select distinct weekdays from 1 (Monday) to 7 (Sunday)."
+	}
 	if len(filter.Default) > 0 {
 		var text string
 		var list []string
@@ -694,6 +700,10 @@ func checkPanelFilters(fields map[string]string, path string, filters []domain.D
 			fields[item+".field"] = "Select a field to filter."
 		}
 		switch filter.Op {
+		case "weekday":
+			if !validWeekdays(filter.Values) {
+				fields[item+".values"] = "Select distinct weekdays from 1 (Monday) to 7 (Sunday)."
+			}
 		case "range":
 			if len(filter.Values) == 0 || len(filter.Values) > 2 || !slices.ContainsFunc(filter.Values, nonemptyFilterValue) {
 				fields[item+".values"] = "Enter a start or an end for the range."

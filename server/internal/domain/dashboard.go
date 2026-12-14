@@ -157,12 +157,13 @@ type DashboardFilter struct {
 	ID   string          `json:"id"`
 	Name json.RawMessage `json:"name,omitempty"`
 	Slot DashboardSlot   `json:"slot"`
-	// Kind is `date`, `text` or `enum`: what the control collects, and therefore what a condition made
-	// from it compares.
+	// Kind selects a date, text, number or enum control. Date inputs follow the field's precision.
 	Kind string `json:"kind"`
 	// Op is how it compares. Empty is the kind's own default, so a filter written before this
 	// existed still means what it meant.
 	Op string `json:"op,omitempty"`
+	// Weekdays restricts a date control to ISO weekdays, Monday (1) through Sunday (7).
+	Weekdays []string `json:"weekdays,omitempty"`
 	// Default is the value the dashboard opens with when the address carries none. A rule rather than a
 	// value — `last7d` is resolved when it is used, so a dashboard opened next month still means a week.
 	Default json.RawMessage `json:"default,omitempty"`

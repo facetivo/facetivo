@@ -300,6 +300,9 @@ func panelPredicates(panel structuredPanelQuery, conditions []panelCondition, de
 	var where []domain.Expr
 	seen := map[string]bool{}
 	for _, item := range conditions {
+		if item.Op == "weekday" && !validWeekdays(item.Values) {
+			return nil, fmt.Errorf("select distinct weekdays from Monday to Sunday")
+		}
 		identity, _ := json.Marshal(item)
 		if len(item.Values) == 0 || seen[string(identity)] {
 			continue
@@ -323,7 +326,55 @@ func panelPredicates(panel structuredPanelQuery, conditions []panelCondition, de
 	return where, nil
 }
 
+func supportsWeekdays(decl *domain.Dataset, column domain.DatasetColumn) bool {
+	return decl.SourceEngine != "local" && column.Temporal && column.DataType != datasource.TypeText && panelCalendarField(column)
+}
+
+func validWeekdays(values []string) bool {
+	if len(values) == 0 || len(values) > 7 {
+		return false
+	}
+	var seen [8]bool
+	for _, value := range values {
+		if len(value) != 1 || value[0] < '1' || value[0] > '7' || seen[value[0]-'0'] {
+			return false
+		}
+		seen[value[0]-'0'] = true
+	}
+	return true
+}
+
+// A rolling calendar filter includes today. Count from tomorrow's boundary so
+// "last 7 days" on a DATE field covers exactly seven distinct dates.
+func calendarWindow(at queryplan.Moment, unit string) bool {
+	if unit == "hour" {
+		return false
+	}
+	return at.DataType == datasource.TypeDate || at.Layout != "" &&
+		!strings.Contains(at.Layout, "15") && !strings.Contains(at.Layout, "03")
+}
+
 func panelComparison(left domain.Expr, column domain.DatasetColumn, op string, values []string, zone string) []domain.Expr {
+	if op == "weekday" {
+		// Use the same calendar as weekly charts, including the panel timezone and
+		// declared storage encoding. Each dialect starts its week on Monday.
+		if !validWeekdays(values) {
+			return nil
+		}
+		grain := func(unit string) domain.Expr {
+			return domain.Expr{Kind: domain.ExprCall, Fn: "date_trunc", Zone: zone, Args: []domain.Expr{
+				{Kind: domain.ExprLiteral, Type: datasource.TypeText, Value: unit}, left,
+			}}
+		}
+		weekday := domain.Expr{Kind: domain.ExprCall, Fn: "date_diff", Args: []domain.Expr{
+			{Kind: domain.ExprLiteral, Type: datasource.TypeText, Value: "day"}, grain("week"), grain("day"),
+		}}
+		list := domain.Expr{Kind: domain.ExprList}
+		for _, day := range values {
+			list.Args = append(list.Args, domain.Expr{Kind: domain.ExprLiteral, Type: datasource.TypeNumber, Value: strconv.Itoa(int(day[0] - '1'))})
+		}
+		return []domain.Expr{{Kind: domain.ExprBinary, Op: domain.OpIn, Args: []domain.Expr{weekday, list}}}
+	}
 	if op == "has_element" {
 		value := domain.Expr{Kind: domain.ExprLiteral, Type: column.DataType, Value: inPanelZone(values[0], column, zone)}
 		return []domain.Expr{{Kind: domain.ExprCall, Fn: "array_contains", Args: []domain.Expr{left, value}}}
@@ -333,10 +384,16 @@ func panelComparison(left domain.Expr, column domain.DatasetColumn, op string, v
 	}
 	literal := func(value string) domain.Expr {
 		if unit, count, ok := movedBy(value); ok && (op == "last" || op == domain.OpGte && column.Temporal) {
+			end := domain.Expr{Kind: domain.ExprCall, Fn: "now"}
+			if op == "last" && calendarWindow(queryplan.MomentOf(column), unit) {
+				end = domain.Expr{Kind: domain.ExprCall, Fn: "date_add", Args: []domain.Expr{
+					{Kind: domain.ExprLiteral, Type: datasource.TypeText, Value: "day"},
+					{Kind: domain.ExprLiteral, Type: datasource.TypeNumber, Value: "1"}, end,
+				}}
+			}
 			return domain.Expr{Kind: domain.ExprCall, Fn: "date_sub", Args: []domain.Expr{
 				{Kind: domain.ExprLiteral, Type: datasource.TypeText, Value: unit},
-				{Kind: domain.ExprLiteral, Type: datasource.TypeNumber, Value: strconv.Itoa(count)},
-				{Kind: domain.ExprCall, Fn: "now"},
+				{Kind: domain.ExprLiteral, Type: datasource.TypeNumber, Value: strconv.Itoa(count)}, end,
 			}}
 		}
 		return panelLiteral(column, value, zone)
@@ -452,6 +509,9 @@ func panelFilterField(decl *domain.Dataset, path, op string, arrays map[string]d
 	if !ok || !column.Filterable || expr.Kind != domain.ExprColumn && !querylang.IsScalar(column.DataType) {
 		return domain.DatasetColumn{}, domain.Expr{}, false
 	}
+	if op == "weekday" && !supportsWeekdays(decl, column) {
+		return domain.DatasetColumn{}, domain.Expr{}, false
+	}
 	switch column.DataType {
 	case datasource.TypeArray, datasource.TypeStruct, datasource.TypeMap:
 		return domain.DatasetColumn{}, domain.Expr{}, false
@@ -503,7 +563,7 @@ func movedBy(value string) (string, int, bool) {
 	if !found || len(spec) < 2 {
 		return "", 0, false
 	}
-	units := map[byte]string{'h': "hour", 'd': "day", 'w': "week", 'm': "month"}
+	units := map[byte]string{'h': "hour", 'd': "day", 'w': "week", 'm': "month", 'q': "quarter", 'y': "year"}
 	unit, ok := units[spec[len(spec)-1]]
 	if !ok {
 		return "", 0, false

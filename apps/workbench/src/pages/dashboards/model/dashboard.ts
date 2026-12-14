@@ -28,6 +28,7 @@ import { SLOTS, parseChartSpec } from '../../../chart-spec/model/spec'
 import { arrayParents, dimensionFieldOf, EXPANDED_COUNT, EXPANDED_COUNT_KEY, ROW_COUNT, ROW_COUNT_KEY,
   fieldExpression, fieldPathOf, isNestedField, isScalarField, weekExpression, weekShift } from '../../../chart-spec/model/field'
 import type { ChartKind, ChartPanel, PanelFormat } from '../../../chart-spec/model/spec'
+import { validDays } from './calendar'
 import type { Localized } from '../../../chart-spec/model/text'
 
 /** The values the address currently holds, by filter id. Empty means the filter is not narrowing. */
@@ -139,7 +140,7 @@ function validViz(raw: unknown): boolean {
 
 function validPanelFilter(value: unknown): boolean {
   return object(value) && typeof value.field === 'string' && value.field.trim() !== '' &&
-    typeof value.op === 'string' && (value.op === 'has_element' || OPERATORS.includes(value.op)) &&
+    typeof value.op === 'string' && (value.op === 'has_element' || (value.op === 'weekday' && validDays(value.values)) || OPERATORS.includes(value.op)) &&
     value.op !== 'like' && value.op !== 'not_like' && strings(value.values)
 }
 

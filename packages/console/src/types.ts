@@ -2139,7 +2139,7 @@ export interface PanelFilter {
    * what a reader means; how the database spells it (`LIKE '%…%'`) is the server's business, which is
    * why `like` is not one of these.
    */
-  op: 'eq' | 'ne' | 'in' | 'not_in' | 'gt' | 'gte' | 'lt' | 'lte' | 'range' | 'last' | 'contains' | 'not_contains' | 'has_element'
+  op: 'eq' | 'ne' | 'in' | 'not_in' | 'gt' | 'gte' | 'lt' | 'lte' | 'range' | 'last' | 'contains' | 'not_contains' | 'has_element' | 'weekday'
   /** Always strings: the value is what the column holds, and the literal is written from its type. */
   values: string[]
 }

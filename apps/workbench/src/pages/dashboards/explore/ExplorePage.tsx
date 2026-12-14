@@ -39,7 +39,7 @@ import { fieldDisplayName, fieldTooltip, fieldUsageLabels, measureFromShape, mea
 import { DatasetFieldDrawer, DatasetFieldTree, fieldNodeMatches } from '@console/components/dataset/fields/DatasetFieldTree'
 import ChartCard from '../../../chart-spec/render/ChartCard'
 import { fieldLabelsOf, outputLabel, pickText, structuredChartTitle, type Localized } from '../../../chart-spec/model/text'
-import { GRAIN_CHOICES, GRAINS, arrayParents, dimensionFieldOf, EXPANDED_COUNT, ROW_COUNT, fieldParents, fieldPathLabel, fieldPathOf, isScalarField, mapKeySuffix, mapKeysOf } from '../../../chart-spec/model/field'
+import { GRAIN_CHOICES, GRAINS, arrayParents, dimensionFieldOf, EXPANDED_COUNT, ROW_COUNT, fieldParents, fieldPathLabel, fieldPathOf, isScalarField, mapKeySuffix, mapKeysOf, momentInput } from '../../../chart-spec/model/field'
 import { useDashboardDatasets } from '../model/datasets'
 import { useColumnValues } from '../model/useColumnValues'
 import '../board/dashboard-content.css'
@@ -77,7 +77,8 @@ import { CompareSection, CURRENCIES, FieldsSection, Group, StyleSection } from '
 import { buildFieldCatalog, catalogColumns, fieldsForRole, unexpandedArrays, type CatalogField, type ColumnRole } from './panelFields'
 import { MapKeyEditor } from './MapKeyEditor'
 import { ChartTypes } from './ChartTypes'
-import { WeekStart } from '../CalendarInputs'
+import { DayPicker, RecentInput, WeekStart } from '../CalendarInputs'
+import { dayNames, days, parseSpan, units, weekdays, weekend } from '../model/calendar'
 
 // What a moment can be rounded to. The words are the platform's; each engine writes them its own
 // way, which is the whole reason `bucket` exists as a function and not as a format string.
@@ -102,6 +103,7 @@ const OP_TEXT: Record<PanelFilter['op'], MessageKey> = {
   lt: 'dashboards.opLt',
   lte: 'dashboards.opLte',
   last: 'dashboards.opLast',
+  weekday: 'dashboards.weekDays',
   range: 'dashboards.opRange',
   contains: 'dashboards.opContains',
   not_contains: 'dashboards.opNotContains',
@@ -109,20 +111,6 @@ const OP_TEXT: Record<PanelFilter['op'], MessageKey> = {
 }
 
 const ARRAY_WARNING_PREF = 'wb.dashboard.skip-multiple-array-warning'
-
-/**
- * The control a moment wants: a date, a date and a time, or a time of day. The native inputs size
- * themselves from what they hold, which a fixed width cannot.
- */
-function momentInput(field?: DatasetShape['columns'][number]) {
-  if (field?.type === 'datetime' || field?.type === 'instant') return 'datetime-local'
-  if (field?.type === 'time') return 'time'
-  if (field?.time && (field.type === 'number' || field.type === 'text')) {
-    const layout = field.format?.layout
-    if ((typeof layout === 'string' && /15|03/.test(layout)) || field.format?.unit) return 'datetime-local'
-  }
-  return 'date'
-}
 
 const calendarDate = /^\d{4}-\d{2}-\d{2}$/
 const timestampOffset = /(?:Z|[+-]\d{2}:\d{2})$/i
@@ -135,6 +123,8 @@ function rangeIsOrdered([from, to]: string[]) {
 
 function ConditionEditor({
   one,
+  weekStart,
+  allowDays,
   columns,
   choices,
   moreChoices,
@@ -146,6 +136,8 @@ function ConditionEditor({
   onClose,
 }: {
   one: PanelFilter
+  weekStart?: string
+  allowDays: boolean
   columns: DatasetShape['columns']
   choices: string[]
   moreChoices?: { loading: boolean; load: () => void; error?: string }
@@ -164,6 +156,7 @@ function ConditionEditor({
   const valueField = field?.type === 'array' ? field.element : field
   const precision = momentInput(valueField)
   const supportsTimeEntry = precision === 'datetime-local'
+  const spans = LAST_SPANS.filter((choice) => supportsTimeEntry || !choice.endsWith('h'))
   const [preciseEntry, setPreciseEntry] = useState<Record<number, boolean>>({})
   const range = one.op === 'range'
   const relative = one.op === 'last'
@@ -181,7 +174,7 @@ function ConditionEditor({
     const inputType = timed && timestampOffset.test(value) ? 'text' : supportsTimeEntry && !timed ? 'date' : precision
     const display = timed && dayOnly ? '' : inputType === 'datetime-local' ? value.replace(' ', 'T') : value
     return <Field label={label} hint={timed && dayOnly ? t('dashboards.filterWholeDayPending', { date: value }) : undefined}>
-      <Input type={inputType} value={display} step={inputType === 'datetime-local' ? 'any' : undefined}
+      <Input type={inputType} value={display} step={inputType === 'datetime-local' || inputType === 'time' ? 'any' : undefined}
         onChange={(event) => changeBound(index, event.target.value)} />
       {supportsTimeEntry ? <label className="wb-explore-condition-time">
         <input type="checkbox" checked={timed} aria-label={`${label} · ${t('dashboards.filterIncludeTime')}`}
@@ -200,14 +193,10 @@ function ConditionEditor({
     if (!one.values.includes(item)) onChange({ values: [...one.values, item] })
     setEntry('')
   }
-  const valid = Boolean(field && one.values.some((item) => item !== '') && (!range || rangeIsOrdered(one.values)))
-  const value = relative ? (
-    <Select value={one.values[0] ?? 'now-7d'} onChange={(event) => onChange({ values: [event.target.value] })}>
-      {LAST_SPANS.map((span) => (
-        <option key={span} value={`now-${span}`}>{t(LAST_SPAN_TEXT[span] ?? 'dashboards.lastDays')}</option>
-      ))}
-    </Select>
-  ) : field?.type === 'array' && valueField?.type === 'boolean' ? (
+  const span = (one.values[0] ?? '').replace(/^now-/, '')
+  const valid = Boolean(field && one.values.some((item) => item !== '') && (!range || rangeIsOrdered(one.values))
+    && (!relative || parseSpan(span)?.valid))
+  const value = field?.type === 'array' && valueField?.type === 'boolean' ? (
     <Select value={one.values[0] ?? ''} onChange={(event) => onChange({ values: [event.target.value] })}>
       <option value="">{t('dashboards.conditionValue')}</option>
       <option value="true">true</option><option value="false">false</option>
@@ -257,19 +246,30 @@ function ConditionEditor({
             const op = event.target.value as PanelFilter['op']
             setEntry('')
             const values = op === 'last' ? ['now-7d']
-              : one.op === 'last' ? []
+              : op === 'weekday' ? [...weekdays]
+              : one.op === 'last' || one.op === 'weekday' ? []
                 : op === 'in' || op === 'not_in' ? one.values : one.values.slice(0, op === 'range' ? 2 : 1)
             onChange({ op, values })
           }}
         >
-          {opsFor(field).map((op) => (
+          {opsFor(field, allowDays || one.op === 'weekday').map((op) => (
             <option key={op} value={op}>
               {t(OP_TEXT[op])}
             </option>
           ))}
         </Select>
       </Field>
-      {range ? <div className="wb-explore-condition-range">
+      {one.op === 'weekday' ? <DayPicker weekStart={weekStart} value={one.values} onChange={(values) => onChange({ values: values.length ? values : [...days] })} />
+        : relative ? <>
+          <Field label={t('dashboards.lastSpan')}>
+            <Select value={spans.includes(span) ? span : 'custom'}
+              onChange={(event) => onChange({ values: ['now-' + (event.target.value === 'custom' ? 'd' : event.target.value)] })}>
+              {spans.map((choice) => <option key={choice} value={choice}>{t(LAST_SPAN_TEXT[choice])}</option>)}
+              <option value="custom">{t('dashboards.lastCustom')}</option>
+            </Select>
+          </Field>
+          <RecentInput hours={supportsTimeEntry || span.endsWith('h')} span={span} onChange={(next) => onChange({ values: ['now-' + next] })} />
+        </> : range ? <div className="wb-explore-condition-range">
         {temporalInput(0, t('dashboards.from'))}
         {temporalInput(1, t('dashboards.to'))}
       </div> : multiple ? <>
@@ -285,9 +285,9 @@ function ConditionEditor({
               onClick={() => onChange({ values: one.values.filter((value) => value !== item) })}>×</button>
           </div>)}
         </div> : null}
-      </> : !relative && (valueField?.time || ['date', 'datetime', 'instant', 'time'].includes(valueField?.type ?? ''))
+      </> : valueField?.time || ['date', 'datetime', 'instant', 'time'].includes(valueField?.type ?? '')
         ? temporalInput(0, t('dashboards.conditionValue'))
-        : <Field label={t(relative ? 'dashboards.lastSpan' : 'dashboards.conditionValue')}>{value}</Field>}
+        : <Field label={t('dashboards.conditionValue')}>{value}</Field>}
       {moreChoices && !range && !relative ? <div>
         {moreChoices.error ? <p className="field-error" role="alert">{moreChoices.error}</p> : null}
         <Button size="sm" type="button" loading={moreChoices.loading} onClick={moreChoices.load}>
@@ -308,27 +308,32 @@ function ConditionEditor({
  * What can be asked of a column, by what it holds: a number is compared by size, a moment by span or by
  * size, and anything else by being one of a set or by containing something.
  */
-function opsFor(field?: { time?: boolean; type?: string }): PanelFilter['op'][] {
+function opsFor(field?: { time?: boolean; type?: string }, allowDays = false): PanelFilter['op'][] {
   if (field?.type === 'array') return ['has_element']
   // A moment is a span or a bound; a number is a value or a bound; anything else is a value, a set, or
   // something it contains.
   // A moment is asked about as a span, a bound, or a span that moves: "the last seven days" is not
   // a date and cannot be typed as one.
-  if (field?.type === 'time') return ['range', 'gt', 'gte', 'lt', 'lte']
-  if (field?.time || ['date', 'datetime', 'instant'].includes(field?.type ?? '')) return ['range', 'last', 'gt', 'gte', 'lt', 'lte']
+  if (field?.type === 'time') return ['range', 'eq', 'ne', 'gt', 'gte', 'lt', 'lte']
+  if (field?.time || ['date', 'datetime', 'instant'].includes(field?.type ?? '')) return [
+    'range', 'last', ...(allowDays && field?.time && field.type !== 'text' ? ['weekday' as const] : []),
+    'eq', 'ne', 'gt', 'gte', 'lt', 'lte',
+  ]
   if (field?.type === 'boolean') return ['eq', 'ne', 'in', 'not_in']
   if (field?.type === 'number') return ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'in', 'not_in']
   return ['eq', 'ne', 'in', 'not_in', 'contains', 'not_contains']
 }
 
-// The spans a condition offers. A number and a unit is two controls for one decision, and "the last
-// seven days" is a phrase people already have.
-const LAST_SPANS = ['1h', '24h', '7d', '4w', '3m', '12m']
+const LAST_SPANS = ['1h', '24h', '7d', '14d', '4w', '30d', '90d', '3m', '6m', '12m']
 
 const LAST_SPAN_TEXT: Record<string, MessageKey> = {
   '1h': 'dashboards.lastHour',
   '24h': 'dashboards.lastDay',
   '7d': 'dashboards.lastWeek',
+  '14d': 'dashboards.last14',
+  '30d': 'dashboards.last30',
+  '90d': 'dashboards.last90',
+  '6m': 'dashboards.last6Months',
   '4w': 'dashboards.lastMonth',
   '3m': 'dashboards.lastQuarter',
   '12m': 'dashboards.lastYear',
@@ -544,7 +549,15 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
     }
     if (one.op === 'last') {
       const span = (one.values[0] ?? 'now-7d').replace('now-', '')
-      return `${name} ${op} ${t(LAST_SPAN_TEXT[span] ?? 'dashboards.lastDays')}`
+      const parsed = parseSpan(span)
+      const label = LAST_SPAN_TEXT[span] ? t(LAST_SPAN_TEXT[span]) : parsed ? `${parsed.count} ${t(units[parsed.unit])}` : span
+      return `${name} ${op} ${label}`
+    }
+    if (one.op === 'weekday') {
+      const label = one.values.join() === weekdays.join() ? t('dashboards.weekDaysOnly')
+        : one.values.join() === weekend.join() ? t('dashboards.weekendOnly')
+          : one.values.length === 7 ? t('dashboards.weekAll') : one.values.map((day) => t(dayNames[day])).join(', ')
+      return `${name} · ${label}`
     }
     return `${name} ${op} ${one.values.join(', ')}`
   }
@@ -1847,7 +1860,9 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
       </div>
 
       {editingCondition ? <ConditionEditor
+        allowDays={Boolean(shapeQuery.data?.sqlFunctions?.some((one) => one.name === 'date_diff'))}
         one={editingCondition.filter}
+        weekStart={form.weekStarts?.[editingCondition.filter.field]}
         columns={filterableColumns}
         choices={conditionValues.values}
         moreChoices={conditionValues.hasNextPage ? {

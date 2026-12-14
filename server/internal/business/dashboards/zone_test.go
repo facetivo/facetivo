@@ -143,12 +143,12 @@ func TestAMovingBoundaryStaysTheSameWords(t *testing.T) {
 
 // A span nobody offered, and a date somebody typed, are not steps back from now.
 func TestOnlyASpanIsAStepBack(t *testing.T) {
-	for _, one := range []string{"2026-11-03", "now-", "now-7y", "now-0d", "someday"} {
+	for _, one := range []string{"2026-11-03", "now-", "now-7x", "now-0d", "someday"} {
 		if unit, count, ok := movedBy(one); ok {
 			t.Fatalf("%q was read as %d %s back", one, count, unit)
 		}
 	}
-	for one, want := range map[string]string{"now-7d": "day", "now-4w": "week", "now-12m": "month"} {
+	for one, want := range map[string]string{"now-7d": "day", "now-4w": "week", "now-12m": "month", "now-2q": "quarter", "now-1y": "year"} {
 		if unit, _, ok := movedBy(one); !ok || unit != want {
 			t.Fatalf("%q was read as %q", one, unit)
 		}

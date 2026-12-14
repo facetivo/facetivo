@@ -1,3 +1,11 @@
+.wb-calendar-week,
+.wb-filter-recent {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  align-items: center;
+  gap: 0.25rem;
+}
+
 /* Match the open list to the Workbench popover, including when the OS uses
    the opposite color scheme. Older pickers still receive an opaque option. */
 .wb-calendar-select option {
@@ -45,4 +53,102 @@
   .wb-calendar-select option:is(:hover, :focus-visible) {
     background: rgb(var(--surface-active));
   }
+}
+
+.wb-filter-recent {
+  grid-template-columns: auto minmax(4rem, 1fr) minmax(6rem, 1.25fr);
+  gap: 0.5rem;
+  font-size: 0.8125rem;
+}
+
+.wb-filter-recent .field-error {
+  grid-column: 1 / -1;
+}
+
+.wb-calendar-days {
+  display: grid;
+  gap: 0.375rem;
+}
+
+.wb-date-default {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.wb-range-title,
+.wb-calendar-days[data-compact] .field {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.wb-range-title .segmented button {
+  line-height: 1rem;
+  padding: 0.375rem 0.5rem;
+}
+
+.wb-calendar-days[data-compact] .select {
+  padding-inline-start: 0.5rem;
+  min-width: min(8.5rem, 100%);
+  height: 1.75rem;
+  font-size: 0.8125rem;
+  field-sizing: content;
+}
+
+.wb-calendar-days[data-compact] .field-label {
+  font-weight: 400;
+  font-size: 0.8125rem;
+  color: rgb(var(--text-secondary));
+}
+
+.wb-range-relative {
+  display: flex;
+  align-items: start;
+  gap: 0.5rem;
+}
+
+.wb-range-relative > .select-wrap:only-child {
+  flex: 1;
+}
+
+.wb-range-relative > .select-wrap:not(:only-child) .select {
+  field-sizing: content;
+}
+
+.wb-range-relative .wb-filter-recent {
+  flex: 1;
+  grid-template-columns: minmax(4rem, 0.75fr) minmax(6rem, 1fr);
+}
+
+.wb-range-relative :is(.input, .select) {
+  padding-inline-start: 0.5rem;
+  font-size: 0.8125rem;
+}
+
+.wb-range-preview {
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-calendar-week button {
+  min-height: var(--wb-control-height);
+  color: rgb(var(--text-secondary));
+  font-size: 0.75rem;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  border-radius: var(--theme-control-radius);
+  cursor: pointer;
+}
+
+.wb-calendar-week button:hover {
+  background: var(--cui-color-background-hover);
+}
+
+.wb-calendar-week button[aria-pressed="true"] {
+  background: rgb(var(--surface-nav-selected));
+  color: rgb(var(--link));
+  font-weight: 600;
 }

@@ -189,7 +189,7 @@ func currentSpan(conditions []panelCondition, field string, now time.Time, loc *
 		}
 	}
 	for _, one := range conditions {
-		if strings.TrimSpace(one.Field) != field || len(one.Values) == 0 {
+		if strings.TrimSpace(one.Field) != field || len(one.Values) == 0 || one.Op == "weekday" {
 			continue
 		}
 		unit, count, moving := movedBy(one.Values[0])
@@ -197,6 +197,13 @@ func currentSpan(conditions []panelCondition, field string, now time.Time, loc *
 			clock := now
 			if storage.DataType == datasource.TypeDate || storage.Zone != "" || storage.Layout != "" || storage.EpochUnit != "" {
 				clock = clock.In(panelLocation(storage.Zone, ""))
+			}
+			if one.Op == "last" && calendarWindow(storage, unit) {
+				end := time.Date(clock.Year(), clock.Month(), clock.Day()+1, 0, 0, 0, 0, clock.Location())
+				start := queryplan.ClockStep{Unit: unit, Count: -count}.Apply(end)
+				lower(start, true, false, true)
+				upper(end, true, false, true)
+				continue
 			}
 			lower(queryplan.ClockStep{Unit: unit, Count: -count}.Apply(clock).In(loc), false, false, true)
 			if one.Op == "last" {
@@ -338,7 +345,7 @@ func previousSpan(current span, kind, grain string, grouped bool) (span, func(ti
 func withoutTime(conditions []panelCondition, field string) []panelCondition {
 	out := make([]panelCondition, 0, len(conditions))
 	for _, one := range conditions {
-		if strings.TrimSpace(one.Field) == field {
+		if strings.TrimSpace(one.Field) == field && one.Op != "weekday" {
 			continue
 		}
 		out = append(out, one)
