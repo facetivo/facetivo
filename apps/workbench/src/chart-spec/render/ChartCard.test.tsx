@@ -57,7 +57,7 @@ it('inspects the same live answer without asking again or losing the combination
     rows: [['East', 'Web', 130, 50], ['West', 'Web', 240, 60]], rowCount: 2 })
   const parsed = parseChartSpec(JSON.stringify({
     sql: 'SELECT region, channel, sales, sales_p95 FROM summary',
-    viz: { type: 'line', x: 'region', series: [
+    viz: { type: 'line', x: 'region', split: 'channel', series: [
       { key: 'sales', type: 'bar', axis: 'left' }, { key: 'sales_p95', type: 'line', axis: 'right' },
     ] },
   }))

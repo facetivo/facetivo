@@ -982,7 +982,7 @@ function read(
       groups.set(group, groupedRows)
     })
     const labels = [...categories]
-    const series = numbers.flatMap(({ key, axis }) => {
+    const series = numbers.flatMap(({ key, axis, type }) => {
       const column = at(key)
       const format = formatFor(key, panel)
       const measureLabel = numbers.length > 1 ? headers[column] ?? key : undefined
@@ -990,7 +990,7 @@ function read(
         const rows = labels.map((category) => groupRows.get(category))
         return {
           name: measureLabel === undefined ? group : `${measureLabel} · ${group}`,
-          type: viz.kind === 'line' || viz.kind === 'area' ? 'line' : 'bar',
+          type: viz.kind === 'area' ? 'line' : type,
           axis: axis ?? 'left',
           stackGroup: key,
           dimensionValue: group,

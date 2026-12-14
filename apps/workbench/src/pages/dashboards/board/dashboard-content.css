@@ -963,6 +963,29 @@
   gap: 0.5rem;
 }
 
+.wb-explore-series {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.25rem;
+}
+
+.wb-explore-series-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.wb-explore-series-controls .wb-seg {
+  flex: 1;
+}
+
+.wb-explore-series-controls .wb-seg button {
+  flex: 1;
+  padding-inline: 0.25rem;
+  min-height: var(--wb-control-height);
+  white-space: nowrap;
+}
+
 .wb-explore-content :is(#wb-explore-config-panel, .wb-prometheus-settings-panel) {
   display: flex;
   flex-direction: column;

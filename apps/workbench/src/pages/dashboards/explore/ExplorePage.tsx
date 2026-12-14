@@ -70,11 +70,12 @@ import {
   readFilters,
   readPanelForm,
   requiresColumns,
+  seriesType,
   supportsElementGrain,
   type PanelForm,
   editorSlots,
 } from '../model/dashboard'
-import { CompareSection, CURRENCIES, FieldsSection, Group, StyleSection } from './PanelSettings'
+import { CompareSection, CURRENCIES, FieldsSection, Group, Seg, StyleSection } from './PanelSettings'
 import { buildFieldCatalog, catalogColumns, fieldsForRole, unexpandedArrays, type CatalogField, type ColumnRole } from './panelFields'
 import { MapKeyEditor } from './MapKeyEditor'
 import { ChartTypes } from './ChartTypes'
@@ -702,7 +703,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
       const compatible = keep ? current.measures.filter((spec) => kind !== 'boxplot' ||
         spec !== ROW_COUNT && !definitionMeasureName(spec) && (!current.expandArrays?.length || arrayParents(measureBase(spec)).length)) : []
       const measures = single ? compatible.slice(0, 1) : compatible
-      return { ...current, kind, measures, rightAxis: keep && !single ? current.rightAxis : [] }
+      return { ...current, kind, measures, seriesTypes: undefined, rightAxis: keep && !single ? current.rightAxis : [] }
     })
   }
 
@@ -1179,6 +1180,16 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
     return <Menu label={hint} items={items.map((item) => ({ ...item, title: item.label }))} panelWidth={280} panelClassName="wb-explore-fields-menu"
       trigger={labelled ? <Button size="sm" variant="ghost" className="wb-explore-split-button"><PlusIcon size={14} />{hint}</Button>
         : <button type="button" className="wb-explore-add" title={hint}><PlusIcon size={14} /></button>} />
+  }
+
+  const selectedMeasures = form.measures.filter(Boolean)
+  const showSeries = selectedMeasures.length > 1 && (form.kind === 'bar' || form.kind === 'line' || form.kind === 'area')
+  const canMix = form.kind === 'line' || form.kind === 'bar' && (!form.columns.length || !form.stack || form.stack === 'grouped')
+  const chooseSeries = (key: string, type: 'bar' | 'line') => {
+    const types = { ...form.seriesTypes }
+    if (type === form.kind) delete types[key]
+    else types[key] = type
+    patch({ seriesTypes: Object.keys(types).length ? types : undefined })
   }
 
   const measureOptions = (name: string, at: number): MenuItem[] => {
@@ -1674,9 +1685,26 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
           {shownTab === 'chart' ? (
             <>
               <ChartTypes selected={form.kind} fits={kindFits} onSelect={selectedKind} />
+              {showSeries ? <Group title={t('dashboards.series')}>
+                {selectedMeasures.map((spec, at) => {
+                  const key = selectedMeasureKey(spec)
+                  const name = outputName(key)
+                  return <div key={key} className="wb-explore-series" role="group" aria-label={name}>
+                    <span className="wb-set-name" title={name}>{name}</span>
+                    <div className="wb-explore-series-controls">
+                      {canMix ? <Seg label={t('dashboards.seriesType', { name })} value={seriesType(form, key)}
+                        options={[{ value: 'bar', text: t('dashboards.chartBar') }, { value: 'line', text: t('dashboards.chartLine') }]}
+                        onChange={(type) => chooseSeries(key, type)} /> : null}
+                      <Seg label={t('dashboards.seriesAxis', { name })} value={onRight(form, at) ? 'right' : 'left'}
+                        options={[{ value: 'left', text: t('dashboards.axisLeft') }, { value: 'right', text: t('dashboards.axisRight') }]}
+                        onChange={(axis) => { if ((axis === 'right') !== onRight(form, at)) toggleAxis(at) }} />
+                    </div>
+                  </div>
+                })}
+              </Group> : null}
               {/* A grouped answer has an order, and the useful one is usually a number's rather
                   than the axis's: "the biggest regions first" is a question about the answer. */}
-              {form.rows.length > 0 ? (
+              {slots?.rows && form.kind !== 'boxplot' && form.rows.length > 0 ? (
                 <Group title={t('dashboards.querySettings')}>
                   <Field label={t('dashboards.order')}>
                     <div className="wb-explore-order">

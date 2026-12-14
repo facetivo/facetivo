@@ -211,6 +211,23 @@ describe('filter and chart editing semantics', () => {
   })
 })
 
+describe('combination charts', () => {
+  const form = { ...emptyForm('orders'), rows: ['region'], measures: ['sum:amount', 'avg:amount'],
+    rightAxis: ['avg_amount'], seriesTypes: { avg_amount: 'line' as const } }
+  it('keeps split combination charts editable and uses bars for a stacked split', () => {
+    const split = { ...form, columns: ['channel'] }
+    const viz = figure(split)
+    expect(viz.split).toBe('channel')
+    expect(viz.series?.map(({ type }) => type)).toEqual(['bar', 'line'])
+    expect(figure({ ...split, stack: 'percent' }).series?.map(({ type }) => type)).toEqual(['bar', 'bar'])
+    const line = { ...split, kind: 'line' as const, seriesTypes: { sum_amount: 'bar' as const } }
+    const reopened = readPanelForm({ ...panel, question: buildQuestion(line), viz: figure(line) })
+    expect(reopened.columns).toEqual(['channel'])
+    expect(figure(reopened)).toEqual(figure(line))
+    expect(figure({ ...split, kind: 'radar' }).split).toBeUndefined()
+  })
+})
+
 describe('complete cross-page drafts', () => {
   it('isolates dashboard and panel drafts across account changes and restores only the returning reader', () => {
     dashboardDrafts.setReader('first')

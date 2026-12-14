@@ -27,7 +27,7 @@ import type {
 import { SLOTS, parseChartSpec } from '../../../chart-spec/model/spec'
 import { arrayParents, dimensionFieldOf, EXPANDED_COUNT, EXPANDED_COUNT_KEY, ROW_COUNT, ROW_COUNT_KEY,
   fieldExpression, fieldPathOf, isNestedField, isScalarField, weekExpression, weekShift } from '../../../chart-spec/model/field'
-import type { ChartKind, ChartPanel, PanelFormat } from '../../../chart-spec/model/spec'
+import type { ChartKind, ChartPanel, ChartSeries, PanelFormat } from '../../../chart-spec/model/spec'
 import { calendarDay, dateValues, resolveRange, validDays } from './calendar'
 import type { Localized } from '../../../chart-spec/model/text'
 
@@ -301,8 +301,9 @@ export function parseDashboard(value: unknown): Dashboard {
 
 export function isPanelForm(value: unknown): value is PanelForm {
   return object(value) && value.mode === undefined && typeof value.dataset === 'string' && strings(value.rows) && strings(value.columns) && strings(value.measures) &&
-    object(value.display) && validCompare(value.display.compare) &&
     strings(value.rightAxis) && typeof value.kind === 'string' && Object.hasOwn(SLOTS, value.kind) &&
+    object(value.display) && validCompare(value.display.compare) &&
+    (value.seriesTypes === undefined || object(value.seriesTypes) && Object.values(value.seriesTypes).every((type) => type === 'bar' || type === 'line')) &&
     (typeof value.title === 'string' || object(value.title) && Object.values(value.title).every((title) => typeof title === 'string')) &&
     typeof value.timezone === 'string' && Array.isArray(value.filters) &&
     value.filters.every(validPanelFilter) && validDefinitionFilters(value.definitionFilters) && validExpansions(value.expandArrays) && validFormat(value.format) &&
@@ -811,6 +812,8 @@ export interface PanelForm {
   limit?: number
   /** The numbers read against the right-hand axis. Carried so an edit does not move them. */
   rightAxis: string[]
+  /** Per-answer-key overrides for a combination chart, independent of series order. */
+  seriesTypes?: Record<string, ChartSeries['type']>
   kind: ChartKind
   title: Localized
   /** One zone for the panel: dimension buckets and time filter boundaries both read it. */
@@ -1009,6 +1012,9 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
   const measures = measureEntries.map(({ spec }) => spec)
   const measureAliases = Object.fromEntries(measureEntries.filter(({ spec, key }) => measureKey(spec) !== key)
     .map(({ spec, key }) => [spec, key]))
+  const seriesTypes = Object.fromEntries((panel.viz.series ?? [])
+    .filter((one) => (panel.viz.kind === 'bar' || panel.viz.kind === 'line') && one.type !== panel.viz.kind)
+    .map((one) => [one.key, one.type]))
   return {
     dataset: panel.dataset ?? '',
     expandArrays: panel.question?.expandArrays,
@@ -1018,6 +1024,7 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
     ...(Object.keys(weekStarts).length ? { weekStarts } : {}),
     ...(Object.keys(dimensionAliases).length ? { dimensionAliases } : {}),
     ...(Object.keys(measureAliases).length ? { measureAliases } : {}),
+    ...(Object.keys(seriesTypes).length ? { seriesTypes } : {}),
     stack: panel.viz.stack,
     // Read back so opening a panel keeps "biggest first": it was written into the question and
     // nowhere else, and a form that did not read it dropped it on the next apply.
@@ -1198,12 +1205,21 @@ export function figure(form: PanelForm, original?: DashboardPanel['viz']): Chart
 
 /** A title or style edit leaves an existing query and its chart slots intact. */
 export function panelSlotShape(form: PanelForm) {
-  return JSON.stringify([form.kind, form.rows, form.columns, form.measures, form.stack, form.rightAxis])
+  return JSON.stringify([form.kind, form.rows, form.columns, form.measures, form.dimensionAliases, form.measureAliases,
+    form.stack, form.rightAxis, form.seriesTypes])
 }
 
 export function panelQueryShape(form: PanelForm) {
   return JSON.stringify([form.dataset, form.kind, form.rows, form.columns, form.measures, form.expandArrays,
-    form.order, form.limit, form.definitionFilters, form.weekStarts, form.weekStarts ? form.timezone : undefined])
+    form.dimensionAliases, form.measureAliases, form.order, form.limit, form.definitionFilters,
+    form.weekStarts, form.weekStarts ? form.timezone : undefined])
+}
+
+export function seriesType(form: PanelForm, key: string): ChartSeries['type'] {
+  if (form.kind === 'area') return 'line'
+  if (form.kind !== 'line' && form.kind !== 'bar') return 'bar'
+  if (form.kind === 'bar' && form.columns.length && form.stack && form.stack !== 'grouped') return 'bar'
+  return form.seriesTypes && Object.hasOwn(form.seriesTypes, key) ? form.seriesTypes[key] : form.kind
 }
 
 /**
@@ -1230,8 +1246,9 @@ function slotsOf(form: PanelForm): ChartPanel['viz'] {
   }
   // The side names the axis, the top cuts it: the first of each is what a drawing points at.
   const rawAxis = form.rows.filter(Boolean)[0]
-  const rawCut = form.columns.filter(Boolean)[0]
-  const rawBelow = [...form.rows.filter(Boolean).slice(1), ...form.columns.filter(Boolean).slice(1)]
+  const columns = editorSlots(form.kind).columns ? form.columns.filter(Boolean) : []
+  const rawCut = columns[0]
+  const rawBelow = [...form.rows.filter(Boolean).slice(1), ...columns.slice(1)]
   const axis = rawAxis === undefined ? undefined : dimension(rawAxis)
   const cut = rawCut === undefined ? undefined : dimension(rawCut)
   const below = rawBelow.map(dimension)
@@ -1252,7 +1269,10 @@ function slotsOf(form: PanelForm): ChartPanel['viz'] {
       series: [{ key: measure(form.measures[0]), type: 'bar', axis: 'left' }],
     }
   }
-  const seriesType = form.kind === 'line' || form.kind === 'area' ? 'line' as const : 'bar' as const
+  const series = form.measures.filter(Boolean).map((spec): ChartSeries => {
+    const key = measure(spec)
+    return { key, type: seriesType(form, key), axis: form.rightAxis.includes(key) ? 'right' : 'left' }
+  })
   if (cut) {
     // A second dimension draws one series per value of it, in the shape this panel is drawn in: a
     // line cut by channel is a line per channel, not a row of bars. Every number the panel names is
@@ -1264,16 +1284,10 @@ function slotsOf(form: PanelForm): ChartPanel['viz'] {
       // Whatever is named below the first row level still has to be said, or saving the panel drops
       // it: a level the viz does not name comes back as a number on the next read.
       ...(below.length > 0 ? { path: below } : {}),
-      stack: form.stack ?? 'grouped',
-      series: form.measures.filter(Boolean).map((spec) => ({
-        key: measure(spec),
-        type: seriesType,
-        axis: form.rightAxis.includes(measure(spec)) ? ('right' as const) : ('left' as const),
-      })),
+      ...(SLOTS[form.kind].stack ? { stack: form.stack ?? 'grouped' } : {}),
+      series,
     }
   }
-  const side = (spec: string) =>
-    form.rightAxis.includes(measure(spec)) ? ('right' as const) : ('left' as const)
   // A table of bare columns names no number at all, and asking it for one is what crashed the
   // editor the moment a table was allowed to have no measures.
   const first = form.measures.filter(Boolean)[0]
@@ -1282,13 +1296,5 @@ function slotsOf(form: PanelForm): ChartPanel['viz'] {
     x: axis,
     ...(first === undefined ? {} : { y: measure(first) }),
   }
-  if (form.measures.length < 2) return one
-  return {
-    ...one,
-    series: form.measures.map((spec) => ({
-      key: measure(spec),
-      type: seriesType,
-      axis: side(spec),
-    })),
-  }
+  return series.length < 2 ? one : { ...one, series }
 }
