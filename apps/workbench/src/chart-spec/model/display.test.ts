@@ -11,6 +11,7 @@ import { changeOf, changesAt, compareRequest, pointsScale, toneOf } from './comp
 import { binsOf } from '../render/option'
 import {
   addressWithDefaults,
+  defaultsOf,
   answerKeys,
   buildQuestion,
   displayFor,
@@ -259,10 +260,10 @@ export function runDisplayTests(): number {
       { id: 'reg1', slot: { field: 'region' }, kind: 'enum' as const, default: ['east'] },
     ]
     const now = new Date(2026, 10, 14, 10)
-    const next = addressWithDefaults(new URLSearchParams('x=1'), filters, now)
+    const next = addressWithDefaults(new URLSearchParams('x=1'), filters, defaultsOf(filters, now))
     check(next?.get('f.date1') === '2026-11-08..2026-11-14', `date ${next?.get('f.date1')}`)
     check(next?.get('f.reg1') === 'east' && next.get('x') === '1', 'enum and foreign keys')
-    check(addressWithDefaults(next!, filters, now) === null, 'an address that says everything is left alone')
+    check(addressWithDefaults(next!, filters, defaultsOf(filters, now)) === null, 'an address that says everything is left alone')
   })
 
   test('a date filter narrows a panel by both ends', () => {

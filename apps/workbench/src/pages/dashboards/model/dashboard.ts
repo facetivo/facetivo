@@ -28,8 +28,33 @@ import { SLOTS, parseChartSpec } from '../../../chart-spec/model/spec'
 import { arrayParents, dimensionFieldOf, EXPANDED_COUNT, EXPANDED_COUNT_KEY, ROW_COUNT, ROW_COUNT_KEY,
   fieldExpression, fieldPathOf, isNestedField, isScalarField, weekExpression, weekShift } from '../../../chart-spec/model/field'
 import type { ChartKind, ChartPanel, PanelFormat } from '../../../chart-spec/model/spec'
-import { validDays } from './calendar'
+import { calendarDay, dateValues, resolveRange, validDays } from './calendar'
 import type { Localized } from '../../../chart-spec/model/text'
+
+/** A date control shared by a group uses one calendar for the entire group.
+ * Only weekly buckets of this exact field contribute to its week boundary.
+ * In a mixed-calendar group a common calendar defaults to ISO Monday. */
+export function groupWeekStart(panels: DashboardPanel[], section: string, field: string): string {
+  const starts = new Set<string>()
+  for (const panel of panels) {
+    if (panel.section !== section) continue
+    for (const { expr } of panel.question?.select ?? []) {
+      const dimension = dimensionFieldOf(expr)
+      if (dimension?.path === field && dimension.grain === 'week') starts.add(dimension.weekStart ?? '1')
+    }
+  }
+  return starts.size === 1 ? [...starts][0] : '1'
+}
+
+export function groupCalendars(sections: DashboardSection[], panels: DashboardPanel[]) {
+  const starts = new Map<string, string>()
+  for (const section of sections) {
+    for (const filter of section.filters ?? []) {
+      if (filter.kind === 'date') starts.set(filter.id, groupWeekStart(panels, section.id, filter.slot.field))
+    }
+  }
+  return starts
+}
 
 /** The values the address currently holds, by filter id. Empty means the filter is not narrowing. */
 export type FilterValues = Record<string, string[]>
@@ -156,6 +181,7 @@ function validFilter(value: unknown): value is DashboardFilter {
   }[value.kind as DashboardFilter['kind']]
   if (value.op !== undefined && !operators.includes(String(value.op))) return false
   if (value.default != null && typeof value.default !== 'string' && !strings(value.default)) return false
+  if (value.weekdays !== undefined && (value.kind !== 'date' || !validDays(value.weekdays))) return false
   if (value.muted !== undefined) return false
   // A filter's name is written once per language when the author gave it more than one; either
   // shape is a name. Passing the object into a chart title is what rejected half the boards.
@@ -273,6 +299,8 @@ export function isPanelForm(value: unknown): value is PanelForm {
       Object.values(aliases).every((alias) => typeof alias === 'string' && alias.trim().length > 0))
 }
 
+export const weekdayKey = (id: string) => filterKey(id) + '.days'
+
 export function filterKey(id: string): string {
   return `f.${id}`
 }
@@ -290,7 +318,8 @@ export function readFilters(params: URLSearchParams, filters: DashboardFilter[])
     if (raw.length === 0) continue
     if (filter.kind === 'date') {
       const [from, to] = splitRange(raw[0])
-      values[filter.id] = from || to ? [from, to] : []
+      const selectedDays = params.getAll(weekdayKey(filter.id))
+      values[filter.id] = dateValues([from, to], selectedDays)
       continue
     }
     const kept = raw.filter((one) => one !== '')
@@ -306,11 +335,12 @@ export function writeFilters(values: FilterValues, filters: DashboardFilter[]): 
     const held = values[filter.id]
     if (!held) continue
     if (held.every((one) => one === '')) {
-      if (filter.default) params.set(filterKey(filter.id), '')
+      if (filter.default || filter.weekdays?.length) params.set(filterKey(filter.id), '')
       continue
     }
     if (filter.kind === 'date') {
       params.set(filterKey(filter.id), `${held[0] ?? ''}..${held[1] ?? ''}`)
+      for (const weekday of held.slice(2)) params.append(weekdayKey(filter.id), weekday)
       continue
     }
     for (const one of held) {
@@ -338,12 +368,12 @@ function splitRange(raw: string): [string, string] {
  * A range is written the way a person picks one: the first day and the last day, both included.
  * The date boxes show it that way, and the condition turns the last day into "before the day after".
  */
-export function defaultsOf(filters: DashboardFilter[], now = new Date()): FilterValues {
+export function defaultsOf(filters: DashboardFilter[], now = new Date(), weekStarts?: ReadonlyMap<string, string>): FilterValues {
   const values: FilterValues = {}
   for (const filter of filters) {
     if (filter.kind === 'date') {
-      const range = resolveRange(filter.default, now)
-      if (range) values[filter.id] = range
+      const range = dateValues(resolveRange(filter.default, now, weekStarts?.get(filter.id)), filter.weekdays)
+      if (range.length) values[filter.id] = range
       continue
     }
     if (typeof filter.default === 'string' && filter.default) {
@@ -355,25 +385,6 @@ export function defaultsOf(filters: DashboardFilter[], now = new Date()): Filter
   return values
 }
 
-function resolveRange(rule: DashboardFilter['default'], now: Date): [string, string] | null {
-  if (Array.isArray(rule) && rule.length >= 2) return [rule[0], rule[1]]
-  if (typeof rule !== 'string' || !rule) return null
-
-  const today = startOfDay(now)
-  switch (rule) {
-    case 'today':
-      return [day(today), day(today)]
-    case 'last7d':
-      return [day(addDays(today, -6)), day(today)]
-    case 'last30d':
-      return [day(addDays(today, -29)), day(today)]
-    case 'mtd':
-      return [day(new Date(today.getFullYear(), today.getMonth(), 1)), day(today)]
-    default:
-      return null
-  }
-}
-
 /**
  * The bound after a last day: the day after it, when it is a day. A moment with a time of day is
  * already a bound and is left as it is.
@@ -381,21 +392,7 @@ function resolveRange(rule: DashboardFilter['default'], now: Date): [string, str
 export function dayAfter(value: string): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim())
   if (!match) return value
-  return day(new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + 1))
-}
-
-function startOfDay(at: Date): Date {
-  return new Date(at.getFullYear(), at.getMonth(), at.getDate())
-}
-
-function addDays(at: Date, days: number): Date {
-  return new Date(at.getFullYear(), at.getMonth(), at.getDate() + days)
-}
-
-function day(at: Date): string {
-  const month = `${at.getMonth() + 1}`.padStart(2, '0')
-  const date = `${at.getDate()}`.padStart(2, '0')
-  return `${at.getFullYear()}-${month}-${date}`
+  return calendarDay(new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + 1))
 }
 
 export function datasetOf(panel: DashboardPanel, sections: DashboardSection[]): string {
@@ -417,7 +414,11 @@ export function groupConditions(filters: DashboardFilter[], values: FilterValues
       // Half-open: the day after the last day is the boundary, so a day's worth of rows is counted
       // once rather than at whichever end the engine rounds — and the last day picked is in it.
       if (from) out.push({ field, op: 'gte', values: [from] })
-      if (to) out.push({ field, op: 'lt', values: [dayAfter(to)] })
+      if (to) {
+        const after = dayAfter(to)
+        out.push({ field, op: after === to ? 'lte' : 'lt', values: [after] })
+      }
+      if (validDays(held.slice(2))) out.push({ field, op: 'weekday', values: held.slice(2) })
       continue
     }
     const kept = held.filter((one) => one !== '')
@@ -462,12 +463,6 @@ export function asChartPanel(panel: DashboardPanel, dataset = panel.dataset ?? '
 }
 
 /**
- * The rules a dashboard filter opens with, as the menu offers them. Each is resolved when the board
- * opens, so a board opened next month still means its own last week.
- */
-export const DEFAULT_RULES = ['last7d', 'last30d', 'mtd', 'today'] as const
-
-/**
  * The address a board should be at: what it already says, plus every default it does not say yet,
  * written out as values. A link copied from that address is the same period for whoever opens it —
  * a rule that was left in the board would mean a different week to somebody who opens it next week.
@@ -476,10 +471,9 @@ export const DEFAULT_RULES = ['last7d', 'last30d', 'mtd', 'today'] as const
 export function addressWithDefaults(
   params: URLSearchParams,
   filters: DashboardFilter[],
-  now = new Date(),
+  defaults: FilterValues = defaultsOf(filters),
 ): URLSearchParams | null {
   const said = readFilters(params, filters)
-  const defaults = defaultsOf(filters, now)
   const missing = Object.keys(defaults).filter((id) => !(id in said))
   if (missing.length === 0) return null
   const next = writeFilters({ ...defaults, ...said }, filters)

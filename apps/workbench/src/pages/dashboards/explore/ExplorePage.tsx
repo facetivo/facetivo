@@ -66,6 +66,7 @@ import {
   panelQueryShape,
   panelSlotShape,
   groupConditions,
+  groupCalendars,
   readFilters,
   readPanelForm,
   requiresColumns,
@@ -851,8 +852,11 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
 
   const previewFilters = useMemo(() => {
     const filters = section?.filters ?? []
-    return groupConditions(filters, { ...defaultsOf(filters), ...readFilters(params, filters) })
-  }, [section, params])
+    const members = (body?.panels ?? []).filter((panel) => panel.id !== editing?.id)
+    if (section && preview) members.push({ ...preview, section: section.id })
+    const starts = section && groupCalendars([section], members)
+    return groupConditions(filters, { ...defaultsOf(filters, new Date(), starts), ...readFilters(params, filters) })
+  }, [section, body?.panels, editing?.id, params, preview])
 
   // Nothing is awaited here: applying a panel is a write to memory and a route change, so there is no
   // moment in between for the button to say it is working on it.

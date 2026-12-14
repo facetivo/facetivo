@@ -58,7 +58,9 @@ import {
   datasetOf,
   defaultsOf,
   filterKey,
+  weekdayKey,
   groupConditions,
+  groupCalendars,
   nextRow,
   panelPosition,
   readFilters,
@@ -529,6 +531,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
   const palette = visibleBoard?.theme?.palette ?? 'default'
   const panels = useMemo(() => visibleBoard?.panels ?? [], [visibleBoard?.panels])
 
+  const weekStarts = useMemo(() => groupCalendars(visibleBoard?.sections ?? [], panels), [visibleBoard?.sections, panels])
   const boardSections = visibleBoard?.sections ?? []
   const ungrouped = panels.filter((panel) => !panel.section)
   const renderBoardPanel = (panel: DashboardPanel, report: (chrome: ChartChrome | null) => void) => {
@@ -570,22 +573,35 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
     return panels.filter((panel) => panel.section === sectionId)
   }
 
-  const values = useMemo(() => ({ ...defaultsOf(filters), ...readFilters(params, filters) }), [params, filters])
-  const defaultsPrint = JSON.stringify(filters.map((one) => [one.id, one.kind, one.default ?? null]))
+  const defaultsPrint = JSON.stringify(filters.map((one) => [one.id, one.kind, one.default, one.weekdays, weekStarts.get(one.id)]))
+  // Resolve rolling windows once for the board and its URL. A rerender a second
+  // later must not mark an untouched "last N hours" selection as changed.
+  const calendar = useMemo(() => ({ identity, now: new Date() }), [identity])
+  const [resets, setResets] = useState<Record<string, Date>>({})
+  const defaults = useMemo(() => {
+    const baseline = defaultsOf(filters, calendar.now, weekStarts)
+    for (const filter of filters) {
+      const reset = resets[calendar.identity + ':' + filter.id]
+      if (reset) Object.assign(baseline, defaultsOf([filter], reset, weekStarts))
+    }
+    return baseline
+  }, [filters, calendar, resets, weekStarts])
+  const values = useMemo(() => ({ ...defaults, ...readFilters(params, filters) }), [params, filters, defaults])
   const hasBoard = Boolean(visibleBoard)
-  const address = useRef({ params, filters })
-  address.current = { params, filters }
+  const address = useRef({ params, filters, defaults })
+  address.current = { params, filters, defaults }
   useEffect(() => {
     if (!hasBoard) return
-    const next = addressWithDefaults(address.current.params, address.current.filters)
+    const next = addressWithDefaults(address.current.params, address.current.filters, address.current.defaults)
     if (next) setParams(next, { replace: true })
-  }, [dashboard?.id, defaultsPrint, hasBoard, setParams])
+  }, [dashboard?.id, defaultsPrint, hasBoard, setParams, resets])
 
   const putValue = (id: string, value: string[]) => {
     const filter = filters.find((one) => one.id === id)
     if (!filter) return
     const next = new URLSearchParams(params)
     next.delete(filterKey(id))
+    next.delete(weekdayKey(id))
     for (const [key, entry] of writeFilters({ [id]: value }, [filter])) next.append(key, entry)
     setParams(next, { replace: true })
   }
@@ -593,7 +609,10 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
   const clearFilterValues = (ids: string[]) => {
     if (ids.length === 0) return
     const next = new URLSearchParams(params)
-    for (const id of ids) next.delete(filterKey(id))
+    for (const id of ids) {
+      next.delete(filterKey(id))
+      next.delete(weekdayKey(id))
+    }
     if (next.toString() !== params.toString()) setParams(next, { replace: true })
   }
 
@@ -604,7 +623,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
       const nextDefault = changed?.default
       const defaultChanged = nextDefault !== undefined && JSON.stringify(nextDefault) !== JSON.stringify(old.default)
       return !changed || changed.slot.field !== old.slot.field || changed.kind !== old.kind ||
-        changed.op !== old.op || defaultChanged ? [old.id] : []
+        changed.op !== old.op || defaultChanged || JSON.stringify(changed.weekdays) !== JSON.stringify(old.weekdays) ? [old.id] : []
     }))
     commit({ ...draft, sections: boardSections.map((one) => one.id === section.id ? { ...one, filters: next } : one) })
   }
@@ -1173,8 +1192,14 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
                   className="wb-dashboard-section"
                   data-collapsed={collapsed || undefined}
                 >
-                  <GroupFilters section={section} home={space.homeKey} editing={editingLayout} collapsed={collapsed}
-                    values={values} onValue={putValue} onChange={(next) => changeGroupFilters(section, next)}
+                  <GroupFilters section={section} panels={block.panels} weekStarts={weekStarts} home={space.homeKey} editing={editingLayout} collapsed={collapsed}
+                    onReset={() => {
+                      const ids = (section.filters ?? []).map((filter) => filter.id)
+                      const now = new Date()
+                      setResets((previous) => ({ ...previous, ...Object.fromEntries(ids.map((id) => [identity + ':' + id, now])) }))
+                      clearFilterValues(ids)
+                    }}
+                    defaults={defaults} values={values} onValue={putValue} onChange={(next) => changeGroupFilters(section, next)}
                     onEditingChange={setGroupFilterEditing}>
                     {({ addFilter, filterBar }) => <>
                       <header className="wb-dashboard-section-head">

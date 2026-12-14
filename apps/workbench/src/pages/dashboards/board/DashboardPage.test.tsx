@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider, useNavigate, useSearchParams } from 'react-router-dom'
@@ -612,4 +612,53 @@ it('shows card editing controls only in configuration mode and keeps manual refr
   await user.click(screen.getByRole('button', { name: 'dashboards.removePanel' }))
   expect(onRemove).toHaveBeenCalledWith(panel)
   expect(onPlace).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['date', 'date', '2026-07-15', '2026-08-17'], ['time', 'time', '08:30', '17:00'],
+  ['datetime', 'datetime-local', '2026-07-15T08:20', '2026-08-17T17:00'],
+  ['instant', 'datetime-local', '2026-07-15T08:20', '2026-08-17T17:00'],
+])('uses native %s bounds on the group, independently of chart grain', async (type, picker, from, to) => {
+  const section = { id: 'orders', title: 'Orders', dataset: 'orders', filters: [
+    { id: 'dates', name: 'Order date', slot: { field: 'ordered_on' }, kind: 'date' as const },
+  ] }
+  const expr = { kind: 'column' as const, name: 'ordered_on', grain: type === 'time' ? 'hour' : 'month' }
+  const question = { select: [{ key: 'bucket', expr }], group: [1] }
+  const target = { ...panel, section: section.id, dataset: undefined, title: 'Orders by time', question, viz: { kind: 'table' as const } }
+  mocks.dashboard.mockResolvedValue({ dashboard: { ...board, body: { ...board.body, sections: [section], panels: [target] } } })
+  const shape = { name: 'Orders', slug: 'orders', defaultLocale: 'en', measures: [], columns: [
+    { name: 'ordered_on', type, time: true, show: true, filter: true, aggregate: false },
+  ] }
+  mocks.shape.mockResolvedValue({ dataset: shape, sqlFunctions: [{ name: 'date_diff' }] })
+  const user = userEvent.setup()
+  const router = mount()
+  const open = await screen.findByRole('button', { name: /Order date ·/ })
+  await user.click(open)
+  const popover = within(screen.getByRole('dialog'))
+  expect(popover.queryByRole('checkbox')).toBeNull()
+  const start = popover.getByLabelText('dashboards.from')
+  const end = popover.getByLabelText('dashboards.to')
+  await waitFor(() => expect(start).toHaveAttribute('type', picker))
+  expect(end).toHaveAttribute('type', picker)
+  if (type === 'time') {
+    expect(popover.queryByRole('button', { name: 'dashboards.relativeTime' })).toBeNull()
+    expect(popover.queryByRole('combobox', { name: 'dashboards.weekDays' })).toBeNull()
+  }
+  fireEvent.change(start, { target: { value: to } })
+  fireEvent.change(end, { target: { value: from } })
+  const apply = popover.getByRole('button', { name: 'dashboards.apply' })
+  expect(apply).toBeDisabled()
+  fireEvent.change(start, { target: { value: from } })
+  fireEvent.change(end, { target: { value: to } })
+  await user.click(apply)
+  expect(mocks.chart).toHaveBeenCalledWith(expect.objectContaining({
+    filters: [{ field: 'ordered_on', op: 'gte', values: [from] },
+      { field: 'ordered_on', op: picker === 'date' ? 'lt' : 'lte', values: [picker === 'date' ? '2026-08-18' : to] }],
+  }))
+  expect(mocks.values).not.toHaveBeenCalled()
+  await user.click(open)
+  expect(within(screen.getByRole('dialog')).getByLabelText('dashboards.from')).toHaveValue(from)
+  await user.click(screen.getByRole('button', { name: 'common.clear' }))
+  expect(router.state.location.search).not.toContain('f.dates')
+  expect(dashboardDrafts.get('', board.id)).toBeNull()
 })

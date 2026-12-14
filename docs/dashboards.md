@@ -50,8 +50,10 @@ conditions combine with the group filters using AND and remain in effect for per
 
 Selected values live in the dashboard URL, such as `?f.channel1=direct`. A shared URL preserves the
 current selection. Authors can save a selected value as the default. Relative date defaults, such as
-`last7d`, become concrete dates when the board
-opens. A date range includes its last date by using the next day as an exclusive upper bound.
+`last7d`, become concrete dates when the board opens. The presets `previousWeek`,
+`previousMonth`, `previousQuarter` and `previousYear` select complete calendar periods.
+`wtd`, `mtd`, `qtd` and `ytd` include today. Weekly presets follow the weekly bucket
+for the same field in this group, falling back to Monday for mixed calendars. A date range includes its last date by using the next day as an exclusive upper bound.
 
 ## Data definitions
 

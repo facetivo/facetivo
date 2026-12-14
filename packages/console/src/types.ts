@@ -1878,7 +1878,7 @@ export interface QueryFilter {
    * `contains` is what a reader is doing; `like` is what the database is written with, and the
    * server is where that difference is already known.
    */
-  op: 'eq' | 'ne' | 'in' | 'not_in' | 'contains' | 'not_contains' | 'gte' | 'gt' | 'lte' | 'lt' | 'range'
+  op: 'eq' | 'ne' | 'in' | 'not_in' | 'contains' | 'not_contains' | 'gte' | 'gt' | 'lte' | 'lt' | 'range' | 'weekday'
   /** Always strings: a value is what the column holds, and the literal is written from its type. */
   values: string[]
 }
@@ -2158,14 +2158,12 @@ export interface DashboardFilter {
   name?: string | Record<string, string>
   /** A filterable field of the panel group’s dataset. */
   slot: { field: string }
-  /**
-   * What the control collects: a set of values taken from the column, one line of text, or a range
-   * of days. The first is what most dashboards use; the other two are what a column that has too many
-   * values, or none worth listing, falls back to.
-   */
+  /** The date control uses the field's date, time or timestamp precision. */
   kind: 'enum' | 'date' | 'text' | 'number'
   /** How it compares. Empty is the kind's default: `in` for a list, `contains` for text. */
   op?: FilterOp
+  /** ISO weekdays included by a date filter. Monday is 1, Sunday is 7. */
+  weekdays?: string[]
   /** The rule the dashboard opens with when the address carries no value — `last7d`, or a fixed value. */
   default?: string | string[]
 }

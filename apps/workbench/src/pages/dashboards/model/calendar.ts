@@ -32,9 +32,11 @@ export function calendarDay(at: Date): string {
 }
 
 export const presets = {
-  today: 'dashboards.defaultToday', yesterday: 'dashboards.defaultYesterday', wtd: 'dashboards.defaultWtd',
-  mtd: 'dashboards.defaultMtd', ytd: 'dashboards.defaultYtd', last7d: 'dashboards.defaultLast7', last14d: 'dashboards.default14',
-  last30d: 'dashboards.defaultLast30', last90d: 'dashboards.default90',
+  today: 'dashboards.defaultToday', yesterday: 'dashboards.defaultYesterday',
+  last7d: 'dashboards.defaultLast7', last14d: 'dashboards.default14', last30d: 'dashboards.defaultLast30', last90d: 'dashboards.default90',
+  wtd: 'dashboards.defaultWtd', mtd: 'dashboards.defaultMtd', qtd: 'dashboards.defaultQtd', ytd: 'dashboards.defaultYtd',
+  previousWeek: 'dashboards.previousWeek', previousMonth: 'dashboards.previousMonth',
+  previousQuarter: 'dashboards.previousQuarter', previousYear: 'dashboards.previousYear',
 } as const
 
 /** Board filters include both picked days. Build month windows back from the exclusive end
@@ -48,12 +50,20 @@ export function resolveRange(rule: DashboardFilter['default'], now = new Date(),
   const end = offset(0)
   if (rule === 'today') return [end, end]
   if (rule === 'yesterday') return [offset(-1), offset(-1)]
-  if (rule === 'wtd') {
+  if (rule === 'wtd' || rule === 'previousWeek') {
     const first = /^[1-7]$/.test(weekStart) ? Number(weekStart) : 1
-    return [offset(-((now.getDay() + 7 - first) % 7)), end]
+    const start = -((now.getDay() + 7 - first) % 7)
+    return rule === 'wtd' ? [offset(start), end] : [offset(start - 7), offset(start - 1)]
   }
+  const quarter = month - month % 3
   if (rule === 'mtd') return [calendarDay(new Date(year, month, 1)), end]
+  if (rule === 'qtd') return [calendarDay(new Date(year, quarter, 1)), end]
   if (rule === 'ytd') return [calendarDay(new Date(year, 0, 1)), end]
+  const previous = (start: number, size: number): [string, string] =>
+    [calendarDay(new Date(year, start - size, 1)), calendarDay(new Date(year, start, 0))]
+  if (rule === 'previousMonth') return previous(month, 1)
+  if (rule === 'previousQuarter') return previous(quarter, 3)
+  if (rule === 'previousYear') return previous(0, 12)
   const span = rule.startsWith('last') && parseSpan(rule.slice(4))
   if (!span || !span.valid) return null
   const count = Number(span.count)
@@ -66,6 +76,18 @@ export function resolveRange(rule: DashboardFilter['default'], now = new Date(),
   const target = tomorrow.getMonth() - count * ({ m: 1, q: 3, y: 12 }[span.unit])
   const last = new Date(tomorrow.getFullYear(), target + 1, 0).getDate()
   return [calendarDay(new Date(tomorrow.getFullYear(), target, Math.min(last, tomorrow.getDate()))), end]
+}
+
+export function isCalendarWeek(rule?: string) {
+  return rule === 'previousWeek' || rule === 'wtd'
+}
+
+/** A link or a restored analysis can carry an older, fixed pair of dates.
+ * Only call that pair this/last week if it matches the active calendar. */
+export function matchingWeekRule(rule: string | undefined, values: string[], weekStart?: string, now = new Date()) {
+  if (!isCalendarWeek(rule)) return rule
+  const range = resolveRange(rule, now, weekStart)
+  return range && range[0] === values[0] && range[1] === values[1] ? rule : undefined
 }
 
 export function dateValues(range: string[] | null, selectedDays: readonly string[] = []) {

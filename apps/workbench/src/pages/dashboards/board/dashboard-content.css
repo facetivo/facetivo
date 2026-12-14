@@ -196,11 +196,34 @@
   min-width: 0;
   padding: 0;
   overflow: hidden;
+  background: rgb(var(--surface-popover));
   animation: none;
+}
+
+.menu-panel.wb-dashboard-dimension-popover[data-calendar] {
+  width: 22rem;
+}
+
+.wb-dashboard-filter-form {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.wb-dashboard-dimension-popover[data-calendar] .wb-dashboard-dimension-content {
+  padding-block-start: 0.5rem;
+  gap: 0.5rem;
+}
+
+.wb-dashboard-dimension-popover[data-calendar] .wb-group-filter-dates .field-label {
+  color: rgb(var(--text-secondary));
+  font-size: 0.75rem;
+  font-weight: 400;
 }
 
 .wb-dashboard-dimension-content {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.625rem;
   min-height: 0;
   padding: 0.75rem;
@@ -225,6 +248,10 @@
   gap: 0.5rem;
   padding: 0.5rem 0.75rem;
   border-top: 1px solid rgb(var(--border-light));
+}
+
+.wb-group-filter-value[aria-expanded="true"] > svg {
+  transform: rotate(180deg);
 }
 
 .wb-dashboard-dimension-options {
@@ -1198,15 +1225,25 @@
 
 .wb-group-filter {
   min-height: var(--wb-control-height);
-  max-width: min(100%, 24rem);
+  max-width: min(100%, 19rem);
   border: 1px solid rgb(var(--border-light));
-  border-radius: 0.4375rem;
+  border-radius: var(--theme-control-radius);
   background: rgb(var(--surface-primary));
+}
+
+.wb-group-filter[data-changed] {
+  border-color: rgb(var(--link));
+  background: rgb(var(--surface-nav-selected));
+}
+
+.wb-group-filter-value > svg {
+  flex: none;
+  color: rgb(var(--text-tertiary));
 }
 
 .wb-group-filter-value {
   min-height: var(--wb-control-height);
-  gap: 0.5rem;
+  gap: 0.375rem;
   padding-inline: 0.5rem;
   border: 0;
   border-radius: inherit;
@@ -1232,10 +1269,14 @@
   color: rgb(var(--text-primary));
 }
 
+.wb-group-filter-dates[data-precision="datetime-local"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .wb-group-filter-dates {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
-  gap: 0.75rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
+  gap: 0.5rem;
 }
 
 .wb-explore-toolbar {
@@ -1272,12 +1313,22 @@
   }
 }
 
-.wb-group-filter[data-kind='date'] .wb-group-filter-value span {
-  max-width: 11rem;
+.wb-group-filter-value > span:first-child {
+  max-width: 10rem;
 }
 
-.wb-group-filter[data-kind='date'] .wb-group-filter-value strong {
-  max-width: 14rem;
+.wb-group-filter-value > span:not(:only-of-type):first-child,
+.wb-group-filter-value > span:first-child:has(+ strong) {
+  max-width: 7rem;
+}
+
+.wb-group-filter-value > .wb-group-filter-count {
+  flex: none;
+  font-size: 0.75rem;
+}
+
+.wb-group-filter-value strong {
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 

@@ -1,22 +1,22 @@
-import { useId, useState, type ReactNode } from 'react'
+import { useId, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Button, Field, Input, Menu, Modal, Select, Spinner } from '@console/components/ui'
+import { Button, Field, Input, Menu, Select, Spinner } from '@console/components/ui'
 import { LocalizedTextField, trimLocalizedValue } from '@console/components/LocalizedContent'
-import { FunnelIcon, MoreIcon } from '@console/components/icons'
+import { ChevronDownIcon, FunnelIcon, MoreIcon, RefreshIcon } from '@console/components/icons'
 import { fieldDisplayName } from '@console/components/dataset/fields/fieldMetadata'
 import { useI18n, type MessageKey } from '@console/i18n'
 import { workbenchApi as api } from '@console/lib/api'
-import type { DashboardFilter, DashboardSection, DatasetShape, FilterOp } from '@console/types'
+import type { DashboardFilter, DashboardPanel, DashboardSection, DatasetShape, FilterOp } from '@console/types'
+import { momentInput } from '../../../chart-spec/model/field'
 import { outputLabel } from '../../../chart-spec/model/text'
-import { DEFAULT_RULES, type FilterValues } from '../model/dashboard'
+import { groupWeekStart, type FilterValues } from '../model/dashboard'
+import { dayNames, matchingWeekRule, parseSpan, presets, units, weekdays, weekend } from '../model/calendar'
+import { FilterPopover } from './FilterPopover'
+import { DateDefault, DateFilter, validDateDefault } from './DateFilter'
 import { useColumnValues } from '../model/useColumnValues'
 import { DashboardFilterValues } from './DashboardFilterValues'
 import { ConfigurationDrawer } from '../../../components/ConfigurationDrawer'
 
-const DEFAULT_LABELS: Record<(typeof DEFAULT_RULES)[number], MessageKey> = {
-  last7d: 'dashboards.defaultLast7', last30d: 'dashboards.defaultLast30',
-  mtd: 'dashboards.defaultMtd', today: 'dashboards.defaultToday',
-}
 const OP_LABELS: Record<FilterOp, MessageKey> = {
   in: 'dashboards.opIn', not_in: 'dashboards.opNotIn', eq: 'dashboards.opEq', ne: 'dashboards.opNe',
   gt: 'dashboards.opGt', gte: 'dashboards.opGte', lt: 'dashboards.opLt', lte: 'dashboards.opLte',
@@ -28,31 +28,58 @@ const OPERATORS: Record<DashboardFilter['kind'], FilterOp[]> = {
 }
 
 type Column = DatasetShape['columns'][number]
+function compactDates(from: string, to: string) {
+  if (!from || !to || from === to) return (from || to || '').replace('T', ' ')
+  if (from.slice(0, 5) === to.slice(0, 5) && /^\d{4}-/.test(from)) {
+    if (from.length === 10 && to.length === 10) return from.slice(5) + ' – ' + to.slice(5)
+    if (from.slice(0, 10) === to.slice(0, 10)) return from.slice(5, 10) + ' ' + from.slice(11, 16) + '–' + to.slice(11, 16)
+  }
+  if (from.length <= 8 && to.length <= 8) return from + '–' + to
+}
+
 function kindsOf(column: Column): DashboardFilter['kind'][] {
-  if (column.type === 'time') return []
-  if (column.time || ['date', 'datetime', 'instant'].includes(column.type)) return ['date']
+  if (column.time || ['date', 'datetime', 'instant', 'time'].includes(column.type)) return ['date']
   if (column.type === 'number') return ['number']
   if (column.type === 'text') return column.show ? ['enum', 'text'] : ['text']
   if (column.type === 'boolean' && column.show) return ['enum']
   return []
 }
 
-export function GroupFilters({ section, home, editing, collapsed, values, onValue, onChange, onEditingChange, children }: {
+export function GroupFilters({ section, panels, weekStarts, home, editing, collapsed, defaults, values, onValue, onReset, onChange, onEditingChange, children }: {
   section: DashboardSection
+  panels: DashboardPanel[]
+  weekStarts: ReadonlyMap<string, string>
   home: string
   editing: boolean
   collapsed: boolean
+  defaults: FilterValues
   values: FilterValues
   onValue: (id: string, value: string[]) => void
+  onReset: () => void
   onChange: (filters: DashboardFilter[]) => void
   onEditingChange: (open: boolean) => void
   children: (slots: { addFilter: ReactNode; filterBar: ReactNode }) => ReactNode
 }) {
   const { t, locale, errorText } = useI18n()
   const filters = section.filters ?? []
-  const [selected, setSelected] = useState<DashboardFilter | null>(null)
+  const changed = (id: string) => JSON.stringify(values[id] ?? []) !== JSON.stringify(defaults[id] ?? [])
+  const [selectedId, setSelectedId] = useState<string>()
+  const selected = filters.find((item) => item.id === selectedId)
+  const [rules, setRules] = useState<Record<string, { rule?: string; dates: string[] }>>({})
+  const activeRule = (filter: DashboardFilter) => {
+    const applied = rules[filter.id]
+    const matches = (dates: string[]) => dates.every((date, i) => date === values[filter.id]?.[i])
+    if (applied && applied.dates.length && matches(applied.dates)) {
+      return matchingWeekRule(applied.rule, applied.dates, weekStarts.get(filter.id))
+    }
+    if (typeof filter.default !== 'string') return
+    const dates = defaults[filter.id]?.slice(0, 2)
+    return dates && matches(dates) ? matchingWeekRule(filter.default, dates, weekStarts.get(filter.id)) : undefined
+  }
+  const anchor = useRef<HTMLButtonElement | null>(null)
+  const close = () => setSelectedId(undefined)
   const [editor, setEditor] = useState<{ id: string; original?: DashboardFilter; draft?: DashboardFilter } | null>(null)
-  const formId = useId()
+  const popupId = useId()
   const openEditor = (next: typeof editor) => {
     setEditor(next)
     onEditingChange(next !== null)
@@ -61,8 +88,8 @@ export function GroupFilters({ section, home, editing, collapsed, values, onValu
   const adding = editor !== null && !editor.original
   const [input, setInput] = useState<string[]>([])
   const shapeQuery = useQuery({
-    queryKey: ['dataset-shape', home, section.dataset],
-    queryFn: () => api.datasetShape(section.dataset, { group: home }),
+    queryKey: ['dataset-shape', home, section.dataset, 'metadata'],
+    queryFn: () => api.datasetShape(section.dataset, { group: home, expressions: true }),
     enabled: !collapsed && (adding || filters.length !== 0),
     staleTime: 60_000,
   })
@@ -82,15 +109,17 @@ export function GroupFilters({ section, home, editing, collapsed, values, onValu
     const column = columns.find((one) => one.name === filter.slot.field)
     return outputLabel(filter.name, column?.labels, locale, shape?.defaultLocale, shape?.defaultLocale) ?? filter.slot.field
   }
-  const apply = (next: string[]) => {
+  const apply = (next: string[], rule?: string) => {
     if (!selected) return
+    if (selected.kind === 'date') setRules((current) => ({ ...current, [selected.id]: { rule, dates: next.slice(0, 2) } }))
     onValue(selected.id, next)
-    setSelected(null)
+    anchor.current?.focus({ preventScroll: true })
+    close()
   }
   const definitionColumn = columns.find((one) => one.name === defined?.slot.field)
-  const date = selected?.kind === 'date'
-  const invertedRange = date && Boolean(input[0] && input[1] && input[0] > input[1])
-
+  const selectedColumn = columns.find((one) => one.name === selected?.slot.field)
+  const canFilterDays = (column?: Column) => Boolean(column?.time && column.type !== 'text' && column.type !== 'time' &&
+    ['date_diff', 'date_trunc'].every((name) => shapeQuery.data?.sqlFunctions?.some((fn) => fn.name === name)))
   const addFilter = editing && !collapsed && filters.length < 12 ? <Button type="button" size="sm" variant="ghost"
     iconLabel={t('dashboards.addFilter')} icon={<FunnelIcon size={16} />} aria-haspopup="dialog"
     onClick={() => openEditor({ id: Math.random().toString(36).slice(2, 10) })} /> : null
@@ -98,18 +127,39 @@ export function GroupFilters({ section, home, editing, collapsed, values, onValu
     {filters.map((filter) => {
       const held = values[filter.id] ?? []
       const [from, to] = held
-      const selection = filter.kind !== 'date' ? held.join(', ')
+      const range = filter.kind !== 'date' ? held.join(', ')
         : from && to ? from === to ? from : `${from} – ${to}`
           : from ? `${t('dashboards.from')} ${from}` : to ? `${t('dashboards.to')} ${to}` : ''
+      const date = filter.kind === 'date'
+      const open = selectedId === filter.id
+      const week = date ? held.slice(2) : []
+      const weekText = week.join() === weekdays.join() ? t('dashboards.weekDaysOnly') : week.join() === weekend.join()
+        ? t('dashboards.weekendOnly') : week.map((day) => t(dayNames[day])).join(', ')
+      const selection = [date ? range.replaceAll(/(\d)T(\d)/g, '$1 $2') : range, weekText].filter(Boolean).join(' · ')
       const summary = selection || t('dashboards.filterAll')
-      const currentDefault = filter.kind === 'date' || filter.kind === 'enum' ? held : held[0]
-      const setDefault = (value?: DashboardFilter['default']) =>
-        onChange(filters.map((one) => one.id === filter.id ? { ...one, default: value } : one))
-      return <div className="wb-group-filter" data-kind={filter.kind} key={filter.id}>
+      const rule = date ? activeRule(filter) : undefined
+      const span = rule?.startsWith('last') && parseSpan(rule.slice(4))
+      const relative = rule && Object.hasOwn(presets, rule) ? t(presets[rule as keyof typeof presets])
+        : span ? t('dashboards.lookbackLabel', { count: span.count, unit: t(units[span.unit]) }) : ''
+      const selectedDays = week.length > 2 && week.join() !== weekdays.join() ? t('dashboards.weekCount', { count: week.length }) : weekText
+      const dates = from && to ? compactDates(from, to) ?? t('dashboards.fixedRangeLabel') : range.replace('T', ' ')
+      const compact = date ? relative || dates || selectedDays : held.length > 1 ? t('shared.selected', { count: held.length }) : range
+      const currentDefault = date ? rule ?? (range ? held.slice(0, 2) : undefined) : filter.kind === 'enum' ? held : held[0]
+      const setDefault = (value?: DashboardFilter['default'], selectedDays?: string[]) =>
+        onChange(filters.map((one) => one.id === filter.id ? { ...one, default: value, weekdays: selectedDays?.length ? selectedDays : undefined } : one))
+      return <div className="wb-group-filter" data-kind={filter.kind} data-changed={changed(filter.id) || undefined} key={filter.id}>
         <button type="button" className="wb-group-filter-value" data-active={Boolean(selection) || undefined} aria-haspopup="dialog"
+          aria-expanded={open} aria-controls={open ? popupId : undefined}
           aria-label={`${nameOf(filter)} · ${summary}`} title={`${nameOf(filter)} · ${summary}`}
-          onClick={() => { setSelected(filter); setInput(held) }}>
-          <span>{nameOf(filter)}</span><strong>{summary}</strong>
+          onClick={(event) => {
+            anchor.current = event.currentTarget
+            setSelectedId(open ? undefined : filter.id)
+            setInput(held)
+          }}>
+          <span>{nameOf(filter)}</span>
+          {compact ? <strong>{compact}</strong> : null}
+          {week.length && range ? <span className="wb-group-filter-count" aria-hidden="true">+1</span> : null}
+          <ChevronDownIcon size={13} />
         </button>
         {editing ? <Menu label={t('dashboards.groupFilterSettings', { name: nameOf(filter) })}
           triggerClassName="wb-group-filter-edit"
@@ -117,45 +167,48 @@ export function GroupFilters({ section, home, editing, collapsed, values, onValu
             icon={<MoreIcon size={15} />} />}
           items={[
             { label: t('dashboards.groupEditFilter'), onSelect: () => openEditor({ id: filter.id, original: filter }) },
-            ...(selection && JSON.stringify(currentDefault) !== JSON.stringify(filter.default)
-              ? [{ label: t('dashboards.defaultCurrent'), onSelect: () => setDefault(currentDefault) }] : []),
-            ...(filter.default != null ? [{ label: t('dashboards.defaultNone'), onSelect: () => setDefault() }] : []),
+            ...(selection && (JSON.stringify(currentDefault) !== JSON.stringify(filter.default) || week.join() !== (filter.weekdays ?? []).join())
+              ? [{ label: t(rule ? 'dashboards.defaultRelative' : 'dashboards.defaultCurrent'), onSelect: () => setDefault(currentDefault, week) }] : []),
+            ...(filter.default != null || filter.weekdays?.length ? [{ label: t('dashboards.defaultNone'), onSelect: () => setDefault() }] : []),
             { label: t('dashboards.removeFilter'), tone: 'danger', onSelect: () => onChange(filters.filter((one) => one.id !== filter.id)) },
           ]} /> : null}
       </div>
     })}
+    {filters.some(({ id }) => changed(id)) ?
+      <Button type="button" size="sm" variant="ghost" iconLabel={t('dashboards.resetGroupFilters')} icon={<RefreshIcon size={15} />}
+        onClick={() => { setRules({}); onReset() }} /> : null}
   </div> : null
   return <>
     {children({ addFilter, filterBar })}
-    {selected?.kind === 'enum' ? <DashboardFilterValues
-      key={selected.id} name={nameOf(selected)} selected={values[selected.id] ?? []}
+    {!collapsed && selected ? <FilterPopover key={selected.id} anchor={anchor} id={popupId} label={nameOf(selected)}
+      calendar={selected.kind === 'date'} onClose={close}>
+      {selected.kind === 'enum' ? <DashboardFilterValues selected={values[selected.id] ?? []}
       values={enumQuery.values}
       multiple={selected.op !== 'eq'} loading={enumQuery.isPending}
       error={enumQuery.error?.message} onRetry={() => void (enumQuery.isFetchNextPageError ? enumQuery.fetchNextPage() : enumQuery.refetch())}
       onMore={enumQuery.hasNextPage ? () => void enumQuery.fetchNextPage({ cancelRefetch: false }) : undefined}
       fetchingMore={enumQuery.isFetchingNextPage}
-      onApply={apply} onClose={() => setSelected(null)} /> : null}
-    {selected && selected.kind !== 'enum' ? <Modal open title={nameOf(selected)} onClose={() => setSelected(null)} size="sm"
-      footer={<>
-        <Button variant="ghost" onClick={() => apply([])}>{t('common.clear')}</Button>
-        <Button variant="primary" type="submit" form={formId} disabled={invertedRange}>{t('dashboards.apply')}</Button>
-      </>}>
-      <form id={formId} className="dialog-stack" onSubmit={(event) => {
-        event.preventDefault()
-        if (!invertedRange) apply(input.map((value) => value.trim()))
-      }}>
-        {date ? <div className="wb-group-filter-dates">
-          <Field label={t('dashboards.from')}><Input type="date" value={input[0] ?? ''} onChange={(event) => setInput([event.target.value, input[1] ?? ''])} /></Field>
-          <Field label={t('dashboards.to')}><Input type="date" value={input[1] ?? ''} min={input[0] || undefined} onChange={(event) => setInput([input[0] ?? '', event.target.value])} /></Field>
-        </div> : <Field label={t('dashboards.conditionValue')}>
-          <Input data-autofocus type={selected.kind === 'number' ? 'number' : 'text'} step={selected.kind === 'number' ? 'any' : undefined}
-            value={input[0] ?? ''} onChange={(event) => setInput([event.target.value])} />
-        </Field>}
-      </form>
-    </Modal> : null}
+      onApply={apply} /> : selected.kind === 'date' ? <DateFilter name={nameOf(selected)} value={input} initialRule={activeRule(selected)}
+        picker={momentInput(selectedColumn)} weekStart={weekStarts.get(selected.id)} showDays={canFilterDays(selectedColumn)} onApply={apply} /> :
+        <form className="wb-dashboard-filter-form" onSubmit={(event) => {
+          event.preventDefault()
+          apply(input.map((value) => value.trim()))
+        }}>
+          <div className="wb-dashboard-dimension-content">
+            <Field label={t('dashboards.conditionValue')}>
+              <Input data-autofocus type={selected.kind === 'number' ? 'number' : 'text'} step={selected.kind === 'number' ? 'any' : undefined}
+                value={input[0] ?? ''} onChange={(event) => setInput([event.target.value])} />
+            </Field>
+          </div>
+          <div className="wb-dashboard-dimension-actions">
+            <Button size="sm" type="button" variant="ghost" onClick={() => apply([])}>{t('common.clear')}</Button>
+            <Button size="sm" variant="primary" type="submit">{t('dashboards.apply')}</Button>
+          </div>
+        </form>}
+    </FilterPopover> : null}
     {editing && editor ? <ConfigurationDrawer size="md"
       title={t(adding ? 'dashboards.addFilter' : 'dashboards.groupEditFilter')}
-      onClose={() => openEditor(null)} dirty={definitionDirty} canSave={Boolean(definitionColumn)} saveLabel={t('dashboards.apply')}
+      onClose={() => openEditor(null)} dirty={definitionDirty} canSave={Boolean(definitionColumn && validDateDefault(defined))} saveLabel={t('dashboards.apply')}
       onSave={defined ? () => {
         if (!definitionColumn) return
         const updated = { ...defined, name: trimLocalizedValue(defined.name) }
@@ -193,12 +246,8 @@ export function GroupFilters({ section, home, editing, collapsed, values, onValu
             {OPERATORS[defined.kind].map((op) => <option key={op} value={op}>{t(OP_LABELS[op])}</option>)}
           </Select>
         </Field> : null}
-        {defined.kind === 'date' ? <Field label={t('dashboards.filterDefault')}>
-          <Select value={typeof defined.default === 'string' ? defined.default : ''} onChange={(event) => changeDefinition({ ...defined, default: event.target.value || undefined })}>
-            <option value="">{t('dashboards.filterAll')}</option>
-            {DEFAULT_RULES.map((rule) => <option key={rule} value={rule}>{t(DEFAULT_LABELS[rule])}</option>)}
-          </Select>
-        </Field> : null}
+        {defined.kind === 'date' ? <DateDefault key={defined.slot.field} weekStart={groupWeekStart(panels, section.id, defined.slot.field)}
+          picker={momentInput(definitionColumn)} filter={defined} onChange={changeDefinition} showDays={canFilterDays(definitionColumn)} /> : null}
       </> : shapeQuery.isPending ? <Spinner /> : shapeQuery.isError ? <div className="dialog-stack">
         <p className="field-error" role="alert">{errorText(shapeQuery.error)}</p>
         <Button size="sm" onClick={() => void shapeQuery.refetch()}>{t('common.retry')}</Button>
