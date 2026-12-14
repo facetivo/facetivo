@@ -3965,7 +3965,7 @@
   display: flex;
   flex-shrink: 0;
   align-items: center;
-  gap: 0.375rem;
+  gap: 0.125rem;
   margin-left: auto;
   opacity: 0;
   transition: opacity var(--theme-motion-fast) ease;
@@ -3987,31 +3987,6 @@
   font-variant-numeric: tabular-nums;
   line-height: 1.4;
   white-space: nowrap;
-}
-
-.wb-chart-refresh {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 0.125rem;
-  padding: 0.0625rem 0.25rem;
-  border: 0;
-  border-radius: calc(var(--theme-control-radius) - 0.4rem);
-  background: transparent;
-  color: rgb(var(--text-secondary));
-  font: inherit;
-  font-size: var(--font-size-xs);
-  cursor: pointer;
-}
-
-.wb-chart-refresh:hover:not(:disabled) {
-  background: rgb(var(--surface-hover));
-  color: rgb(var(--text-primary));
-}
-
-.wb-chart-refresh:disabled {
-  color: rgb(var(--text-disabled));
-  cursor: default;
 }
 
 /* No padding: a canvas is sized from its element's client box, which counts padding, and carving
@@ -5527,21 +5502,6 @@
   word-break: break-word;
 }
 
-/* The word that opens it, at the weight of the metadata beside it. */
-.wb-chart-sql-toggle {
-  padding: 0 0.25rem;
-  border: 0;
-  background: transparent;
-  color: rgb(var(--text-tertiary));
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
-  cursor: pointer;
-}
-
-.wb-chart-sql-toggle:hover {
-  color: rgb(var(--text-primary));
-}
-
 /* The one thing an auto-saving page owes a reader: a way back from a click they did not mean. */
 .wb-dashboard-undo {
   position: fixed;
@@ -5950,6 +5910,9 @@
    only the tooltip needs. */
 .wb-chart-icon-button {
   display: inline-flex;
+  width: 1.5rem;
+  height: 1.5rem;
+  justify-content: center;
   align-items: center;
   padding: 0.125rem;
   border: 0;
@@ -5959,7 +5922,12 @@
   cursor: pointer;
 }
 
-.wb-chart-icon-button:hover {
+.wb-chart-icon-button:disabled {
+  color: rgb(var(--text-disabled));
+  cursor: default;
+}
+
+.wb-chart-icon-button:hover:not(:disabled) {
   background: rgb(var(--surface-hover));
   color: rgb(var(--text-primary));
 }
@@ -7318,41 +7286,18 @@
   min-width: 0;
 }
 
-
-
-
-/* A right-click on a drawing offers the card as a picture. The menu floats over the page at the
-   pointer, and the confirmation sits on the card it belongs to. */
-.wb-chart-menu {
-  position: fixed;
-  z-index: 1000;
-  display: flex;
-  min-width: 9.5rem;
-  flex-direction: column;
-  padding: 0.25rem;
-  border: 1px solid rgb(var(--border-light));
-  border-radius: 0.5rem;
-  background: rgb(var(--surface-popover));
-  box-shadow: 0 6px 24px rgb(0 0 0 / 14%);
-}
-
-.wb-chart-menu button {
-  padding: 0.375rem 0.5rem;
-  border: 0;
-  border-radius: 0.25rem;
-  background: transparent;
-  color: rgb(var(--text-primary));
-  font-size: 0.8125rem;
-  text-align: left;
-  cursor: pointer;
-}
-
-.wb-chart-menu button:hover {
-  background: rgb(var(--surface-hover));
+.wb-chart-toast a {
+  color: inherit;
+  text-decoration: underline;
+  pointer-events: auto;
 }
 
 .wb-chart-toast {
   position: absolute;
+  z-index: 2;
+  width: max-content;
+  max-width: calc(100% - 1rem);
+  text-align: center;
   left: 50%;
   bottom: 0.75rem;
   transform: translateX(-50%);

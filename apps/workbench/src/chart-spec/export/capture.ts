@@ -7,10 +7,7 @@ export const CARD_HIDDEN = [
   '.wb-dashboard-card-tools',
   '.wb-dashboard-card-grip',
   '.wb-dashboard-card-placement',
-  '.wb-chart-menu',
   '.wb-chart-toast',
-  '.wb-chart-refresh',
-  '.wb-chart-sql-toggle',
   '.wb-chart-icon-button',
 ].join(',')
 

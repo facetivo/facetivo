@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { useI18n } from '@console/i18n'
 import { Menu, type MenuItem } from '@console/components/ui'
-import { CopyIcon, DownloadIcon, FolderIcon, MoreIcon, PencilIcon, RefreshIcon, TrashIcon } from '@console/components/icons'
+import { CopyIcon, FolderIcon, MoreIcon, PencilIcon, RefreshIcon, TrashIcon } from '@console/components/icons'
 import type { DashboardPanel, DashboardSection } from '@console/types'
 import type { ChartChrome } from '../../../chart-spec/render/ChartCard'
 import { fieldLabelsOf, pickText, structuredChartTitle } from '../../../chart-spec/model/text'
@@ -138,10 +138,8 @@ export function DashboardGrid({
           ...(chromeOf?.canRefresh ? [{ label: t('workbench.chartRefresh'), icon: <RefreshIcon size={13} />,
             onSelect: chromeOf.refresh, disabled: chromeOf.refreshing }] : []),
           ...(chromeOf?.hasSql ? [{ label: t('workbench.chartSql'), onSelect: chromeOf.toggleSql }] : []),
-          ...(chromeOf?.exportPicture ? [
-            { label: t('workbench.chartCopyImage'), icon: <CopyIcon size={13} />, onSelect: () => chromeOf.exportPicture?.(false) },
-            { label: t('workbench.chartDownloadImage'), icon: <DownloadIcon size={13} />, onSelect: () => chromeOf.exportPicture?.(true) },
-          ] : []),
+          ...(chromeOf?.copyPicture ? [{ label: t('workbench.chartCopyImage'), icon: <CopyIcon size={13} />,
+            onSelect: chromeOf.copyPicture }] : []),
         ]
         if (editable) {
           if (canDetach) menu.push({ label: t('dashboards.removeFromSection'), icon: <FolderIcon size={13} />, onSelect: () => onMoveToSection?.(panel, '') })

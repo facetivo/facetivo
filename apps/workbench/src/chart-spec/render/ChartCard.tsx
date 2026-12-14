@@ -1,8 +1,7 @@
 import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { DownloadIcon } from '@console/components/icons'
+import { CodeIcon, CopyIcon, DownloadIcon, RefreshIcon } from '@console/components/icons'
 import { downloadCsv } from '../../components/tools/csv'
 import { useQuery } from '@tanstack/react-query'
-import { RefreshIcon } from '@console/components/icons'
 import { useSpaceOrNull } from '../../state/space'
 import { useI18n } from '@console/i18n'
 import { Modal } from '@console/components/ui'
@@ -18,7 +17,7 @@ import { fieldLabelsOf, outputLabel, pickText, structuredChartTitle, type Locali
 import { lookColumn, ruleFor, signLook } from '../model/conditional'
 import { headerInk, tableHeadProps } from '../model/header'
 import { changesAt, compareActive, comparedColumns, compareRequest, pointsScale, type Change } from '../model/compare'
-import { CARD_HIDDEN, captureElement } from '../export/capture'
+import { copyChartPicture } from '../export/picture'
 import { ConversationChartScope } from './ConversationChartScope'
 
 // The charting library arrives with the first chart and not before. A conversation is mostly
@@ -40,7 +39,7 @@ export interface ChartChrome {
   canRefresh: boolean
   refresh: () => void
   toggleSql: () => void
-  exportPicture?: (download: boolean) => void
+  copyPicture?: () => void
 }
 
 export default function ChartCard({
@@ -89,117 +88,29 @@ export default function ChartCard({
   // The statement is folded away by default: a picture is read at a glance, and the SQL is what
   // somebody opens when the picture and the numbers disagree.
   const [sqlOpen, setSqlOpen] = useState(false)
-  // A right-click on a drawing offers the picture itself: the card is copied as the image a reader
-  // would paste into a document, with its title bar rather than a bare canvas.
   const figureRef = useRef<HTMLElement>(null)
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
-  const [note, setNote] = useState('')
-
+  const [picture, setPicture] = useState<'copied' | 'failed' | { url: string; name: string }>()
   useEffect(() => {
-    if (!menu) return
-    const close = () => setMenu(null)
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMenu(null)
-    }
-    document.addEventListener('pointerdown', close)
-    document.addEventListener('keydown', escape)
-    window.addEventListener('scroll', close, true)
+    if (!picture) return
+    const timeout = window.setTimeout(() => setPicture(undefined), typeof picture === 'string' ? 2400 : 10000)
     return () => {
-      document.removeEventListener('pointerdown', close)
-      document.removeEventListener('keydown', escape)
-      window.removeEventListener('scroll', close, true)
+      window.clearTimeout(timeout)
+      if (typeof picture === 'object') URL.revokeObjectURL(picture.url)
     }
-  }, [menu])
-
-  const translate = useRef(t)
-  translate.current = t
-  const copyPicture = useCallback(async (download: boolean) => {
-    const t = translate.current
-    setMenu(null)
+  }, [picture])
+  const copyPicture = useCallback(async () => {
     const figure = figureRef.current
     if (!figure) return
-    const card = figure.closest('.wb-dashboard-card') as HTMLElement | null
-    const head = card?.querySelector('.wb-dashboard-card-head') as HTMLElement | null
-    const tools = figure.querySelector('.wb-chart-tools') as HTMLElement | null
-    const titleEl =
-      head?.querySelector('.wb-dashboard-card-title') ?? tools?.querySelector('.wb-chart-title')
-    const title = titleEl?.textContent?.trim() ?? ''
-    const canvas = figure.querySelector('canvas')
-    let out: HTMLCanvasElement | null = null
-    if (canvas) {
-      canvas.dispatchEvent(new CustomEvent('wb:capture', { bubbles: true }))
-      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-      if (figure.querySelector('.wb-chart-legend')) {
-        out = await captureElement(card ?? figure, {
-          hidden: CARD_HIDDEN, hideCanvases: true, paintCanvases: true, clipCanvases: true, fitRect: true,
-        })
-      }
-    }
-    if (canvas && !out) {
-      const bar = head ?? tools
-      const surface = getComputedStyle(card ?? figure).backgroundColor
-      const page = surface === 'rgba(0, 0, 0, 0)' ? '#ffffff' : surface
-      const width = Math.ceil(figure.getBoundingClientRect().width)
-      const chartHeight = Math.ceil(canvas.getBoundingClientRect().height)
-      const headHeight = bar ? Math.ceil(bar.getBoundingClientRect().height) : 0
-      const scale = 2
-      out = document.createElement('canvas')
-      out.width = Math.max(1, width * scale)
-      out.height = Math.max(1, (headHeight + chartHeight) * scale)
-      const ctx = out.getContext('2d')
-      if (!ctx) return
-      ctx.scale(scale, scale)
-      ctx.fillStyle = page
-      ctx.fillRect(0, 0, width, headHeight + chartHeight)
-      if (bar && headHeight > 0) {
-        const barStyle = getComputedStyle(bar)
-        const fill = barStyle.backgroundColor
-        ctx.fillStyle = fill === 'rgba(0, 0, 0, 0)' ? page : fill
-        ctx.fillRect(0, 0, width, headHeight)
-        ctx.strokeStyle = barStyle.borderBottomColor
-        ctx.lineWidth = 1
-        ctx.beginPath()
-        ctx.moveTo(0, headHeight - 0.5)
-        ctx.lineTo(width, headHeight - 0.5)
-        ctx.stroke()
-        if (title) {
-          ctx.fillStyle = barStyle.color
-          ctx.font = '600 13px system-ui, -apple-system, "Segoe UI", sans-serif'
-          ctx.textBaseline = 'middle'
-          ctx.fillText(title, 12, headHeight / 2)
-        }
-      }
-      ctx.drawImage(canvas, 0, headHeight, width, chartHeight)
-    } else if (!canvas) {
-      // A table or a figure is DOM rather than a canvas: the card is serialized with its computed
-      // styles into an SVG and drawn as one picture, title bar included.
-      out = await captureElement(card ?? figure, { hidden: CARD_HIDDEN, expand: true })
-    }
-    if (!out) return
-    const blob = await new Promise<Blob | null>((resolve) => out!.toBlob(resolve, 'image/png'))
-    if (!blob) return
-    const name = `${title || t('workbench.chartTitleFallback')}.png`
-    const save = () => {
-      const url = URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      link.href = url
-      link.download = name
-      link.click()
-      URL.revokeObjectURL(url)
-    }
+    const card = figure.closest('.wb-dashboard-card') ?? figure
+    const title = card.querySelector('.wb-dashboard-card-title, .wb-chart-title')?.textContent?.trim()
     try {
-      if (!download && navigator.clipboard && typeof ClipboardItem !== 'undefined') {
-        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
-        setNote(t('workbench.chartCopied'))
-      } else {
-        save()
-        setNote(t('workbench.chartDownloaded'))
+      const image = await copyChartPicture(figure)
+      if (figureRef.current === figure) {
+        setPicture(image ? { url: URL.createObjectURL(image), name: title || '' } : 'copied')
       }
     } catch {
-      save()
-      setNote(t('workbench.chartCopyFailed'))
+      setPicture('failed')
     }
-    window.setTimeout(() => setNote(''), 2200)
   }, [])
 
   // The panel's own title, in the reader's language: a fence written once reads the same everywhere,
@@ -363,7 +274,7 @@ export default function ChartCard({
             canRefresh: askLive,
             refresh,
             toggleSql,
-            exportPicture: drawn || panel.viz.kind === 'text' ? copyPicture : undefined,
+            copyPicture: drawn || panel.viz.kind === 'text' ? copyPicture : undefined,
           }
         : null,
     [fallbackTitle, drawn, chromeRefreshing, sqlOpen, askLive, refresh, toggleSql, panel.sql, panel.viz.kind, copyPicture],
@@ -379,14 +290,10 @@ export default function ChartCard({
     <figure
       ref={figureRef}
       className="wb-chart"
-      onContextMenu={(event) => {
-        if (!figureRef.current) return
-        event.preventDefault()
-        setMenu({ x: event.clientX, y: event.clientY })
-      }}
       // Only a panel in a row has a share; one on its own line takes the line.
       style={panel.span ? ({ '--wb-span': panel.span } as CSSProperties) : undefined}
       data-kind={panel.viz.kind}
+      data-reading={reading || refreshing || undefined}
       // The controls stay hidden until the block is looked at, except when there is something to
       // say about them: a refresh in flight (the first load says so in the body instead), or an
       // answer that failed and can be asked for again.
@@ -422,6 +329,10 @@ export default function ChartCard({
                   : null}
             </span>
           ) : null}
+          {chrome?.copyPicture ? <button type="button" className="wb-chart-icon-button" onClick={chrome.copyPicture}
+            aria-label={t('workbench.chartCopyImage')} title={t('workbench.chartCopyImage')}>
+            <CopyIcon size={14} />
+          </button> : null}
           {/* Whatever the picture is — bar, pivot, table, a single number — the rows behind it are
               the answer, and the answer is downloadable. */}
           {drawn && drawn.columns.length > 0 && drawn.rows.length > 0 ? (
@@ -432,30 +343,32 @@ export default function ChartCard({
               aria-label={t('workbench.chartCsvTitle')}
               title={t('workbench.chartCsvTitle')}
             >
-              <DownloadIcon size={12} />
+              <DownloadIcon size={14} />
             </button>
           ) : null}
           {drawn?.sql ?? panel.sql ? (
             <button
               type="button"
-              className="wb-chart-sql-toggle"
+              className="wb-chart-icon-button"
+              aria-label={t('workbench.chartSql')}
               aria-expanded={sqlOpen}
               onClick={() => setSqlOpen(!sqlOpen)}
               title={t('workbench.chartSql')}
             >
-              {t('workbench.chartSql')}
+              <CodeIcon size={15} />
             </button>
           ) : null}
           {askLive ? (
             <button
               type="button"
-              className="wb-chart-refresh"
+              className="wb-chart-icon-button"
+              aria-busy={live.isFetching}
               onClick={() => void live.refetch()}
               disabled={live.isFetching}
               aria-label={t('workbench.chartRefresh')}
               title={t('workbench.chartRefresh')}
             >
-              {live.isFetching ? t('workbench.chartReading') : <RefreshIcon size={12} />}
+              <RefreshIcon size={14} />
             </button>
           ) : null}
         </div>
@@ -474,7 +387,7 @@ export default function ChartCard({
         <pre className="wb-chart-sql">{drawn?.sql ?? panel.sql ?? ''}</pre>
       </Modal>
       {unavailable ? <p className="wb-chart-note">{t('workbench.chartUnavailable')}</p> : null}
-      {reading ? <p className="wb-chart-note" data-reading>{t('workbench.chartReading')}</p> : null}
+      {reading ? <p className="wb-chart-note">{t('workbench.chartReading')}</p> : null}
       {failed ? <p className="wb-chart-note wb-chart-bad">{reason(failure, fieldText)}</p> : null}
       {drawn && headers ? (
         <Body
@@ -497,22 +410,12 @@ export default function ChartCard({
           {t('workbench.chartTruncated', { shown: drawn.rows.length })}
         </p>
       ) : null}
-      {note ? <div className="wb-chart-toast">{note}</div> : null}
-      {menu ? (
-        <div
-          className="wb-chart-menu"
-          style={{ left: menu.x, top: menu.y }}
-          onPointerDown={(event) => event.stopPropagation()}
-          role="menu"
-        >
-          <button type="button" role="menuitem" onClick={() => void copyPicture(false)}>
-            {t('workbench.chartCopyImage')}
-          </button>
-          <button type="button" role="menuitem" onClick={() => void copyPicture(true)}>
-            {t('workbench.chartDownloadImage')}
-          </button>
-        </div>
-      ) : null}
+      {picture ? <div className="wb-chart-toast" role="status">
+        {typeof picture === 'string' ? t(picture === 'copied' ? 'workbench.chartCopied' : 'dashboards.exportFailed') : <>
+          {t('workbench.chartCopyFailed')}{' '}
+          <a href={picture.url} download={`${picture.name || t('workbench.chartTitleFallback')}.png`}>{t('workbench.chartDownloadImage')}</a>
+        </>}
+      </div> : null}
     </figure>
   )
 }
