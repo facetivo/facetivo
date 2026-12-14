@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { CodeIcon, CopyIcon, DownloadIcon, RefreshIcon } from '@console/components/icons'
+import { CodeIcon, CopyIcon, DashboardIcon, DownloadIcon, RefreshIcon, TableIcon } from '@console/components/icons'
 import { downloadCsv } from '../../components/tools/csv'
 import { useQuery } from '@tanstack/react-query'
 import { useSpaceOrNull } from '../../state/space'
@@ -50,6 +50,7 @@ export default function ChartCard({
   bare = false,
   captionless = false,
   showRowIndex = true,
+  inspectable = false,
   onChrome,
   refreshKey,
 }: {
@@ -75,6 +76,8 @@ export default function ChartCard({
   /** The card around this one already names the figure, so a lone number carries no caption. */
   captionless?: boolean
   showRowIndex?: boolean
+  /** Switch the preview to the same answer's rows, without changing the saved chart or its request. */
+  inspectable?: boolean
   /** Handed the answer's facts and controls, so a header somewhere above can show them. */
   onChrome?: (chrome: ChartChrome | null) => void
 }) {
@@ -88,6 +91,9 @@ export default function ChartCard({
   // The statement is folded away by default: a picture is read at a glance, and the SQL is what
   // somebody opens when the picture and the numbers disagree.
   const [sqlOpen, setSqlOpen] = useState(false)
+  const [showRows, setShowRows] = useState(false)
+  const canInspect = inspectable && panel.viz.kind !== 'table'
+  const inspecting = canInspect && showRows
   const figureRef = useRef<HTMLElement>(null)
   const [picture, setPicture] = useState<'copied' | 'failed' | { url: string; name: string }>()
   useEffect(() => {
@@ -292,12 +298,13 @@ export default function ChartCard({
       className="wb-chart"
       // Only a panel in a row has a share; one on its own line takes the line.
       style={panel.span ? ({ '--wb-span': panel.span } as CSSProperties) : undefined}
-      data-kind={panel.viz.kind}
+      data-kind={inspecting ? 'table' : panel.viz.kind}
+      data-inspectable={inspectable || undefined}
       data-reading={reading || refreshing || undefined}
       // The controls stay hidden until the block is looked at, except when there is something to
       // say about them: a refresh in flight (the first load says so in the body instead), or an
       // answer that failed and can be asked for again.
-      data-tools={refreshing || failed ? '' : undefined}
+      data-tools={inspectable || refreshing || failed ? '' : undefined}
     >
       {bare ? null : (
       <div
@@ -311,8 +318,15 @@ export default function ChartCard({
       >
         {/* A panel is named here; a reply is named by the sentence above it, so this is empty
             there and the strip is just the room the controls need. */}
-        {title ? <span className="wb-chart-title">{title}</span> : null}
+        {title || (inspectable && fallbackTitle) ? <span className="wb-chart-title" title={title ?? fallbackTitle}>{title ?? fallbackTitle}</span> : null}
         <div className="wb-chart-aside">
+          {inspectable && drawn ? <span className="wb-chart-meta">{t('workbench.chartRowCount', { count: drawn.rows.length })}</span> : null}
+          {canInspect && drawn ? <button className="wb-chart-icon-button" type="button"
+            aria-label={t(inspecting ? 'dashboards.returnChart' : 'dashboards.resultRows')}
+            title={t(inspecting ? 'dashboards.returnChart' : 'dashboards.resultRows')}
+            onClick={() => setShowRows(!showRows)}>
+            {inspecting ? <DashboardIcon size={14} /> : <TableIcon size={14} />}
+          </button> : null}
           {/* What the answer cost, where a reader has to go looking for it: a row count and a
               duration are how you tell a cached answer from a fresh one, not something to read
               every time the picture is looked at. A stored answer has no duration to show —
@@ -392,7 +406,8 @@ export default function ChartCard({
       {drawn && headers ? (
         <Body
           shape={shape}
-          panel={panel}
+          panel={inspecting ? { ...panel, viz: { kind: 'table', fields: panel.viz.fields, compare: panel.viz.compare,
+            style: { zebra: true, borders: 'grid' } } } : panel}
           answer={drawn}
           headers={headers}
           compare={compared}

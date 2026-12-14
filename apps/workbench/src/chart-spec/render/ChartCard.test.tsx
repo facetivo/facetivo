@@ -51,6 +51,29 @@ it('does not report chrome again after a parent update, preventing live wrapper 
   expect(reports.mock.calls[0][0].canRefresh).toBe(false)
 })
 
+it('inspects the same live answer without asking again or losing the combination chart', async () => {
+  mocks.home = { homeKey: 'team' }
+  mocks.ask.mockResolvedValue({ ...data, columns: ['region', 'channel', 'sales', 'sales_p95'],
+    rows: [['East', 'Web', 130, 50], ['West', 'Web', 240, 60]], rowCount: 2 })
+  const parsed = parseChartSpec(JSON.stringify({
+    sql: 'SELECT region, channel, sales, sales_p95 FROM summary',
+    viz: { type: 'line', x: 'region', series: [
+      { key: 'sales', type: 'bar', axis: 'left' }, { key: 'sales_p95', type: 'line', axis: 'right' },
+    ] },
+  }))
+  if (!parsed.ok) throw new Error(parsed.problem)
+  render(wrap(<ChartCard inspectable panel={parsed.spec.panels[0]} />))
+  const drawn = JSON.parse((await screen.findByTestId('drawn')).textContent!)
+  expect(drawn.series).toMatchObject([{ type: 'bar', axis: 'left', values: [130, 240] },
+    { type: 'line', axis: 'right', values: [50, 60] }])
+  fireEvent.click(screen.getByRole('button', { name: 'dashboards.resultRows' }))
+  expect(screen.getByRole('table')).toHaveTextContent('East')
+  expect(screen.getByRole('table')).toHaveTextContent('240')
+  fireEvent.click(screen.getByRole('button', { name: 'dashboards.returnChart' }))
+  expect(JSON.parse((await screen.findByTestId('drawn')).textContent!)).toEqual(drawn)
+  expect(mocks.ask).toHaveBeenCalledTimes(1)
+})
+
 it('live query result wrapper updates do not cause repeated chrome reports', async () => {
   mocks.home = { homeKey: '' }
   let renders = 0

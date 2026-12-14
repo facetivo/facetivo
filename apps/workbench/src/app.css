@@ -3981,7 +3981,19 @@
   pointer-events: auto;
 }
 
+.wb-chart[data-inspectable] .wb-chart-tools {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 1.75rem;
+}
+
+.wb-chart[data-inspectable] .wb-chart-aside {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
 .wb-chart-meta {
+  padding-inline: 0.25rem;
   color: rgb(var(--text-tertiary));
   font-size: var(--font-size-xs);
   font-variant-numeric: tabular-nums;

@@ -3054,6 +3054,8 @@ export const en = {
   'dashboards.noMeasures': 'No measure matches.',
   'dashboards.scatterNeedsTwo': 'Choose two numeric dimensions for the scatter plot.',
   'dashboards.previewHint': 'Choose fields to preview your chart.',
+  'dashboards.resultRows': 'View data',
+  'dashboards.returnChart': 'Back to chart',
   'dashboards.configKind': 'Drawing',
   'dashboards.needBarLine': '1 dimension, 1 or more numbers',
   'dashboards.needPie': '1 dimension, 1 number',

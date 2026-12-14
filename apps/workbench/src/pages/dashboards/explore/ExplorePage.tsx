@@ -1609,7 +1609,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
 
           <div className="wb-explore-preview">
             {preview ? (
-              <ChartCard panel={asChartPanel(preview)} filters={previewFilters} fixedFilters={preview.filters} />
+              <ChartCard panel={asChartPanel(preview)} filters={previewFilters} fixedFilters={preview.filters} inspectable />
             ) : (
               <p className="wb-explore-placeholder">
                 {!form.dataset ? t('dashboards.groupChooseDataset')

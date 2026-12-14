@@ -3024,6 +3024,8 @@ export const zh: Record<MessageKey, string> = {
   'dashboards.noMeasures': '没有匹配的指标。',
   'dashboards.scatterNeedsTwo': '选择两个数值维度来绘制散点图。',
   'dashboards.previewHint': '选择字段后即可预览图表。',
+  'dashboards.resultRows': '查看数据',
+  'dashboards.returnChart': '返回图表',
   'dashboards.configKind': '图形',
   'dashboards.needBarLine': '1 个维度、1 个或多个数值',
   'dashboards.needPie': '1 个维度、1 个数值',
