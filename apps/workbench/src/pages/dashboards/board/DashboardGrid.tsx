@@ -38,7 +38,6 @@ export function DashboardGrid({
   onCopy,
   onMoveToSection,
   canMoveToSection,
-  renderPanelActions,
   renderPanel,
 }: {
   panels: DashboardPanel[]
@@ -54,7 +53,6 @@ export function DashboardGrid({
   onCopy?: (panel: DashboardPanel) => void
   onMoveToSection?: (panel: DashboardPanel, sectionId: string) => void
   canMoveToSection?: (panel: DashboardPanel, sectionId: string) => boolean
-  renderPanelActions?: (panel: DashboardPanel, chrome: ChartChrome | null | undefined) => ReactNode
   /**
    * The body, and a way for it to hand back what it knows: how many rows, how long it took, and
    * what to do about it. Those belong in the header, which is this component's row.
@@ -158,7 +156,6 @@ export function DashboardGrid({
           )
         }
         const header = shown.viz.header
-        const panelActions = renderPanelActions?.(panel, chromeOf)
         const headStyle = header
           ? { background: header.fill, color: headerInk(header) }
           : undefined
@@ -187,8 +184,7 @@ export function DashboardGrid({
                   by, and a button inside it turns every drag into a click on release. */}
               <span className="wb-dashboard-card-title" title={title}>{title}</span>
               {preview?.id === panel.id ? <span className="wb-dashboard-card-placement" aria-hidden="true">{shown.w} × {shown.h}</span> : null}
-              {editable || menu.length || panelActions ? <span className="wb-dashboard-card-tools">
-                {panelActions}
+              {editable || menu.length ? <span className="wb-dashboard-card-tools">
                 {editable ? <button type="button" className="wb-dashboard-card-act"
                   aria-label={t('dashboards.editPanel')} title={t('dashboards.editPanel')} onClick={() => onOpen?.(panel)}>
                   <PencilIcon size={13} />

@@ -55,6 +55,9 @@ it('filters a dimension across both axes and renormalizes each measure against t
   const option = chartOption(drawn, palette, new Set(['Direct']))
   expect(option.legend).toBeUndefined()
   expect(option.yAxis).toHaveLength(2)
+  expect(chartOption(drawn, palette, new Set(['Partner']), new Set(['orders'])).series).toMatchObject([
+    { name: 'Direct', itemStyle: { color: palette.hues[0] } },
+  ])
   expect(option.series).toMatchObject([
     { name: 'Partner', yAxisIndex: 0, data: [1, 1, 0, null, -1], itemStyle: { color: palette.hues[1] } },
     { name: 'Count · Partner', yAxisIndex: 1, data: [1, 1, 0, null, -1], itemStyle: {
@@ -67,11 +70,40 @@ it('filters a dimension across both axes and renormalizes each measure against t
   expect(tooltip.formatter({ seriesIndex: 1, dataIndex: 0, value: 1 })).toContain('Count · Partner <b>100%</b> (10)')
 })
 
+it('hides categories across bars, earlier periods and tooltip changes without moving their colours', () => {
+  const drawn: Drawn = { shape: 'cartesian', categoryLegend: true, showValues: true, labels: ['East', 'West', 'East', ''],
+    series: [
+      { type: 'bar', axis: 'left', name: 'Sales', values: [30, 21, 15, null], changes: [['+50%'], ['+5%'], ['-25%'], []] },
+      { type: 'line', axis: 'left', name: 'Earlier', values: [20, 20, 20, 12] },
+    ],
+  }
+  const palette = chartPalette()
+  expect(chartLegend(drawn)).toEqual(['East', 'West', ''])
+  const filtered = chartOption(drawn, palette, new Set(['East']))
+  expect(filtered.xAxis).toMatchObject({ data: ['West', ''] })
+  expect(filtered.series).toMatchObject([
+    { data: [{ value: 21, itemStyle: { color: palette.hues[1] }, label: { position: 'insideTop' } },
+      { value: null, itemStyle: { color: palette.hues[2] } }] },
+    { data: [20, 12] },
+  ])
+  const tooltip = filtered.tooltip as { formatter: (data: unknown) => string }
+  expect(tooltip.formatter({ seriesIndex: 0, dataIndex: 0, value: 21 })).toContain('+5%')
+  const withoutPrior = chartOption(drawn, palette, new Set(['West']), new Set([legendMeasures(drawn)[1].key]))
+  expect(withoutPrior.series).toMatchObject([{ data: [{ value: 30 }, { value: 15 }, { value: null }] }])
+  expect(chartOption(drawn, palette).xAxis).toMatchObject({ data: ['East', 'West', 'East', ''] })
+})
+
 it('includes a single split value and keeps the metric legend for charts with axis-only dimensions', () => {
   const drawn: Drawn = { shape: 'cartesian', labels, series }
   const palette = chartPalette()
   expect(chartLegend(drawn)).toEqual([])
-  expect(chartOption(drawn, palette).legend).toMatchObject({ data: ['Direct', 'Partner', 'Count', 'Target'] })
+  const measures = legendMeasures(drawn)
+  expect(measures.map(({ name }) => name)).toEqual(['Direct', 'Partner', 'Count', 'Target'])
+  const option = chartOption(drawn, palette, new Set(), new Set([measures[0].key]))
+  expect(option.legend).toBeUndefined()
+  expect(option.series).toMatchObject([
+    { name: 'Partner', itemStyle: { color: palette.hues[1] } }, { name: 'Count' }, { name: 'Target' },
+  ])
   expect(chartLegend({ ...drawn, series: [{ ...series[0], dimensionValue: 'Direct' }] })).toEqual(['Direct'])
 })
 

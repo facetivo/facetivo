@@ -9,7 +9,7 @@ import { Modal } from '@console/components/ui'
 import { ApiError, workbenchApi as api } from '@console/lib/api'
 import type { DatasetAnswer, DatasetShape, PanelCompareAnswer, PanelFilter, QueryFilter } from '@console/types'
 import { categoryLabels, change, figure, formatFor, pointsText } from '../model/format'
-import { dimensionFieldOf } from '../model/field'
+import { describeField, dimensionFieldOf } from '../model/field'
 import { Number as NumberView } from './Number'
 import { Cell, ChangeText, KIND_TEXT, scaleVars, Table, TOTALS_TEXT } from './Table'
 import type { ChartPanel, ChartViz, PanelFormat } from '../model/spec'
@@ -25,24 +25,12 @@ import { ConversationChartScope } from './ConversationChartScope'
 // text, and a table and a single number are drawn by this app rather than by a library.
 const Chart = lazy(() => import('./Chart'))
 
-export type ChartDisplayValue = string | number | boolean | null
-export type ChartDisplayFilters = Readonly<Partial<Record<string, readonly ChartDisplayValue[]>>>
-
-export interface ChartDisplayData {
-  columns: DatasetAnswer['columns']
-  rows: DatasetAnswer['rows']
-  headers: string[]
-  shape?: DatasetShape
-}
-
 // One panel, as a card: a fence of its own, an answer of its own, a header of its own. A row is
 // several of these side by side, which is why the card knows nothing about rows.
 /** What a card can say about the answer it is holding, for whoever draws its header. */
 export interface ChartChrome {
   title?: string
   rowCount: number
-  /** The returned rows and their labels, before display filters are applied. */
-  displayData?: ChartDisplayData
   /** How long the answer took, when it was timed now. A stored or written-in answer has no such
    *  number, and inventing a zero for it would be a duration for work nobody did. */
   elapsedMs?: number
@@ -59,7 +47,6 @@ export default function ChartCard({
   panel,
   filters,
   fixedFilters,
-  displayFilters,
   onPick,
   bare = false,
   captionless = false,
@@ -79,8 +66,6 @@ export default function ChartCard({
   filters?: QueryFilter[]
   /** Structured conditions saved on the panel itself. */
   fixedFilters?: PanelFilter[]
-  /** Result aliases and selected values that narrow what this card displays. */
-  displayFilters?: ChartDisplayFilters
   /** What clicking a point means. A reply has no use for it; a dashboard wires it to a filter. */
   onPick?: (label: string) => void
   /**
@@ -363,13 +348,6 @@ export default function ChartCard({
     () => columns && headersOf(columns, panelLabels, locale, fieldLabels, panelLocale, fieldLocale),
     [columns, panelLabels, locale, fieldLabels, panelLocale, fieldLocale],
   )
-  const displayData = useMemo<ChartDisplayData | undefined>(
-    () => drawn && headers && { columns: drawn.columns, rows: drawn.rows, headers, shape },
-    [drawn, headers, shape],
-  )
-  const { answer: visibleAnswer, compare: visibleCompare } = useMemo(
-    () => filterDisplayRows(drawn, compared, displayFilters), [drawn, compared, displayFilters],
-  )
 
   // Reported upwards rather than drawn here: the card's header is somebody else's row.
   const chrome = useMemo<ChartChrome | null>(
@@ -378,7 +356,6 @@ export default function ChartCard({
         ? {
             title: fallbackTitle,
             rowCount: drawn?.rowCount ?? 0,
-            displayData,
             elapsedMs: askLive ? drawn?.elapsedMs : undefined,
             hasSql: Boolean(drawn?.sql ?? panel.sql),
             sqlOpen,
@@ -389,7 +366,7 @@ export default function ChartCard({
             exportPicture: drawn || panel.viz.kind === 'text' ? copyPicture : undefined,
           }
         : null,
-    [fallbackTitle, drawn, displayData, chromeRefreshing, sqlOpen, askLive, refresh, toggleSql, panel.sql, panel.viz.kind, copyPicture],
+    [fallbackTitle, drawn, chromeRefreshing, sqlOpen, askLive, refresh, toggleSql, panel.sql, panel.viz.kind, copyPicture],
   )
   // The callback is read at report time: a header that re-renders must not re-report.
   const report = useRef(onChrome)
@@ -447,11 +424,11 @@ export default function ChartCard({
           ) : null}
           {/* Whatever the picture is — bar, pivot, table, a single number — the rows behind it are
               the answer, and the answer is downloadable. */}
-          {visibleAnswer && visibleAnswer.columns.length > 0 && visibleAnswer.rows.length > 0 ? (
+          {drawn && drawn.columns.length > 0 && drawn.rows.length > 0 ? (
             <button
               type="button"
               className="wb-chart-icon-button"
-              onClick={() => downloadCsv(panel.dataset ?? title ?? 'result', visibleAnswer.columns, visibleAnswer.rows)}
+              onClick={() => downloadCsv(panel.dataset ?? title ?? 'result', drawn.columns, drawn.rows)}
               aria-label={t('workbench.chartCsvTitle')}
               title={t('workbench.chartCsvTitle')}
             >
@@ -499,14 +476,13 @@ export default function ChartCard({
       {unavailable ? <p className="wb-chart-note">{t('workbench.chartUnavailable')}</p> : null}
       {reading ? <p className="wb-chart-note" data-reading>{t('workbench.chartReading')}</p> : null}
       {failed ? <p className="wb-chart-note wb-chart-bad">{reason(failure, fieldText)}</p> : null}
-      {visibleAnswer && headers ? (
+      {drawn && headers ? (
         <Body
           shape={shape}
           panel={panel}
-          answer={visibleAnswer}
+          answer={drawn}
           headers={headers}
-          compare={visibleCompare}
-          filtered={visibleAnswer !== drawn}
+          compare={compared}
           captionless={captionless}
           showRowIndex={showRowIndex}
           locale={locale}
@@ -569,32 +545,6 @@ function validRows(value: unknown): value is { columns: string[]; rows: unknown[
     cell === null || typeof cell === 'string' || typeof cell === 'boolean' || typeof cell === 'number' && Number.isFinite(cell)))
 }
 
-function filterDisplayRows(
-  answer: DatasetAnswer | undefined,
-  compare: PanelCompareAnswer | null,
-  filters: ChartDisplayFilters | undefined,
-): { answer: DatasetAnswer | undefined; compare: PanelCompareAnswer | null } {
-  if (!answer || !filters) return { answer, compare }
-  const active = answer.columns.flatMap((column, at) => {
-    const values = Object.hasOwn(filters, column) ? filters[column] : undefined
-    return values?.length ? [{ at, values: new Set<unknown>(values) }] : []
-  })
-  if (active.length === 0) return { answer, compare }
-  const kept: number[] = []
-  answer.rows.forEach((row, at) => {
-    if (active.every(({ at, values }) => values.has(row[at]))) kept.push(at)
-  })
-  if (kept.length === answer.rows.length) return { answer, compare }
-
-  const visible = { ...answer, rows: kept.map((at) => answer.rows[at]), rowCount: kept.length }
-  if (!compare) return { answer: visible, compare }
-  // The previous-period rows are aligned to the current answer before any display filter.
-  const previous = compare.previous && Object.fromEntries(Object.entries(compare.previous).map(([kind, rows]) =>
-    [kind, kept.map((at) => rows[at] ?? null)],
-  ))
-  return { answer: visible, compare: { ...compare, current: visible, previous } }
-}
-
 export function validateAnswer(value: unknown): DatasetAnswer {
   if (!validRows(value)) throw new Error('Invalid chart answer: columns and rows must match.')
   const answer = value as Record<string, unknown>
@@ -627,7 +577,6 @@ function Body({
   answer,
   headers,
   compare,
-  filtered,
   captionless,
   showRowIndex,
   locale,
@@ -637,7 +586,6 @@ function Body({
   answer: DatasetAnswer
   headers: string[]
   compare: PanelCompareAnswer | null
-  filtered: boolean
   shape?: DatasetShape
   captionless: boolean
   showRowIndex: boolean
@@ -654,12 +602,12 @@ function Body({
   )
   // Memoize the drawing so subsequent text in a streaming reply does not redraw an unchanged answer.
   const read_ = useMemo(
-    () => read(answer, panel, headers, compare, locale, words),
-    [answer, panel, headers, compare, locale, words],
+    () => read(answer, panel, headers, compare, locale, words, shape),
+    [answer, panel, headers, compare, locale, words, shape],
   )
 
   if (answer.rows.length === 0) {
-    return <p className="wb-chart-note">{t(filtered ? 'common.nothingMatches' : 'workbench.chartEmpty')}</p>
+    return <p className="wb-chart-note">{t('workbench.chartEmpty')}</p>
   }
 
   const tableOf = () => (
@@ -743,7 +691,7 @@ function Body({
 
   // The box is held open while the library loads, so the sentence under the fence does not
   // jump once the picture arrives.
-  const legendKey = drawn.shape === 'cartesian' ? panel.viz.split : panel.viz.x
+  const legendKey = drawn.shape === 'cartesian' && !drawn.categoryLegend ? panel.viz.split : panel.viz.x
   const legendDimension = legendKey ? headers[answer.columns.indexOf(legendKey)] : undefined
   return (
     <Suspense fallback={<div className="wb-chart-canvas" />}>
@@ -790,6 +738,21 @@ interface Read {
   drawn?: Drawn
 }
 
+// The chart editor allows Top N up to 500. A raw result can have many more distinct
+// values, which would add thousands of buttons to both the card and the exported image.
+const MAX_BAR_CATEGORIES = 500
+
+/** A category can be hidden on its own. A date or a numeric scale stays continuous. */
+function categoryAxis(panel: ChartPanel, shape: DatasetShape | undefined, labels: string[]) {
+  const field = dimensionFieldOf(panel.question?.select.find(({ key }) => key === panel.viz.x)?.expr)
+  if (field?.grain) return false
+  const column = field && describeField(shape, field.path).at(-1)?.column
+  if (column) return !column.time && (column.type === 'text' || column.type === 'boolean')
+  // SQL and inline answers have no field metadata. Avoid turning timestamps or numbers into buttons.
+  return labels.some((label) => label.trim() && !Number.isFinite(Number(label)) &&
+    !/^(?:\d{4}[-/]\d{1,2}([-/]\d{1,2})?([ T]|$)|\d{4} Q[1-4]$|\d{1,2}:\d{2})/.test(label))
+}
+
 /**
  * What to draw, from what came back.
  *
@@ -804,6 +767,7 @@ function read(
   compare: PanelCompareAnswer | null = null,
   locale = 'en',
   words: Record<Change['kind'], string> = { yoy: 'YoY', previous: 'PoP' },
+  shape?: DatasetShape,
 ): Read {
   const viz = panel.viz
   const x = viz.x ?? ''
@@ -1135,6 +1099,8 @@ function read(
       shape: 'cartesian',
       labels,
       series,
+      categoryLegend: numbers.length === 1 && series[0].type === 'bar' &&
+        categoryAxis(panel, shape, labels) && new Set(labels).size <= MAX_BAR_CATEGORIES,
       stack: viz.stack,
       area: viz.kind === 'area',
       references: referencesOf(viz, series, locale),

@@ -70,10 +70,12 @@ export default function Chart({
   const host = useRef<HTMLDivElement>(null)
   const chart = useRef<ReturnType<typeof echarts.init> | null>(null)
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set())
+  const [hiddenMeasures, setHiddenMeasures] = useState<ReadonlySet<string>>(() => new Set())
   const entries = useMemo(() => chartLegend(drawn), [drawn])
   const measures = useMemo(() => legendMeasures(drawn), [drawn])
-  const allHidden = entries.length > 0 && entries.every((value) => hidden.has(value))
-  const toggle = (value: string) => setHidden((current) => {
+  const allHidden = (entries.length > 0 && entries.every((value) => hidden.has(value))) ||
+    (measures.length > 1 && measures.every(({ key }) => hiddenMeasures.has(key)))
+  const toggle = (value: string, update = setHidden) => update((current) => {
     const next = new Set(current)
     if (!next.delete(value)) next.add(value)
     return next
@@ -126,7 +128,7 @@ export default function Chart({
   useEffect(() => {
     const element = host.current
     if (!element) return
-    const option = chartOption(drawn, chartPalette(element), hidden)
+    const option = chartOption(drawn, chartPalette(element), hidden, hiddenMeasures)
     // Cards, previews and panes all clip their content. The floating value lives
     // outside them, with a position still expressed in the chart's coordinates.
     if (option.tooltip && !Array.isArray(option.tooltip)) {
@@ -139,13 +141,13 @@ export default function Chart({
     chart.current?.setOption(allHidden ? { animation: false } : option, { notMerge: true })
     // The export waits for this: a canvas that exists is not yet a canvas that has been drawn.
     frame.current?.setAttribute('data-drawn', '')
-  }, [drawn, choice, palette, hidden, allHidden])
+  }, [drawn, choice, palette, hidden, hiddenMeasures, allHidden])
 
   return (
     <>
-      {entries.length > 0 ? (
+      {entries.length > 0 || measures.length > 1 ? (
         <div className="wb-chart-legend">
-          <div className="wb-chart-legend-values" role="group" aria-label={legendDimension
+          {entries.length > 0 && <div className="wb-chart-legend-values" role="group" aria-label={legendDimension
             ? t('workbench.chartDimensionLegend', { dimension: legendDimension })
             : t('workbench.chartLegend')}>
             {entries.map((value, index) => {
@@ -157,14 +159,16 @@ export default function Chart({
                 </button>
               )
             })}
-          </div>
+          </div>}
           {measures.length > 1 ? (
             <div className="wb-chart-legend-measures" role="group" aria-label={t('workbench.chartMeasureLegend')}>
-              {measures.map(({ key, name, type, style }) => (
-                <span className="wb-chart-legend-measure" key={key} title={name}>
-                  <span className="wb-chart-legend-mark" data-type={type} data-pattern={style.pattern} aria-hidden="true" />
+              {measures.map(({ key, name, type, style }, index) => (
+                <button type="button" key={key} title={name} aria-pressed={!hiddenMeasures.has(key)}
+                  onClick={() => toggle(key, setHiddenMeasures)}>
+                  <span className="wb-chart-legend-mark" data-type={type} data-pattern={style.pattern}
+                    style={entries.length ? undefined : { color: legendSwatch(index) }} aria-hidden="true" />
                   <span className="wb-chart-legend-label">{name}</span>
-                </span>
+                </button>
               ))}
             </div>
           ) : null}

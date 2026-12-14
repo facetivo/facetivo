@@ -175,16 +175,6 @@
   white-space: nowrap;
 }
 
-.wb-dashboard-card-act.wb-dashboard-dimension-filter[data-filtered] {
-  background: rgb(var(--accent-soft));
-  color: rgb(var(--accent));
-}
-
-.wb-dashboard-card-head[data-header] .wb-dashboard-card-act.wb-dashboard-dimension-filter[data-filtered] {
-  background: color-mix(in srgb, currentColor 14%, transparent);
-  color: inherit;
-}
-
 .menu-panel.wb-dashboard-dimension-popover {
   display: flex;
   flex-direction: column;

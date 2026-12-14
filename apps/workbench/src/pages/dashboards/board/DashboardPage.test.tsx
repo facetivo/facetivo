@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider, useNavigate, useSearchParams } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Dashboard, DashboardDraft, DashboardPanel } from '@console/types'
-import type { ChartChrome, ChartDisplayData } from '../../../chart-spec/render/ChartCard'
+import type { ChartChrome } from '../../../chart-spec/render/ChartCard'
 import { DashboardGrid } from './DashboardGrid'
 import { ApiError } from '@console/lib/api'
 import { DashboardPage } from './DashboardPage'
@@ -14,7 +14,7 @@ import { dashboardDraftQueryKey } from '../model/dashboard'
 
 const mocks = vi.hoisted(() => ({ dashboard: vi.fn(), draft: vi.fn(), save: vi.fn(), publish: vi.fn(), discard: vi.fn(), list: vi.fn(), folders: vi.fn(), shape: vi.fn(), values: vi.fn(),
   versions: vi.fn(), version: vi.fn(), restore: vi.fn(),
-  datasets: vi.fn(), chart: vi.fn(), displayData: new Map<string, ChartDisplayData>(), phone: false, userId: 'owner' }))
+  datasets: vi.fn(), chart: vi.fn(), phone: false, userId: 'owner' }))
 vi.mock('@console/lib/analytics', () => ({ press: () => {} }))
 vi.mock('@console/state/auth', () => ({ useAuth: () => ({ user: { id: mocks.userId } }) }))
 vi.mock('@console/lib/api', async (original) => ({ ...(await original<typeof import('@console/lib/api')>()), workbenchApi: {
@@ -45,13 +45,6 @@ vi.mock('../../../chart-spec/render/ChartCard', () => ({ default: function Chart
   panel: { title: string }; onChrome: (chrome: ChartChrome) => void
 }) {
   mocks.chart(props)
-  const report = useRef(props.onChrome)
-  report.current = props.onChrome
-  const displayData = mocks.displayData.get(props.panel.title)
-  useEffect(() => {
-    if (displayData) report.current({ displayData, rowCount: displayData.rows.length, hasSql: false, sqlOpen: false,
-      refreshing: false, canRefresh: false, refresh: () => {}, toggleSql: () => {} })
-  }, [displayData])
   return <div>Chart body</div>
 } }))
 
@@ -89,7 +82,6 @@ async function nameEditor(user: ReturnType<typeof userEvent.setup>) {
 
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
-  mocks.displayData.clear()
   mocks.phone = false
   mocks.userId = 'owner'
   dashboardDrafts.clear('', 'test')
@@ -563,86 +555,28 @@ it('adds a group filter from the header without reserving space for an empty fil
     .toMatchObject([{ id: expect.stringMatching(/^[a-z0-9]{4,16}$/), slot: { field: 'region' } }])
 })
 
-it('keeps each panel’s visible rows independent of the group and fixed query conditions', async () => {
-  const section = { id: 'sales', title: 'Sales', dataset: 'orders', y: 0, filters: [
+it('offers reader filters on the group alone and leaves stored query conditions in place', async () => {
+  const section = { id: 'orders', title: 'Orders', dataset: 'orders', filters: [
     { id: 'team', slot: { field: 'team' }, kind: 'enum' as const, default: ['retail'] },
   ] }
   const question = { select: [{ key: 'market', expr: { kind: 'column' as const, name: 'region' } }], group: [1], limit: 2 }
   const fixed = [{ field: 'active', op: 'eq' as const, values: ['true'] }]
   const target = { ...panel, id: 'target', section: section.id, dataset: undefined, title: 'Regional orders', question, filters: fixed, viz: { kind: 'table' as const } }
-  const sibling = { ...target, id: 'sibling', x: 6, title: 'Other orders' }
-  mocks.dashboard.mockResolvedValue({ dashboard: { ...board, body: { ...board.body, sections: [section], panels: [target, sibling] } } })
-  mocks.shape.mockResolvedValue({ dataset: { slug: 'orders', defaultLocale: 'en', measures: [], columns: [{ name: 'region', type: 'text', show: true, filter: true }] } })
-  const result = { columns: ['market'], headers: ['Region'], rows: [['North'], ['South']] }
-  mocks.displayData.set('Regional orders', result)
-  mocks.displayData.set('Other orders', result)
-  const user = userEvent.setup()
-  const router = mount()
-  const card = within((await screen.findByText('Regional orders')).closest('section')!)
-  const button = await card.findByRole('button', { name: 'dashboards.panelDimensionFilters' })
-  const otherButton = within(screen.getByText('Other orders').closest('section')!).getByRole('button', { name: 'dashboards.panelDimensionFilters' })
-  expect(mocks.values).not.toHaveBeenCalled()
-  await user.click(button)
-  let drawer = within(screen.getByRole('dialog', { name: 'dashboards.panelDimensionFilters' }))
-  expect(drawer.getByText('Region')).toBeVisible()
-  expect(drawer.queryByRole('combobox')).toBeNull()
-  expect(drawer.getByRole('checkbox', { name: 'North' })).toHaveFocus()
-  expect(screen.getByRole('dialog')).not.toHaveAttribute('aria-modal')
-  await user.click(await drawer.findByRole('checkbox', { name: 'South' }))
-  await user.keyboard('{Escape}')
-  expect(button).toHaveFocus()
-  expect(screen.queryByRole('dialog')).toBeNull()
-  await user.click(button)
-  drawer = within(screen.getByRole('dialog', { name: 'dashboards.panelDimensionFilters' }))
-  expect(drawer.getByRole('checkbox', { name: 'South' })).not.toBeChecked()
-  await user.click(await drawer.findByRole('checkbox', { name: 'North' }))
-  expect(button).not.toHaveAttribute('data-filtered')
-  mocks.chart.mockClear()
-  await user.click(drawer.getByRole('button', { name: 'dashboards.apply' }))
-  const group = { field: 'team', op: 'in', values: ['retail'] }
-  expect(mocks.chart).toHaveBeenCalledWith(expect.objectContaining({ panel: expect.objectContaining({ title: target.title }),
-    fixedFilters: fixed, filters: [group], displayFilters: { market: ['North'] } }))
-  expect(mocks.chart).toHaveBeenCalledWith(expect.objectContaining({ panel: expect.objectContaining({ title: sibling.title }),
-    fixedFilters: fixed, filters: [group], displayFilters: undefined }))
-  expect(mocks.values).not.toHaveBeenCalled()
-  expect(button).toHaveAttribute('data-filtered', 'true')
-  expect(otherButton).not.toHaveAttribute('data-filtered')
-  expect(button).toHaveFocus()
-  expect(dashboardDrafts.get('', board.id)).toBeNull()
-  expect(router.state.location.search).not.toContain('North')
-
-  await user.click(button)
-  drawer = within(screen.getByRole('dialog', { name: 'dashboards.panelDimensionFilters' }))
-  await user.click(drawer.getByRole('button', { name: 'dashboards.panelClearDimensions' }))
-  await user.click(drawer.getByRole('button', { name: 'dashboards.apply' }))
-  expect(button).not.toHaveAttribute('data-filtered')
-  expect(mocks.save).not.toHaveBeenCalled()
-})
-
-it('keeps values picked from returned rows across dimension switches', async () => {
-  const fields = ['sku', 'active', 'region']
-  const question = { select: fields.map((name) => ({ key: name, expr: { kind: 'column' as const, name } })), group: [1, 2, 3] }
-  const target = { ...panel, title: 'Products', question, viz: { kind: 'table' as const } }
-  mocks.dashboard.mockResolvedValue({ dashboard: { ...board, body: { ...board.body, panels: [target] } } })
-  const sku = '9007199254740993'
-  mocks.displayData.set('Products', { columns: fields, headers: ['Sku', 'Active', 'Region'], rows: [[sku, false, ' New region ']] })
-  const user = userEvent.setup()
+  const standalone = { ...target, id: 'solo', section: undefined, dataset: 'orders', title: 'Other orders' }
+  mocks.dashboard.mockResolvedValue({ dashboard: { ...board, body: { ...board.body, sections: [section], panels: [target, standalone] } } })
   mount()
-  await user.click(await screen.findByRole('button', { name: 'dashboards.panelDimensionFilters' }))
-  const drawer = within(screen.getByRole('dialog', { name: 'dashboards.panelDimensionFilters' }))
-  const dimension = drawer.getByRole('combobox', { name: 'dashboards.dimension' })
-  await user.click(drawer.getByRole('checkbox', { name: sku }))
-  await user.selectOptions(dimension, 'active')
-  await user.click(drawer.getByRole('checkbox', { name: 'dashboards.filterFalse' }))
+  expect(await screen.findByRole('button', { name: 'team · retail' })).toBeVisible()
+  for (const title of [target.title, standalone.title]) {
+    const card = within(screen.getByText(title).closest('section')!)
+    expect(card.queryByRole('button', { expanded: false })).toBeNull()
+    expect(card.queryByRole('combobox')).toBeNull()
+  }
+  expect(mocks.chart).toHaveBeenCalledWith(expect.objectContaining({ panel: expect.objectContaining({ title: target.title }),
+    fixedFilters: fixed, filters: [{ field: 'team', op: 'in', values: ['retail'] }] }))
+  expect(mocks.chart).toHaveBeenCalledWith(expect.objectContaining({ panel: expect.objectContaining({ title: standalone.title }),
+    fixedFilters: fixed, filters: [] }))
   expect(mocks.values).not.toHaveBeenCalled()
-  await user.selectOptions(dimension, 'region')
-  await user.click(drawer.getByRole('checkbox', { name: 'New region' }))
-  await user.selectOptions(dimension, 'sku')
-  expect(drawer.getByRole('checkbox', { name: sku })).toBeChecked()
-  mocks.chart.mockClear()
-  await user.click(drawer.getByRole('button', { name: 'dashboards.apply' }))
-  expect(mocks.chart).toHaveBeenCalledWith(expect.objectContaining({ filters: [],
-    displayFilters: { sku: [sku], active: [false], region: [' New region '] } }))
+  expect(mocks.save).not.toHaveBeenCalled()
 })
 
 function ChromeProbe({ report, refresh }: { report: (chrome: ChartChrome | null) => void; refresh: () => void }) {

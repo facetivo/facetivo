@@ -136,22 +136,35 @@ function cartesianOption(
   drawn: Extract<Drawn, { shape: 'cartesian' }>,
   palette: Palette,
   hidden: ReadonlySet<string>,
+  hiddenMeasures: ReadonlySet<string>,
 ): EChartsOption {
-  const { labels, series: source, stack, area, references, locale = 'en', showValues = false } = drawn
+  const { series: source, stack, area, references, locale = 'en', showValues = false } = drawn
   const dimensions = new Map(chartLegend(drawn).map((value, index) => [value, index]))
+  // Keep bars, earlier periods and tooltip deltas on the same original rows. Colours
+  // come from the full answer so removing the first category cannot recolour the rest.
+  const rows = drawn.categoryLegend && hidden.size
+    ? drawn.labels.flatMap((label, row) => hidden.has(label) ? [] : [row])
+    : undefined
+  const labels = rows ? rows.map((row) => drawn.labels[row]) : drawn.labels
+  const barColors = drawn.categoryLegend ? labels.map((label) => legendColor(palette, dimensions.get(label) ?? 0)) : undefined
   const measures = new Map(legendMeasures(drawn).map(({ key, style }) => [key, style]))
   const visible = source.flatMap((one, index) => {
     const value = one.dimensionValue
     if (value !== undefined && hidden.has(value)) return []
+    if (hiddenMeasures.has(measureKey(one, index))) return []
+    const { values, changes } = one
     return [{
-      one,
+      one: rows ? {
+        ...one,
+        values: rows.map((row) => values[row]),
+        changes: changes && rows.map((row) => changes[row]),
+      } : one,
       color: legendColor(palette, value === undefined ? index : dimensions.get(value) ?? index),
       measure: one.stackGroup === undefined ? undefined : measures.get(one.stackGroup),
     }]
   })
   const series = visible.map(({ one }) => one)
   const twoAxes = source.some((one) => one.axis === 'right')
-  const named = dimensions.size === 0 && series.length > 1
   const onlyLines = source.every((one) => one.type === 'line')
   const percent = stack === 'percent'
   const stackKey = (one: DrawnSeries) => `${one.axis}:${one.stackGroup ?? ''}`
@@ -277,19 +290,7 @@ function cartesianOption(
     // The canvas cannot carry padding (echarts sizes it from the element's client box, which
     // counts padding), so the inset from the card's edge is the grid's — and with `containLabel`
     // it is an inset around the labels rather than around the plot.
-    grid: { left: 12, right: twoAxes ? 26 : 20, top: named ? 26 : 10, bottom: 18, containLabel: true },
-    legend: named
-      ? {
-          top: 0,
-          left: 0,
-          icon: 'circle',
-          itemWidth: 7,
-          itemHeight: 7,
-          itemGap: 14,
-          textStyle: { color: palette.text, fontSize: 11 },
-          data: series.map((one) => one.name),
-        }
-      : undefined,
+    grid: { left: 12, right: twoAxes ? 26 : 20, top: 10, bottom: 18, containLabel: true },
     tooltip: {
       trigger: 'axis',
       axisPointer: { type: onlyLines ? 'line' : 'shadow' },
@@ -349,10 +350,11 @@ function cartesianOption(
       // A label inside a bar is written on the bar's own colour, so it takes the ink that survives
       // it; a label above the bar sits on the page and keeps the page's ink.
       data:
-        showValues && one.type === 'bar'
-          ? plotted[at].map((value) => ({
+        (showValues || barColors) && one.type === 'bar'
+          ? plotted[at].map((value, row) => ({
               value,
-              label: {
+              itemStyle: barColors ? { color: barColors[row] } : undefined,
+              label: showValues ? {
                 // The label sits on the bar rather than above it: a row of labels over the bars
                 // collides with the reference lines, and on a narrow card with its neighbours.
                 position:
@@ -361,8 +363,8 @@ function cartesianOption(
                     : (value ?? 0) < 0
                       ? ('insideBottom' as const)
                       : ('insideTop' as const),
-                color: inkOn(color),
-              },
+                color: inkOn(barColors?.[row] ?? color),
+              } : undefined,
             }))
           : plotted[at],
       ...markLine(at),
@@ -428,6 +430,8 @@ export type Drawn =
   | {
       shape: 'cartesian'
       labels: string[]
+      /** Single-measure bars use the axis categories as their dimension legend. */
+      categoryLegend?: boolean
       series: DrawnSeries[]
       stack?: 'grouped' | 'stacked' | 'percent'
       /** Lines with the space under them filled: an area chart is that and nothing else. */
@@ -487,6 +491,7 @@ export type Drawn =
 
 export function chartLegend(drawn: Drawn): string[] {
   if (drawn.shape === 'cartesian') {
+    if (drawn.categoryLegend) return [...new Set(drawn.labels)]
     return [...new Set(drawn.series.flatMap((one) => one.dimensionValue === undefined ? [] : [one.dimensionValue]))]
   }
   if (drawn.shape === 'slice' || drawn.shape === 'funnel') return [...new Set(drawn.slices.map((one) => one.name))]
@@ -508,8 +513,19 @@ const MEASURE_STYLES: MeasureStyle[] = [
   { pattern: 'stripes', line: [6, 2, 1, 2], symbol: 'rect', decal: { dashArrayX: [1, 0], dashArrayY: [2, 4] } },
 ]
 
+function measureKey(series: DrawnSeries, index: number) {
+  if (series.dimensionValue !== undefined) return series.stackGroup ?? ''
+  return JSON.stringify([series.name, index])
+}
+
 export function legendMeasures(drawn: Drawn) {
-  if (drawn.shape !== 'cartesian') return []
+  if (drawn.shape !== 'cartesian' || drawn.series.length < 2) return []
+  if (drawn.series.every((one) => one.dimensionValue === undefined)) {
+    return drawn.series.map((one, index) => ({
+      key: measureKey(one, index), name: one.name, type: one.type,
+      style: MEASURE_STYLES[0],
+    }))
+  }
   const measures = new Map<string, { name: string; type: DrawnSeries['type'] }>()
   for (const { stackGroup, measureLabel, type } of drawn.series) {
     if (stackGroup !== undefined && measureLabel !== undefined) measures.set(stackGroup, { name: measureLabel, type })
@@ -530,7 +546,7 @@ export function legendSwatch(index: number): string {
 const noHiddenValues: ReadonlySet<string> = new Set()
 
 /** One entry point: the drawing asks what it has been handed, not which kind asked for it. */
-export function chartOption(drawn: Drawn, palette: Palette, hidden = noHiddenValues): EChartsOption {
+export function chartOption(drawn: Drawn, palette: Palette, hidden = noHiddenValues, hiddenMeasures = noHiddenValues): EChartsOption {
   if (drawn.shape === 'slice') return pieOption(visibleCategories(drawn.slices, palette, hidden), palette)
   if (drawn.shape === 'funnel') return funnelOption(visibleCategories(drawn.slices, palette, hidden), palette)
   if (drawn.shape === 'hierarchy') return sunburstOption(visibleCategories(drawn.nodes, palette, hidden), palette)
@@ -544,7 +560,7 @@ export function chartOption(drawn: Drawn, palette: Palette, hidden = noHiddenVal
   if (drawn.shape === 'diverging') return divergingOption(drawn, palette)
   // A grid is a table; the app draws it, not the canvas.
   if (drawn.shape === 'grid') return {}
-  return cartesianOption(drawn, palette, hidden)
+  return cartesianOption(drawn, palette, hidden, hiddenMeasures)
 }
 
 type Colored<T> = T & { itemStyle: { color: string; opacity?: number } }

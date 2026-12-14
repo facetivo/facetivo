@@ -23,7 +23,7 @@ import type {
 import { ConfigurationDrawer } from '../../../components/ConfigurationDrawer'
 import { MobileEditNotice } from '../../../components/MobileEditNotice'
 import ChartCard from '../../../chart-spec/render/ChartCard'
-import type { ChartChrome, ChartDisplayFilters } from '../../../chart-spec/render/ChartCard'
+import type { ChartChrome } from '../../../chart-spec/render/ChartCard'
 import { BoardPalette } from '../../../chart-spec/render/palette'
 import { ChevronDownIcon, ClockIcon, DownloadIcon, EyeIcon, MoreIcon, PencilIcon, PlusIcon, ShareIcon } from '@console/components/icons'
 import { pickText } from '../../../chart-spec/model/text'
@@ -38,7 +38,6 @@ import './dashboard-content.css'
 import { dashboardDrafts } from '../../../state/dashboardDraft'
 import { DashboardGrid } from './DashboardGrid'
 import { GroupFilters } from './GroupFilters'
-import { PanelDimensionFilters } from './PanelDimensionFilters'
 import { PrometheusPanel } from './PrometheusPanel'
 import { useDashboardDatasets } from '../model/datasets'
 import { useDashboardDraft } from '../model/useDashboardDraft'
@@ -200,7 +199,6 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
   const editingLayout = !readOnly && mode === 'edit' && sharedReady
   const [arranging, setArranging] = useState(false)
   const [readingSections, setReadingSections] = useState<Record<string, boolean>>({})
-  const [panelFilters, setPanelFilters] = useState<Record<string, { key: string; filters: ChartDisplayFilters }>>({})
   const [conflict, setConflict] = useState(false)
   /** Something in the draft is not on the dashboard yet. */
   const [dirty, setDirty] = useState(false)
@@ -267,7 +265,6 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
     setMode('read')
     setArranging(false)
     setReadingSections({})
-    setPanelFilters({})
     setDirty(false)
     setConflict(false)
     setRemote(false)
@@ -557,18 +554,6 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
 
   const boardSections = visibleBoard?.sections ?? []
   const ungrouped = panels.filter((panel) => !panel.section)
-  const displayFiltersFor = (panel: DashboardPanel, dataset: string) => {
-    const key = JSON.stringify([identity, dataset, panel.question])
-    const applied = panelFilters[panel.id]
-    return { key, filters: applied?.key === key ? applied.filters : undefined }
-  }
-  const renderPanelActions = (panel: DashboardPanel, chrome: ChartChrome | null | undefined) => {
-    const dataset = datasetOf(panel, boardSections)
-    if (!dataset || !panel.question) return null
-    const { key, filters } = displayFiltersFor(panel, dataset)
-    return <PanelDimensionFilters key={key} panel={panel} data={chrome?.displayData} filters={filters}
-      onApply={(next) => setPanelFilters((current) => ({ ...current, [panel.id]: { key, filters: next } }))} />
-  }
   const renderBoardPanel = (panel: DashboardPanel, report: (chrome: ChartChrome | null) => void) => {
     if (panel.prometheus) return <PrometheusPanel panel={{ ...panel, prometheus: panel.prometheus }} group={space.homeKey} report={report} />
     const section = boardSections.find((one) => one.id === panel.section)
@@ -576,7 +561,6 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
     return <ChartCard
       panel={asChartPanel(panel, dataset)}
       filters={groupConditions(section?.filters ?? [], values)}
-      displayFilters={displayFiltersFor(panel, dataset).filters}
       fixedFilters={panel.filters}
       onChrome={report}
       captionless={Boolean(pickText(panel.title, locale, panel.defaultLocale) || panel.question?.select.length)}
@@ -817,7 +801,6 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
         setRemote(false)
         setDropped(null)
         setSaveProblem('')
-        setPanelFilters({})
         setReadingSections({})
         push('success', t('history.restored'))
       }
@@ -1213,7 +1196,6 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
                   onCopy={copyPanelToAnotherBoard}
                   onMoveToSection={moveToSection}
                   canMoveToSection={canMove}
-                  renderPanelActions={renderPanelActions}
                   renderPanel={renderBoardPanel}
                 />
               )
@@ -1272,7 +1254,6 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
                             onCopy={copyPanelToAnotherBoard}
                             onMoveToSection={moveToSection}
                             canMoveToSection={canMove}
-                            renderPanelActions={renderPanelActions}
                             renderPanel={renderBoardPanel}
                           /> : <p className="wb-dashboard-section-empty">{t('dashboards.emptySection')}</p>}
                         </> : null}

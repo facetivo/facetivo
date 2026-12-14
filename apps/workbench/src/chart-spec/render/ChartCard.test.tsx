@@ -5,7 +5,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { I18nProvider } from '@console/i18n'
 import { ApiError } from '@console/lib/api'
 import type { PanelFilter, QueryFilter } from '@console/types'
-import ChartCard, { validateAnswer, type ChartChrome, type ChartDisplayFilters } from './ChartCard'
+import ChartCard, { validateAnswer, type ChartChrome } from './ChartCard'
 import { parseChartSpec, type ChartPanel } from '../model/spec'
 import { ConversationChartScope } from './ConversationChartScope'
 
@@ -124,65 +124,31 @@ it('refreshes a definition-backed panel on reopen and resolves the latest name u
   expect(mocks.ask).toHaveBeenCalledTimes(2)
 })
 
-it('narrows the returned rows and CSV by typed result values without rerunning the panel or changing its report', async () => {
+it('uses group conditions and fixed query conditions together and exports all returned rows', async () => {
   mocks.home = { homeKey: 'team' }
-  const rows = [[1, true, 'number and true'], ['1', true, 'string and true'], [1, 'true', 'number and string'],
-    [false, null, 'false and null'], ['', false, 'empty and false'], [null, false, 'null and false']]
-  const answer = { columns: ['region_alias', 'active', 'note'], rows, rowCount: rows.length, truncated: false, elapsedMs: 2 }
+  const rows = [['North', 210], ['South', 30]]
+  const answer = { columns: ['region_alias', 'orders'], rows, rowCount: rows.length, truncated: false, elapsedMs: 2 }
   mocks.ask.mockResolvedValue(answer)
   const panel = { ...query, labels: { region_alias: { en: 'Region' } } }
   const conditions: QueryFilter[] = [{ field: 'time', op: 'gte', values: ['2026-01-01'] }]
   const fixed: PanelFilter[] = [{ field: 'status', op: 'eq', values: ['done'] }]
-  const reports = vi.fn()
-  const cache = client()
-  const card = (displayFilters?: ChartDisplayFilters) => wrap(
-    <ChartCard panel={panel} onChrome={reports} filters={conditions} fixedFilters={fixed} displayFilters={displayFilters} />,
-    cache,
-  )
-  const view = render(card())
-  await screen.findByText('number and true')
-  await waitFor(() => expect(reports.mock.lastCall?.[0]?.displayData).toMatchObject({
-    rows, headers: ['Region', 'active', 'note'], shape: { slug: 'orders' },
-  }))
-  const rawChrome = reports.mock.lastCall?.[0]
-  const count = reports.mock.calls.length
+  render(wrap(<ChartCard panel={panel} filters={conditions} fixedFilters={fixed} />))
+  expect(await screen.findByRole('columnheader', { name: 'Region' })).toBeVisible()
   expect(mocks.ask).toHaveBeenCalledWith(expect.objectContaining({ filters: fixed }), conditions, 'team')
-
-  view.rerender(card({ region_alias: [1, false], active: [true, null], ignored_alias: ['anything'] }))
-  expect(screen.getByText('number and true')).toBeVisible()
-  expect(screen.getByText('false and null')).toBeVisible()
-  expect(screen.queryByText('string and true')).toBeNull()
-  expect(screen.queryByText('number and string')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'workbench.chartCsvTitle' }))
-  expect(mocks.csv).toHaveBeenCalledWith('orders', answer.columns, [rows[0], rows[3]])
-
-  view.rerender(card({ region_alias: [null] }))
-  expect(screen.getByText('null and false')).toBeVisible()
-  expect(screen.queryByText('empty and false')).toBeNull()
-  view.rerender(card({ region_alias: [''] }))
-  expect(screen.getByText('empty and false')).toBeVisible()
-  expect(screen.queryByText('null and false')).toBeNull()
-  view.rerender(card({ region_alias: ['missing'] }))
-  expect(screen.getByText('common.nothingMatches')).toBeVisible()
-  expect(screen.queryByRole('button', { name: 'workbench.chartCsvTitle' })).toBeNull()
-  view.rerender(card({ region_alias: [] }))
-  expect(screen.getByText('null and false')).toBeVisible()
+  expect(mocks.csv).toHaveBeenCalledWith('orders', answer.columns, rows)
   expect(mocks.ask).toHaveBeenCalledTimes(1)
-  expect(mocks.shape).toHaveBeenCalledTimes(1)
-  expect(reports).toHaveBeenCalledTimes(count)
-  expect(reports.mock.lastCall?.[0]).toBe(rawChrome)
-  expect(cache.getQueryCache().findAll({ queryKey: ['chart'] })).toHaveLength(1)
 })
 
 it('keeps each visible result aligned with its own previous-period values', async () => {
   mocks.home = { homeKey: 'team' }
   const answer = { columns: ['region', 'count'], rows: [['North', 150], ['South', 30]], rowCount: 2, truncated: false, elapsedMs: 2 }
-  mocks.compare.mockResolvedValue({ current: answer, previous: { yoy: [['North', 100], ['South', 20]] } })
+  mocks.compare.mockResolvedValue({ current: answer, previous: { yoy: [['North', 120], ['South', 20]] } })
   const panel: ChartPanel = { ...query, viz: { kind: 'table', compare: { timeField: 'day', kinds: ['yoy'], metrics: [{ key: 'count', good: 'up' }] } } }
-  render(wrap(<ChartCard panel={panel} displayFilters={{ region: ['South'] }} />))
+  render(wrap(<ChartCard panel={panel} />))
   const row = await screen.findByRole('row', { name: /South/ })
   expect(row).toHaveTextContent('▲50.0%')
-  expect(screen.queryByRole('row', { name: /North/ })).toBeNull()
+  expect(screen.getByRole('row', { name: /North/ })).toHaveTextContent('▲25.0%')
   expect(mocks.compare).toHaveBeenCalledTimes(1)
   expect(mocks.compare.mock.calls[0][2]).toBeUndefined()
 })
@@ -229,6 +195,47 @@ it.each([
   render(wrap(<ChartCard panel={panel} />))
   const chart = JSON.parse((await screen.findByTestId('drawn')).textContent ?? '')
   expect(chart).toMatchObject({ shape: 'cartesian', area: true, series: [{ type: 'line', values: [10, 20] }] })
+})
+
+it.each([
+  { axis: ['East', 'West'], categories: true },
+  { axis: ['2026-02-01T00:00:00Z', '2026-03-01T00:00:00Z'], categories: false },
+  { axis: ['2026-02', '2026-03'], categories: false },
+  { axis: ['10:00', '14:00'], categories: false },
+  { axis: [2, 3], categories: false },
+])('selects an axis legend for categorical bars only ($axis)', async ({ axis, categories }) => {
+  render(wrap(<ChartCard panel={{
+    data: { columns: ['group', 'sales'], rows: axis.map((value, i) => [value, i + 1]) },
+    viz: { kind: 'bar', x: 'group', y: 'sales' },
+  }} />))
+  const chart = JSON.parse((await screen.findByTestId('drawn')).textContent ?? '')
+  expect(chart.categoryLegend).toBe(categories)
+})
+
+it.each([
+  { type: 'text', time: false, grain: undefined, label: '2026-01', categories: true },
+  { type: 'text', time: true, grain: undefined, label: 'December', categories: false },
+  { type: 'date', time: false, grain: undefined, label: 'December', categories: false },
+  { type: 'text', time: false, grain: 'month', label: 'December', categories: false },
+])('uses the modeled field and grain for $type ($time, $grain) even under an alias', async ({ type, time, grain, label, categories }) => {
+  mocks.home = { homeKey: 'team' }
+  mocks.shape.mockResolvedValue({ dataset: { columns: [{ name: 'source', type, time }], measures: [] } })
+  mocks.ask.mockResolvedValue({ ...data, columns: ['axis', 'sales'], rows: [[label, 4]] })
+  render(wrap(<ChartCard panel={{
+    dataset: 'orders', question: { select: [
+      { key: 'axis', expr: { kind: 'column', name: 'source', grain } }, { key: 'sales', expr: { kind: 'column', name: 'sales' } },
+    ] },
+    viz: { kind: 'bar', x: 'axis', y: 'sales' },
+  }} />))
+  await waitFor(() => expect(JSON.parse(screen.getByTestId('drawn').textContent ?? '').categoryLegend).toBe(categories))
+})
+
+it('keeps the full axis without creating a control for every row of a large answer', async () => {
+  const rows = Array.from({ length: 501 }, (_, index) => ['City ' + index, index])
+  render(wrap(<ChartCard panel={{ data: { columns: ['city', 'sales'], rows }, viz: { kind: 'bar', x: 'city', y: 'sales' } }} />))
+  const chart = JSON.parse((await screen.findByTestId('drawn')).textContent ?? '')
+  expect(chart.categoryLegend).toBe(false)
+  expect(chart.labels).toHaveLength(501)
 })
 
 it('keeps all measures, their axes and missing cells in a split chart', async () => {

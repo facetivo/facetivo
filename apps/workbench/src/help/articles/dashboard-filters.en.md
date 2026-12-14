@@ -1,14 +1,14 @@
 # Set up dashboard panel groups and filters
 
-Use a panel group when several data panels should respond to the same control. A group uses one published dataset. An individual panel can also have fixed query conditions and a reader can narrow the results shown in one chart with its dimension filter or legend.
+Use the controls below the group title to filter its data panels together. To hide a line temporarily, click its legend entry. Click again to restore it.
 
 ## Know where a filter applies
 
-- **Group filter.** A reader changes a value below a group's header. Every data panel in that group reruns with the same condition, even if the chart does not display the filtered field. The condition applies before aggregation.
-- **Panel filter.** An author fixes a condition in one data panel's editor, such as shipments of one product family. It combines with all group conditions using AND. Saved data definition filters work as fixed conditions too.
-- **Filter dimensions.** A reader opens **Filter dimensions** on a chart or clicks a chart legend. This changes which values or series from that panel's existing result are shown. Other cards and the group's query filters keep their selections.
+- A **group filter** applies before aggregation. A chart can use the selected order dates even if it does not show the date field.
+- **Fixed conditions** are part of a chart's query. An author can count paid orders only. Clearing the group filters keeps that condition in place.
+- The **legend** shows or hides values and series on one chart. On a bar chart of sales by category, click **Coffee** to hide that category. Click again to restore it. Group filters and other cards stay unchanged, and no query runs.
 
-Put charts from different datasets in separate groups if each dataset needs its own controls. Panels outside the group do not use its filters. The dashboard has no single control that sends one dataset filter to unrelated panels.
+Each group uses one published dataset. Create separate groups for different datasets. Move an independent panel into a group using its dataset to include it in that group's filters.
 
 ## Build a group with a date and channel filter
 
@@ -24,4 +24,4 @@ An author can open a control's menu and choose **Use current value** to save the
 
 - **The field is unavailable.** The group offers supported fields the dataset marks as filterable. Pickers that list values also require the field to be showable. You can type a value for an eligible text field. Numeric comparisons and date ranges use the matching input types.
 - **Several panels show no rows.** Clear one group control at a time to see which condition removes the matches. A date range includes its final day. A panel's fixed condition still applies when the group control is cleared.
-- **Only one chart changes.** Check whether you selected a dimension value or legend in that chart. To refresh the whole group, use a control below the group title.
+- **Only one chart changes.** Check whether you clicked a legend entry. To refresh the whole group, use a control below the group title.
