@@ -170,6 +170,26 @@ beforeEach(() => {
   mocks.values.mockResolvedValue({ rows: [['east'], ['west']] })
 })
 
+it('adds a second aggregation, changes its mark and axis, and undoes each independently', async () => {
+  const user = userEvent.setup()
+  mount()
+  await user.click(await screen.findByRole('button', { name: 'dashboards.addAggregation' }))
+  await user.click(screen.getByRole('menuitem', { name: 'P95' }))
+  const last = () => mocks.chart.mock.calls.at(-1)?.[0].panel
+  expect(last().question.select.map((one: { key: string }) => one.key)).toEqual(['region', 'sum_amount', 'p95_amount'])
+  const series = within(document.querySelectorAll<HTMLElement>('.wb-explore-series')[1])
+  series.getByRole('radio', { name: 'dashboards.chartBar' }).focus()
+  await user.keyboard('{ArrowRight}')
+  expect(series.getByRole('radio', { name: 'dashboards.chartLine' })).toHaveFocus()
+  await user.click(series.getByRole('radio', { name: 'dashboards.axisRight' }))
+  expect(last().viz.series[1]).toEqual({ key: 'p95_amount', type: 'line', axis: 'right' })
+  await user.keyboard('{Control>}z{/Control}')
+  expect(last().viz.series[1]).toMatchObject({ type: 'line', axis: 'left' })
+  await user.keyboard('{Control>}{Shift>}z{/Shift}{/Control}')
+  expect(last().viz.series[1]).toMatchObject({ type: 'line', axis: 'right' })
+  expect(dashboardDrafts.getPanel('', board.id, 'panel')?.form.seriesTypes).toEqual({ p95_amount: 'line' })
+})
+
 it('leaves native undo in the title input and coalesces a burst of typing in panel history', async () => {
   const user = userEvent.setup()
   mount()

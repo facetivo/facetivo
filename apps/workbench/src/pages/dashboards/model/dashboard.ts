@@ -24,9 +24,11 @@ import type {
   PanelTotals,
   QueryFilter,
 } from '@console/types'
+import { offsetUnits } from '../../../chart-spec/model/compare'
 import { SLOTS, parseChartSpec } from '../../../chart-spec/model/spec'
 import { arrayParents, dimensionFieldOf, EXPANDED_COUNT, EXPANDED_COUNT_KEY, ROW_COUNT, ROW_COUNT_KEY,
-  fieldExpression, fieldPathOf, isNestedField, isScalarField, weekExpression, weekShift } from '../../../chart-spec/model/field'
+  fieldExpression, fieldPathOf, isNestedField, isScalarField, percentileShare, weekExpression, weekShift } from '../../../chart-spec/model/field'
+import { DISTINCT_COUNT, measurePercentile, percentileFn, percentileName } from '@console/components/dataset/fields/aggregations'
 import type { ChartKind, ChartPanel, ChartSeries, PanelFormat } from '../../../chart-spec/model/spec'
 import { calendarDay, dateValues, resolveRange, validDays } from './calendar'
 import type { Localized } from '../../../chart-spec/model/text'
@@ -610,7 +612,7 @@ export function nextRow(panels: DashboardPanel[]): number {
 // question back. It is best effort on purpose — a panel a model wrote may ask something this form
 // cannot say, and the form then opens on the part it could read rather than refusing to open.
 
-export const DISTINCT_COUNT = 'count distinct'
+export { DISTINCT_COUNT }
 
 /**
  * A number, as a slot holds it: a measure the dataset declares (`revenue`), or an aggregate over a
@@ -662,6 +664,12 @@ function columnKey(path: string): string {
   return `field_${fieldHash(path)}`
 }
 
+function aggregateFn(expr: DatasetQueryModel) {
+  if (expr.fn === 'count' && expr.distinct) return DISTINCT_COUNT
+  const share = percentileShare(expr)
+  return share ? percentileFn(share) : expr.fn
+}
+
 export function measureExpr(spec: string): { expr: DatasetQueryModel; key: string } {
   if (spec === ROW_COUNT || spec === EXPANDED_COUNT) {
     return { expr: { kind: 'call', fn: 'count', args: [] }, key: spec === ROW_COUNT ? ROW_COUNT_KEY : EXPANDED_COUNT_KEY }
@@ -682,16 +690,14 @@ export function measureExpr(spec: string): { expr: DatasetQueryModel; key: strin
   if (fn === DISTINCT_COUNT) {
     return { expr: { kind: 'call', fn: 'count', distinct: true, args: [target] }, key: `count_distinct_${key}` }
   }
-  // A percentile is the one aggregate whose second argument is part of the choice, not of the
-  // column: a menu can offer `P90` without asking somebody to type `0.9`.
-  const args: DatasetQueryModel[] =
-    fn === 'percentile'
-      ? [target, { kind: 'literal', type: 'number', value: '0.9' }]
-      : [target]
-  return {
-    expr: { kind: 'call', fn, args },
-    key: fn === 'percentile' ? `p90_${key}` : `${fn}_${key}`,
+  const share = measurePercentile(fn)
+  if (share) {
+    return {
+      expr: { kind: 'call', fn: 'percentile', args: [target, { kind: 'literal', type: 'number', value: share }] },
+      key: `${percentileName(share).toLowerCase().replace('.', '_')}_${key}`,
+    }
   }
+  return { expr: { kind: 'call', fn, args: [target] }, key: `${fn}_${key}` }
 }
 
 export function measureBase(spec: string): string {
@@ -730,17 +736,121 @@ export function arrayGrainChange(form: PanelForm, path: string) {
     removing, multiplies, removed,
     dropsSelections: Boolean(removed.length || rows.length !== form.rows.length || columns.length !== form.columns.length || filters.length !== form.filters.length),
     next: {
+      ...withMeasures(form, form.measures.filter((one) => !removeMeasure(one))),
       expandArrays: expanded.length ? expanded : undefined,
-      measures: form.measures.filter((one) => !removeMeasure(one)),
-      order: form.order?.by && removeMeasure(form.order.by) ? { ...form.order, by: '' } : form.order,
-      rightAxis: form.rightAxis.filter((key) => !removed.some((spec) => measureKey(spec, form.measureAliases) === key)),
       rows, columns, filters,
-    } satisfies Partial<PanelForm>,
+    },
   }
 }
 
 export function measureKey(spec: string, aliases?: PanelForm['measureAliases']): string {
   return (aliases && Object.hasOwn(aliases, spec) ? aliases[spec] : undefined) ?? measureExpr(spec).key
+}
+
+/** A generated column such as avg_amount can also be a published measure. Preserve existing keys
+ * (including their labels and formatting), assigning an alias only to the newly added field. */
+export function distinctSlotKeys(form: PanelForm, previous?: PanelForm): PanelForm {
+  const existingDimensions = new Set(previous ? levelsOf(previous) : [])
+  const existingMeasures = new Set(previous?.measures)
+  const dimensions = levelsOf(form)
+  const measures = form.measures.filter(Boolean)
+  const taken = new Set<string>()
+  let { dimensionAliases, measureAliases } = form
+  const reserve = (key: string) => {
+    let unique = key
+    for (let n = 2; taken.has(unique); n++) unique = `${key.slice(0, 55)}_${n}`
+    taken.add(unique)
+    return unique
+  }
+  for (const existing of [true, false]) {
+    for (const spec of dimensions) {
+      if (existingDimensions.has(spec) !== existing) continue
+      const key = dimensionKey(spec, dimensionAliases)
+      const unique = reserve(key)
+      if (key !== unique) dimensionAliases = { ...dimensionAliases, [spec]: unique }
+    }
+    for (const spec of measures) {
+      if (existingMeasures.has(spec) !== existing) continue
+      const key = measureKey(spec, measureAliases)
+      const unique = reserve(key)
+      if (key !== unique) measureAliases = { ...measureAliases, [spec]: unique }
+    }
+  }
+  const weekStarts = Object.fromEntries(Object.entries(form.weekStarts ?? {}).filter(([path]) => dimensions.includes(path + '@week')))
+  let display = form.display
+  const { compare } = display
+  if (compare?.offset) {
+    const grain = dimensions.find((spec) => spec.split('@')[0] === compare.timeField)?.split('@')[1]
+    if (!offsetUnits(grain).includes(compare.offset.unit)) display = { ...display, compare: { ...compare, offset: undefined } }
+  }
+  return { ...form, display, dimensionAliases, measureAliases, weekStarts: Object.keys(weekStarts).length ? weekStarts : undefined }
+}
+
+/** Change a field's aggregation in place. The sort uses the spec, presentation uses the answer key. */
+export function changeAggregation(form: PanelForm, spec: string, fn: string): PanelForm {
+  const next = `${fn}:${measureBase(spec)}`
+  if (!form.measures.includes(spec) || form.measures.includes(next)) return form
+  const from = measureKey(spec, form.measureAliases)
+  let aliases = form.measureAliases
+  if (aliases && Object.hasOwn(aliases, spec)) {
+    aliases = { ...aliases, [next]: from }
+    delete aliases[spec]
+  }
+  const changed = distinctSlotKeys({ ...form, measureAliases: aliases,
+    measures: form.measures.map((value) => value === spec ? next : value) }, form)
+  const to = measureKey(next, changed.measureAliases)
+  const rename = (key: string) => key === from ? to : key
+  const moved = <T>(values?: Record<string, T>) => {
+    if (!values || !Object.hasOwn(values, from) || from === to) return values
+    const copy = { ...values, [to]: values[from] }
+    delete copy[from]
+    return copy
+  }
+  const { display } = form
+  return {
+    ...changed,
+    order: form.order?.by === spec ? { ...form.order, by: next } : form.order,
+    rightAxis: form.rightAxis.map(rename),
+    seriesTypes: moved(form.seriesTypes),
+    labels: moved(form.labels),
+    display: {
+      ...display,
+      fields: moved(display.fields),
+      conditional: display.conditional?.map((rule) => ({ ...rule, field: rename(rule.field) })),
+      totals: display.totals && { ...display.totals, columns: display.totals.columns?.map(rename), shares: display.totals.shares?.map(rename) },
+      compare: display.compare && { ...display.compare, metrics: display.compare.metrics.map((metric) => ({ ...metric, key: rename(metric.key) })) },
+    },
+  }
+}
+
+/** Removing the sort measure also retires its Top N. Never apply its limit to an unrelated field. */
+export function withMeasures(form: PanelForm, measures: string[]): PanelForm {
+  const changed = distinctSlotKeys({ ...form, measures }, form)
+  const keys = new Set(measures.filter(Boolean).map((spec) => measureKey(spec, changed.measureAliases)))
+  const retired = new Set(form.measures.filter(Boolean).map((one) => measureKey(one, form.measureAliases)).filter((key) => !keys.has(key)))
+  const kept = (key: string) => !retired.has(key)
+  const remaining = <T>(record?: Record<string, T>) => {
+    if (!record || !retired.size) return record
+    const entries = Object.entries(record).filter(([key]) => kept(key))
+    return entries.length ? Object.fromEntries(entries) : undefined
+  }
+  const { display } = form
+  const { compare, totals } = display
+  const metrics = compare?.metrics.filter(({ key }) => kept(key))
+  const columns = totals?.columns?.filter(kept)
+  return {
+    ...changed,
+    ...(form.order?.by && !measures.includes(form.order.by) ? { order: undefined, limit: undefined } : {}),
+    rightAxis: keys.size > 1 ? form.rightAxis.filter((key) => keys.has(key)) : [],
+    seriesTypes: keys.size > 1 ? remaining(form.seriesTypes) : undefined,
+    labels: remaining(form.labels),
+    display: !retired.size ? display : {
+      ...display, fields: remaining(display.fields),
+      conditional: display.conditional?.filter((rule) => kept(rule.field)),
+      totals: totals && columns?.length !== 0 ? { ...totals, columns, shares: totals.shares?.filter(kept) } : undefined,
+      compare: compare && metrics?.length ? { ...compare, metrics } : undefined,
+    },
+  }
 }
 
 /** Every level a question groups by, side first: what the rows name, then what the columns name. */
@@ -928,9 +1038,7 @@ function orderOf(question: DatasetPanelQuestion | undefined): PanelForm['order']
   if (expr.kind === 'call' && expr.fn) {
     const column = fieldPathOf(expr.args?.[0])
     if (!column) return { by: '', desc: Boolean(order.desc) }
-    // `percentile` is written with its share, which the form names `percentile:column`.
-    const aggregate = expr.fn === 'count' && expr.distinct ? DISTINCT_COUNT : expr.fn
-    return { by: `${aggregate}:${column}`, desc: Boolean(order.desc) }
+    return { by: `${aggregateFn(expr)}:${column}`, desc: Boolean(order.desc) }
   }
   // A column that is not one of the levels is a declared measure ordered by name.
   if (expr.kind === 'column' && expr.name && !groupedNames.has(expr.name)) {
@@ -986,7 +1094,6 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
   // The split is what the top of the table is; everything else the drawing names down the side.
   const rows = keys.filter((key) => key !== panel.viz.split).map(specOf)
   const columns = panel.viz.split ? [specOf(panel.viz.split)] : []
-  const axes = [...rows, ...columns]
   const dimensionKeys = panel.viz.split && !keys.includes(panel.viz.split) ? [...keys, panel.viz.split] : keys
   const weekStarts = Object.fromEntries(select.flatMap(({ key, expr }) => {
     const field = dimensionFieldOf(expr)
@@ -998,17 +1105,17 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
   // form and `ordered_at` in the tree, and comparing the two read the bucket back as a number.
   const measureSpec = ({ expr, key }: DatasetQuerySelect) => {
     if (expr.kind === 'definition' && validDefinitionRef(expr)) return definitionMeasure(expr.name, key)
-    const call = expr.fn
+    const call = aggregateFn(expr)
     const column = fieldPathOf(expr.args?.[0])
     if (call === 'count' && !expr.args?.length) return panel.question?.expandArrays?.length ? EXPANDED_COUNT : ROW_COUNT
-    if (call === 'count' && expr.distinct && column) return `${DISTINCT_COUNT}:${column}`
+    if (panel.viz.kind === 'boxplot' && column) return `sum:${column}`
     const field = fieldPathOf(expr)
     if (field && (isNestedField(field) || panel.viz.kind === 'scatter' || panel.viz.kind === 'histogram')) return `col:${field}`
     return call && column ? `${call}:${column}` : (field ?? '')
   }
   const measureEntries = select.filter((one) => !dimensionKeys.includes(one.key))
     .map((one) => ({ spec: measureSpec(one), key: one.key }))
-    .filter(({ spec }) => spec !== '' && !axes.includes(spec))
+    .filter(({ spec }) => spec !== '')
   const measures = measureEntries.map(({ spec }) => spec)
   const measureAliases = Object.fromEntries(measureEntries.filter(({ spec, key }) => measureKey(spec) !== key)
     .map(({ spec, key }) => [spec, key]))
@@ -1023,7 +1130,7 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
     columns,
     ...(Object.keys(weekStarts).length ? { weekStarts } : {}),
     ...(Object.keys(dimensionAliases).length ? { dimensionAliases } : {}),
-    ...(Object.keys(measureAliases).length ? { measureAliases } : {}),
+    ...(panel.viz.kind !== 'boxplot' && Object.keys(measureAliases).length ? { measureAliases } : {}),
     ...(Object.keys(seriesTypes).length ? { seriesTypes } : {}),
     stack: panel.viz.stack,
     // Read back so opening a panel keeps "biggest first": it was written into the question and
@@ -1179,7 +1286,7 @@ export function buildQuestion(form: PanelForm): DatasetPanelQuestion {
     question.group = levels.map((_, at) => at + 1)
     // Ordered by what the axis *is*: a bucketed column is not the column, and ordering by the raw
     // one is a column the grouping does not have.
-    const by = form.order?.by
+    const by = form.order?.by && measures.includes(form.order.by) ? form.order.by : undefined
     // Ordered by a number when one was named — `ORDER BY sum(amount) DESC` is a grouped query's own
     // right, and it is what makes "the biggest first" mean anything.
     question.order = [

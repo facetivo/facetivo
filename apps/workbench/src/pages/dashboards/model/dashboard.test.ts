@@ -2,7 +2,9 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { DashboardBody, DashboardFilter, DashboardPanel } from '@console/types'
 import { dashboardDrafts } from '../../../state/dashboardDraft'
 import { dimensionFieldOf, mapKeySuffix, ROW_COUNT } from '../../../chart-spec/model/field'
-import { filterChanges, buildQuestion, panelQueryShape, isPanelForm, datasetOf, DISTINCT_COUNT, emptyForm, figure, isDashboardBody, groupConditions, newDefinitionMeasure, parseDashboardBody, readPanelForm } from './dashboard'
+import { filterChanges, buildQuestion, panelQueryShape, changeAggregation, datasetOf, DISTINCT_COUNT, distinctSlotKeys, emptyForm, figure,
+  isDashboardBody, isPanelForm, groupConditions, newDefinitionMeasure, parseDashboardBody, readPanelForm,
+  withMeasures, type PanelForm } from './dashboard'
 
 const panel: DashboardPanel = { id: 'one', x: 0, y: 0, w: 6, h: 7, dataset: 'orders',
   question: { select: [{ key: 'amount', expr: { kind: 'column', name: 'amount' } }] }, viz: { kind: 'number' } }
@@ -211,9 +213,74 @@ describe('filter and chart editing semantics', () => {
   })
 })
 
-describe('combination charts', () => {
-  const form = { ...emptyForm('orders'), rows: ['region'], measures: ['sum:amount', 'avg:amount'],
-    rightAxis: ['avg_amount'], seriesTypes: { avg_amount: 'line' as const } }
+describe('editing several measures', () => {
+  const form: PanelForm = {
+    ...emptyForm('orders'), rows: ['region'], measures: ['sum:amount', 'avg:amount'],
+    rightAxis: ['avg_amount'], seriesTypes: { avg_amount: 'line' },
+    order: { by: 'avg:amount', desc: true }, limit: 10,
+    labels: { avg_amount: 'Typical', region: 'Market' },
+    display: {
+      fields: { avg_amount: { decimals: 1 }, region: { align: 'left' } },
+      conditional: [{ field: 'avg_amount', mode: 'bar' }],
+      totals: { fn: 'avg', columns: ['avg_amount'], shares: ['avg_amount'] },
+      compare: { timeField: 'date', kinds: ['previous'], metrics: [{ key: 'avg_amount', good: 'up' }] },
+    },
+  }
+  it.each([
+    ['percentile', '0.9', 'p90_amount'], ['percentile(0.5)', '0.5', 'p50_amount'],
+    ['percentile(0.95)', '0.95', 'p95_amount'], ['percentile(0.99)', '0.99', 'p99_amount'],
+    ['percentile(0.975)', '0.975', 'p97_5_amount'],
+  ])('reopens %s with its exact fraction, order, drawing and metric settings', (fn, value, key) => {
+    const next = changeAggregation(form, 'avg:amount', fn)
+    const question = buildQuestion(next)
+    const expr = { kind: 'call', fn: 'percentile', args: [
+      { kind: 'column', name: 'amount' }, { kind: 'literal', type: 'number', value },
+    ] }
+    expect(question.select[2]).toEqual({ key, expr })
+    expect(question.order).toEqual([{ expr, desc: true }])
+    expect(next).toMatchObject({
+      limit: 10, labels: { [key]: 'Typical' }, rightAxis: [key], seriesTypes: { [key]: 'line' },
+      display: { fields: { [key]: { decimals: 1 } }, conditional: [{ field: key }],
+        totals: { columns: [key], shares: [key] }, compare: { metrics: [{ key }] } },
+    })
+    expect(next.labels).not.toHaveProperty('avg_amount')
+    const stored = { ...panel, question, viz: figure(next) }
+    expect(stored.viz.series?.[1]).toEqual({ key, axis: 'right', type: 'line' })
+    const reopened = readPanelForm(stored)
+    expect(reopened).toMatchObject({ measures: next.measures, seriesTypes: next.seriesTypes, order: next.order })
+    expect(buildQuestion(reopened)).toEqual(question)
+    expect(figure(reopened)).toEqual(stored.viz)
+    expect(isPanelForm(reopened)).toBe(true)
+    expect(isPanelForm({ ...reopened, seriesTypes: { [key]: 'scatter' } })).toBe(false)
+  })
+
+  it('keeps authored aliases and avoids collisions with published metrics and axes on either side', () => {
+    const aliased = changeAggregation({ ...form, measureAliases: { 'avg:amount': 'named' } }, 'avg:amount', 'max')
+    expect(aliased.measureAliases).toEqual({ 'max:amount': 'named' })
+    const both = withMeasures(form, [...form.measures, 'avg_amount'])
+    expect(buildQuestion(both).select.map(({ key }) => key)).toEqual(['region', 'sum_amount', 'avg_amount', 'avg_amount_2'])
+    const moved = distinctSlotKeys({ ...both, rows: ['avg_amount'] }, both)
+    expect(figure(moved).x).toBe('avg_amount_3')
+    expect(figure(moved).series?.[1]).toMatchObject({ key: 'avg_amount', axis: 'right' })
+    const reopened = readPanelForm({ ...panel, question: buildQuestion(moved), viz: figure(moved) })
+    expect(buildQuestion(reopened)).toEqual(buildQuestion(moved))
+    expect(changeAggregation(form, 'avg:amount', 'sum')).toBe(form)
+  })
+
+  it('retires a removed ranking, format, comparison and totals without erasing the dimension', () => {
+    const removed = withMeasures(form, ['sum:amount'])
+    expect(removed.order).toBeUndefined()
+    expect(removed.limit).toBeUndefined()
+    expect(removed.rightAxis).toEqual([])
+    expect(removed.seriesTypes).toBeUndefined()
+    expect(removed.labels).toEqual({ region: 'Market' })
+    expect(removed.display.fields).toEqual({ region: { align: 'left' } })
+    expect(removed.display.conditional).toEqual([])
+    expect(removed.display.compare).toBeUndefined()
+    expect(removed.display.totals).toBeUndefined()
+    expect(form.order?.by).toBe('avg:amount')
+  })
+
   it('keeps split combination charts editable and uses bars for a stacked split', () => {
     const split = { ...form, columns: ['channel'] }
     const viz = figure(split)

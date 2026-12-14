@@ -29,6 +29,15 @@ export const GRAINS = {
   year: 'dashboards.grainYear',
 } as const
 
+/** Preserve the fraction when an existing panel uses a percentile outside the editor presets. */
+export function percentileShare(expr: DatasetQueryModel): string | undefined {
+  if (expr.kind !== 'call' || expr.fn !== 'percentile') return
+  const fraction = expr.args?.[1]
+  if (fraction?.kind !== 'literal' || fraction.type !== 'number' || !fraction.value?.trim()) return
+  const share = Number(fraction.value)
+  return share >= 0 && share <= 1 ? String(share) : undefined
+}
+
 export type MomentInput = 'date' | 'time' | 'datetime-local'
 
 /** The input follows the stored value, independently of a chart's display grain. */

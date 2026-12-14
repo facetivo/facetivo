@@ -40,6 +40,7 @@ import { DatasetFieldDrawer, DatasetFieldTree, fieldNodeMatches } from '@console
 import ChartCard from '../../../chart-spec/render/ChartCard'
 import { fieldLabelsOf, outputLabel, pickText, structuredChartTitle, type Localized } from '../../../chart-spec/model/text'
 import { GRAIN_CHOICES, GRAINS, arrayParents, dimensionFieldOf, EXPANDED_COUNT, ROW_COUNT, fieldParents, fieldPathLabel, fieldPathOf, isScalarField, mapKeySuffix, mapKeysOf, momentInput } from '../../../chart-spec/model/field'
+import { aggregationLabel, countStarOnly, fieldAggregations } from '@console/components/dataset/fields/aggregations'
 import { useDashboardDatasets } from '../model/datasets'
 import { useColumnValues } from '../model/useColumnValues'
 import '../board/dashboard-content.css'
@@ -49,10 +50,12 @@ import {
   parseDashboardBody,
   parseDashboard,
   buildQuestion,
+  changeAggregation,
   DISTINCT_COUNT,
   defaultsOf,
   definitionMeasureName,
   dimensionKey,
+  distinctSlotKeys,
   displaySlots,
   emptyForm,
   figure,
@@ -72,6 +75,7 @@ import {
   requiresColumns,
   seriesType,
   supportsElementGrain,
+  withMeasures,
   type PanelForm,
   editorSlots,
 } from '../model/dashboard'
@@ -82,19 +86,6 @@ import { ChartTypes } from './ChartTypes'
 import { EditHistoryButtons, useEditHistory } from '../model/useEditHistory'
 import { DayPicker, RecentInput, WeekStart } from '../CalendarInputs'
 import { dayNames, days, parseSpan, units, weekdays, weekend } from '../model/calendar'
-
-// What a moment can be rounded to. The words are the platform's; each engine writes them its own
-// way, which is the whole reason `bucket` exists as a function and not as a format string.
-const AGGREGATE_LABELS: Record<string, MessageKey> = {
-  col: 'dashboards.aggregateRaw',
-  count: 'dashboards.aggregateCount',
-  [DISTINCT_COUNT]: 'dashboards.aggregateCountDistinct',
-  sum: 'dashboards.aggregateSum',
-  avg: 'dashboards.aggregateAvg',
-  max: 'dashboards.aggregateMax',
-  min: 'dashboards.aggregateMin',
-  percentile: 'dashboards.aggregateP90',
-}
 
 const OP_TEXT: Record<PanelFilter['op'], MessageKey> = {
   eq: 'dashboards.opEq',
@@ -504,6 +495,9 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
   const membershipSupported = Boolean(shapeQuery.data?.sqlFunctions?.some((one) => one.name === 'array_contains'))
   const timeBucketingSupported = Boolean(shapeQuery.data?.sqlFunctions?.some((one) => one.name === 'date_trunc'))
   const weekStartSupported = ['date_add', 'date_sub'].every((fn) => shapeQuery.data?.sqlFunctions?.some((one) => one.name === fn))
+  const percentilesSupported = shapeQuery.data?.sqlFunctions?.some((one) => one.name === 'percentile') ?? true
+  const numericFunctions = fieldAggregations(true, shapeQuery.data?.sqlFunctions)
+  const fieldCount = numericFunctions.includes('count')
   const elementGrain = Boolean(form?.expandArrays?.length)
   const mapScope = `${address}:${form?.dataset ?? ''}`
   const mapKeys = useMemo(() => {
@@ -528,6 +522,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
 
   // A column can be offered as both a dimension and an aggregate, such as Group by quantity and Sum of quantity.
   const aggregateOnly = shape?.resultMode === 'aggregate'
+  const countOnly = countStarOnly(shapeQuery.data?.sqlFunctions)
   const dimensions = columns.filter((one) => one.show && one.type !== 'array')
   const measures = shape?.measures ?? []
   const dataDefinitions = shape?.dataDefinitions ?? []
@@ -537,7 +532,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
   // A column the dataset says may be added up is a number even when nobody declared a measure for
   // it: `sum(quantity)` is a real question, and the dataset already answered "yes, it may".
   // A number that may be added up is a measure whether or not it is also a point in time.
-  const summable = columns.filter((one) => one.aggregate && one.type === 'number' && (!elementGrain || arrayParents(one.name).length))
+  const summable = columns.filter((one) => numericFunctions.includes('sum') && one.aggregate && one.type === 'number' && (!elementGrain || arrayParents(one.name).length))
 
   const conditionSummary = (one: PanelFilter) => {
     const name = fieldLabel(one.field)
@@ -630,7 +625,11 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
   const fieldLabel = useCallback((name: string) => fieldPathLabel(shape, name, label), [shape, label])
   const displayedDetails = fieldDetails?.dataset === form?.dataset ? fieldDetails : undefined
 
-  const patch = (next: Partial<PanelForm>, group?: string) => setForm((current) => (current ? { ...current, ...next } : current), group)
+  const patch = (next: Partial<PanelForm>, group?: string) => setForm((current) => {
+    if (!current) return current
+    const form = { ...current, ...next }
+    return next.rows || next.columns || next.measures ? distinctSlotKeys(form, current) : form
+  }, group)
 
   const moveDimension = (name: string, to: 'rows' | 'columns') => {
     if (!form) return
@@ -653,8 +652,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
     const [column] = form[where][at].split('@')
     const next = [...form[where]]
     next[at] = unit ? `${column}@${unit}` : column
-    if (where === 'rows') return patch({ rows: next })
-    patch({ columns: next })
+    patch({ [where]: next })
   }
 
   const placeDimension = (name: string, where: 'rows' | 'columns') => {
@@ -689,9 +687,10 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
     if (form.measures.includes(name)) return
     // One number for the kinds that draw one: picking a second replaces the first rather than doing
     // nothing, which is what a click that seems ignored is.
-    if (oneMeasure) return patch({ measures: [name] })
-    if (form.measures.filter(Boolean).length >= 4) return
-    patch({ measures: [...form.measures.filter(Boolean), name] })
+    if (form.kind === 'boxplot' && !summable.some((column) => column.name === measureBase(name))) return
+    if (oneMeasure) return setForm(withMeasures(form, [name]))
+    if (!canAddMeasure) return
+    setForm(withMeasures(form, [...form.measures.filter(Boolean), name]))
   }
 
   const selectedKind = (kind: PanelForm['kind']) => {
@@ -701,9 +700,10 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
       const keep = isRaw(current.kind) === isRaw(kind)
       const single = kind === 'number' || kind === 'histogram' || SLOTS[kind].series === 1
       const compatible = keep ? current.measures.filter((spec) => kind !== 'boxplot' ||
-        spec !== ROW_COUNT && !definitionMeasureName(spec) && (!current.expandArrays?.length || arrayParents(measureBase(spec)).length)) : []
+        summable.some((column) => column.name === measureBase(spec))) : []
       const measures = single ? compatible.slice(0, 1) : compatible
-      return { ...current, kind, measures, seriesTypes: undefined, rightAxis: keep && !single ? current.rightAxis : [] }
+      return { ...withMeasures(current, measures), kind, seriesTypes: undefined,
+        ...(kind === 'boxplot' || !editorSlots(kind).rows ? { order: undefined, limit: undefined } : {}) }
     })
   }
 
@@ -743,14 +743,6 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
     return label(measures.find((one) => one.name === name)) || fieldLabel(name)
   }
 
-  const setMeasureFn = (at: number, fn: string) => {
-    if (!form) return
-    const base = measureBase(form.measures[at])
-    const next = [...form.measures]
-    next[at] = fn ? `${fn}:${base}` : base
-    patch({ measures: next })
-  }
-
   const onRight = (value: PanelForm, at: number) =>
     value.rightAxis.includes(measureKey(value.measures[at], value.measureAliases))
 
@@ -771,7 +763,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
   }, [form, originalForm, editing?.question, section?.dataset])
   const viz = useMemo(() => form ? figure(form, originalForm && panelSlotShape(form) === panelSlotShape(originalForm) ? editing?.viz : undefined) : undefined,
     [form, originalForm, editing?.viz])
-  const ready = form !== null && formReady(form)
+  const ready = form !== null && formReady(form) && (!aggregateOnly || form.measures.some((spec) => spec && measureFn(spec) !== 'col'))
   const styled = form !== null && hasStyle(form.kind)
   const keysOfAnswer = useMemo(() => question?.select.map(({ key }) => key) ?? [], [question])
   const declaredLabels = useMemo(() => fieldLabelsOf(shape, question), [shape, question])
@@ -788,7 +780,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
   const selectedMeasureKey = (spec: string) => boxplotLabelKey ?? measureKey(spec, form?.measureAliases)
   const chipID = (slot: 'rows' | 'columns' | 'measures', spec: string) => `${renameId}-${slot}-${encodeURIComponent(spec)}`
   const renameOption = (key: string, trigger: string, fallback: string): MenuItem => ({
-    label: t('dashboards.renameField'), icon: <PencilIcon size={13} />,
+    label: t('dashboards.renameField'),
     onSelect: () => setRenaming({ key, trigger, original: fallback, name: form?.labels?.[key] }),
   })
   const closeRename = () => {
@@ -944,7 +936,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
     if (requiresColumns(kind)) return namers >= 2
     if (kind === 'scatter') return !aggregateOnly && rawNumbers.length >= 2
     if (kind === 'histogram') return !aggregateOnly && rawNumbers.length >= 1
-    if (kind === 'boxplot') return summed >= 1
+    if (kind === 'boxplot') return percentilesSupported && summed >= 1
     if (SLOTS[kind].x) return namers >= 1
     return true
   }
@@ -970,9 +962,6 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
   const expandedFieldGroup = currentFieldSection?.query === needleLower ? currentFieldSection.kind
     : fieldSections.find((group) => group.kind === currentFieldSection?.kind && group.hasFields)?.kind
       ?? fieldSections.find((group) => group.hasFields)?.kind ?? 'dimension'
-  const kept = <T extends { name: string; labels?: Record<string, string> }>(list: T[]) =>
-    needleLower ? list.filter((one) => matches(one.name, label(one))) : list
-
   const hasDefinition = (definition: DatasetDefinitionMetadata) => definition.kind === 'metric'
     ? form.measures.some((spec) => definitionMeasureName(spec) === definition.name)
     : form.definitionFilters?.some((ref) => ref.name === definition.name) ?? false
@@ -990,7 +979,8 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
     patch({ definitionFilters: [...(form.definitionFilters ?? []), { name: definition.name }] })
   }
 
-  const canAddMeasure = oneMeasure || form.measures.filter(Boolean).length < 4
+  const selectedMeasures = form.measures.filter(Boolean)
+  const canAddMeasure = oneMeasure || selectedMeasures.length < (form.kind === 'scatter' ? 2 : countOnly ? 1 : 4)
 
   const addFieldAction = (name: string, onAdd?: (trigger: HTMLButtonElement) => void, selected = false) =>
     onAdd ? <IconButton type="button" className="wb-explore-field-action" label={t('dashboards.addFieldNamed', { name })}
@@ -1027,7 +1017,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
   }))
   const applyArrayChange = (path: string, role?: ColumnRole) => {
     const change = arrayGrainChange(form, path)
-    patch(change.next)
+    setForm(change.next)
     if (!change.removing && role) toggleBranch(`${role}:${path}`, true)
     setPendingArray(undefined)
   }
@@ -1089,7 +1079,8 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
     const canUse = inScope && fieldsByName.has(path) && (kind === 'filterable' ? column.filter && isScalarField(column.type)
       : kind === 'dimension' ? Boolean(slots?.rows && column.show)
       : rawChart ? role === 'dimension' && column.show && column.type === 'number'
-      : column.aggregate && (form.kind !== 'boxplot' || !elementGrain || atElement))
+      : column.aggregate && (column.type === 'number' ? numericFunctions.includes('sum') : fieldCount) &&
+        (form.kind !== 'boxplot' || column.type === 'number' && (!elementGrain || atElement)))
     const active = selectedPaths[role].includes(path)
     const canAdd = canUse && (kind === 'filterable' || !active && (kind === 'dimension' || canAddMeasure))
     const displayName = mapKey ? fieldLabel(path) : name
@@ -1107,7 +1098,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
     if (kind === 'measure') return matchingMeasures.map((one) => {
       const name = label(one)
       const selected = form.measures.includes(one.name)
-      const canAdd = !rawChart && !elementGrain && canAddMeasure && !selected
+      const canAdd = acceptsMetricDefinition && canAddMeasure && !selected
       return <div className="wb-explore-field-row" key={one.name}>
         {catalogEntry(name, fieldTooltip(name, one.name), () => setFieldDetails({ dataset: form.dataset, measure: measureFromShape(one) }),
           canAdd ? { name: one.name, kind: 'measure' } : null)}
@@ -1145,7 +1136,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
   const addable = (where: 'rows' | 'columns' | 'measures'): MenuItem[] => {
     if (where !== 'measures') {
       const taken = new Set([...form.rows, ...form.columns].map((value) => value.split('@')[0]))
-      const available = where === 'columns' ? splitDimensions : kept(dimensions).filter((one) => !taken.has(one.name))
+      const available = where === 'columns' ? splitDimensions : dimensions.filter((one) => !taken.has(one.name))
       return available
         .map((one) => ({ label: fieldLabel(one.name), onSelect: () => {
           placeDimension(one.name, where)
@@ -1155,20 +1146,21 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
           }
         } }))
     }
-    if (!oneMeasure && form.measures.filter(Boolean).length >= 4) return []
+    if (!canAddMeasure) return []
     if (rawChart) {
-      return kept(rawNumbers).filter((one) => !form.measures.some((spec) => measureBase(spec) === one.name))
+      return rawNumbers.filter((one) => !form.measures.some((spec) => measureBase(spec) === one.name))
         .map((one) => ({ label: fieldLabel(one.name), onSelect: () => addMeasure(`col:${one.name}`) }))
     }
     const taken = new Set(form.measures.filter(Boolean))
     return [
       ...(showCount && !taken.has(countSpec) ? [{ label: countLabel, onSelect: () => addMeasure(countSpec) }] : []),
-      ...kept(elementGrain ? [] : measures).filter((one) => !taken.has(one.name))
+      ...(acceptsMetricDefinition ? measures : []).filter((one) => !taken.has(one.name))
         .map((one) => ({ label: label(one), onSelect: () => addMeasure(one.name) })),
-      ...matchingDefinitions.filter((one) => acceptsMetricDefinition && one.kind === 'metric' && !hasDefinition(one))
+      ...dataDefinitions.filter((one) => acceptsMetricDefinition && one.kind === 'metric' && !hasDefinition(one))
         .map((one) => ({ label: label(one), onSelect: () => addDefinition(one) })),
-      ...kept(summable).filter((one) => !taken.has(`sum:${one.name}`))
-        .map((one) => ({ label: `${t('dashboards.aggregateSum')} · ${fieldLabel(one.name)}`, onSelect: () => addMeasure(`sum:${one.name}`) })),
+      ...summable.filter((one) => !taken.has(`sum:${one.name}`))
+        .map((one) => ({ label: form.kind === 'boxplot' ? fieldLabel(one.name) : `${t('dashboards.aggregateSum')} · ${fieldLabel(one.name)}`,
+          onSelect: () => addMeasure(`sum:${one.name}`) })),
     ]
   }
 
@@ -1182,7 +1174,6 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
         : <button type="button" className="wb-explore-add" title={hint}><PlusIcon size={14} /></button>} />
   }
 
-  const selectedMeasures = form.measures.filter(Boolean)
   const showSeries = selectedMeasures.length > 1 && (form.kind === 'bar' || form.kind === 'line' || form.kind === 'area')
   const canMix = form.kind === 'line' || form.kind === 'bar' && (!form.columns.length || !form.stack || form.stack === 'grouped')
   const chooseSeries = (key: string, type: 'bar' | 'line') => {
@@ -1192,29 +1183,33 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
     patch({ seriesTypes: Object.keys(types).length ? types : undefined })
   }
 
-  const measureOptions = (name: string, at: number): MenuItem[] => {
+  const measureOptions = (name: string, at: number) => {
     const options: MenuItem[] = []
+    const additions: MenuItem[] = []
     const column = definitionMeasureName(name) ? undefined : fieldOf(measureBase(name))
-    if (column && !rawChart) {
-      const available: [string, MessageKey][] = []
-      if (!aggregateOnly && column.show && form.rows.length + form.columns.length === 0) {
-        available.push(['col', 'dashboards.aggregateRaw'])
-      }
+    if (column && !rawChart && form.kind !== 'boxplot') {
+      const available: string[] = []
+      if (form.kind === 'table' && !aggregateOnly && column.show && !form.rows.length && !form.columns.length && selectedMeasures.length === 1) available.push('col')
       const elementColumn = !elementGrain || arrayParents(column.name).length > 0
       if (column.aggregate) {
-        if (elementColumn) available.push(['count', 'dashboards.aggregateCount'])
-        available.push([DISTINCT_COUNT, 'dashboards.aggregateCountDistinct'])
+        if (elementColumn) available.push(...fieldAggregations(column.type === 'number', shapeQuery.data?.sqlFunctions))
+        else if (fieldCount) available.push(DISTINCT_COUNT)
       }
-      if (elementColumn && column.aggregate && column.type === 'number') available.push(
-        ['sum', 'dashboards.aggregateSum'], ['avg', 'dashboards.aggregateAvg'], ['max', 'dashboards.aggregateMax'],
-        ['min', 'dashboards.aggregateMin'], ['percentile', 'dashboards.aggregateP90'],
-      )
-      options.push(...available.map(([fn, key]) => ({ label: t(key), checked: measureFn(name) === fn, onSelect: () => setMeasureFn(at, fn) })))
+      for (const fn of available) {
+        const spec = `${fn}:${column.name}`
+        const checked = name === spec
+        const disabled = !checked && selectedMeasures.includes(spec)
+        const label = aggregationLabel(fn, t)
+        options.push({ label, checked, disabled, onSelect: () => setForm(changeAggregation(form, name, fn)) })
+        if (!oneMeasure && canAddMeasure && fn !== 'col' && !checked && !disabled) {
+          additions.push({ label, onSelect: () => addMeasure(spec) })
+        }
+      }
     }
-    if (form.measures.filter(Boolean).length > 1 && (form.kind === 'bar' || form.kind === 'line' || form.kind === 'area')) {
+    if (showSeries) {
       options.push({ label: t(onRight(form, at) ? 'dashboards.axisLeft' : 'dashboards.axisRight'), onSelect: () => toggleAxis(at) })
     }
-    return options
+    return { options, additions }
   }
 
   const columnsScope = `${address}:${form.dataset}`
@@ -1224,7 +1219,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
   const draggedDimension = dragging?.kind === 'dimension' ? dragging.name : undefined
   const canDropDimension = dimensions.some((one) => one.name === draggedDimension)
   const canDropInColumns = canDropDimension && (form.rows.length !== 1 || form.rows[0].split('@')[0] !== draggedDimension)
-  const draggedDimensionCount = draggedDimension && fieldOf(draggedDimension)?.aggregate
+  const draggedDimensionCount = fieldCount && draggedDimension && fieldOf(draggedDimension)?.aggregate
     ? `${elementGrain && !arrayParents(draggedDimension).length ? DISTINCT_COUNT : 'count'}:${draggedDimension}` : undefined
   const draggedMeasure = dragging?.kind === 'measure' ? dragging.name : draggedDimensionCount
   const splitControl = slots?.columns && canSplit && !requiresColumns(form.kind) && !hasColumns ?
@@ -1440,7 +1435,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
                 addDefinition(displayedDetails.definition!)
                 setFieldDetails(undefined)
               }}>{t('dashboards.add')}</Button>
-              : !elementGrain && !rawChart && canAddMeasure && displayedDetails.node?.depth === 0 &&
+              : fieldCount && acceptsMetricDefinition && canAddMeasure && displayedDetails.node?.depth === 0 &&
                 displayedDetails.node.column.dimension && displayedDetails.node.column.aggregatable &&
                 !form.measures.includes(`count:${displayedDetails.node.column.name}`) ?
                 <Button type="button" size="sm" icon={<PlusIcon size={14} />} onClick={() => {
@@ -1502,16 +1497,18 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
             >
               <span className="wb-explore-slot-name">{t('dashboards.measure')}</span>
               <div className="wb-explore-chips">
-                {form.measures.filter(Boolean).map((name, at) => {
+                {selectedMeasures.map((name, at) => {
                   const key = selectedMeasureKey(name)
                   const trigger = chipID('measures', name)
                   const original = measureLabel(name)
                   const number = shownName(key, original)
-                  const options = [renameOption(key, trigger, original), ...measureOptions(name, at)]
-                  const aggregate = AGGREGATE_LABELS[measureFn(name)]
-                  const operation = aggregate ? `${t(aggregate)} · ${original}` : original
+                  const { options, additions } = measureOptions(name, at)
+                  const aggregate = form.kind === 'boxplot' ? '' : aggregationLabel(measureFn(name), t)
+                  const operation = aggregate ? `${aggregate} · ${original}` : original
                   const customized = number !== (pickText(declaredLabels[key], locale, shape?.defaultLocale) ?? original)
                   const caption = customized ? number : operation
+                  const repeated = selectedMeasures.some((other) => other !== name && measureBase(other) === measureBase(name))
+                  const addLabel = t('dashboards.addAggregation', { name: caption })
                   const summary = <span className="wb-explore-chip-label" title={definitionMeasureName(name) ? caption : fieldTooltip(caption, customized ? operation : measureBase(name))}>
                     {customized ? number : operation}
                   </span>
@@ -1535,13 +1532,15 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
                       setDragChip(null)
                     }}
                   >
-                    <Menu label={customized ? number : original} items={options}
+                    <Menu label={customized || repeated ? caption : original} items={[renameOption(key, trigger, original), ...options]}
                       trigger={<button id={trigger} type="button" className="wb-explore-chip-pick-main"><ChevronDownIcon size={11} />{summary}</button>} />
+                    {additions.length ? <Menu label={addLabel} items={additions}
+                      trigger={<button type="button" className="wb-explore-chip-add" title={addLabel}><PlusIcon size={13} /></button>} /> : null}
                     <button
                       type="button"
                       className="wb-explore-chip-drop"
                       aria-label={t('dashboards.removeMeasure')}
-                      onClick={() => patch({ measures: form.measures.filter((spec) => spec !== name) })}
+                      onClick={() => setForm(withMeasures(form, selectedMeasures.filter((spec) => spec !== name)))}
                     >
                       <CloseIcon size={12} />
                     </button>
@@ -1721,7 +1720,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
                         <option value="">{t('dashboards.orderByAxis')}</option>
                         {form.measures.filter(Boolean).map((spec) => (
                           <option key={spec} value={spec}>
-                            {t('dashboards.orderByMeasure', { name: shownName(selectedMeasureKey(spec), measureLabel(spec)) })}
+                            {t('dashboards.orderByMeasure', { name: outputName(selectedMeasureKey(spec)) })}
                           </option>
                         ))}
                       </Select>

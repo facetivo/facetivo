@@ -10,8 +10,9 @@
 
 import type { DatasetPanelQuestion, DatasetQueryModel, DatasetShape } from '@console/types'
 import { fieldDisplayName } from '@console/components/dataset/fields/fieldMetadata'
-import { catalogs, locales, type Locale, type MessageKey } from '@console/i18n/locales'
-import { describeField, dimensionFieldOf, fieldPathLabel, fieldPathOf, isNestedField } from './field'
+import { catalogs, locales, type Locale } from '@console/i18n/locales'
+import { aggregationLabel, DISTINCT_COUNT, percentileName } from '@console/components/dataset/fields/aggregations'
+import { describeField, dimensionFieldOf, fieldPathLabel, fieldPathOf, isNestedField, percentileShare } from './field'
 import type { ChartPanel } from './spec'
 
 /** A string or a map of text by language tag. */
@@ -76,23 +77,14 @@ function matchTag(value: Record<string, string>, tag: string): string | undefine
   return undefined
 }
 
-const AGGREGATE_LABELS: Partial<Record<string, MessageKey>> = {
-  count: 'dashboards.aggregateCount',
-  count_distinct: 'dashboards.aggregateCountDistinct',
-  sum: 'dashboards.aggregateSum',
-  avg: 'dashboards.aggregateAvg',
-  max: 'dashboards.aggregateMax',
-  min: 'dashboards.aggregateMin',
-}
-
-function aggregateLabel(expr: DatasetQueryModel): MessageKey | undefined {
+function aggregateLabel(expr: DatasetQueryModel, locale: Locale): string | undefined {
   if (expr.kind !== 'call' || !expr.fn) return
   if (expr.fn === 'percentile') {
-    const fraction = expr.args?.[1]
-    return fraction?.kind === 'literal' && fraction.type === 'number' && Number(fraction.value) === 0.9
-      ? 'dashboards.aggregateP90' : 'dashboards.aggregatePercentile'
+    const share = percentileShare(expr)
+    return share ? percentileName(share) : catalogs[locale].messages['dashboards.aggregatePercentile']
   }
-  return AGGREGATE_LABELS[expr.fn === 'count' && expr.distinct ? 'count_distinct' : expr.fn]
+  const fn = expr.fn === 'count' && expr.distinct ? DISTINCT_COUNT : expr.fn
+  return aggregationLabel(fn, (key) => catalogs[locale].messages[key]) || undefined
 }
 
 function readableKey(key: string, locale: Locale): string {
@@ -134,17 +126,17 @@ export function fieldLabelsOf(
     }
     const path = dimensionFieldOf(entry.expr)?.path ?? fieldPathOf(entry.expr.args?.[0])
     if (semantic) {
-      const aggregate = aggregateLabel(entry.expr)
       const fallback = shape?.defaultLocale ?? 'en'
       const named = path ? byName.get(path) : undefined
-      if (path || aggregate) {
+      if (path || entry.expr.kind === 'call') {
         const languages = named ? Object.keys(named).filter((tag) => pickLanguage(named, tag)) : locales
         labels[entry.key] = Object.fromEntries(languages.map((language) => {
           const locale = locales.find((tag) => language.toLowerCase().split('-')[0] === tag) ?? 'en'
           const text = !path ? '' : isNestedField(path)
             ? fieldPathLabel(shape, path, (column) => pickText(column.labels, locale, fallback) ?? readableKey(column.name, locale))
             : pickLanguage(named, language) ?? readableKey(path, locale)
-          return [language, aggregate ? [catalogs[locale].messages[aggregate], text].filter(Boolean).join(' · ') : text]
+          const aggregate = aggregateLabel(entry.expr, locale)
+          return [language, aggregate ? [aggregate, text].filter(Boolean).join(' · ') : text]
         }))
         continue
       }
@@ -178,10 +170,14 @@ export function structuredChartTitle(
   const grouped = new Set(question?.group ?? [])
   const fieldLabel = (key: string) => outputLabel(authored?.[key], labels[key], locale, defaultLocale, fieldLocale)
   const drawn = [...(viz.path ?? []), viz.x, viz.split].filter((key): key is string => Boolean(key))
-  const dimension = select.find((entry, index) => grouped.has(index + 1) || drawn.includes(entry.key))
-  const measure = select.find((entry, index) => !grouped.has(index + 1) && !drawn.includes(entry.key) && fieldLabel(entry.key))
-  const by = dimension && fieldLabel(dimension.key)
-  const value = measure && fieldLabel(measure.key)
+  const names = (dimensions: boolean) => select.flatMap((entry, index) => {
+    const name = fieldLabel(entry.key)
+    return name && dimensions === (grouped.has(index + 1) || drawn.includes(entry.key)) ? [name] : []
+  })
+  const list = (values: string[]) => [...new Set(values)].join(locale === 'zh' ? '、' : ', ')
+  const by = list(names(true))
+  const values = names(false)
+  const value = viz.kind === 'boxplot' ? values[Math.floor(values.length / 2)] : list(values)
   if (value && by) return catalogs[locale].messages['dashboards.titleByDimension']
     .replace(/\{(measure|dimension)\}/g, (_placeholder, key) => key === 'measure' ? value : by)
   return value || by || (viz.kind === 'scatter' ? select.map((entry) => fieldLabel(entry.key)).filter(Boolean).join(' · ') : undefined) || undefined
