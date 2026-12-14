@@ -2011,6 +2011,12 @@ export interface PanelTotals {
 /** Which way a change is good: rising revenue is good news, rising cost is not. */
 export type CompareGood = 'up' | 'down' | 'neutral'
 
+/** The automatic baseline is the previous bucket or the preceding window. */
+export interface CompareOffset {
+  unit: 'day' | 'week' | 'month' | 'quarter' | 'year'
+  count: number
+}
+
 /**
  * Year on year and period on period, computed by the server from the panel's own question over the
  * period before. Nothing has to be stored for it.
@@ -2021,6 +2027,11 @@ export interface PanelCompare {
   /** The size of one bucket, for a statement grouped by its time column. */
   grain?: string
   kinds: ('yoy' | 'previous')[]
+  offset?: CompareOffset
+  /** Default uses percentage points for rates and relative change for other values. */
+  display?: 'auto' | 'relative' | 'difference' | 'baseline'
+  decimals?: number
+  showLines?: boolean
   metrics: { key: string; good: CompareGood }[]
 }
 
@@ -2031,6 +2042,7 @@ export interface PanelCompareQuery {
   grain?: string
   keys?: string[]
   kinds: ('yoy' | 'previous')[]
+  offset?: CompareOffset
 }
 
 export interface DashboardViz {
@@ -2063,10 +2075,10 @@ export interface DashboardViz {
 /** What the server answers for a panel compared with earlier periods. */
 export interface PanelCompareAnswer {
   current: DatasetAnswer
-  periods?: Record<string, { from: string; to: string }>
+  periods?: Record<string, { from: string; to: string; fromExclusive?: boolean; toInclusive?: boolean }>
   /** Per kind, the earlier period's row lined up with each current row, or null. */
   previous?: Record<string, (unknown[] | null)[]>
-  unavailable?: 'time' | 'range' | 'kind'
+  unavailable?: 'time' | 'range' | 'kind' | 'offset'
 }
 
 export interface DashboardPrometheusQuery {

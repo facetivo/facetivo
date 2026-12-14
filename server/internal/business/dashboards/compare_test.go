@@ -133,6 +133,73 @@ func TestALeapDayAndAMonthsEndStayInTheirMonth(t *testing.T) {
 	}
 }
 
+func TestComparisonUsesTheLastIncludedCalendarDay(t *testing.T) {
+	for _, tt := range []struct {
+		start, end, grain, kind, wantFrom, wantTo string
+		offset                                    *compareOffset
+	}{
+		{"2026-03-27", "2026-03-28", "day", comparePrevious, "2026-02-27", "2026-03-01", &compareOffset{Unit: "month", Count: 1}},
+		{"2026-03-28", "2026-03-30", "day", comparePrevious, "2026-02-28", "2026-03-01", &compareOffset{Unit: "month", Count: 1}},
+		{"2026-03-26", "2026-03-28", "month", comparePrevious, "2026-02-26", "2026-03-01", nil},
+		{"2024-02-28", "2024-02-28", "day", compareYoY, "2023-02-28", "2023-03-01", nil},
+		{"2026-02-27", "2026-02-28", "day", comparePrevious, "2026-01-27", "2026-01-29", &compareOffset{Unit: "month", Count: 1}},
+		{"2026-02-01", "2026-02-28", "month", comparePrevious, "2026-01-01", "2026-02-01", nil},
+		{"2025-02-01", "2025-02-28", "day", compareYoY, "2024-02-01", "2024-03-01", nil},
+	} {
+		bounds := []panelCondition{{Field: "d", Op: "range", Values: []string{tt.start, tt.end}}}
+		spec := compareSpec{TimeField: "d", TimeKey: "bucket", Grain: tt.grain, Kinds: []string{tt.kind}, Offset: tt.offset}
+		result, err := comparePeriods(spec, "Asia/Shanghai", bounds, day("2026-12-02"), queryplan.Moment{}, func(period *span, earlier bool) (*domain.QueryResult, error) {
+			return &domain.QueryResult{Columns: []string{"bucket"}, Rows: [][]any{{period.from}}}, nil
+		})
+		if err != nil || result.Periods[tt.kind] != (comparePeriod{From: tt.wantFrom, To: tt.wantTo}) {
+			t.Errorf("comparison of %s through %s (%s): %+v, %v", tt.start, tt.end, tt.kind, result, err)
+		}
+	}
+}
+
+func TestDateComparisonsTreatEquivalentBoundsLikeAnInclusiveRange(t *testing.T) {
+	now := day("2026-12-01")
+	for _, tt := range []struct {
+		from, to, start, end, prevFrom, prevTo string
+	}{
+		{"2026-03-28", "2026-03-30", "2026-03-29", "2026-03-31", "2026-02-28", "2026-03-01"},
+		{"2026-01-31", "2026-02-28", "2026-02-01", "2026-03-01", "2026-01-01", "2026-02-01"},
+		{"2026-10-31", "2026-11-30", "2026-11-01", "2026-12-01", "2026-10-01", "2026-11-01"},
+	} {
+		for _, lower := range []panelCondition{
+			{Field: "d", Op: domain.OpGt, Values: []string{tt.from}},
+			{Field: "d", Op: domain.OpGte, Values: []string{tt.start}},
+		} {
+			for _, upper := range []panelCondition{
+				{Field: "d", Op: domain.OpLte, Values: []string{tt.to}},
+				{Field: "d", Op: domain.OpLt, Values: []string{tt.end}},
+			} {
+				got, ok := currentSpan([]panelCondition{lower, upper}, "d", now, time.UTC, queryplan.Moment{DataType: datasource.TypeDate})
+				if !ok || got.period() != (comparePeriod{From: tt.start, To: tt.end}) {
+					t.Fatalf("%v and %v read as %+v", lower, upper, got.period())
+				}
+				previous, _ := previousSpan(got, comparePrevious, domain.GrainMonth, true)
+				if previous.period() != (comparePeriod{From: tt.prevFrom, To: tt.prevTo}) {
+					t.Errorf("%v and %v compared against %+v", lower, upper, previous.period())
+				}
+			}
+		}
+	}
+}
+
+func TestDateShapedTimestampBoundsKeepTheirExactOperators(t *testing.T) {
+	bounds := []panelCondition{
+		{Field: "d", Op: domain.OpGt, Values: []string{"2026-01-31"}},
+		{Field: "d", Op: domain.OpLte, Values: []string{"2026-02-28"}},
+	}
+	for _, kind := range []string{datasource.TypeDateTime, datasource.TypeInstant, ""} {
+		got, ok := currentSpan(bounds, "d", day("2026-12-01"), time.UTC, queryplan.Moment{DataType: kind})
+		if !ok || got.period() != (comparePeriod{From: "2026-01-31", To: "2026-02-28", FromExclusive: true, ToInclusive: true}) {
+			t.Fatalf("type %q lost exact bounds: %+v", kind, got.period())
+		}
+	}
+}
+
 func TestARowFindsTheRowWithTheSameKeys(t *testing.T) {
 	current := &domain.QueryResult{
 		Columns: []string{"region", "spend"},
@@ -207,6 +274,39 @@ func TestComparisonUsesCalendarDatesAcrossMonthEnds(t *testing.T) {
 	instant, ok := readBucketMoment(&march, time.UTC, queryplan.Moment{DataType: datasource.TypeInstant})
 	if !ok || !instant.Equal(march) || instant.Hour() != 16 || instant.Day() != 29 {
 		t.Fatalf("lost the instant's offset: %v", instant)
+	}
+}
+
+func TestComparisonOffsetsRespectGrainsAndKeepTheCurrentPeriod(t *testing.T) {
+	bounds := []panelCondition{{Field: "d", Op: "range", Values: []string{"2026-10-01", "2026-10-31"}}}
+	spec := compareSpec{TimeField: "d", TimeKey: "bucket", Grain: "month", Keys: []string{"region"},
+		Kinds: []string{comparePrevious, comparePrevious, compareYoY}, Offset: &compareOffset{Unit: "quarter", Count: 2}}
+	calls := 0
+	query := func(period *span, earlier bool) (*domain.QueryResult, error) {
+		calls++
+		when := period.period().From
+		return &domain.QueryResult{Columns: []string{"bucket", "region", "amount"}, Rows: [][]any{
+			{when, "north", calls},
+		}}, nil
+	}
+	answer, err := comparePeriods(spec, "", bounds, day("2026-11-02"), queryplan.Moment{}, query)
+	if err != nil || calls != 3 || answer.Periods[comparePrevious] != (comparePeriod{From: "2026-04-01", To: "2026-05-01"}) ||
+		answer.Periods[compareYoY].From != "2025-10-01" || answer.Previous[comparePrevious][0][2] != 2 {
+		t.Fatalf("offset comparison: %+v, %v, calls: %d", answer, err, calls)
+	}
+	for _, offset := range []compareOffset{{Unit: "week", Count: 1}, {Unit: "minute", Count: 1}, {Unit: "month", Count: 0}, {Unit: "year", Count: 101}} {
+		spec.Offset = &offset
+		calls = 0
+		answer, err := comparePeriods(spec, "", bounds, day("2026-11-02"), queryplan.Moment{}, func(period *span, earlier bool) (*domain.QueryResult, error) {
+			calls++
+			if earlier || period != nil {
+				t.Fatal("ran an invalid shifted request")
+			}
+			return &domain.QueryResult{}, nil
+		})
+		if err != nil || answer.Unavailable != "offset" || calls != 1 {
+			t.Fatalf("invalid shift %+v: %+v, %v", offset, answer, err)
+		}
 	}
 }
 

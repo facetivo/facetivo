@@ -4,16 +4,56 @@
 // with — and lines the rows up. What is left here is arithmetic: the change between two numbers,
 // which way it went, and whether that way is good news for this metric.
 
-import type { CompareGood, DatasetPanelQuestion, DatasetQuerySelect, PanelCompare, PanelCompareAnswer, PanelCompareQuery } from '@console/types'
+import type { CompareGood, CompareOffset, DatasetPanelQuestion, DatasetQuerySelect, PanelCompare, PanelCompareAnswer, PanelCompareQuery } from '@console/types'
+import type { I18n, MessageKey } from '@console/i18n'
 import type { PanelFormat } from './spec'
 import { dimensionFieldOf } from './field'
+import { change, figure, pointsText } from './format'
 
 export type CompareKind = 'yoy' | 'previous'
+
+const offsetLabels: Record<CompareOffset['unit'], MessageKey> = {
+  day: 'dashboards.compareOffsetDay', week: 'dashboards.compareOffsetWeek', month: 'dashboards.compareOffsetMonth',
+  quarter: 'dashboards.compareOffsetQuarter', year: 'dashboards.compareOffsetYear',
+}
+
+export function offsetUnits(grain?: string): CompareOffset['unit'][] {
+  if (grain === 'year') return ['year']
+  if (grain === 'quarter') return ['quarter', 'year']
+  if (grain === 'month') return ['month', 'quarter', 'year']
+  if (grain === 'week') return ['week']
+  return ['day', 'week', 'month', 'quarter', 'year']
+}
+
+export function comparisonName(kind: CompareKind, offset: CompareOffset | undefined, t: I18n['t']) {
+  if (kind === 'yoy') return t('dashboards.compareYoY')
+  return offset ? t(offsetLabels[offset.unit], { count: offset.count }) : t('dashboards.comparePrevious')
+}
+
+type Period = NonNullable<PanelCompareAnswer['periods']>[string]
+
+/** Calendar ranges in the controls include the last day. The service returns an exclusive boundary by default. */
+export function periodText(period: Period) {
+  const dateOnly = (value: string) => /^\d{4}-\d\d-\d\d$/.test(value) &&
+    Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value
+  if (dateOnly(period.from) && dateOnly(period.to)) {
+    const day = (date: string, shift: number) => new Date(Date.parse(date) + shift * 86400000).toISOString().slice(0, 10)
+    const start = day(period.from, period.fromExclusive ? 1 : 0)
+    const end = day(period.to, period.toInclusive ? 0 : -1)
+    if (start <= end) return start === end ? start : `${start} – ${end}`
+  }
+  return `${period.fromExclusive ? '(' : '['}${period.from}, ${period.to}${period.toInclusive ? ']' : ')'}`
+}
 
 /** One comparison of one number. `ratio` is null when there is nothing honest to compute. */
 export interface Change {
   kind: CompareKind
   ratio: number | null
+  offset?: CompareOffset
+  baseline: number | null
+  difference: number | null
+  display?: PanelCompare['display']
+  decimals?: number
   /**
    * For a rate, the difference in percentage points instead of a ratio: a margin going from 20% to
    * 22% is "+2 pp", and "+10%" would be a number nobody means.
@@ -26,7 +66,7 @@ export interface Change {
 }
 
 function number(value: unknown): number | null {
-  if (value === null || value === undefined || value === '') return null
+  if ((typeof value !== 'string' && typeof value !== 'number') || String(value).trim() === '') return null
   const parsed = Number(value)
   return Number.isFinite(parsed) ? parsed : null
 }
@@ -94,15 +134,32 @@ export function changesAt(
   const key = answer.current.columns[column]
   const good = goodOf(compare, key)
   return compare.kinds.map((kind) => {
-    const earlier = answer.previous?.[kind]?.[row] ?? null
-    const now = answer.current.rows[row]?.[column]
-    if (scale !== null) {
-      const points = earlier ? pointsOf(now, earlier[column], scale) : null
-      return { kind, ratio: null, points, direction: directionOf(points), tone: toneOf(points, good) }
-    }
-    const ratio = earlier ? changeOf(now, earlier[column]) : null
-    return { kind, ratio, direction: directionOf(ratio), tone: toneOf(ratio, good) }
+    const baseline = number(answer.previous?.[kind]?.[row]?.[column])
+    const now = number(answer.current.rows[row]?.[column])
+    const difference = now !== null && baseline !== null ? now - baseline : null
+    const { display, decimals, offset } = compare
+    const points = scale !== null && display !== 'relative' && display !== 'baseline' ? pointsOf(now, baseline, scale) : undefined
+    const ratio = points === undefined ? changeOf(now, baseline) : null
+    const amount = display === 'baseline' ? null : points !== undefined ? points : display === 'difference' ? difference : ratio
+    return { kind, ratio, points, baseline, difference, display, decimals, offset,
+      direction: directionOf(amount), tone: toneOf(amount, good) }
   })
+}
+
+/** The same change label is used in cards, table cells, and canvas tooltips. */
+export function changeText(one: Change, locale: string, format?: PanelFormat): string | undefined {
+  if (one.display === 'baseline') return one.baseline === null ? undefined : figure(one.baseline, { ...format, zero: undefined }, locale)
+  if (one.points !== undefined) return one.points === null ? undefined : pointsText(one.points, locale, one.decimals)
+  if (one.display === 'difference') {
+    if (one.difference === null) return
+    return figure(Math.abs(one.difference), { ...format, sign: undefined, zero: undefined, decimals: one.decimals ?? format?.decimals }, locale)
+  }
+  return one.ratio === null ? undefined : change(one.ratio, locale, one.decimals)
+}
+
+export function changeArrow(one: Change) {
+  if (!one.direction) return ''
+  return one.direction === 'up' ? '▲' : one.direction === 'down' ? '▼' : '–'
 }
 
 /** The columns a comparison follows: the metrics the panel named, in the answer's order. */
@@ -134,8 +191,10 @@ export function compareRequest(panel: {
 }): PanelCompareQuery {
   const compare = panel.viz.compare
   if (!compare) return { timeField: '', kinds: [] }
+  const offset = compare.offset && compare.kinds.includes('previous') ? { offset: compare.offset } : {}
   if (panel.sql) {
     return {
+      ...offset,
       timeField: compare.timeField,
       timeKey: compare.timeField,
       grain: compare.grain || 'day',
@@ -149,6 +208,7 @@ export function compareRequest(panel: {
     .filter((one): one is DatasetQuerySelect => Boolean(one?.key))
   const time = grouped.find((one) => dimensionFieldOf(one.expr)?.path === compare.timeField)
   return {
+    ...offset,
     timeField: compare.timeField,
     ...(time ? { timeKey: time.key, grain: dimensionFieldOf(time.expr)?.grain || 'day' } : {}),
     keys: grouped.filter((one) => one !== time).map((one) => one.key),

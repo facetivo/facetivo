@@ -189,7 +189,7 @@ func TestPanelComparisonKeepsClockPrecisionAndIntersectsBounds(t *testing.T) {
 		{Field: column.Name, Op: "gte", Values: []string{"2026-12-08T15:00"}},
 	}
 	period, ok := currentSpan(conditions, column.Name, now, loc, storage)
-	if !ok || !period.toInclusive || period.period() != (comparePeriod{From: "2026-12-08 15:00:00", To: "2026-12-09 11:27:00"}) {
+	if !ok || !period.toInclusive || period.period() != (comparePeriod{From: "2026-12-08 15:00:00", To: "2026-12-09 11:27:00", ToInclusive: true}) {
 		t.Fatalf("time conditions were not intersected: %+v, %v", period, ok)
 	}
 	zone := structuredPanelQuery{}

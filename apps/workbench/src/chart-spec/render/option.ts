@@ -7,6 +7,7 @@ import type { PanelFormat } from '../model/spec'
 /** One drawn key, as far as the drawing is concerned: a name, a shape, a side and its numbers. */
 export interface DrawnSeries {
   name: string
+  prior?: { index: number; kind: 'yoy' | 'previous' }
   type: 'bar' | 'line'
   axis: 'left' | 'right'
   /** Split series of the same measure stack together. */
@@ -372,12 +373,13 @@ function cartesianOption(
       connectNulls: false,
       ...(one.type === 'line'
         ? {
-            showSymbol: one.values.length <= 24,
+            showSymbol: !one.prior && one.values.length <= 24,
             symbol: measure?.symbol,
             symbolSize: measure ? 5 : 4,
-            lineStyle: { width: 1.5, color, type: measure?.line },
+            lineStyle: { width: 1.5, color, type: one.prior ? (one.prior.kind === 'previous' ? 'dashed' as const : 'dotted' as const) : measure?.line,
+              opacity: one.prior ? 0.78 : 1 },
             itemStyle: { color },
-            ...(area ? { areaStyle: { color, opacity: 0.16 } } : {}),
+            ...(area && !one.prior ? { areaStyle: { color, opacity: 0.16 } } : {}),
           }
         : {
             // Spacing stated as the gap, not the bar: a card is a column wide now, and three bars
@@ -515,7 +517,7 @@ const MEASURE_STYLES: MeasureStyle[] = [
 
 function measureKey(series: DrawnSeries, index: number) {
   if (series.dimensionValue !== undefined) return series.stackGroup ?? ''
-  return JSON.stringify([series.name, index])
+  return JSON.stringify([series.name, index, series.prior?.kind])
 }
 
 export function legendMeasures(drawn: Drawn) {
@@ -523,7 +525,7 @@ export function legendMeasures(drawn: Drawn) {
   if (drawn.series.every((one) => one.dimensionValue === undefined)) {
     return drawn.series.map((one, index) => ({
       key: measureKey(one, index), name: one.name, type: one.type,
-      style: MEASURE_STYLES[0],
+      style: MEASURE_STYLES[one.prior ? one.prior.kind === 'previous' ? 1 : 2 : 0],
     }))
   }
   const measures = new Map<string, { name: string; type: DrawnSeries['type'] }>()

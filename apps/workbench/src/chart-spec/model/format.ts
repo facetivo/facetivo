@@ -73,15 +73,15 @@ export function formatFor(
 }
 
 /** A change as a reader reads one: a percentage with one decimal. The sign is the arrow's. */
-export function change(ratio: number, locale = 'en'): string {
+export function change(ratio: number, locale = 'en', decimals = 1): string {
   const value = Math.abs(ratio * 100)
-  return `${value.toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`
+  return `${value.toLocaleString(locale, { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}%`
 }
 
 /** A change of a rate, in percentage points. */
-export function pointsText(points: number, locale = 'en'): string {
+export function pointsText(points: number, locale = 'en', decimals = 1): string {
   const value = Math.abs(points)
-  return `${value.toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}pp`
+  return `${value.toLocaleString(locale, { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}pp`
 }
 
 /**

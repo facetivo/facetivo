@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -42,12 +43,49 @@ type compareSpec struct {
 	// row with the same keys.
 	Keys  []string `json:"keys,omitempty"`
 	Kinds []string `json:"kinds"`
+	// Offset replaces the automatic previous period with a calendar shift.
+	Offset *compareOffset `json:"offset,omitempty"`
+}
+
+type compareOffset struct {
+	Unit  string `json:"unit"`
+	Count int    `json:"count"`
+}
+
+// A shift must land on an actual bucket in the result. Shifting a monthly
+// series by seven days would never match another first-of-the-month key.
+func (o compareOffset) valid(grain string, grouped bool) bool {
+	if o.Count < 1 || o.Count > 100 {
+		return false
+	}
+	switch o.Unit {
+	case "day", "week", "month", "quarter", "year":
+	default:
+		return false
+	}
+	if !grouped {
+		return true
+	}
+	switch grain {
+	case "week":
+		return o.Unit == "week"
+	case "month":
+		return o.Unit == "month" || o.Unit == "quarter" || o.Unit == "year"
+	case "quarter":
+		return o.Unit == "quarter" || o.Unit == "year"
+	case "year":
+		return o.Unit == "year"
+	default:
+		return true
+	}
 }
 
 // comparePeriod gives the displayed boundaries of a period.
 type comparePeriod struct {
-	From string `json:"from"`
-	To   string `json:"to"`
+	From          string `json:"from"`
+	To            string `json:"to"`
+	FromExclusive bool   `json:"fromExclusive,omitempty"`
+	ToInclusive   bool   `json:"toInclusive,omitempty"`
 }
 
 // compareResult is the answer for the period on the board, and for each comparison the rows of
@@ -72,7 +110,8 @@ type span struct {
 }
 
 func (s span) period() comparePeriod {
-	return comparePeriod{From: writeMoment(s.from, s.dateOnly), To: writeMoment(s.to, s.dateOnly)}
+	return comparePeriod{From: writeMoment(s.from, s.dateOnly), To: writeMoment(s.to, s.dateOnly),
+		FromExclusive: s.fromExclusive, ToInclusive: s.toInclusive}
 }
 
 func writeMoment(at time.Time, dateOnly bool) string {
@@ -215,7 +254,19 @@ func currentSpan(conditions []panelCondition, field string, now time.Time, loc *
 		if !ok && (one.Op != "range" || one.Values[0] != "") {
 			return span{}, false
 		}
-		switch one.Op {
+		// A DATE has no values between midnight and the following day.
+		// Normalize before intersecting or shifting, so equivalent predicates
+		// and a range pick the same calendar months, even across February.
+		op := one.Op
+		if dateOnly && storage.DataType == datasource.TypeDate {
+			switch op {
+			case domain.OpGt:
+				first, op = first.AddDate(0, 0, 1), domain.OpGte
+			case domain.OpLte:
+				first, op = first.AddDate(0, 0, 1), domain.OpLt
+			}
+		}
+		switch op {
 		case domain.OpGte:
 			lower(first, dateOnly, false, false)
 		case domain.OpGt:
@@ -302,26 +353,37 @@ func wholeMonths(s span) (int, bool) {
 	return months, months > 0
 }
 
+// Shift a range of days by its last included day. Shifting the exclusive
+// boundary itself can clamp both March 28 and 29 to February 28, excluding
+// the very bucket we need. Whole months keep their first-of-month boundaries
+// so a short February can still be compared with all of January.
+func (s span) shifted(unit string, back func(time.Time) time.Time) span {
+	earlier := s
+	earlier.from, earlier.to = back(s.from), back(s.to)
+	if !s.dateOnly || s.toInclusive || (unit != domain.GrainMonth && unit != domain.GrainQuarter && unit != domain.GrainYear) {
+		return earlier
+	}
+	if _, whole := wholeMonths(s); !whole {
+		earlier.to = back(s.to.AddDate(0, 0, -1)).AddDate(0, 0, 1)
+	}
+	return earlier
+}
+
 // previousSpan is the period a kind of comparison reads, and the shift that lines a bucket of the
 // current period up with its bucket in that period.
 func previousSpan(current span, kind, grain string, grouped bool) (span, func(time.Time) time.Time) {
-	earlier := current
-	move := func(back func(time.Time) time.Time) (span, func(time.Time) time.Time) {
-		earlier.from, earlier.to = back(current.from), back(current.to)
-		return earlier, back
-	}
-	switch kind {
-	case compareYoY:
+	if kind == compareYoY {
 		back := func(at time.Time) time.Time { return yearBack(at, grain) }
-		return move(back)
+		return current.shifted(domain.GrainYear, back), back
 	}
 	// Period on period. A panel grouped by time compares each bucket with the bucket before it, so
 	// the period moves back one bucket; a panel that folds the period into one row compares the
 	// whole period with the one of the same length right before it.
 	if grouped || current.from.Equal(current.to) {
 		back := func(at time.Time) time.Time { return shiftGrain(at, grain, -1) }
-		return move(back)
+		return current.shifted(grain, back), back
 	}
+	earlier := current
 	earlier.to, earlier.toInclusive, earlier.toClock = current.from, current.fromExclusive, current.fromClock
 	if months, ok := wholeMonths(current); ok {
 		back := func(at time.Time) time.Time { return shiftGrain(at, domain.GrainMonth, -months) }
@@ -521,7 +583,7 @@ func comparePeriods(spec compareSpec, timezone string, bounds []panelCondition, 
 	}
 	kinds := make([]string, 0, 2)
 	for _, kind := range spec.Kinds {
-		if kind == compareYoY || kind == comparePrevious {
+		if (kind == compareYoY || kind == comparePrevious) && !slices.Contains(kinds, kind) {
 			kinds = append(kinds, kind)
 		}
 	}
@@ -539,6 +601,9 @@ func comparePeriods(spec compareSpec, timezone string, bounds []panelCondition, 
 	}
 	timeKey := strings.TrimSpace(spec.TimeKey)
 	grouped := timeKey != ""
+	if spec.Offset != nil && slices.Contains(kinds, comparePrevious) && !spec.Offset.valid(grain, grouped) {
+		return plain("offset")
+	}
 
 	answer, err := query(&current, false)
 	if err != nil {
@@ -555,6 +620,10 @@ func comparePeriods(spec compareSpec, timezone string, bounds []panelCondition, 
 	}
 	for _, kind := range kinds {
 		earlier, back := previousSpan(current, kind, grain, grouped)
+		if offset := spec.Offset; kind == comparePrevious && offset != nil {
+			back = func(at time.Time) time.Time { return shiftGrain(at, offset.Unit, -offset.Count) }
+			earlier = current.shifted(offset.Unit, back)
+		}
 		before, err := query(&earlier, true)
 		if err != nil {
 			return nil, err

@@ -7,16 +7,16 @@ import { useI18n } from '@console/i18n'
 import { Modal } from '@console/components/ui'
 import { ApiError, workbenchApi as api } from '@console/lib/api'
 import type { DatasetAnswer, DatasetShape, PanelCompareAnswer, PanelFilter, QueryFilter } from '@console/types'
-import { categoryLabels, change, figure, formatFor, pointsText } from '../model/format'
+import { categoryLabels, figure, formatFor } from '../model/format'
 import { describeField, dimensionFieldOf } from '../model/field'
 import { Number as NumberView } from './Number'
-import { Cell, ChangeText, KIND_TEXT, scaleVars, Table, TOTALS_TEXT } from './Table'
+import { Cell, ChangeText, scaleVars, Table, TOTALS_TEXT } from './Table'
 import type { ChartPanel, ChartViz, PanelFormat } from '../model/spec'
 import { binsOf, type Drawn, type DrawnReference, type DrawnSeries, type Slice, type TreeNode } from './option'
 import { fieldLabelsOf, outputLabel, pickText, structuredChartTitle, type Localized } from '../model/text'
 import { lookColumn, ruleFor, signLook } from '../model/conditional'
 import { headerInk, tableHeadProps } from '../model/header'
-import { changesAt, compareActive, comparedColumns, compareRequest, pointsScale, type Change } from '../model/compare'
+import { changeArrow, changesAt, changeText, compareActive, comparedColumns, compareRequest, comparisonName, periodText, pointsScale, type Change } from '../model/compare'
 import { copyChartPicture } from '../export/picture'
 import { ConversationChartScope } from './ConversationChartScope'
 
@@ -178,7 +178,7 @@ export default function ChartCard({
   })
   const live = useQuery({
     queryKey: ['chart', homeKey, asked, ...conversationArg],
-    queryFn: async (): Promise<{ answer: DatasetAnswer; compare: PanelCompareAnswer | null }> => {
+    queryFn: async (): Promise<{ answer: DatasetAnswer; compare: PanelCompareAnswer | null; issue?: PanelCompareAnswer['unavailable'] | 'service' }> => {
       const narrowed = filters && filters.length > 0 ? filters : undefined
       const domainId = panel.domainId || undefined
       const datasetPanel = { dataset: panel.dataset, question: panel.question, timezone: panel.timezone, filters: fixedFilters }
@@ -197,12 +197,13 @@ export default function ChartCard({
           return {
             answer: validateAnswer(compared.current),
             compare: compared.unavailable ? null : compared,
+            issue: compared.unavailable,
           }
         } catch (error) {
           // A server that does not know how to compare still knows how to answer: the panel shows
           // its figures without the comparison rather than not at all.
           if (error instanceof ApiError && (error.status === 404 || error.status === 405)) {
-            return { answer: await plain(), compare: null }
+            return { answer: await plain(), compare: null, issue: 'service' }
           }
           throw error
         }
@@ -241,6 +242,8 @@ export default function ChartCard({
   const unavailable = panel.viz.kind !== 'text' && !inline && !askLive && !hasStored
   const drawn = inline ? inlineAnswer : askLive ? (accessDenied ? undefined : live.data?.answer) : hasStored ? stored.data : undefined
   const compared = askLive && !accessDenied ? (live.data?.compare ?? null) : null
+  const comparison = comparing && drawn ? panel.viz.compare : undefined
+  const issue = comparison && live.data?.issue
   // A query that was never enabled still reports itself as pending, so the panel that carried its
   // own rows is asked about neither: it is not waiting, and nothing failed.
   const reading = inline ? false : askLive ? live.isPending : hasStored && stored.isPending
@@ -400,6 +403,21 @@ export default function ChartCard({
       >
         <pre className="wb-chart-sql">{drawn?.sql ?? panel.sql ?? ''}</pre>
       </Modal>
+      {comparison && issue ? <p className="wb-compare-message" role="status">
+        {issue === 'range' ? t('dashboards.compareRange', { field: pickText(fieldLabels[comparison.timeField], locale) ?? comparison.timeField })
+          : t(issue === 'offset' ? 'dashboards.compareInvalid' : issue === 'time' ? 'dashboards.compareNoTime' : 'dashboards.compareUnavailableServer')}
+      </p> : null}
+      {comparison && compared?.periods && inspectable ? <div className="wb-compare-periods" aria-label={t('dashboards.comparePeriods')} role="group">
+        {(['current', ...comparison.kinds] as const).map((kind) => {
+          const period = compared.periods?.[kind]
+          const missing = kind !== 'current' && !compared.previous?.[kind]?.some((row) =>
+            row && comparedColumns(compared.current.columns, comparison).some((column) => row[column] != null))
+          return period ? <span key={kind}>
+            <strong>{kind === 'current' ? t('dashboards.compareCurrent') : comparisonName(kind, comparison.offset, t)}</strong>
+            {periodText(period)}{missing ? ` · ${t('dashboards.compareNoMatch')}` : ''}
+          </span> : null
+        })}
+      </div> : null}
       {unavailable ? <p className="wb-chart-note">{t('workbench.chartUnavailable')}</p> : null}
       {reading ? <p className="wb-chart-note">{t('workbench.chartReading')}</p> : null}
       {failed ? <p className="wb-chart-note wb-chart-bad">{reason(failure, fieldText)}</p> : null}
@@ -515,8 +533,8 @@ function Body({
 
   // The two words a tooltip names a comparison with: the canvas is outside the page's own text.
   const words = useMemo(
-    () => ({ yoy: t('dashboards.compareYoY'), previous: t('dashboards.comparePrevious') }),
-    [t],
+    () => ({ yoy: t('dashboards.compareYoY'), previous: comparisonName('previous', panel.viz.compare?.offset, t) }),
+    [t, panel.viz.compare?.offset],
   )
   // Memoize the drawing so subsequent text in a streaming reply does not redraw an unchanged answer.
   const read_ = useMemo(
@@ -559,7 +577,7 @@ function Body({
           color={sign.ink}
           plus={sign.plus}
           changes={
-            comparing
+            comparing?.metrics.some((one) => one.key === answer.columns[0])
               ? changesAt(compare!, comparing, 0, 0, pointsScale(formatFor(answer.columns[0], panel)))
               : undefined
           }
@@ -948,7 +966,7 @@ function read(
     if (!compare || !comparing || !comparedIndices.includes(column)) return undefined
     const scale = pointsScale(format)
     return rows.map((row) => row === undefined ? [] : changesAt(compare, comparing, row, column, scale)
-      .map((change) => changeLine(change, locale, words)))
+      .map((change) => changeLine(change, locale, words, format)))
   }
 
   // A split creates one series per group and measure. Keep the source row for comparisons.
@@ -1012,6 +1030,19 @@ function read(
       changes: comparisonsFor(yi, format, comparisonRows),
     }
   })
+  if (comparing?.showLines && compare && viz.stack !== 'percent' && viz.stack !== 'stacked') {
+    numbers.forEach(({ key, axis }, index) => {
+      const column = at(key)
+      if (!comparedIndices.includes(column)) return
+      for (const kind of comparing.kinds) {
+        const values = comparisonRows.map((row) => number(compare.previous?.[kind]?.[row]?.[column]))
+        if (values.some((one) => one !== null)) series.push({
+          name: `${headers[column] ?? key} · ${words[kind]}`, type: 'line', axis: axis ?? 'left',
+          prior: { index, kind }, values, format: formatFor(key, panel),
+        })
+      }
+    })
+  }
   return {
     drawn: {
       shape: 'cartesian',
@@ -1071,12 +1102,10 @@ function referencesOf(viz: ChartViz, series: DrawnSeries[], locale: string): Dra
 }
 
 /** A change as a line of a tooltip: which comparison, which way, how much. */
-function changeLine(one: Change, locale: string, words: Record<Change['kind'], string>): string {
+function changeLine(one: Change, locale: string, words: Record<Change['kind'], string>, format?: PanelFormat): string {
   const name = words[one.kind]
-  const amount = one.points !== undefined ? one.points : one.ratio
-  if (amount === null || amount === undefined) return `${name} —`
-  const arrow = one.direction === 'up' ? '\u25B2' : one.direction === 'down' ? '\u25BC' : '\u2013'
-  return `${name} ${arrow} ${one.points !== undefined ? pointsText(amount, locale) : change(amount, locale)}`
+  const text = changeText(one, locale, format)
+  return [name, changeArrow(one), text ?? '—'].filter(Boolean).join(' ')
 }
 
 /** Whether there is anything to draw: a shape with no rows is a frame around nothing. */
@@ -1250,8 +1279,8 @@ function Pivot({
                             <span className="wb-cell-changes">
                               {changes.map((one) => (
                                 <span key={one.kind} className="wb-cell-change">
-                                  <span className="wb-cell-change-kind">{t(KIND_TEXT[one.kind])}</span>
-                                  <ChangeText one={one} locale={locale} blank="—" />
+                                  <span className="wb-cell-change-kind">{comparisonName(one.kind, one.offset, t)}</span>
+                                  <ChangeText one={one} locale={locale} blank="—" format={formatFor(drawn.keys[mi], panel)} />
                                 </span>
                               ))}
                             </span>

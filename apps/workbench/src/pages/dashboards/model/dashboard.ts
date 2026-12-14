@@ -138,10 +138,25 @@ function validQuestion(value: unknown): boolean {
   return value.joins === undefined && value.from === undefined && value.with === undefined && value.unionAll === undefined && value.where === undefined && value.having === undefined
 }
 
+function validCompare(value: unknown): boolean {
+  if (value === undefined) return true
+  if (!object(value) || typeof value.timeField !== 'string' || !optionalString(value.grain) ||
+    !strings(value.kinds) || !value.kinds.every((kind) => kind === 'yoy' || kind === 'previous') ||
+    new Set(value.kinds).size !== value.kinds.length || !Array.isArray(value.metrics) ||
+    !value.metrics.every((one) => object(one) && typeof one.key === 'string' && one.key &&
+      (one.good === undefined || ['up', 'down', 'neutral'].includes(String(one.good))))) return false
+  const { offset, decimals, display, showLines } = value
+  return (decimals === undefined || integer(decimals, 0, 4)) && (showLines === undefined || typeof showLines === 'boolean') &&
+    (display === undefined || typeof display === 'string' && ['auto', 'relative', 'difference', 'baseline'].includes(display)) &&
+    (offset === undefined || object(offset) && integer(offset.count, 1, 100) &&
+      typeof offset.unit === 'string' && ['day', 'week', 'month', 'quarter', 'year'].includes(offset.unit))
+}
+
 function validViz(raw: unknown): boolean {
   if (!object(raw)) return false
   const value: Record<string, unknown> = { ...raw, kind: raw.kind ?? raw.type }
   if (typeof value.kind !== 'string' || !Object.hasOwn(SLOTS, value.kind)) return false
+  if (!validCompare(value.compare)) return false
   // A text panel has no slots and no answer; its body is the author's own words.
   if (value.kind === 'text') return true
   for (const key of ['x', 'y', 'split']) {
@@ -286,6 +301,7 @@ export function parseDashboard(value: unknown): Dashboard {
 
 export function isPanelForm(value: unknown): value is PanelForm {
   return object(value) && value.mode === undefined && typeof value.dataset === 'string' && strings(value.rows) && strings(value.columns) && strings(value.measures) &&
+    object(value.display) && validCompare(value.display.compare) &&
     strings(value.rightAxis) && typeof value.kind === 'string' && Object.hasOwn(SLOTS, value.kind) &&
     (typeof value.title === 'string' || object(value.title) && Object.values(value.title).every((title) => typeof title === 'string')) &&
     typeof value.timezone === 'string' && Array.isArray(value.filters) &&
@@ -868,7 +884,7 @@ export function displayFor(kind: ChartKind, display: PanelDisplay): PanelDisplay
   if (slots.bins && display.bins) out.bins = display.bins
   if (slots.values && display.showValues) out.showValues = true
   if (display.header && (display.header.fill || display.header.text)) out.header = display.header
-  if (slots.compare && display.compare && display.compare.timeField && display.compare.kinds.length > 0) {
+  if (slots.compare && display.compare && display.compare.timeField && display.compare.kinds.length > 0 && display.compare.metrics.length > 0) {
     out.compare = display.compare
   }
   return out

@@ -5,10 +5,10 @@ import type { MessageKey } from '@console/i18n'
 import type { DatasetAnswer, DatasetShape, PanelCompareAnswer, PanelTone } from '@console/types'
 import type { ChartPanel, ChartViz, PanelFormat } from '../model/spec'
 import { calendarGrain } from '../model/field'
-import { categoryLabels, change, figure, formatFor, pointsText } from '../model/format'
+import { categoryLabels, figure, formatFor } from '../model/format'
 import { tableHeadProps } from '../model/header'
 import { lookColumn, ruleFor, type CellLook } from '../model/conditional'
-import { changesAt, compareActive, comparedColumns, pointsScale, type Change } from '../model/compare'
+import { changeArrow, changesAt, changeText, compareActive, comparedColumns, comparisonName, pointsScale, type Change } from '../model/compare'
 import { columnSums, numericColumns, shareOf, totalsOf } from '../model/totals'
 
 // A table is the one thing here that can be longer than a conversation should be: a page at a time,
@@ -19,11 +19,6 @@ const TABLE_ROWS = 50
 // arrived in is the one the statement asked for. So the third click puts that order back rather than
 // leaving a sort nobody asked for on top of it.
 type Sort = { column: number; descending: boolean } | null
-
-export const KIND_TEXT: Record<Change['kind'], MessageKey> = {
-  yoy: 'dashboards.compareYoY',
-  previous: 'dashboards.comparePrevious',
-}
 
 export const TOTALS_TEXT: Record<'sum' | 'avg' | 'count', MessageKey> = {
   sum: 'dashboards.totalsSum',
@@ -178,7 +173,8 @@ export function Table({
     if (slot.type === 'change') {
       return (
         <th key={`c${at}`} scope="col" data-num="" data-metric={headers[slot.column] ?? answer.columns[slot.column]}>
-          {t(KIND_TEXT[slot.kind])}
+          {comparisonName(slot.kind, comparing?.offset, t)}
+          {comparing?.display === 'baseline' ? ` · ${t('dashboards.compareBaseline')}` : null}
         </th>
       )
     }
@@ -236,13 +232,14 @@ export function Table({
                 {withRowIndex ? <th className="wb-chart-index" scope="row">{start + rowAt + 1}</th> : null}
                 {slots.map((slot, at) => {
                   if (slot.type === 'change' && compare && comparing) {
-                    const scale = pointsScale(formatFor(answer.columns[slot.column], { viz, format }))
+                    const fieldFormat = formatFor(answer.columns[slot.column], { viz, format })
+                    const scale = pointsScale(fieldFormat)
                     const one = changesAt(compare, comparing, row, slot.column, scale).find(
                       (two) => two.kind === slot.kind,
                     )
                     return (
                       <td key={at} data-num="">
-                        <ChangeText one={one} locale={reading} blank="—" />
+                        <ChangeText one={one} locale={reading} blank="—" format={fieldFormat} />
                       </td>
                     )
                   }
@@ -460,22 +457,23 @@ export function ConditionIcon({
 }
 
 /** A change written as a reader reads one: an arrow for which way, a percentage for how much. */
-export function ChangeText({ one, locale, blank }: { one?: Change; locale: string; blank: string }) {
-  const amount = one ? (one.points !== undefined ? one.points : one.ratio) : null
-  if (!one || amount === null || amount === undefined) {
+export function ChangeText({ one, locale, blank, format }: { one?: Change; locale: string; blank: string; format?: PanelFormat }) {
+  const { t } = useI18n()
+  const text = one && changeText(one, locale, format)
+  if (!one || text === undefined) {
+    const reason = t(one?.baseline === 0 ? 'dashboards.compareZero' : 'dashboards.compareNoMatch')
     return (
-      <span className="wb-change" data-tone="none">
+      <span className="wb-change" data-tone="none" title={reason} aria-label={reason}>
         {blank}
       </span>
     )
   }
-  const arrow = one.direction === 'up' ? '\u25B2' : one.direction === 'down' ? '\u25BC' : '\u2013'
+  const arrow = changeArrow(one)
+  const baseline = one.baseline !== null ? t('dashboards.compareBaseline') + ' · ' + figure(one.baseline, { ...format, zero: undefined }, locale) : undefined
   return (
-    <span className="wb-change" data-tone={one.tone}>
-      <span className="wb-change-arrow" aria-hidden="true">
-        {arrow}
-      </span>
-      {one.points !== undefined ? pointsText(amount, locale) : change(amount, locale)}
+    <span className="wb-change" data-tone={one.tone} title={baseline}>
+      {arrow ? <span className="wb-change-arrow" role="img" aria-label={one.direction === 'up' ? '+' : one.direction === 'down' ? '−' : '='}>{arrow}</span> : null}
+      {text}
     </span>
   )
 }

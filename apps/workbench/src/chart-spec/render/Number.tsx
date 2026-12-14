@@ -1,8 +1,8 @@
 import { useI18n } from '@console/i18n'
 import { figure } from '../model/format'
 import type { PanelFormat } from '../model/spec'
-import type { Change } from '../model/compare'
-import { ChangeText, KIND_TEXT } from './Table'
+import { comparisonName, type Change } from '../model/compare'
+import { ChangeText } from './Table'
 
 // A number is one cell, and that is all it is: anything longer is a table wearing a number's
 // name, and the caller decides that, not this. The caption is the column the answer came back
@@ -48,8 +48,9 @@ export function Number({
                   ·
                 </span>
               ) : null}
-              <span className="wb-chart-number-kind">{t(KIND_TEXT[one.kind])}</span>
-              <ChangeText one={one} locale={reading} blank="—" />
+              <span className="wb-chart-number-kind">{comparisonName(one.kind, one.offset, t)}
+                {one.display === 'baseline' ? ` · ${t('dashboards.compareBaseline')}` : null}</span>
+              <ChangeText one={one} locale={reading} blank="—" format={format} />
             </span>
           ))}
         </span>

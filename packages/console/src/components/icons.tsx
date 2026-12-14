@@ -281,6 +281,13 @@ export const TableIcon = (props: IconProps) => (
   </Svg>
 )
 
+export const CalendarIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <rect x="3" y="5" width="18" height="16" rx="2" />
+    <path d="M7 3v4M17 3v4M3 10h18" />
+  </Svg>
+)
+
 export const CheckIcon = (props: IconProps) => (
   <Svg {...props}>
     <path d="M5 12.5l4.5 4.5L19 7" />

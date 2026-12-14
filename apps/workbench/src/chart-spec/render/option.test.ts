@@ -74,7 +74,7 @@ it('hides categories across bars, earlier periods and tooltip changes without mo
   const drawn: Drawn = { shape: 'cartesian', categoryLegend: true, showValues: true, labels: ['East', 'West', 'East', ''],
     series: [
       { type: 'bar', axis: 'left', name: 'Sales', values: [30, 21, 15, null], changes: [['+50%'], ['+5%'], ['-25%'], []] },
-      { type: 'line', axis: 'left', name: 'Earlier', values: [20, 20, 20, 12] },
+      { type: 'line', axis: 'left', name: 'Earlier', prior: { index: 0, kind: 'previous' }, values: [20, 20, 20, 12] },
     ],
   }
   const palette = chartPalette()

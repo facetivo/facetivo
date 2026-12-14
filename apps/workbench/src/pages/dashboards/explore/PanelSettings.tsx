@@ -5,8 +5,8 @@
 // nothing in this column carries a sentence explaining it.
 
 import { useState, type ReactNode } from 'react'
-import { Button, Drawer, Field, Input, Select, Toggle } from '@console/components/ui'
-import { ChevronRightIcon, CloseIcon, PlusIcon } from '@console/components/icons'
+import { Button, Drawer, Field, InfoTip, Input, Select, Toggle } from '@console/components/ui'
+import { CalendarIcon, ChevronRightIcon, CloseIcon, PlusIcon } from '@console/components/icons'
 import type { MessageKey } from '@console/i18n'
 import type { Locale } from '@console/i18n/locales'
 import type {
@@ -14,6 +14,8 @@ import type {
   ConditionalIcon,
   ConditionalIconRule,
   PanelCompare,
+  PanelFilter,
+  QueryFilter,
   PanelConditional,
   PanelFieldFormat,
   PanelHeaderStyle,
@@ -23,6 +25,8 @@ import type {
   PanelTotals,
 } from '@console/types'
 import type { ChartKind } from '../../../chart-spec/model/spec'
+import { GRAINS } from '../../../chart-spec/model/field'
+import { comparisonName, offsetUnits } from '../../../chart-spec/model/compare'
 import { HEADER_FILLS, HEADER_INKS } from '../../../chart-spec/model/header'
 import type { Localized } from '../../../chart-spec/model/text'
 import { displaySlots, type PanelDisplay } from '../model/dashboard'
@@ -44,11 +48,20 @@ export function Seg<V extends string>({
 }) {
   return (
     <div className="wb-seg" role="radiogroup" aria-label={label}>
-      {options.map((one) => (
+      {options.map((one, index) => (
         <button
           key={one.value}
           type="button"
           role="radio"
+          tabIndex={one.value === value ? 0 : -1}
+          onKeyDown={(event) => {
+            const step = ['ArrowLeft', 'ArrowUp'].includes(event.key) ? -1 : ['ArrowRight', 'ArrowDown'].includes(event.key) ? 1 : 0
+            if (!step) return
+            event.preventDefault()
+            const next = (index + step + options.length) % options.length
+            event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus()
+            onChange(options[next].value)
+          }}
           aria-checked={one.value === value}
           data-on={one.value === value ? '' : undefined}
           onClick={() => onChange(one.value)}
@@ -75,11 +88,11 @@ function Row({ name, children }: { name: string; children: ReactNode }) {
 }
 
 /** A titled group of settings. */
-export function Group({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
+export function Group({ title, children, action, help }: { title: string; children: ReactNode; action?: ReactNode; help?: string }) {
   return (
     <section className="wb-set-group">
       <header className="wb-set-group-head">
-        <h3>{title}</h3>
+        <h3 className="heading-with-info">{title}{help ? <InfoTip label={title}>{help}</InfoTip> : null}</h3>
         {action}
       </header>
       {children}
@@ -450,127 +463,153 @@ const GOOD: { value: CompareGood | 'off'; key: MessageKey }[] = [
   { value: 'off', key: 'dashboards.goodOff' },
 ]
 
-const GRAINS: { value: string; key: MessageKey }[] = [
-  { value: 'hour', key: 'dashboards.grainHour' },
-  { value: 'day', key: 'dashboards.grainDay' },
-  { value: 'week', key: 'dashboards.grainWeek' },
-  { value: 'month', key: 'dashboards.grainMonth' },
-  { value: 'quarter', key: 'dashboards.grainQuarter' },
-  { value: 'year', key: 'dashboards.grainYear' },
-]
+/** Commit one change on blur or Enter so typing 12 periods does not also request one period. */
+function PeriodCount({ count, label, hint, onChange }: {
+  count: number
+  label: string
+  hint: string
+  onChange: (count: number) => void
+}) {
+  const [text, setText] = useState(String(count))
+  const valid = /^[1-9]\d?$|^100$/.test(text)
+  return <Input className="wb-compare-count" aria-label={label} title={hint} type="number" min={1} max={100}
+    step={1} inputMode="numeric" value={text} invalid={!valid}
+    onChange={(event) => setText(event.target.value)}
+    onBlur={() => {
+      if (valid && Number(text) !== count) onChange(Number(text))
+      else setText(String(count))
+    }}
+    onKeyDown={(event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault()
+        if (valid) event.currentTarget.blur()
+        else event.currentTarget.reportValidity()
+      }
+      if (event.key === 'Escape') {
+        event.stopPropagation()
+        setText(String(count))
+      }
+    }} />
+}
 
-/**
- * Year on year and period on period. The comparison is computed from the panel's own question over
- * the earlier period, so all an author chooses is the time column, which comparisons, and which way
- * is good news for each number.
- */
-export function CompareSection({
-  compare,
-  times,
-  metrics,
-  grain,
-  onChange,
-  t,
-}: {
+/** A time comparison changes the reading period. Formatting and direction are local display choices. */
+export function CompareSection({ compare, times, metrics, filters, groupFilters, canShowLines, editRange, onChange, t }: {
   compare?: PanelCompare
-  /** The columns a period can be read on. Empty is a panel nothing can be compared on. */
-  times: { value: string; text: string }[]
+  times: { value: string; text: string; grain?: string }[]
   metrics: { key: string; text: string }[]
-  /** Whether the bucket size has to be said: a statement does not declare its time column. */
-  grain: boolean
+  filters: PanelFilter[]
+  groupFilters: QueryFilter[]
+  canShowLines: boolean
+  editRange: (field: string, at: number) => void
   onChange: (next: PanelCompare | undefined) => void
   t: T
 }) {
-  const timeField = compare?.timeField ?? ''
+  const timeField = compare?.timeField || times.find((one) => one.grain)?.value ||
+    times.find((one) => filters.some((filter) => filter.field === one.value))?.value || times[0].value
+  const time = times.find((one) => one.value === timeField)
   const kinds = compare?.kinds ?? []
-  const write = (next: Partial<PanelCompare>) => {
-    const merged: PanelCompare = {
-      timeField: next.timeField ?? timeField ?? times[0]?.value ?? '',
-      kinds: next.kinds ?? kinds,
-      metrics: next.metrics ?? compare?.metrics ?? metrics.map((one) => ({ key: one.key, good: 'up' as const })),
-      ...(grain ? { grain: next.grain ?? compare?.grain ?? 'day' } : {}),
-    }
-    if (!merged.timeField) merged.timeField = times[0]?.value ?? ''
-    onChange(merged.kinds.length > 0 ? merged : merged.timeField ? { ...merged, kinds: [] } : undefined)
+  const write = (next: Partial<PanelCompare>) => onChange({
+    timeField, kinds, metrics: metrics.map((one) => ({ key: one.key, good: 'up' })),
+    ...compare, ...next,
+  })
+  const activeMetrics = compare?.metrics.filter((item) => metrics.some(({ key }) => item.key === key)) ??
+    metrics.map((one) => ({ key: one.key, good: 'up' as const }))
+  const setGood = (key: string, good: CompareGood | 'off') => {
+    const selected = activeMetrics.filter((one) => one.key !== key)
+    if (good !== 'off') selected.push({ key, good })
+    write({ metrics: selected })
   }
-  const toggleKind = (kind: 'yoy' | 'previous', on: boolean) =>
-    write({ kinds: on ? [...kinds.filter((one) => one !== kind), kind].sort().reverse() as PanelCompare['kinds'] : kinds.filter((one) => one !== kind) })
-  const goodOf = (key: string): CompareGood | 'off' => {
-    if (!compare) return 'up'
-    const found = compare.metrics.find((one) => one.key === key)
-    return found ? found.good : 'off'
-  }
-  const setGood = (key: string, value: CompareGood | 'off') => {
-    const current = compare?.metrics ?? metrics.map((one) => ({ key: one.key, good: 'up' as const }))
-    const rest = current.filter((one) => one.key !== key)
-    write({
-      metrics:
-        value === 'off'
-          ? rest
-          : metrics
-              .map((one) => one.key)
-              .filter((one) => one === key || rest.some((two) => two.key === one))
-              .map((one) => (one === key ? { key, good: value } : rest.find((two) => two.key === one)!)),
-    })
-  }
-  return (
-    <Group title={t('dashboards.compare')}>
-      <div className="wb-set-stack">
-        <Row name={t('dashboards.compareTime')}>
-          <Select
-            value={timeField}
-            aria-label={t('dashboards.compareTime')}
-            onChange={(event) => write({ timeField: event.target.value })}
-          >
-            {timeField === '' ? <option value="">—</option> : null}
-            {times.map((one) => (
-              <option key={one.value} value={one.value}>
-                {one.text}
-              </option>
-            ))}
+  const options = offsetUnits(time?.grain)
+  const offset = compare?.offset
+  const validOffset = !offset || options.includes(offset.unit)
+  const at = filters.findIndex((one) => one.field === timeField && ['range', 'last', 'gte', 'gt', 'eq'].includes(one.op))
+  const groupBound = groupFilters.some((one) => one.field === timeField && ['gte', 'gt', 'eq'].includes(one.op))
+  const hasStart = groupBound || at >= 0 && Boolean(filters[at].values[0])
+  const display = compare?.display ?? 'auto'
+  const periodLabel = time?.grain ? 'dashboards.comparePreviousBucket' : 'dashboards.compareWindow'
+
+  return <>
+    <Group title={t('dashboards.comparePeriods')} help={t(kinds.includes('yoy') && time?.grain === 'week'
+      ? 'dashboards.compareWeekHint' : kinds.includes('previous') && !offset ? 'dashboards.compareHow' : 'dashboards.compareEnableHint')}
+      action={kinds.length ? <Button type="button" size="sm" variant="ghost" icon={<CloseIcon size={15} />}
+        iconLabel={t('dashboards.compareClear')} onClick={() => onChange(undefined)} /> : null}>
+      <Field label={t('dashboards.compareTime')}>
+        <div className="wb-compare-time">
+        <Select aria-label={t('dashboards.compareTime')} value={timeField} onChange={(event) => write({ timeField: event.target.value, offset: undefined })}>
+          {!time ? <option disabled value={timeField}>{timeField}</option> : null}
+          {times.map((one) => <option key={one.value} value={one.value}>{one.text}</option>)}
+        </Select>
+        {time ? <Button size="sm" type="button" variant="ghost" icon={<CalendarIcon size={16} />}
+          iconLabel={t(at < 0 ? 'dashboards.compareAddRange' : 'dashboards.compareEditRange')}
+          onClick={() => editRange(timeField, at)} /> : null}
+        </div>
+      </Field>
+      {!time ? <p className="field-error">{t('dashboards.compareNoTime')}</p>
+        : <>
+          {groupBound ? <span className="field-hint">{t('dashboards.compareGroup')}</span> : null}
+          {!hasStart ? <span className="field-hint">{t('dashboards.compareNoRange')}</span> : null}
+        </>}
+      {(['yoy', 'previous'] as const).map((kind) => {
+        const label = t(kind === 'yoy' ? 'dashboards.compareYoY' : 'dashboards.comparePrevious')
+        return <Row key={kind} name={label}>
+          <Switch label={label} on={kinds.includes(kind)} onChange={(on) => write({
+            kinds: (['yoy', 'previous'] as const).filter((item) => item === kind ? on : kinds.includes(item)),
+            metrics: activeMetrics.length ? activeMetrics : metrics.map(({ key }) => ({ key, good: 'up' })),
+          })} />
+        </Row>
+      })}
+      {kinds.includes('previous') ? <>
+        <Field label={t('dashboards.compareOffset')}>
+          <Select value={offset?.unit ?? ''} onChange={(event) => {
+            const unit = options.find((one) => one === event.target.value)
+            write({ offset: unit ? { unit, count: offset?.count ?? 1 } : undefined })
+          }}>
+            <option value="">{t('dashboards.compareDefault')} · {t(periodLabel)}</option>
+            {!validOffset && offset ? <option value={offset.unit} disabled>{t(GRAINS[offset.unit])}</option> : null}
+            {options.map((unit) => <option key={unit} value={unit}>{t(GRAINS[unit])}</option>)}
           </Select>
-        </Row>
-        {grain ? (
-          <Row name={t('dashboards.compareGrain')}>
-            <Select
-              value={compare?.grain ?? 'day'}
-              aria-label={t('dashboards.compareGrain')}
-              onChange={(event) => write({ grain: event.target.value })}
-            >
-              {GRAINS.map((one) => (
-                <option key={one.value} value={one.value}>
-                  {t(one.key)}
-                </option>
-              ))}
-            </Select>
-          </Row>
-        ) : null}
-        <Row name={t('dashboards.compareYoY')}>
-          <Switch on={kinds.includes('yoy')} onChange={(on) => toggleKind('yoy', on)} label={t('dashboards.compareYoY')} />
-        </Row>
-        <Row name={t('dashboards.comparePrevious')}>
-          <Switch on={kinds.includes('previous')} onChange={(on) => toggleKind('previous', on)} label={t('dashboards.comparePrevious')} />
-        </Row>
-        {kinds.length > 0
-          ? metrics.map((one) => (
-              <Row key={one.key} name={one.text}>
-                <Select
-                  aria-label={t('dashboards.compareGood')}
-                  value={goodOf(one.key)}
-                  onChange={(event) => setGood(one.key, event.target.value as CompareGood | 'off')}
-                >
-                  {GOOD.map((two) => (
-                    <option key={two.value} value={two.value}>
-                      {t(two.key)}
-                    </option>
-                  ))}
-                </Select>
-              </Row>
-            ))
-          : null}
-      </div>
+        </Field>
+        {offset && validOffset ? <Row name={t('dashboards.compareCount')}>
+          <PeriodCount key={offset.unit + offset.count} label={t('dashboards.compareCount')} count={offset.count}
+            hint={comparisonName('previous', offset, t)} onChange={(count) => write({ offset: { ...offset, count } })} />
+        </Row> : null}
+        {!validOffset ? <p className="field-error" role="alert">{t('dashboards.compareInvalid')}</p> : null}
+      </> : null}
     </Group>
-  )
+    {kinds.length ? <>
+      <Group title={t('dashboards.comparePresentation')} help={[
+        t('dashboards.compareDisplayHint'), canShowLines && t('dashboards.compareLinesHint'),
+      ].filter(Boolean).join(' ')}>
+        <Select aria-label={t('dashboards.comparePresentation')} value={display}
+          onChange={(event) => write({ display: event.target.value as PanelCompare['display'] })}>
+          <option value="auto">{t('dashboards.compareAuto')}</option>
+          <option value="relative">{t('dashboards.compareRelative')}</option>
+          <option value="difference">{t('dashboards.compareDifference')}</option>
+          <option value="baseline">{t('dashboards.compareBaseline')}</option>
+        </Select>
+        {display !== 'baseline' ? <Row name={t('dashboards.comparePrecision')}>
+          <Select aria-label={t('dashboards.comparePrecision')} value={compare?.decimals ?? ''}
+            onChange={(event) => write({ decimals: event.target.value ? Number(event.target.value) : undefined })}>
+            <option value="">{t('dashboards.compareDefault')}</option>
+            {[0, 1, 2, 3, 4].map((n) => <option key={n} value={n}>{n}</option>)}
+          </Select>
+        </Row> : null}
+        {canShowLines ? <Row name={t('dashboards.compareLines')}>
+          <Switch label={t('dashboards.compareLines')} on={Boolean(compare?.showLines)} onChange={(showLines) => write({ showLines })} />
+        </Row> : null}
+      </Group>
+      <Group title={t('dashboards.compareMetricSettings')}>
+        {metrics.map((one) => <Row key={one.key} name={one.text}>
+          <Select aria-label={t('dashboards.compareMetricDirection', { name: one.text })}
+            value={activeMetrics.find((item) => item.key === one.key)?.good ?? 'off'}
+            onChange={(event) => setGood(one.key, event.target.value as CompareGood | 'off')}>
+            {GOOD.map((two) => <option key={two.value} value={two.value}>{t(two.key)}</option>)}
+          </Select>
+        </Row>)}
+        {!activeMetrics.length ? <p className="field-error" role="alert">{t('dashboards.compareNoMetric')}</p> : null}
+      </Group>
+    </> : null}
+  </>
 }
 
 const ICONS: ConditionalIcon[] = ['up', 'down', 'flat', 'warn', 'ok']

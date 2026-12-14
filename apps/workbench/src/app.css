@@ -6927,6 +6927,31 @@
   color: rgb(var(--text-secondary));
 }
 
+.wb-compare-message,
+.wb-compare-periods {
+  flex-shrink: 0;
+  margin: 0;
+  padding: 0.25rem 0.625rem;
+  font-size: 0.75rem;
+  color: rgb(var(--text-secondary));
+  overflow-wrap: anywhere;
+}
+
+.wb-compare-periods {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.875rem;
+  font-variant-numeric: tabular-nums;
+  border-block: 1px solid rgb(var(--border-light));
+  margin-bottom: 0.5rem;
+}
+
+.wb-compare-periods strong {
+  margin-inline-end: 0.375rem;
+  font-weight: 500;
+  color: rgb(var(--text-primary));
+}
+
 .wb-chart-number-compare {
   display: flex;
   flex-wrap: wrap;

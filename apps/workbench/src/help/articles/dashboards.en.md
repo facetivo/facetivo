@@ -15,17 +15,19 @@ In a team workspace open to everyone, any signed-in user can create dashboards, 
 1. Add a **Data panel** and select a queryable dataset. For this example, use a shipment dataset with `channel` published as a dimension. Each data panel uses one published dataset.
 2. In the left fields pane, open the dimensions category. Use the plus next to `channel` or drag it into the rows area. Add **Row count** from the aggregatable category or a published shipment-count Measure to the number area. For monetary totals, use a published Measure or select an aggregation on a field published as aggregatable.
 3. In the right **Chart** tab, choose a bar chart and check the preview. Try changing the grouping or ordering if it obscures the comparison. **Style** controls visual details. To add distinct series, use **Split by dimension** and choose another published dimension with a manageable number of values.
-4. Name the panel «Shipments by channel» and select **Apply to dashboard**. Use **Arrange layout** on the board to position or resize it. To add another card with its own query, use **Add to dashboard** again.
+4. Name the panel “Shipments by channel” and select **Apply to draft**. To build a similar chart, duplicate the panel from its header and change the measure in the copy.
 
 Open a field's details to read its type and allowed uses. Use its plus button or drag it into the panel to add it. Use the remove control on the selected field to take it out. Dataset rules determine whether a nested field can be used. Preview totals after expanding arrays because each element can contribute a row to the calculation.
 
-## Arrange panels
+## Arrange panels and compare periods
 
 Drag the header to move a panel or its lower right corner to resize it. On a narrow canvas, choose **Arrange layout** first. With a card focused, use arrow keys to move it, Shift and an arrow key to resize it, or Shift + End for full width. Cards fill gaps within their own group. A wide card moves up when all its columns have room. Undoing a removal restores the previous layout.
 
+Choose a time range, then open **Compare** in the chart editor. Compare with the same period last year, a previous period, or both. Set a lookback such as four weeks when the time grain allows it. For each measure, choose how to show the change or baseline and which direction counts as improvement. When comparison lines are visible, click their legend entries to hide or restore them.
+
 ## Save, share, and work with an Agent
 
-**Apply to dashboard** keeps a panel in the board you're editing. Select **Save draft** to let collaborators continue your work. Select **Publish** to update the published version. Opening a published board shows that version first. Collaborators can open its shared draft to continue editing.
+**Apply to draft** keeps a panel in the board you're editing. Select **Save draft** to let collaborators continue your work. Select **Publish** to update the published version. Opening a published board shows that version first. Collaborators can open its shared draft to continue editing.
 
 If your Agent has dashboard tools, ask for a specific layout and data source, then open the result in **Artifacts**. The Dashboards page and conversation use the same saved draft. Save your own changes before asking the Agent to extend them. Review the fields, filters, and results before publishing, then share the published address with people who have access to the data.
 

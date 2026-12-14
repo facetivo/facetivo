@@ -584,7 +584,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
   const [fieldSection, setFieldSection] = useState<{ dataset: string; query: string; kind: FieldGroup | null }>()
   const [branches, setBranches] = useState<{ scope: string; open: Record<string, boolean> }>({ scope: '', open: {} })
 
-  const [tab, setTab] = useState<'chart' | 'content' | 'style'>('chart')
+  const [tab, setTab] = useState<'chart' | 'content' | 'compare' | 'style'>('chart')
 
   const [dragging, setDragging] = useState<
     { name: string; kind: 'dimension' | 'measure' | 'filterable' } | { kind: 'definitionFilter'; definition: DatasetDefinitionMetadata } | null>(
@@ -772,7 +772,6 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
     [form, originalForm, editing?.viz])
   const ready = form !== null && formReady(form)
   const styled = form !== null && hasStyle(form.kind)
-  const shownTab = tab === 'style' && !styled ? 'chart' : tab
   const keysOfAnswer = useMemo(() => question?.select.map(({ key }) => key) ?? [], [question])
   const declaredLabels = useMemo(() => fieldLabelsOf(shape, question), [shape, question])
   const displayLabels = useMemo(() => fieldLabelsOf(shape, question, { semantic: true }), [shape, question])
@@ -823,8 +822,14 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
     return !grouped && fieldOf(fieldPathOf(entry.expr) ?? '')?.type === 'number'
   }
   const numericKeys = keysOfAnswer.filter(isNumeric)
-  const compareTimes = filterableColumns.filter((one) => one.time && !arrayParents(one.name).length)
-    .map((one) => ({ value: one.name, text: fieldLabel(one.name) }))
+  const grouped = question?.group?.map((index) => dimensionFieldOf(question.select[index - 1]?.expr)) ?? []
+  const compareTimes = filterableColumns.filter((one) => one.time && one.type !== 'time' && !arrayParents(one.name).length)
+    .map((one) => {
+      const bucket = grouped.find((field) => field?.path === one.name)
+      return { value: one.name, text: fieldLabel(one.name), grain: bucket && (bucket.grain || 'day') }
+    })
+  const canCompare = form && displaySlots(form.kind).compare && compareTimes.length > 0 && numericKeys.length > 0
+  const shownTab = (tab === 'style' && !styled || tab === 'compare' && !canCompare) ? 'chart' : tab
   const patchDisplay = (next: Partial<PanelForm['display']>) =>
     setForm((current) => (current ? { ...current, display: { ...current.display, ...next } } : current))
 
@@ -1640,6 +1645,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
               [
                 ['chart', 'dashboards.tabChart'],
                 ['content', 'dashboards.tabContent'],
+                ...canCompare ? [['compare', 'dashboards.compareTab'] as const] : [],
                 ['style', 'dashboards.tabStyle'],
               ] as const
             ).map(([value, key]) => (
@@ -1653,7 +1659,11 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
                 tabIndex={shownTab === value ? 0 : -1}
                 className={shownTab === value ? 'tab tab-active' : 'tab'}
                 disabled={value === 'style' && !styled}
-                onClick={() => setTab(value)}
+                onClick={(event) => {
+                  setTab(value)
+                  const settings = event.currentTarget.closest('aside')?.querySelector('#wb-explore-config-panel')
+                  if (settings) settings.scrollTop = 0
+                }}
               >
                 {t(key)}
               </button>
@@ -1825,17 +1835,6 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
                 t={t}
               />
 
-              {displaySlots(form.kind).compare && compareTimes.length > 0 && numericKeys.length > 0 ? (
-                <CompareSection
-                  compare={form.display.compare}
-                  times={compareTimes}
-                  metrics={numericKeys.map((key) => ({ key, text: outputName(key) }))}
-                  grain={false}
-                  onChange={(compare) => patchDisplay({ compare })}
-                  t={t}
-                />
-              ) : null}
-
               {!section ? <Field label={t('dashboards.timezone')}>
                 <Select value={form.timezone} onChange={(event) => patch({ timezone: event.target.value })}>
                   <option value="">{t('dashboards.timezoneColumn')}</option>
@@ -1850,6 +1849,13 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
               </Field> : null}
 
             </>
+          ) : shownTab === 'compare' ? (
+            <CompareSection compare={form.display.compare} times={compareTimes}
+              metrics={numericKeys.map((key) => ({ key, text: outputName(key) }))}
+              canShowLines={!viz?.split && ['bar', 'area', 'line'].includes(form.kind)}
+              filters={form.filters} groupFilters={previewFilters}
+              editRange={(field, at) => at < 0 ? addCondition(field, null) : setEditingCondition({ filter: form.filters[at], at })}
+              onChange={(compare) => patchDisplay({ compare })} t={t} />
           ) : (
             <StyleSection
               kind={form.kind}
