@@ -7,20 +7,21 @@ import { languageValue, LocalizedTextField, trimLocalizedValue } from '@console/
 import { useI18n } from '@console/i18n'
 import { ApiError, workbenchApi as api } from '@console/lib/api'
 import { useContentLanguage } from '@console/state/contentLanguage'
-import type { DatasetDefinition } from '@console/types'
+import type { DatasetDefinition, WorkbenchDataset } from '@console/types'
+import { ExpressionBuilder, type Formula } from '@console/components/dataset/editor/ExpressionBuilder'
 import { DatasetFieldEmpty, DatasetFieldEntry, DatasetFieldProperties } from '@console/components/dataset/fields/DatasetFieldTree'
-import { definitionKindLabel, fieldDisplayName } from '@console/components/dataset/fields/fieldMetadata'
+import { columnFromShape, definitionKindLabel, fieldDisplayName, measureFromShape } from '@console/components/dataset/fields/fieldMetadata'
 import { ConfigurationDrawer } from '../../components/ConfigurationDrawer'
 import { PanelSearch } from '../shell/Pane'
 
 const newDefinition: DatasetDefinition = { name: '', kind: 'metric', description: '', expression: '', version: 0 }
 
-export function DatasetDefinitions({ home, dataset, defaultLocale, canEdit }: {
+export function DatasetDefinitions({ home, source, canEdit }: {
   home: string
-  dataset: string
-  defaultLocale: string
+  source: WorkbenchDataset
   canEdit: boolean
 }) {
+  const { id: dataset, defaultLocale } = source
   const { t, errorText, fieldText, locale } = useI18n()
   const platformLocale = useContentLanguage()
   const client = useQueryClient()
@@ -28,13 +29,18 @@ export function DatasetDefinitions({ home, dataset, defaultLocale, canEdit }: {
   const listing = useQuery({ queryKey: key, queryFn: () => api.datasetDefinitions(home, dataset) })
   const [search, setSearch] = useState('')
   const [selectedName, setSelectedName] = useState<string>()
-  const [editor, setEditor] = useState<{ original: DatasetDefinition; draft: DatasetDefinition }>()
+  const [editor, setEditor] = useState<{ original: DatasetDefinition; draft: DatasetDefinition; generated?: Formula }>()
   const [retiring, setRetiring] = useState<DatasetDefinition>()
   const [reloading, setReloading] = useState(false)
   const newButton = useRef<HTMLButtonElement>(null)
   const searchInput = useRef<HTMLInputElement>(null)
   const id = useId()
   const draft = editor?.draft
+  const shape = useQuery({
+    queryKey: ['dataset-shape', home, source.slug, 'metadata'],
+    queryFn: () => api.datasetShape(source.slug, { group: home, expressions: true }),
+    enabled: Boolean(canEdit && draft),
+  })
   const definitions = listing.data?.items ?? []
   const selected = definitions.find((definition) => definition.name === selectedName)
   const displayName = (definition: DatasetDefinition) => fieldDisplayName(definition, defaultLocale, locale)
@@ -94,6 +100,17 @@ export function DatasetDefinitions({ home, dataset, defaultLocale, canEdit }: {
     if (!conflict || !draft?.version) save.reset()
     setEditor((current) => current && { ...current, draft: { ...current.draft, ...patch } })
   }
+  const generate = (formula: Formula) => {
+    if (!editor) return
+    save.reset()
+    const { draft, generated } = editor
+    const autoName = !draft.version && (!draft.name.trim() || draft.name === generated?.name)
+    const autoLabels = !labels || (!draft.version && JSON.stringify(draft.labels) === JSON.stringify(generated?.labels))
+    setEditor({ ...editor, generated: formula, draft: {
+      ...draft, expression: formula.expression,
+      ...(autoName ? { name: formula.name } : {}), ...(autoLabels ? { labels: formula.labels } : {}),
+    } })
+  }
   const reload = async () => {
     setReloading(true)
     try {
@@ -124,6 +141,7 @@ export function DatasetDefinitions({ home, dataset, defaultLocale, canEdit }: {
         icon={<PlusIcon size={16} />} onClick={() => openEditor(newDefinition)} /> : null}
     </div>
     <div className="wb-dataset-inspector-scroll">
+      <p className="field-hint">{t('datasets.localScope')}</p>
       {listing.isPending ? <div className="wb-dataset-notice" role="status"><Spinner /></div> : null}
       {listing.isError ? <div className="wb-dataset-notice" role="alert"><p className="field-error">{errorText(listing.error)}</p>
         <Button size="sm" onClick={() => void listing.refetch()}>{t('common.retry')}</Button></div> : null}
@@ -150,15 +168,16 @@ export function DatasetDefinitions({ home, dataset, defaultLocale, canEdit }: {
         </Button>
       </> : undefined}>
       {draft ? <>
-        <LocalizedTextField key={draft.name && draft.version ? draft.name : 'new'} tabs label={t('datasets.displayName')}
+        <LocalizedTextField key={draft.name && draft.version ? draft.name : 'new'} tabs label={t('datasets.displayName')} inputRef={focusInput}
           value={draft.labels} maxLength={80} onChange={(value) => set({ labels: typeof value === 'object' ? value : undefined })} />
         {fields.labels ? <p role="alert" className="field-error">{fields.labels}</p> : null}
         <div className="wb-definition-form-row">
           <Field label={t('datasets.dataDefinitionKey')} help={draft.version || invalidName ? undefined : t('datasets.dataDefinitionKeyHint')}
+            required validation={!draft.name.trim() ? t('validation.required') : undefined}
             error={conflict && !draft.version ? t('datasets.dataDefinitionTaken') : fields.name || (invalidName ? t('datasets.dataDefinitionKeyHint') : undefined)}
             htmlFor={id + '-name'}>
-            <Input id={id + '-name'} ref={focusInput} value={draft.name} placeholder="net_revenue" maxLength={64}
-              className="mono" required pattern="[a-z_][a-z0-9_]*" readOnly={Boolean(draft.version)}
+            <Input id={id + '-name'} value={draft.name} placeholder={draft.kind === 'filter' ? 'paid_orders' : 'net_revenue'} maxLength={64}
+              className="mono" pattern="[a-z_][a-z0-9_]*" readOnly={Boolean(draft.version)}
               disabled={save.isPending || reloading} onChange={(event) => set({ name: event.target.value })} />
           </Field>
           <Field label={t('sql.fieldKind')} error={fields.kind}>
@@ -168,6 +187,11 @@ export function DatasetDefinitions({ home, dataset, defaultLocale, canEdit }: {
             </Select>
           </Field>
         </div>
+        {shape.data ? <ExpressionBuilder key={draft.kind} kind={draft.kind} columns={shape.data.dataset.columns.map(columnFromShape)}
+          measures={shape.data.dataset.measures.map(measureFromShape)} local={source.kind === 'table'}
+          defaultLocale={defaultLocale} functions={shape.data.sqlFunctions}
+          occupied={definitions.map((one) => one.name)} disabled={save.isPending || reloading || Boolean(conflict && draft.version)}
+          expression={draft.expression} onApply={generate} /> : null}
         <Field htmlFor={id + '-expression'} label={t('datasets.columnExpression')}
           help={t('datasets.dataDefinitionExpressionHint')} error={fields.expression} required
           validation={!draft.expression.trim() ? t('validation.required') : undefined}>

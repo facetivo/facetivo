@@ -2338,6 +2338,7 @@ export const zh: Record<MessageKey, string> = {
   'datasets.formulaPositive': '大于零',
   'datasets.formulaNonempty': '非空文本',
   'datasets.globalScope': '保存后，能查询此数据集的空间可通过名称复用这些指标。',
+  'datasets.localScope': '口径仅在当前空间内可用。看板、SQL 和文档可通过 @名称 引用。',
   'datasets.dataDefinitionFilter': '筛选',
   'datasets.dataDefinitionNew': '新建口径',
   'datasets.dataDefinitionEdit': '编辑口径',

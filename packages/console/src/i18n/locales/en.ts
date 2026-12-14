@@ -2361,6 +2361,7 @@ export const en = {
   'datasets.formulaPositive': 'Greater than zero',
   'datasets.formulaNonempty': 'Non-empty text',
   'datasets.globalScope': 'Once saved, these measures are available by name in workspaces with query access.',
+  'datasets.localScope': 'Definitions are local to this workspace. Use them in dashboards and reference them as @name in SQL and documents.',
   'datasets.dataDefinitionFilter': 'Filter',
   'datasets.dataDefinitionNew': 'New definition',
   'datasets.dataDefinitionEdit': 'Edit definition',

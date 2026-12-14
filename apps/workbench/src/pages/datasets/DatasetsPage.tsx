@@ -261,7 +261,7 @@ function DatasetInspector({ dataset, domainName }: { dataset: WorkbenchDataset; 
         <PanelSearch value={filter} onChange={setFilter} placeholder={t('datasets.content.searchFields')} icon={<SearchIcon size={15} />} />
         {pane === 'columns' ? <FieldCatalogKindMenu columnsOnly kind={kind} onKind={setKind} /> : null}
       </div> : null}
-      {pane === 'definitions' ? <DatasetDefinitions home={space.homeKey} dataset={dataset.id} defaultLocale={dataset.defaultLocale} canEdit={space.canEdit} />
+      {pane === 'definitions' ? <DatasetDefinitions home={space.homeKey} source={dataset} canEdit={space.canEdit} />
         : <div className="wb-dataset-inspector-scroll">
         {pane === 'about' ? <div className="wb-dataset-about">
           {dataset.description ? <p>{dataset.description}</p> : null}
