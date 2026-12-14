@@ -23,7 +23,7 @@ export function SpaceSettingsPage() {
       <main className="wb-main">
         <PageHead variant="page"><h1 className="wb-page-title">{t('spaces.settings')}</h1></PageHead>
         <div className="wb-view">
-          <div className="wb-settings">
+          <div className="wb-settings wb-content-frame">
             <section className="wb-settings-section">
               <div className="wb-settings-head">
                 <h2 className="wb-settings-title">{t('spaces.personal')}</h2>
@@ -42,7 +42,7 @@ export function SpaceSettingsPage() {
         <h1 className="wb-page-title">{t('spaces.settings')}</h1>
       </PageHead>
       <div className="wb-view">
-        <div className="wb-settings">
+        <div className="wb-settings wb-content-frame">
           {space.group ? (
             <>
               <GroupPanel key={space.group.id} />

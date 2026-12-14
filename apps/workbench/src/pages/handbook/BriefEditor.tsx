@@ -89,7 +89,7 @@ export function BriefEditor({ brief, home, headSlot, initialPublished, onDirtyCh
 
   return <>
     {headSlot ? createPortal(head, headSlot) : head}
-    <form id={formId} className="handbook-editor" noValidate onSubmit={(event) => {
+    <form id={formId} className="handbook-editor wb-content-frame" noValidate onSubmit={(event) => {
       event.preventDefault()
       if (bodyIssue) setBodyTab('edit')
       if (!busy && dirty && validateFields(event.currentTarget) && valid) save.mutate(false)

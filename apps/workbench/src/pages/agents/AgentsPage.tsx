@@ -84,7 +84,6 @@ export function AgentsPage() {
   return (
     <>
       <WorkPane
-        alignDetailHead
         directoryIndex
         className="configuration-page configuration-agents"
         label={t('agents.title')}

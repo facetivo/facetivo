@@ -35,7 +35,7 @@ export function Number({
   const shown = plus && isFinite(numeric) && numeric > 0 && !text.trim().startsWith('+') ? `+${text}` : text
   return (
     <p className="wb-chart-number">
-      <span className="wb-chart-number-value" style={color ? { color } : undefined}>
+      <span className="wb-chart-number-value" title={shown} style={color ? { color } : undefined}>
         {shown}
       </span>
       {caption ? <span className="wb-chart-number-caption">{caption}</span> : null}

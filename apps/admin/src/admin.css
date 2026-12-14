@@ -92,9 +92,10 @@
   .admin-environment:not([data-unhealthy]) {
     display: none;
   }
+}
 
+@container page-content (max-width: 30rem) {
   .access-toolbar {
-    flex-wrap: wrap;
     gap: 0.5rem;
   }
 

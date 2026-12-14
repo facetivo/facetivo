@@ -4,6 +4,7 @@ import { access, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium, request } from '@playwright/test'
+import { measureContentGrid } from './content-grid.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const previewUrl = new URL(process.env.WORKBENCH_PREVIEW || 'http://127.0.0.1:5174')
@@ -96,6 +97,10 @@ async function shot(name) {
   screenshots.push(target)
   console.log(`Screenshot ${target}`)
 }
+async function checkGrid(label) {
+  const result = await page.evaluate(measureContentGrid)
+  check(`${label} keeps rows within their own viewport columns`, result.checked > 0 && result.errors.length === 0, result)
+}
 async function geometry(label, rows, pageVariant = 'workspace') {
   const value = await page.evaluate(({ label, rows }) => {
     const box = node => {
@@ -114,6 +119,7 @@ async function geometry(label, rows, pageVariant = 'workspace') {
     return { label, viewport: innerWidth, pageWidth: document.documentElement.scrollWidth, header: rect('.wb-main-head'), pane: rect('.wb-pane'), directory: rect('.wb-dataset-directory'), inspector: rect('.wb-dataset-inspector'), landing: rect('.wb-resource-landing-head'), firstRow: box(nodes[0]), fieldRow: rect('.wb-dataset-inspector-scroll .dataset-field-row'), dashboardActions: rect('.wb-dashboard-actions'), loadedRows: nodes.length, readableRows: visible.length, accountCount: document.querySelectorAll('.wb-global-head [aria-label="Account menu"]').length, dialogs: document.querySelectorAll('[role="dialog"]').length }
   }, { label, rows })
   measurements.push(value)
+  await checkGrid(label)
   check(`${label} has no page-level horizontal overflow`, value.pageWidth <= value.viewport + 1, value)
   const wrappingHeader = pageVariant === 'workspace' && value.viewport < 768 && /^(docs|dashboards) /.test(label)
   check(`${label} content header stays within its responsive height budget`, value.header && (wrappingHeader ? value.header.height >= 48 && value.header.height <= 100 : Math.abs(value.header.height - 48) < 0.1), value.header)
@@ -147,26 +153,29 @@ async function resizePane(title, draft) {
   const handle = page.locator('.wb-pane-resize')
   await handle.waitFor()
   const initial = Number(await handle.getAttribute('aria-valuenow'))
+  const pitch = await page.evaluate(() => innerWidth / Number(getComputedStyle(document.documentElement).getPropertyValue('--layout-column-count')))
   await handle.focus()
   await page.keyboard.press('ArrowRight')
-  await page.waitForFunction(value => Number(document.querySelector('.wb-pane-resize')?.getAttribute('aria-valuenow')) === value, initial + 16)
+  await page.waitForFunction(value => Math.abs(Number(document.querySelector('.wb-pane-resize')?.getAttribute('aria-valuenow')) - value) < 1, initial + pitch)
   check('Keyboard resizing preserves the draft and directory handle focus', await title.inputValue() === draft && await handle.evaluate(node => node === document.activeElement))
   const before = await handle.boundingBox()
   await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2)
   await page.mouse.down()
-  await page.mouse.move(before.x + before.width / 2 + 48, before.y + before.height / 2, { steps: 8 })
+  await page.mouse.move(before.x + before.width / 2 + pitch, before.y + before.height / 2, { steps: 8 })
   await page.mouse.up()
-  await page.waitForFunction(value => Number(document.querySelector('.wb-pane-resize')?.getAttribute('aria-valuenow')) > value, initial + 16)
+  await page.waitForFunction(value => Number(document.querySelector('.wb-pane-resize')?.getAttribute('aria-valuenow')) > value, initial + pitch)
   const changed = Number(await handle.getAttribute('aria-valuenow'))
-  check('Dragging changes the directory width and preserves the draft', changed >= initial + 48 && await title.inputValue() === draft, { initial, changed })
+  check('Dragging changes the directory width and preserves the draft', changed >= initial + 2 * pitch - 1 && await title.inputValue() === draft, { initial, changed })
   await handle.focus(); await page.keyboard.press('Home')
-  await page.waitForFunction(() => document.querySelector('.wb-pane-resize')?.getAttribute('aria-valuenow') === '220')
+  await page.waitForFunction(() => document.querySelector('.wb-pane-resize')?.getAttribute('aria-valuenow') === document.querySelector('.wb-pane-resize')?.getAttribute('aria-valuemin'))
+  await checkGrid('Minimum directory width')
   check('Home sets the minimum directory width without losing the draft', await title.inputValue() === draft)
   await page.keyboard.press('End')
   await page.waitForFunction(() => document.querySelector('.wb-pane-resize')?.getAttribute('aria-valuenow') === document.querySelector('.wb-pane-resize')?.getAttribute('aria-valuemax'))
+  await checkGrid('Maximum directory width')
   check('End sets the maximum directory width without losing the draft', await title.inputValue() === draft)
   await page.keyboard.press('Home')
-  for (let index = 0; index < 4; index++) await page.keyboard.press('ArrowRight')
+  await handle.dblclick()
 }
 
 let fixture
@@ -301,6 +310,7 @@ try {
     await page.locator('.wb-dataset-entry').filter({ hasText: fixture.dataset.name }).click()
     await ready('.wb-dataset-inspector-scroll .dataset-field-tree')
     check('Selecting a dataset opens an inline inspector rather than a modal', await page.locator('.wb-dataset-inspector').isVisible() && await page.getByRole('dialog').count() === 0 && await page.locator('.wb-dataset-directory').isVisible())
+    await checkGrid('Dataset detail')
     await checkPageSurface('Dataset directory beside the inspector', '.wb-dataset-directory')
     await checkPageSurface('Dataset directory title row', '.wb-directory-commands')
     check('All eight saved fields are readable', await page.locator('.wb-dataset-inspector-scroll .dataset-field-label').count() === 8)
@@ -323,7 +333,7 @@ try {
     check('About tab shows the actual source and description', (await page.locator('.wb-dataset-about').innerText()).includes(fixture.dataset.description))
     await page.locator('.wb-dataset-about summary').last().click()
     check('Query constraints support progressive disclosure', await page.locator('.wb-dataset-about details').last().getAttribute('open') !== null)
-    await page.locator('.wb-dataset-identity .icon-btn').click()
+    await page.locator('.wb-dataset-about-reference .icon-btn').click()
     check('Copying a dataset reference writes to the clipboard', await page.evaluate(() => navigator.clipboard.readText()) === fixture.dataset.slug)
     const previous = page.locator('.wb-dataset-inspector-actions button').nth(0), next = page.locator('.wb-dataset-inspector-actions button').nth(1)
     const oldUrl = page.url()
@@ -336,7 +346,7 @@ try {
     await page.locator('.wb-dataset-inspector').waitFor({ state: 'hidden' })
     check('Closing details preserves directory search', await page.locator('.wb-dataset-directory input').first().inputValue() === prefix)
     const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/workbench/datasets' && response.status() === 200)
-    await page.locator('.wb-main-head').getByRole('button', { name: 'Retry', exact: true }).click()
+    await page.locator('.wb-main-head').getByRole('button', { name: 'Refresh', exact: true }).click()
     await refreshed
     check('Manual refresh requests the API', true)
   })
@@ -390,6 +400,7 @@ try {
     await resizePane(title, draft)
     for (const layout of ['Source', 'Split', 'Preview']) {
       await page.locator('.wb-document-views').getByRole('button', { name: layout, exact: true }).click()
+      await checkGrid(`Document ${layout}`)
       check(`Document ${layout} preserves the draft and switches the layout`, await title.inputValue() === draft && await page.locator('.wb-document-views').getByRole('button', { name: layout, exact: true }).getAttribute('aria-pressed') === 'true')
     }
     check('Editing preview renders all eight Markdown sections', await page.locator('.wb-doc-preview h2').count() === 8)
@@ -533,6 +544,7 @@ try {
     const group = page.locator('.wb-dashboard-section').filter({ hasText: 'Regional reporting' })
     check('Filter configuration is scoped to the panel group', await group.getByRole('button', { name: 'Add filter', exact: true }).isVisible()
       && await page.locator('.wb-dashboard-actions').getByRole('button', { name: 'Add filter', exact: true }).count() === 0)
+    await checkGrid('Dashboard editor')
     await shot('dashboards-edit-desktop')
     await page.locator('.wb-dashboard-actions').getByRole('button', { name: 'Done', exact: true }).click()
     check('Returning to Dashboard View hides configuration and card editing', await page.locator('.wb-dashboard-name').count() === 0 && await page.locator('.wb-dashboard-card-head [aria-label="Edit panel"]').count() === 0)
@@ -617,6 +629,7 @@ try {
       for (const [name, selector] of [['Catalog', '.sql-workbench-catalog'], ['My queries', '.sql-workbench-history']]) {
         await ready('.sql-workbench-head')
         if (!(await page.locator(selector).isVisible())) await page.getByRole('button', { name, exact: true }).click()
+        await checkGrid(`SQL with ${name}`)
         await checkPageSurface(`Open SQL ${name}`, selector)
       }
     })
@@ -650,7 +663,7 @@ try {
             check(`${width} ${theme} dataset details have no modal overlay`, await page.getByRole('dialog').count() === 0)
             await geometry(`datasets inspection ${width} ${theme}`, '.wb-dataset-inspector-scroll .dataset-field-label')
             await shot(`datasets-inspection-${width}-${theme}`)
-            await page.locator('.wb-dataset-inspector-actions button').nth(2).click()
+            await page.locator('.wb-dataset-inspector-actions button, .wb-datasets-workspace[data-compact] .wb-pane-switch').last().click()
             await ready('.wb-dataset-directory input')
             check(`${width} ${theme} single-column back navigation preserves directory search`, await page.locator('.wb-dataset-directory input').first().inputValue() === prefix)
           }

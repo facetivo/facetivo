@@ -154,7 +154,7 @@ export default function PresetEditor({
       <div className="wb-doc-editor wb-preset-editor configuration-preset">
         {headSlot ? null : head}
 
-      <div className="preset-form" ref={form}>
+      <div className="preset-form wb-content-frame" ref={form}>
         <Field label={t('presets.name')} htmlFor="preset-title" error={fields.title} validation={titleIssue}>
           <Input id="preset-title" required value={title} onChange={(event) => { setTitle(event.target.value); if (save.isError) save.reset() }} />
         </Field>

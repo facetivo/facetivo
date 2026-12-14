@@ -51,7 +51,7 @@
   flex: none;
   align-items: stretch;
   gap: clamp(0.5rem, 2cqi, 1.25rem);
-  padding-inline: var(--layout-inset);
+  padding-inline: 0;
   overflow-x: auto;
   block-size: var(--layout-row-dense);
 }
@@ -75,7 +75,7 @@
 
 .ag-column {
   box-sizing: border-box;
-  padding: 0 var(--layout-inset) 1rem;
+  padding-block-end: 1rem;
   container: agent-editor / inline-size;
 }
 

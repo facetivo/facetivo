@@ -12,7 +12,7 @@ export default function GuidePage() {
   const space = useSpace()
   return <main className="wb-main user-guide-page user-guide-context">
     <PageHead variant="page"><h1 className="wb-page-title">{t('guide.workbench')}</h1></PageHead>
-    <div className="user-guide-scroll"><UserGuide sources={articles} basePath={space.href('/help')} slug={topic} groups={[
+    <div className="user-guide-scroll wb-content-frame"><UserGuide sources={articles} basePath={space.href('/help')} slug={topic} groups={[
       { name: t('guide.start'), slugs: ['workspaces', 'conversations', 'agents', 'conversation-artifacts', 'mcp-server'] },
       { name: t('guide.data'), slugs: ['datasets-and-sql', 'data-definitions', 'prometheus'] },
       { name: t('guide.artifacts'), slugs: ['dashboards', 'dashboard-filters', 'documents', 'html-documents'] },

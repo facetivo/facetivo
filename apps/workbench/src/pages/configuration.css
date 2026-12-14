@@ -116,10 +116,9 @@
 }
 
 .configuration-preset .preset-form {
-  box-sizing: border-box;
-  max-width: min(100%, var(--wb-editor-max, 58rem));
+  max-width: none;
   gap: 0.875rem;
-  padding: var(--wb-content-gap, 1.5rem);
+  padding-block: var(--wb-content-gap);
 }
 
 .configuration-preset .preset-form > .field:last-of-type {

@@ -19,7 +19,7 @@ export default function SpacePeoplePage() {
 
   return <main className="wb-main">
     <PageHead variant="page"><h1 className="wb-page-title">{t('spaces.people')}</h1></PageHead>
-    <div className="wb-view"><div className="wb-settings"><p>{t('spaces.personalSettingsHint')}</p></div></div>
+    <div className="wb-view"><div className="wb-settings wb-content-frame"><p>{t('spaces.personalSettingsHint')}</p></div></div>
   </main>
 }
 

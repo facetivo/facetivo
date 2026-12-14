@@ -18,9 +18,8 @@
 .handbook-editor {
   box-sizing: border-box;
   width: 100%;
-  max-width: var(--wb-editor-max, 58rem);
-  margin-inline: auto;
-  padding: var(--wb-content-gap, 1.5rem);
+  min-width: 0;
+  padding-block: var(--wb-content-gap);
 }
 
 .handbook-reader-details {

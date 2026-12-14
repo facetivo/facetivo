@@ -49,9 +49,9 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 0.375rem 0.75rem;
-  padding: 0.5rem var(--wb-gutter);
+  padding-block: 0.5rem;
   border-bottom: 1px solid rgb(var(--border-light));
-  background: rgb(var(--surface-secondary));
+  background: rgb(var(--surface-primary));
 }
 
 .wb-doc-draft-actions,
@@ -63,7 +63,18 @@
 }
 
 .wb-doc-draft-actions { margin-inline-start: auto; }
-.wb-doc-unpublished { justify-content: space-between; }
+.wb-document-editor .wb-doc-unpublished {
+  justify-content: space-between;
+  padding-inline: 0;
+  background: rgb(var(--surface-primary));
+}
+
+.wb-doc-draft-actions,
+.wb-document-views {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .wb-document-editor .wb-doc-state {
   flex: 0 1 auto;
   max-width: 100%;
@@ -131,7 +142,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem 0.75rem;
-  padding: 0.5rem var(--wb-gutter);
+  padding: 0.5rem;
   border-block-end: 1px solid var(--cui-color-stroke-default);
   background: var(--cui-color-feedback-danger-bg);
   color: var(--cui-color-feedback-danger-fg);
@@ -140,7 +151,7 @@
 }
 
 .wb-document-editor .wb-doc-reading {
-  padding: 1.5rem var(--layout-inset) 3rem;
+  padding: 1.5rem 0 3rem;
   background: rgb(var(--surface-primary));
 }
 
@@ -161,6 +172,16 @@
   overflow-wrap: anywhere;
 }
 
+.wb-document-editor .wb-doc-panes {
+  min-width: 0;
+}
+
+.wb-document-editor .wb-doc-split {
+  width: var(--wb-pane-handle-width);
+  margin-inline: calc(-0.5 * var(--wb-pane-handle-width));
+  z-index: 1;
+}
+
 .wb-document-editor .wb-document-source {
   display: flex;
   min-width: 0;
@@ -177,7 +198,11 @@
 }
 
 .wb-document-editor .wb-doc-preview {
-  padding: 1.25rem var(--layout-inset) 2rem;
+  padding: 1.25rem 0 2rem;
+}
+
+.wb-doc-split + .wb-doc-preview-wrap .wb-doc-preview {
+  padding-inline-start: var(--wb-content-gap);
 }
 
 .wb-document-editor .wb-doc-preview-wrap[hidden] { display: none; }
@@ -188,8 +213,8 @@
   }
 }
 
-@media (max-width: 480px) {
-  .wb-document-toolbar { gap: 0.25rem 0.5rem; padding-inline: 0.625rem; }
+@container work-content (max-width: 480px) {
+  .wb-document-toolbar { gap: 0.25rem 0.5rem; }
   .wb-doc-draft-actions { margin-inline-start: 0; }
 
   .wb-document-editor .wb-doc-preview {
@@ -200,7 +225,7 @@
 .wb-document-editor[data-variant='panel'] .wb-document-pagehead {
   align-items: center;
   flex-wrap: nowrap;
-  padding-inline: 0.75rem;
+  padding-inline: 0;
 }
 
 .wb-document-editor .wb-document-views { background: rgb(var(--surface-secondary)); }

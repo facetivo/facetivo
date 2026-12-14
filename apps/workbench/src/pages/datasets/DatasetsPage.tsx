@@ -98,7 +98,7 @@ export function DatasetsPage() {
   const siblingScope = detail?.domainId ? domainName : t('datasets.standaloneDatasets')
   const inspectorVisible = Boolean(id) && (!compact || !listSelected)
   const heading = inspectorVisible ? detail?.name || t('datasets.detailTitle') : t('nav.datasets')
-  const splitHeader = inspectorVisible && directoryVisible && !compact && width - resize.width >= 640
+  const splitHeader = inspectorVisible && directoryVisible && !compact
   const setDomainId = (nextDomain: string | undefined) => navigateDirectory({ search: view.search, domainId: nextDomain }, '')
   const close = () => { restoreRef.current = id ?? null; navigateDirectory({ search: view.search, domainId }, '', false) }
   const select = (selected: string) => navigateDirectory({ ...view, listSelected: false, returnFocus: false }, selected, selected === id)
@@ -214,7 +214,7 @@ export function DatasetsPage() {
         </> : detailQuery.isPending ? <div className="panel-loading" role="status"><Spinner /></div> : null}
       </section>
       {id && directoryVisible && !compact ? <PanelResize resize={resize} label={t('workbench.layout.resizePanel', { name: t('datasets.content.directory') })} /> : null}
-      {id ? <section ref={inspectorRef} tabIndex={-1} className="wb-dataset-inspector" aria-label={t('datasets.detailTitle')} hidden={!inspectorVisible} inert={!inspectorVisible}>
+      {id ? <section ref={inspectorRef} tabIndex={-1} className="wb-dataset-inspector wb-content-frame" aria-label={t('datasets.detailTitle')} hidden={!inspectorVisible} inert={!inspectorVisible}>
         {detailQuery.isPending ? <div className="panel-loading" role="status"><Spinner /></div> : <>
           {detailQuery.isError ? <div className="wb-dataset-notice" role="alert">
             <EmptyState title={t('datasets.detailLoadError')} description={errorText(detailQuery.error)}

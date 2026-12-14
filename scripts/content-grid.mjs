@@ -1,0 +1,110 @@
+// Passed to Playwright's page.evaluate. Measure the row itself, including its
+// border and background, even when the outer page has no horizontal scrollbar.
+export function measureContentGrid() {
+  const style = getComputedStyle(document.documentElement)
+  const pitch = innerWidth / Number(style.getPropertyValue('--layout-column-count'))
+  const gap = style.getPropertyValue('--layout-column-gap').trim()
+  const gutter = parseFloat(gap) * (gap.endsWith('rem') ? parseFloat(style.fontSize) : 1) / 2
+  const inset = pitch + gutter
+  const visible = node => node.getClientRects().length && node.clientWidth && !node.closest('[inert], [hidden]')
+  const errors = []
+  let checked = 0
+  const edge = (element, name, actual, expected) => {
+    checked++
+    if (!Number.isFinite(expected) || Math.abs(actual - expected) > 1) {
+      errors.push({ element: element.className, name, actual, expected })
+    }
+  }
+  const frames = [
+    ['.wb-dashboard-workspace', '.wb-mobile-edit-notice, .wb-dashboard-edit-toolbar, .wb-dashboard-flow, .wb-dashboard-inline-status, .wb-dashboard-section-head, .wb-dashboard-grid'],
+    ['.wb-dataset-inspector', ':scope > .tabs, .wb-dataset-field-toolbar, .wb-dataset-tab-panel, .wb-dataset-inspector-scroll, .dataset-field-tree'],
+    ['.wb-doc[data-variant="page"]', '.wb-document-toolbar, .wb-doc-notice, .wb-doc-reading, .wb-doc-panes'],
+    ['.sql-workbench-page .sql-workbench-center', '.sql-workbench-toolbar, .sql-workbench-editor, .sql-workbench-output, .sql-workbench-results-head'],
+    ['.wb-explore-canvas', '.wb-explore-slots, .wb-explore-preview, .wb-prometheus-toolbar, .wb-prometheus-preview, .wb-prometheus-query-bank'],
+    ['.ag-workspace', '.ag-tabs, .ag-scroll, .ag-column'],
+    ['.handbook-reader', '.handbook-reader-details, :scope > .wb-markdown'],
+    ['.handbook-editor, .configuration-preset .preset-form', ':scope > .field, .preset-body-toolbar, .preset-body-section, .configuration-disclosure, .handbook-edit-footer'],
+    ['.wb-settings', '.wb-settings-section'],
+    ['.user-guide-scroll', '.user-guide'],
+    ['.wb-content-chat .wb-landing', '.wb-landing-intro, .wb-composer-band'],
+    ['.wb-content-chat .wb-thread, .wb-content-chat > :is(.wb-composer-band, .wb-option-band)', ':scope > :is(.wb-groups, .wb-composer, .wb-share-bar, .wb-option-list)'],
+    ['.wb-shared > .wb-thread', ':scope > :is(.wb-shared-head, .wb-msg)'],
+    ['.wb-main:is([data-directory-index], [data-list-view])', '.resource-directory-tools, .resource-directory-list, .resource-directory-head, .wb-dataset-directory-group, .resource-directory-tabs, .wb-member-list'],
+    ['#admin-main', [
+      ':scope > .section, :scope > .access-page, :scope > .admin-overview, :scope > .user-guide-context, :scope > .card.panel',
+      ':scope > .section > :is(.toolbar, .access-list, .table-card, .table-scroll, .pagination, .dataset-domain-layout, .insight-bar)',
+      '.access-page > .tabs, .access-tab > .access-toolbar, .audit-entities-toolbar, .audit-event-list, .audit-search-row',
+      ':scope > .sql-workbench, .sql-workbench-head, .sql-workbench-body',
+    ].join(', ')],
+  ]
+  for (const [selector, rows] of frames) {
+    for (const frame of document.querySelectorAll(selector)) {
+      if (!visible(frame) || frame.closest('.wb-artifacts, [role="dialog"]')) continue
+      const box = frame.getBoundingClientRect()
+      const left = Math.round(box.left / pitch) * pitch
+      const right = Math.round(box.right / pitch) * pitch
+      edge(frame, 'frame left', box.left, left)
+      edge(frame, 'frame right', box.right, right)
+      const start = left + inset
+      const end = right - inset
+      for (const row of frame.querySelectorAll(rows)) {
+        if (!visible(row) || row.closest('[role="dialog"]')) continue
+        const bounds = row.getBoundingClientRect()
+        edge(row, 'left', bounds.left, start)
+        edge(row, 'right', bounds.right, end)
+      }
+      const header = frame.closest('.wb-main')?.querySelector(':scope > .wb-main-head')
+      if (header?.querySelector('.wb-directory-commands') && frame.matches('.wb-content-frame')) {
+        const slot = header.querySelector('.wb-main-slot')
+        if (slot && visible(slot)) edge(slot, 'title', slot.getBoundingClientRect().left, start)
+      }
+    }
+  }
+  for (const chat of document.querySelectorAll('.wb-content-chat.wb-conversation')) {
+    const thread = chat.querySelector('.wb-thread')
+    if (!thread || !visible(thread)) continue
+    const box = thread.getBoundingClientRect()
+    for (const row of chat.querySelectorAll(':scope > :is(.wb-connection-state, .wb-turn-error)')) {
+      if (!visible(row)) continue
+      const bounds = row.getBoundingClientRect()
+      edge(row, 'notice left', bounds.left, box.left + inset)
+      edge(row, 'notice right', bounds.right, box.right - inset)
+    }
+  }
+  for (const pane of document.querySelectorAll('#admin-main .sql-workbench-center')) {
+    if (!visible(pane)) continue
+    const bounds = pane.getBoundingClientRect()
+    edge(pane, 'column start', bounds.left, Math.round(bounds.left / pitch) * pitch + gutter)
+    edge(pane, 'column end', bounds.right, Math.round(bounds.right / pitch) * pitch - gutter)
+    for (const row of pane.querySelectorAll('.sql-workbench-toolbar, .sql-workbench-editor, .sql-workbench-output')) {
+      if (!visible(row)) continue
+      const box = row.getBoundingClientRect()
+      edge(row, 'left', box.left, bounds.left)
+      edge(row, 'right', box.right, bounds.right)
+    }
+  }
+  // A drawer makes the page behind it inert. Check the visible content and
+  // controls against the drawer's own inset, including nested form drawers.
+  for (const drawer of document.querySelectorAll('.drawer')) {
+    if (!visible(drawer)) continue
+    const body = drawer.querySelector(':scope > .drawer-body')
+    if (!body) continue
+    const box = body.getBoundingClientRect()
+    const style = getComputedStyle(body)
+    const start = box.left + parseFloat(style.paddingLeft)
+    const end = box.right - parseFloat(style.paddingRight)
+    for (const row of drawer.querySelectorAll(':scope > :is(.drawer-header, .drawer-body, .drawer-footer)')) {
+      const rect = row.getBoundingClientRect()
+      const css = getComputedStyle(row)
+      edge(row, 'drawer left', rect.left + parseFloat(css.paddingLeft), start)
+      edge(row, 'drawer right', rect.right - parseFloat(css.paddingRight), end)
+      for (const child of row.children) {
+        if (!visible(child) || ['fixed', 'absolute'].includes(getComputedStyle(child).position)) continue
+        const bounds = child.getBoundingClientRect()
+        edge(child, 'within drawer start', Math.min(start, bounds.left), start)
+        edge(child, 'within drawer end', Math.max(end, bounds.right), end)
+      }
+    }
+  }
+  return { checked, errors }
+}

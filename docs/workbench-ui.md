@@ -29,6 +29,10 @@ Detail and editing routes use the compact workspace header. A resource name in t
 
 The page host provides one primary background for lists, reading views, editors and open content panes. Divide open panes with borders or resize separators. The desktop navigation rail, table headers and selections use their own surface roles. The primary background is white in light mode and uses the same dark tone across pages in dark mode.
 
+Give every main content area its own container. Use `.wb-content-frame` for a detail pane. Directory pages, SQL, chat and the Admin console have equivalent content containers. Measure full-height pane edges from the viewport's `--layout-column` pitch. Use `--wb-page-inset` once on the containing element for full-width rows. Keep the toolbar, status messages, dividers, tabs, list and canvas inside the same content edges. Page headers can span the pane with their controls aligned to those edges.
+
+Use the width available within each pane for wrapping and responsive controls. An independently scrollable table or tab strip owns its overflow. Let menus, hints and chart tooltips render outside the scroll area. Verify the first and last controls after keyboard or pointer resizing and after switching between directory and detail views. The shared Playwright measurement in `scripts/content-grid.mjs` compares row edges with viewport columns across those states.
+
 Directory rows use one line. The name has priority over secondary columns as space decreases. Provide the full name through the link or button, and let descriptions and long values wrap in details. Use container queries for panes that the reader can resize independently of the viewport. Supply interface strings through both locale catalogs. Resource names and user-authored text retain their own content-language rules.
 
 Use `DirectoryToolbar` for directory search. Start the field on the same inset as the page title, one content gap below the divider. Any view switch or status follows search in reading order and moves below it when space runs out. The same toolbar uses the narrower inset when shown beside a detail pane.

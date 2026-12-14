@@ -17,7 +17,7 @@ export function HandbookReader({ item }: { item: Brief | Preset }) {
   const brief = 'published' in item ? item : undefined
   const source = brief?.source ? externalSource(brief.source) : undefined
   const hasDetails = !brief || !brief.published || brief.source || brief.applicability || brief.effectiveFrom || brief.effectiveUntil
-  return <article className="handbook-reader">
+  return <article className="handbook-reader wb-content-frame">
     {hasDetails ? <dl className="handbook-reader-details">
       {brief ? <>
         {!brief.published ? <div><dt>{t('handbook.publishing')}</dt><dd>{t('handbook.draft')}</dd></div> : null}

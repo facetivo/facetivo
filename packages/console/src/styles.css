@@ -578,13 +578,21 @@ select:focus-visible {
 }
 
 .content {
+  container: page-content / inline-size;
   display: flex;
+  min-width: 0;
   min-height: 0;
   flex: 1;
   flex-direction: column;
   gap: 0.75rem;
   overflow: auto;
   padding: 1rem var(--layout-inset);
+}
+
+.content > :where(:not([hidden])),
+:where(.access-page, .access-body, .access-tab, .access-list, .access-row, .toolbar) > :where(:not([hidden])) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
 }
 
 .boot-screen {
@@ -1571,7 +1579,9 @@ select:focus-visible {
 
 .toolbar-actions {
   display: flex;
-  flex: none;
+  flex-wrap: wrap;
+  flex: 0 1 auto;
+  max-width: 100%;
   align-items: center;
   gap: 0.5rem;
   margin-left: auto;
@@ -2879,6 +2889,9 @@ select:focus-visible {
 .access-toolbar {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
@@ -2935,6 +2948,8 @@ select:focus-visible {
 
 .access-row-name {
   display: flex;
+  min-width: 0;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: 0.5rem;
   font-size: 0.875rem;

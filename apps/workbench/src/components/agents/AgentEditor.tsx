@@ -640,7 +640,7 @@ export default function AgentEditor({
 
   if (editingId && agentQuery.isPending) {
     return (
-      <div className="ag-workspace">
+      <div className="ag-workspace wb-content-frame">
         <div className="wb-blank">
           <Spinner />
         </div>
@@ -742,7 +742,7 @@ export default function AgentEditor({
   return (
     <>
       {headSlot ? createPortal(head, headSlot) : null}
-      <div className="ag-workspace">
+      <div className="ag-workspace wb-content-frame">
         {headSlot ? null : head}
 
         <Tabs id={tabId} label={t('agents.sections')} className="ag-tabs" value={tab} items={sections} onChange={(next) => {

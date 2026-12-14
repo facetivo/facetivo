@@ -709,10 +709,10 @@ export default function DocumentEditor({
       ? (draft?.body ?? '')
       : (published?.body ?? '')
     : preview
-  if (page.isPending) return <div className="wb-doc wb-document-editor" ref={attachRoot} aria-busy="true"><p role="status">{t('docs.loading')}</p></div>
+  if (page.isPending) return <div className="wb-doc wb-document-editor wb-content-frame" ref={attachRoot} aria-busy="true"><p role="status">{t('docs.loading')}</p></div>
   if (!page.data) {
     return (
-      <div className="wb-doc wb-document-editor" ref={attachRoot}>
+      <div className="wb-doc wb-document-editor wb-content-frame" ref={attachRoot}>
         <p className="wb-doc-missing" role="alert">{errorText(page.error)}</p>
         <Button onClick={() => void page.refetch()}>{t('docs.reload')}</Button>
       </div>
@@ -806,7 +806,7 @@ export default function DocumentEditor({
   return (
     <>
       {headSlot ? createPortal(head, headSlot) : null}
-      <div className="wb-doc wb-document-editor" data-variant={variant} data-reading-phone={readOnly || undefined} ref={attachRoot}>
+      <div className="wb-doc wb-document-editor wb-content-frame" data-variant={variant} data-reading-phone={readOnly || undefined} ref={attachRoot}>
         {headSlot ? null : head}
         {!reading ? <div className="wb-document-toolbar">
           <div className="wb-document-views" role="group" aria-label={t('docs.views')}>
@@ -951,7 +951,9 @@ export default function DocumentEditor({
           className="wb-doc-panes"
           ref={panes}
           data-solo={!twoUp && !widePreview ? true : undefined}
-          style={{ gridTemplateColumns: twoUp ? `${split}fr 5px ${100 - split}fr` : '1fr' }}
+          style={{ gridTemplateColumns: twoUp
+            ? `minmax(0, calc(round(nearest, ${split}% + var(--wb-page-inset), var(--layout-column)) - var(--wb-page-inset))) 0 minmax(0, 1fr)`
+            : 'minmax(0, 1fr)' }}
         >
           <div className="wb-document-source" hidden={widePreview} onFocusCapture={(event) => { sourceFocus.current = event.target }}>
             <Suspense fallback={<div className="wb-doc-editor" />}>

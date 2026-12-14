@@ -1437,7 +1437,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
 
         {!compact && fieldsVisible ? <PanelResize resize={fieldsResize} label={t('dashboards.mobileFields')} /> : null}
 
-        <section id="wb-explore-preview" className="wb-explore-canvas" role={singlePane ? 'tabpanel' : undefined}
+        <section id="wb-explore-preview" className="wb-explore-canvas wb-content-frame" role={singlePane ? 'tabpanel' : undefined}
           aria-label={singlePane ? undefined : t('dashboards.mobilePreview')} aria-labelledby={singlePane ? 'wb-explore-mobile-preview' : undefined}
           hidden={!previewVisible} inert={!previewVisible}>
           <div className="wb-explore-slots">

@@ -14,9 +14,59 @@
   font-size: 0.875rem;
 }
 
-.wb-page-host .wb-view {
-  container-name: work-content;
-  container-type: inline-size;
+/* The viewport sets the column pitch. Each pane owns the remaining space,
+   including when it is resized independently of the viewport. */
+.wb-page-host :is(.wb-main, .wb-view, .wb-pane-inner),
+.wb-content-frame {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  container: work-content / inline-size;
+}
+
+/* Inset the content once. Toolbars, dividers, scrolling lists and their rows
+   share the same edges. Page headers and resize handles stay outside. */
+.wb-content-frame {
+  min-block-size: 0;
+  padding-inline: var(--wb-page-inset);
+}
+
+:is(.wb-content-frame, .wb-view, .wb-pane-inner, .wb-main-slot) > :where(:not([hidden])) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.wb-page-host :is(.wb-main, .wb-view) > :is(.field-error, .wb-dashboard-inline-status) {
+  margin-inline: var(--wb-page-inset);
+  overflow-wrap: anywhere;
+}
+
+/* The shared reader and chat use the same viewport columns. The composer,
+   questions and connection notices sit outside the scrolling thread. */
+.wb-conversation,
+.wb-shared {
+  --thread-measure: min(100%, round(down, calc(var(--thread-max-width) + 2 * var(--layout-inset)), var(--layout-column)));
+  --thread-start: round(down, calc((100% - var(--thread-measure)) / 2), var(--layout-column));
+}
+
+.wb-content-chat .wb-thread,
+.wb-content-chat > :is(.wb-composer-band, .wb-option-band),
+.wb-shared > :is(.wb-thread, .wb-shared-state, .wb-account-brand) {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: var(--thread-measure);
+  margin-inline-start: var(--thread-start);
+  padding-inline: var(--layout-inset);
+}
+
+.wb-content-chat > :is(.wb-connection-state, .wb-turn-error) {
+  width: calc(var(--thread-measure) - 2 * var(--layout-inset));
+  margin-inline-start: calc(var(--thread-start) + var(--layout-inset));
+  padding-inline: 0.75rem;
+}
+
+.wb-content-chat .wb-share-bar {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
 }
 
 .wb-page-host .wb-main-head {
@@ -33,6 +83,8 @@
 .wb-directory-commands {
   display: flex;
   flex: 0 0 var(--wb-pane-span);
+  min-width: 0;
+  margin-inline-end: calc(var(--wb-page-inset) - 0.625rem);
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
@@ -243,7 +295,7 @@
 
 .wb-page-host .wb-settings {
   max-width: none;
-  padding: 1rem var(--layout-inset);
+  padding-block: 1rem;
   gap: var(--wb-section-gap);
 }
 

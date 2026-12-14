@@ -272,7 +272,7 @@ function PrometheusExploreEditor({ dashboard, draftVersion, editing, target }: {
         {!searching ? <PrometheusMetricPager metrics={metrics} /> : null}
       </aside>
       {!compact ? <PanelResize resize={left} label={t('prometheus.metrics')} /> : null}
-      <section className="wb-explore-canvas wb-prometheus-canvas" {...compactPanel('preview')} hidden={!previewVisible}>
+      <section className="wb-explore-canvas wb-content-frame wb-prometheus-canvas" {...compactPanel('preview')} hidden={!previewVisible}>
         <div className="wb-prometheus-toolbar">
           <Select aria-label={t('prometheus.panelRange')} value={range} disabled={mode === 'instant'}
             onChange={(event) => setRange(Number(event.target.value))}>
