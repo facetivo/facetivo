@@ -11,6 +11,12 @@ Use the dataset directory to find published fields and Measures, then run a read
 
 A field can have different permissions for output and filtering. Use published dimensions for grouping, filterable fields in predicates, and approved Measures or aggregatable fields for statistics. **Aggregate only** requires a qualifying aggregate or published Measure in the output. `COUNT(*)` qualifies even if grouped by an allowed dimension. Grouping or selecting distinct dimensions alone does not satisfy that policy.
 
+## Start an analysis from a field
+
+Choose a grouping, measure or condition from field details, or open **Analyze** directly. Choose a dimension and a measure. For dates, select a time grain. Add fixed conditions or a filter definition from the workspace as needed. Select **Preview analysis**. The table button lets you check the rows behind the chart.
+
+- **Open in SQL** loads the query in the SQL editor. Return to the dataset to continue editing the analysis.
+
 ## Choose a query scope
 
 Open **SQL query** from the dataset directory or while a dataset is selected. The selected dataset can prefill the statement and its scope. Use **Query scope** above the editor to choose one of these options.

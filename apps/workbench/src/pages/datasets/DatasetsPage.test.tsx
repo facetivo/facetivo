@@ -1,5 +1,5 @@
 /// <reference types="node" />
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { beforeEach, expect, it, vi } from 'vitest'
@@ -13,14 +13,19 @@ import { I18nProvider } from '@console/i18n'
 import { DatasetsPage } from './DatasetsPage'
 import { DatasetSQLPage } from './DatasetSQLPage'
 
-vi.mock('../../state/space', () => ({ useSpace: () => ({ homeKey: 'team', href: (path: string) => `/s/team${path}` }) }))
+const access = vi.hoisted(() => ({ canEdit: false }))
+vi.mock('../../state/space', () => ({
+  useSpace: () => ({ ...access, homeKey: 'team', href: (path: string) => `/s/team${path}` }),
+  useSpaceOrNull: () => ({ homeKey: 'team' }),
+}))
 vi.mock('@console/components/sql/SQLWorkbench', () => ({
-  SQLWorkbench: ({ target, backLink, openRun, catalog, scopeNotice, canRun }: {
+  SQLWorkbench: ({ target, backLink, openRun, catalog, scopeNotice, canRun, initialSQL }: {
+    initialSQL: string
     backLink?: React.ReactNode; target: React.ReactNode; openRun: (id: string) => void
     catalog: (insert: (text: string) => void) => React.ReactNode; scopeNotice?: React.ReactNode; canRun: boolean
   }) =>
     <>{backLink}<h1>SQL workspace</h1>{target}<button type="button" onClick={() => openRun('run-1')}>Open a run</button>
-      <button type="button" disabled={!canRun}>Run</button>{scopeNotice}
+      <button type="button" disabled={!canRun}>Run</button>{scopeNotice}<pre>{initialSQL}</pre>
       <aside aria-label="SQL catalog">{catalog(() => {})}</aside></>,
 }))
 const column = (name: string): DatasetColumn => ({ name, labels: { en: name }, description: { en: `${name} description` }, dataType: 'number', nativeType: 'numeric', expression: '', dimension: true, filterable: true, aggregatable: true, temporal: false, format: {}, position: 0 })
@@ -33,6 +38,7 @@ const dataset: Dataset = {
 const second = { ...dataset, id: 'customers', slug: 'customers', name: 'Customers' }
 
 beforeEach(() => {
+  access.canEdit = false
   localStorage.clear()
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
@@ -80,6 +86,88 @@ function mockMixedCatalog() {
   })
   vi.mocked(api.dataset).mockImplementation(async (id) => ({ dataset: [...commerce, ...standalone].find((item) => item.id === id)! }))
 }
+
+it('moves from field details to SQL and restores the selection without running a query', async () => {
+  const ask = vi.spyOn(api, 'askPanel')
+  const submit = vi.spyOn(api, 'submitSQLRun')
+  vi.mocked(api.datasetShape).mockResolvedValue({ dataset: {
+    name: 'Orders', slug: 'orders', defaultLocale: 'en', measures: [],
+    columns: [{ name: 'Amount', type: 'number', aggregate: true, show: true, filter: false, time: false }],
+  } })
+  const router = mount('/s/team/datasets/orders')
+  const inspector = await screen.findByRole('region', { name: 'Dataset' })
+  fireEvent.click(await within(inspector).findByRole('button', { name: /^Amount/ }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Use as measure' }))
+  const sql = 'SELECT SUM("Amount") AS "sum_Amount" FROM "orders"'
+  expect(await screen.findByText(sql)).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Add to dashboard' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Open in SQL' }))
+  expect(await screen.findByRole('heading', { name: 'SQL workspace' })).toBeVisible()
+  expect(await screen.findByText(sql)).toBeVisible()
+  await act(() => router.navigate(-1))
+  expect(await screen.findByRole('tab', { name: 'Analyze' })).toHaveAttribute('aria-selected', 'true')
+  expect(await screen.findByText(sql)).toBeInTheDocument()
+  await act(() => router.navigate(1))
+  fireEvent.click(await screen.findByRole('link', { name: 'Back to datasets' }))
+  expect(await screen.findByRole('tab', { name: 'Analyze' })).toHaveAttribute('aria-selected', 'true')
+  expect(await screen.findByText(sql)).toBeInTheDocument()
+  expect(ask).not.toHaveBeenCalled()
+  expect(submit).not.toHaveBeenCalled()
+})
+
+it('has one explicit preview action and does not rerun after adding and removing a condition', async () => {
+  vi.mocked(api.datasetShape).mockResolvedValue({ dataset: {
+    name: 'Orders', slug: 'orders', defaultLocale: 'en', measures: [],
+    columns: [{ name: 'Amount', type: 'number', aggregate: true, show: true, filter: true, time: false }],
+  } })
+  const ask = vi.spyOn(api, 'askPanel').mockResolvedValue({
+    columns: ['row_count'], rows: [[42]], rowCount: 1, elapsedMs: 5, truncated: false,
+  })
+  mount('/s/team/datasets/orders')
+  fireEvent.click(await screen.findByRole('tab', { name: 'Analyze' }))
+  const editor = within(await screen.findByRole('region', { name: 'Analyze' }))
+  fireEvent.click(await editor.findByRole('button', { name: 'Preview analysis' }))
+  expect(await editor.findByText('42')).toBeVisible()
+  expect(editor.queryByRole('button', { name: 'Refresh' })).toBeNull()
+  fireEvent.click(editor.getByRole('button', { name: 'Refresh preview' }))
+  await waitFor(() => expect(ask).toHaveBeenCalledTimes(2))
+  fireEvent.click(editor.getByRole('button', { name: 'Add condition' }))
+  fireEvent.click(editor.getByRole('button', { name: 'Remove condition' }))
+  expect(editor.getByRole('button', { name: 'Preview analysis' })).toBeEnabled()
+  expect(editor.queryByText('42')).toBeNull()
+  expect(ask).toHaveBeenCalledTimes(2)
+})
+
+it('offers direct shard-key conditions and blocks incomplete values before asking', async () => {
+  vi.mocked(api.datasetShape).mockResolvedValue({ dataset: {
+    name: 'Orders', slug: 'orders', defaultLocale: 'en', measures: [], shardKeys: ['Amount'],
+    columns: [{ name: 'Amount', type: 'number', aggregate: true, show: true, filter: true, time: false }],
+  } })
+  mount('/s/team/datasets/orders')
+  fireEvent.click(await screen.findByRole('tab', { name: 'Analyze' }))
+  const run = await screen.findByRole('button', { name: 'Preview analysis' })
+  expect(run).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: 'Set a value for Amount' }))
+  const value = screen.getByRole('textbox', { name: 'Value' })
+  fireEvent.change(value, { target: { value: '5x' } })
+  expect(run).toBeDisabled()
+  fireEvent.change(value, { target: { value: '12345' } })
+  expect(run).toBeEnabled()
+  expect(screen.getByText(/WHERE "Amount" = 12345/)).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Remove condition' }))
+  expect(run).toBeDisabled()
+})
+
+it('hides query and analysis shortcuts if the dataset can only be inspected', async () => {
+  vi.mocked(api.dataset).mockResolvedValue({ dataset: { ...dataset, canQuery: false } })
+  mount('/s/team/datasets/orders')
+  const inspector = await screen.findByRole('region', { name: 'Dataset' })
+  fireEvent.click(await within(inspector).findByRole('button', { name: /^Amount/ }))
+  expect(screen.queryByText('Analyze')).toBeNull()
+  expect(screen.queryByText('Data definitions')).toBeNull()
+  expect(screen.queryByText('Use as measure')).toBeNull()
+  expect(api.datasetShape).not.toHaveBeenCalled()
+})
 
 it('uses the shared directory row and keeps a track for dataset identity at narrow widths', async () => {
   mount()

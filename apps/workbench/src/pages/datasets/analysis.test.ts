@@ -1,0 +1,155 @@
+import { describe, expect, it } from 'vitest'
+import { catalogs } from '@console/i18n/locales'
+import type { I18n } from '@console/i18n'
+import type { DatasetColumnShape, DatasetShape } from '@console/types'
+import { fieldAggregations } from '@console/components/dataset/fields/aggregations'
+import { comparisonValue } from '@console/components/dataset/fields/conditions'
+import { parseChartSpec } from '../../chart-spec/model/spec'
+import { buildQuestion, readPanelForm } from '../dashboards/model/dashboard'
+import { analysisFields, buildAnalysis, defaultChoice } from './analysis'
+
+const t: I18n['t'] = (key) => catalogs.en.messages[key]
+const i18n = { locale: 'en' as const, t }
+const base: DatasetColumnShape = { name: 'region', type: 'text', labels: { en: 'Region', zh: '地区' },
+  show: true, filter: true, aggregate: false, time: false }
+const shape: DatasetShape = {
+  name: 'Orders', slug: 'orders', defaultLocale: 'en', domainId: 'warehouse', resultMode: 'aggregate',
+  columns: [
+    base, { ...base, name: 'ordered', type: 'date', time: true, labels: { en: 'Date' } },
+    { ...base, name: 'amount', labels: { en: 'Amount' }, type: 'number', show: false, aggregate: true },
+    { ...base, name: 'private', show: false, filter: false },
+    { ...base, name: 'line', type: 'struct', fields: [{ ...base, name: 'code' }] },
+    { ...base, name: 'tags', type: 'array', element: { ...base, name: '' } },
+  ],
+  measures: [{ name: 'revenue', expression: 'SUM(private)', labels: { en: 'Net sales' } }],
+  dataDefinitions: [
+    { name: 'units', kind: 'metric', expression: 'SUM(hidden_units)', description: '', labels: { en: 'Units sold' } },
+    { name: 'paid', kind: 'filter', expression: "status = 'paid'", description: '' },
+  ],
+}
+const functions = ['sum', 'percentile', 'count', 'date_trunc'].map((name) => ({ name, signature: name + '(value)' }))
+const fields = analysisFields(shape, functions, i18n)
+const analyze = (choice: Partial<typeof defaultChoice>) => buildAnalysis(shape, fields, { ...defaultChoice, ...choice }, 'en')
+
+describe('dataset analysis', () => {
+  it('offers only eligible fields, without inheriting parent permissions or inventing capabilities', () => {
+    expect(fields.dimensions.map((item) => item.value)).toEqual(['region', 'ordered', 'line.code'])
+    expect(fields.metrics.map((item) => item.value)).toEqual(['$rows', 'measure:revenue', '@units', 'field:amount'])
+    expect(fields.filters.map((item) => item.value)).toEqual(['paid'])
+    expect(fieldAggregations(true, functions)).toContain('percentile(0.95)')
+    expect(fieldAggregations(true, functions.filter(({ name }) => name !== 'percentile'))).toEqual(['sum', 'count', 'count distinct'])
+    expect(fieldAggregations(false, functions)).toEqual(['count', 'count distinct'])
+    const local = [{ name: 'count', signature: 'count(*)' }]
+    expect(fieldAggregations(true, local)).toEqual([])
+    expect(analysisFields({ ...shape, resultMode: 'detail' }, local, i18n).dimensions).toEqual([])
+    expect(analysisFields(shape, local, i18n).dimensions[0].value).toBe('region')
+  })
+
+it('uses the same Saturday boundary and weekday mask for dataset SQL and the editable question', () => {
+  const options = [...functions, ...['date_sub', 'date_add', 'date_diff'].map((name) => ({ name, signature: name }))]
+  const available = analysisFields(shape, options, i18n)
+  const choice = { ...defaultChoice, dimension: 'ordered', grain: 'week', weekStart: '6', weekdays: ['1', '2', '3', '4', '5'] }
+  const a = buildAnalysis(shape, available, choice, 'en')!
+  expect(a.chart.sql).toContain(`DATE_SUB('day', 2, DATE_TRUNC('week', DATE_ADD('day', 2, DATE_TRUNC('day', "ordered"))))`)
+  expect(a.chart.sql).toContain(`DATE_DIFF('day', DATE_TRUNC('week', "ordered"), DATE_TRUNC('day', "ordered")) IN (0, 1, 2, 3, 4)`)
+  expect(a.panel.filters).toEqual([{ field: 'ordered', op: 'weekday', values: choice.weekdays }])
+  expect(readPanelForm({ ...a.panel, x: 0, y: 0, w: 4, h: 4, id: 'preview' })).toMatchObject({ weekStarts: { ordered: '6' } })
+  expect(buildAnalysis(shape, fields, choice, 'en')).toBeUndefined()
+  expect(buildAnalysis(shape, available, { ...choice, weekdays: ['0'] }, 'en')).toBeUndefined()
+  expect(buildAnalysis(shape, available, { ...choice, weekStart: '9' }, 'en')).toBeUndefined()
+})
+
+  it.each([
+    { metric: 'field:private' }, { metric: 'field:amount', fn: 'avg' }, { dimension: 'amount' },
+    { metric: 'measure:revenue', fn: 'sum' }, { filter: 'retired' }, { grain: 'month' },
+    { dimension: 'ordered', grain: 'minute' }, { dimension: 'region', grain: 'week' },
+  ])('stops when a selection cannot be resolved against current permissions and functions %j', (selection) => {
+    expect(analyze(selection)).toBeUndefined()
+  })
+
+  it('resolves fixed conditions once for SQL and editable panel filters', () => {
+    const a = analyze({ filter: 'paid', conditions: [
+      { field: 'line.code', op: 'eq', value: "O'Reilly" },
+      { field: 'amount', op: 'gte', value: '9007199254740993' },
+      { field: 'ordered', op: 'lt', value: '2026-11-30' },
+    ] })!
+    expect(a.chart.sql).toContain(`WHERE @paid AND "line"."code" = 'O''Reilly' AND "amount" >= 9007199254740993 AND "ordered" < DATE '2026-11-30'`)
+    expect(a.panel.filters).toEqual([
+      { field: 'line.code', op: 'eq', values: ["O'Reilly"] },
+      { field: 'amount', op: 'gte', values: ['9007199254740993'] },
+      { field: 'ordered', op: 'lt', values: ['2026-11-30'] },
+    ])
+    expect(readPanelForm({ ...a.panel, x: 0, y: 0, w: 4, h: 4, id: 'preview' }).filters).toEqual(a.form.filters)
+  })
+
+  it('rejects missing values, unavailable fields and comparisons the type does not support', () => {
+    for (const value of ['', '123x', '1e1000', '0x11']) expect(analyze({ conditions: [{ field: 'amount', op: 'eq', value }] })).toBeUndefined()
+    expect(analyze({ conditions: [{ field: 'region', op: 'gte', value: '1' }] })).toBeUndefined()
+    expect(analyze({ conditions: [{ field: 'private', op: 'eq', value: '1' }] })).toBeUndefined()
+    expect(comparisonValue('date', '2026-02-29')).toBeUndefined()
+    expect(comparisonValue('datetime', '2026-12-01T08:20')).toEqual({ sql: "TIMESTAMP '2026-12-01 08:20:00'", value: '2026-12-01 08:20:00' })
+    expect(comparisonValue('time', '24:00')).toBeUndefined()
+    expect(comparisonValue('boolean', '1')).toBeUndefined()
+    expect(comparisonValue('boolean', 'false')).toEqual({ sql: 'FALSE', value: 'false' })
+  })
+
+  it('requires each shard key unless a definition or a supported fanout can supply it', () => {
+    const sharded = { ...shape, shardKeys: ['region', 'ordered'] }
+    const run = (choice: Partial<typeof defaultChoice>, shardFanout = false) =>
+      buildAnalysis({ ...sharded, shardFanout }, fields, { ...defaultChoice, ...choice }, 'en')
+    const region = { field: 'region', op: 'eq' as const, value: 'EMEA' }
+    const date = { field: 'ordered', op: 'eq' as const, value: '2026-12-01' }
+    expect(run({})).toBeUndefined()
+    expect(run({ conditions: [region, date] })?.panel.filters).toHaveLength(2)
+    expect(run({ conditions: [region], dimension: 'ordered' })).toBeUndefined()
+    expect(run({ conditions: [region], dimension: 'ordered' }, true)).toBeDefined()
+    expect(run({ conditions: [region], dimension: 'ordered', grain: 'month' }, true)).toBeUndefined()
+    expect(run({ conditions: [region, { ...date, op: 'gte' }] })).toBeUndefined()
+    expect(run({ filter: 'paid' })).toBeDefined()
+    expect(run({ filter: 'gone' })).toBeUndefined()
+    const distinct = { ...shape, shardKeys: ['amount'], shardFanout: true }
+    const count = { ...defaultChoice, metric: 'field:amount', fn: 'count distinct' }
+    expect(buildAnalysis(distinct, fields, count, 'en')).toBeDefined()
+    expect(buildAnalysis(distinct, fields, { ...count, dimension: 'region' }, 'en')).toBeUndefined()
+  })
+
+  it('starts with a scalar count and keeps limits off ungrouped metrics', () => {
+    const count = analyze({})!
+    expect(count.chart.sql).toBe('SELECT COUNT(*) AS "row_count"\nFROM "orders"')
+    expect(count.panel.viz.kind).toBe('number')
+    expect(count.panel.question).not.toHaveProperty('limit')
+    expect(parseChartSpec(JSON.stringify(count.chart)).ok).toBe(true)
+    expect(analyze({ metric: 'measure:revenue' })?.chart.sql).toBe('SELECT "revenue" AS "revenue"\nFROM "orders"')
+  })
+
+  it('uses the same bounded, ordered aggregate for nested dimensions in SQL and the dashboard', () => {
+    const a = analyze({ dimension: 'line.code', metric: 'field:amount', fn: 'percentile(0.95)', limit: 5000 })!
+    expect(a.chart.sql).toContain('SELECT "line"."code" AS "' + a.panel.viz.x + '", PERCENTILE("amount", 0.95) AS "p95_amount"')
+    expect(a.chart.sql).toContain('GROUP BY 1\nORDER BY 2 DESC\nLIMIT 500')
+    expect(a.panel.question.order).toEqual([{ expr: a.panel.question.select[1].expr, desc: true }])
+    expect(a.panel.question.limit).toBe(500)
+    const reopened = readPanelForm({ ...a.panel, x: 0, y: 0, w: 6, h: 7, id: 'preview' })
+    expect(buildQuestion(reopened)).toEqual(a.panel.question)
+    expect(a.headers[1]).toBe('P95 · Amount')
+  })
+
+  it('keeps workspace references and a monthly time bucket editable across all destinations', () => {
+    const a = analyze({ dimension: 'ordered', grain: 'month', metric: '@units', filter: 'paid' })!
+    expect(a.chart.sql).toBe([
+      'SELECT DATE_TRUNC(\'month\', "ordered") AS "ordered_month", @units AS "definition_units"',
+      'FROM "orders"', 'WHERE @paid', 'GROUP BY 1', 'ORDER BY 1 ASC', 'LIMIT 10',
+    ].join('\n'))
+    expect(a.panel.question).toMatchObject({
+      select: [{ expr: { name: 'ordered', grain: 'month' } }, { expr: { kind: 'definition', name: 'units' } }],
+      definitionFilters: [{ name: 'paid' }],
+      order: [{ expr: { name: 'ordered', grain: 'month' }, desc: false }],
+    })
+  })
+
+  it('quotes SQL identifiers and avoids colliding with the count alias', () => {
+    const custom = { ...shape, slug: 'we"ird', columns: [{ ...base, name: 'row_count', labels: { en: '</script><b>Title</b>' } }] }
+    const a = buildAnalysis(custom, analysisFields(custom, functions, i18n), { ...defaultChoice, dimension: 'row_count' }, 'en')!
+    expect(a.chart.sql).toContain('COUNT(*) AS "row_count_2"\nFROM "we""ird"')
+    expect(a.panel.viz.y).toBe('row_count_2')
+  })
+})

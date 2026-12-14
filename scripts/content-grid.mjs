@@ -17,7 +17,7 @@ export function measureContentGrid() {
   }
   const frames = [
     ['.wb-dashboard-workspace', '.wb-mobile-edit-notice, .wb-dashboard-edit-toolbar, .wb-dashboard-flow, .wb-dashboard-inline-status, .wb-dashboard-section-head, .wb-dashboard-grid'],
-    ['.wb-dataset-inspector', ':scope > .tabs, .wb-dataset-field-toolbar, .wb-dataset-tab-panel, .wb-dataset-inspector-scroll, .dataset-field-tree'],
+    ['.wb-dataset-inspector', ':scope > .tabs, .wb-dataset-field-toolbar, .wb-dataset-tab-panel, .wb-dataset-inspector-scroll, .dataset-field-tree, .wb-dataset-analysis, .wb-analysis-controls, .wb-analysis-tools, .wb-analysis-condition, .wb-dataset-analysis > .wb-chart'],
     ['.wb-doc[data-variant="page"]', '.wb-document-toolbar, .wb-doc-notice, .wb-doc-reading, .wb-doc-panes'],
     ['.sql-workbench-page .sql-workbench-center', '.sql-workbench-toolbar, .sql-workbench-editor, .sql-workbench-output, .sql-workbench-results-head'],
     ['.wb-explore-canvas', '.wb-explore-slots, .wb-explore-preview, .wb-prometheus-toolbar, .wb-prometheus-preview, .wb-prometheus-query-bank'],

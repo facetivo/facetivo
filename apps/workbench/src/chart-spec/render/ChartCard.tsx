@@ -375,12 +375,12 @@ export default function ChartCard({
               <CodeIcon size={15} />
             </button>
           ) : null}
-          {askLive ? (
+          {askLive && refreshKey === undefined ? (
             <button
               type="button"
               className="wb-chart-icon-button"
               aria-busy={live.isFetching}
-              onClick={() => void live.refetch()}
+              onClick={refresh}
               disabled={live.isFetching}
               aria-label={t('workbench.chartRefresh')}
               title={t('workbench.chartRefresh')}

@@ -1,0 +1,152 @@
+import type { DatasetShape, DatasetSQLCapability, PanelFilter } from '@console/types'
+import type { I18n } from '@console/i18n'
+import { aggregateSQL, countStarOnly, DISTINCT_COUNT, fieldAggregations, fieldChoice, formulaFields } from '@console/components/dataset/fields/aggregations'
+import { comparisons, comparisonsFor, comparisonType, comparisonValue, type Comparison } from '@console/components/dataset/fields/conditions'
+import { columnFromShape, definitionReference, fieldDisplayName, quoteFieldName as quote } from '@console/components/dataset/fields/fieldMetadata'
+import { GRAIN_CHOICES, ROW_COUNT, weekShift } from '../../chart-spec/model/field'
+import { validDays } from '../dashboards/model/calendar'
+import { fieldLabelsOf, pickText, structuredChartTitle } from '../../chart-spec/model/text'
+import { buildQuestion, distinctSlotKeys, emptyForm, figure, newDefinitionMeasure } from '../dashboards/model/dashboard'
+
+export type AnalysisChoice = {
+  dimension: string
+  grain: string
+  weekStart?: string
+  weekdays?: string[]
+  metric: string
+  fn: string
+  filter: string
+  conditions?: AnalysisCondition[]
+  limit: number
+}
+
+export type AnalysisCondition = { field: string; op: Comparison; value: string }
+
+export const defaultChoice: AnalysisChoice = { dimension: '', grain: '', metric: ROW_COUNT, fn: '', filter: '', limit: 10 }
+
+export function analysisFields(shape: DatasetShape, functions: DatasetSQLCapability[] | undefined, { locale, t }: Pick<I18n, 'locale' | 't'>) {
+  const columns = shape.columns.map(columnFromShape)
+  const name = (one: { name: string; labels?: Record<string, string> }) => fieldDisplayName(one, shape.defaultLocale, locale)
+  // The catalog's SQL paths quote each segment, while the panel editor uses the field names.
+  const supports = (name: string) => functions?.some((one) => one.name === name)
+  const dateTrunc = supports('date_trunc')
+  const weekStart = dateTrunc && supports('date_add') && supports('date_sub')
+  const fields = (use: 'dimension' | 'aggregatable' | 'filterable') => formulaFields(columns, use).map((node) => ({
+    ...fieldChoice(node, shape.defaultLocale, locale), sql: node.sql,
+    path: node.names.join('.'), type: comparisonType(node.column),
+    grains: node.column.temporal && dateTrunc ? GRAIN_CHOICES[node.column.dataType] ?? [] : [],
+    weekStart,
+    weekdays: dateTrunc && supports('date_diff') && node.column.filterable && node.column.temporal &&
+      !['time', 'text'].includes(node.column.dataType),
+    numeric: node.column.dataType === 'number', temporal: node.column.temporal,
+  }))
+  const definitions = shape.dataDefinitions ?? []
+  const occupied = new Set([...shape.columns, ...shape.measures].map((one) => one.name))
+  const metrics: { value: string; label: string; keywords?: string; sql: string; spec: string; functions: string[] }[] = [
+    { value: ROW_COUNT, label: t('dashboards.rowCount'), sql: 'COUNT(*)', spec: ROW_COUNT, functions: [] },
+    ...shape.measures.map((one) => ({
+      value: `measure:${one.name}`, label: `${t('datasets.analysisPublished')} · ${name(one)}`, keywords: one.name,
+      sql: quote(one.name), spec: one.name, functions: [],
+    })),
+    ...definitions.filter((one) => one.kind === 'metric').map((one) => ({
+      value: definitionReference(one), label: `${t('datasets.analysisDefinition')} · ${name(one)}`, keywords: one.name,
+      sql: definitionReference(one), spec: newDefinitionMeasure(one.name, occupied), functions: [],
+    })),
+    ...fields('aggregatable').map((one) => ({
+      ...one, label: `${t('datasets.analysisColumn')} · ${one.label}`, value: `field:${one.value}`,
+      spec: one.path, functions: fieldAggregations(one.numeric, functions),
+    })).filter((one) => one.functions.length),
+  ]
+  const filters = definitions.filter((one) => one.kind === 'filter').map((one) => ({
+    value: one.name, label: name(one), keywords: definitionReference(one), sql: definitionReference(one),
+  }))
+  // The local executor groups only COUNT(*) on aggregate-only tables.
+  const canGroup = !countStarOnly(functions) || shape.resultMode === 'aggregate'
+  return { dimensions: canGroup ? fields('dimension') : [], metrics, filters, filterable: fields('filterable') }
+}
+
+// A grouped, original shard key (or the sole argument of an ungrouped distinct count)
+// can identify the shard, but a time bucket or another function on that key cannot.
+export function analysisConditions(shape: DatasetShape, fields: ReturnType<typeof analysisFields>, choice: AnalysisChoice) {
+  const fixed: PanelFilter[] = []
+  const predicates: string[] = []
+  let valid = true
+  for (const { field, op, value } of choice.conditions ?? []) {
+    const column = fields.filterable.find((item) => item.value === field)
+    const literal = column && comparisonValue(column.type, value)
+    if (!column || !literal || !comparisonsFor(column.type).includes(op)) {
+      valid = false
+      continue
+    }
+    fixed.push({ field: column.path, op, values: [literal.value] })
+    predicates.push(`${column.sql} ${comparisons[op].sql} ${literal.sql}`)
+  }
+  if (choice.weekdays?.length) {
+    const column = fields.dimensions.find((item) => item.value === choice.dimension && item.weekdays)
+    if (!column || !validDays(choice.weekdays)) valid = false
+    else {
+      const days = choice.weekdays.map((day) => Number(day) - 1)
+      fixed.push({ field: column.path, op: 'weekday', values: choice.weekdays })
+      predicates.push(`DATE_DIFF('day', DATE_TRUNC('week', ${column.sql}), DATE_TRUNC('day', ${column.sql})) IN (${days.join(', ')})`)
+    }
+  }
+  const missing = (shape.shardKeys ?? []).filter((key) => {
+    if (fixed.some((item) => item.op === 'eq' && item.field === key)) return false
+    if (!shape.shardFanout) return true
+    if (choice.dimension) return Boolean(choice.grain) || !fields.dimensions.some((item) => item.value === choice.dimension && item.path === key)
+    return choice.fn !== DISTINCT_COUNT || !fields.metrics.some((item) => item.value === choice.metric && item.spec === key)
+  })
+  // Only the server can resolve the current definition and check its predicates.
+  return { fixed, predicates, missing, valid: valid && (!missing.length || Boolean(choice.filter)) }
+}
+
+/** Build the panel and Dataset SQL together. Only choices resolved against this shape may enter either. */
+export function buildAnalysis(shape: DatasetShape, fields: ReturnType<typeof analysisFields>, choice: AnalysisChoice, locale: I18n['locale']) {
+  const dimension = fields.dimensions.find((one) => one.value === choice.dimension)
+  const metric = fields.metrics.find((one) => one.value === choice.metric)
+  const filter = fields.filters.find((one) => one.value === choice.filter)
+  if (!metric || (choice.dimension && !dimension) || (choice.filter && !filter)) return
+  const conditions = analysisConditions(shape, fields, choice)
+  if (!conditions.valid) return
+  const where = [...(filter ? [filter.sql] : []), ...conditions.predicates]
+  const fn = choice.fn || metric.functions[0]
+  if (fn && !metric.functions.includes(fn)) return
+  const grain = choice.grain
+  if (grain && !dimension?.grains.includes(grain)) return
+  if (choice.weekStart && (grain !== 'week' || !dimension?.weekStart || !validDays([choice.weekStart]))) return
+  const shift = weekShift(choice.weekStart)
+  const spec = fn ? `${fn}:${metric.spec}` : metric.spec
+  const limit = Math.min(500, Math.max(1, Math.round(choice.limit) || 10))
+  const form = distinctSlotKeys({
+    ...emptyForm(shape.slug), measures: [spec],
+    filters: conditions.fixed,
+    ...(shift && dimension && choice.weekStart ? { weekStarts: { [dimension.path]: choice.weekStart } } : {}),
+    kind: !dimension ? 'number' : dimension.temporal ? 'line' : 'bar',
+    ...(dimension ? { rows: [grain ? `${dimension.path}@${grain}` : dimension.path],
+      order: dimension.temporal ? { by: '', desc: false } : { by: spec, desc: true }, limit } : {}),
+    ...(filter ? { definitionFilters: [{ name: filter.value }] } : {}),
+  })
+  const question = buildQuestion(form)
+  const viz = figure(form)
+  const keys = question.select.map(({ key }) => key)
+  const group = dimension && (shift
+    ? `DATE_SUB('day', ${shift}, DATE_TRUNC('week', DATE_ADD('day', ${shift}, DATE_TRUNC('day', ${dimension.sql}))))`
+    : grain ? `DATE_TRUNC('${grain}', ${dimension.sql})` : dimension.sql)
+  const values = [...(group ? [group] : []), fn ? aggregateSQL(fn, metric.sql) : metric.sql]
+  const sql = [
+    'SELECT ' + values.map((value, at) => `${value} AS ${quote(keys[at])}`).join(', '),
+    `FROM ${quote(shape.slug)}`,
+    ...(where.length ? [`WHERE ${where.join(' AND ')}`] : []),
+    ...(dimension ? ['GROUP BY 1', dimension.temporal ? 'ORDER BY 1 ASC' : 'ORDER BY 2 DESC', `LIMIT ${limit}`] : []),
+  ].join('\n')
+  const declared = fieldLabelsOf(shape, question, { semantic: true })
+  const labels = Object.fromEntries(keys.map((key) => [key, declared[key] ?? key]))
+  const title = structuredChartTitle({ question, viz }, labels, locale, shape.defaultLocale) ?? shape.name
+  const panel = { dataset: shape.slug, question, viz, ...(form.filters.length ? { filters: form.filters } : {}) }
+  const chart = { sql, ...(shape.domainId ? { domainId: shape.domainId } : {}), labels, title,
+    viz: { type: viz.kind, x: viz.x, y: viz.y } }
+  const headers = keys.map((key) => pickText(labels[key], locale, shape.defaultLocale) ?? key)
+  return { form, panel, chart, headers }
+}
+
+export type Analysis = NonNullable<ReturnType<typeof buildAnalysis>>

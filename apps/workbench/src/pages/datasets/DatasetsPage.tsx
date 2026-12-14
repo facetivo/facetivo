@@ -18,12 +18,22 @@ import { datasetFieldNodes, measureMatches, fieldDisplayName, type DatasetFieldN
 import { DatasetFieldReference, FieldPathCopy } from '@console/components/dataset/fields/DatasetFieldReference'
 import { DatasetFieldDrawer, DatasetFieldEmpty, DatasetFieldEntry, DatasetFieldTree } from '@console/components/dataset/fields/DatasetFieldTree'
 import { DatasetDefinitions } from './DatasetDefinitions'
+import { DatasetAnalysis } from './DatasetAnalysis'
+import { defaultChoice, type AnalysisChoice } from './analysis'
+import { isFormulaField } from '@console/components/dataset/fields/aggregations'
 import { acceptsCatalogColumn, FieldCatalogKindMenu, type FieldCatalogKind } from '@console/components/dataset/fields/FieldCatalogFilter'
 import './datasets-content.css'
 
 const PAGE_SIZE = 20
 
-export type DirectoryView = { search: string; domainId?: string; detailSearch?: string; listSelected?: boolean; returnFocus?: boolean }
+export type DirectoryView = {
+  search: string
+  domainId?: string
+  detailSearch?: string
+  listSelected?: boolean
+  returnFocus?: boolean
+  analysis?: { home: string; id: string; choice: AnalysisChoice }
+}
 
 export function DatasetsPage() {
   const { t, errorText } = useI18n()
@@ -120,17 +130,25 @@ export function DatasetsPage() {
     if (!id) void domainsQuery.refetch()
     if (id) void detailQuery.refetch()
   }
-  const openSql = () => {
+  // Replace only the entry we are about to leave. Browser Back can then
+  // restore the analysis without a history entry (or query) for each edit.
+  const rememberAnalysis = (choice: AnalysisChoice) => navigate(location, {
+    replace: true, preventScrollReset: true,
+    state: { ...location.state, datasetDirectory: { ...view, returnFocus: false, analysis: { home, id, choice } } },
+  })
+  const openSql = async (sql?: string, choice?: AnalysisChoice) => {
     const dataset = inspectorVisible && detail?.canQuery ? detail : null
     const params = new URLSearchParams()
     const queryDomain = catalogReady ? catalogDomain : undefined
     if (dataset) params.set('dataset', dataset.slug)
     if (queryDomain) params.set('domainId', queryDomain)
+    if (dataset && choice) await rememberAnalysis(choice)
     const path = space.href('/datasets/sql')
     navigate(params.size ? `${path}?${params}` : path, { state: {
+      ...(dataset && sql ? { analysis: { home, slug: dataset.slug, sql } } : {}),
       datasetReturn: {
         id,
-        directory: { ...view, returnFocus: true },
+        directory: { ...view, returnFocus: true, analysis: dataset && choice ? { home, id: dataset.id, choice } : undefined },
       },
     } })
   }
@@ -221,22 +239,39 @@ export function DatasetsPage() {
             <EmptyState title={t('datasets.detailLoadError')} description={errorText(detailQuery.error)}
               action={<Button size="sm" loading={detailQuery.isFetching} onClick={() => void detailQuery.refetch()}>{t('common.retry')}</Button>} />
           </div> : null}
-          {detail ? <DatasetInspector key={`${home}:${detail.id}`} dataset={detail} domainName={domainName} /> : null}
+          {detail ? <DatasetInspector key={`${home}:${detail.id}`} dataset={detail} domainName={domainName} openSql={openSql}
+            initial={view.analysis?.home === home && view.analysis.id === detail.id ? view.analysis.choice : undefined} /> : null}
         </>}
       </section> : null}
     </div>
   </main>
 }
 
-function DatasetInspector({ dataset, domainName }: { dataset: WorkbenchDataset; domainName: string }) {
+function DatasetInspector({ dataset, domainName, openSql, initial }: {
+  dataset: WorkbenchDataset
+  domainName: string
+  openSql: (sql: string, choice: AnalysisChoice) => void
+  initial?: AnalysisChoice
+}) {
   const { t, locale } = useI18n()
   const space = useSpace()
   const tabsId = useId()
-  const [selectedPane, setPane] = useState<'columns' | 'measures' | 'about' | 'definitions'>('columns')
-  const pane = selectedPane === 'definitions' && !dataset.canQuery ? 'columns' : selectedPane
+  const [choice, setChoice] = useState(initial ?? defaultChoice)
+  const [selectedPane, setPane] = useState<'columns' | 'measures' | 'about' | 'definitions' | 'analysis'>(initial ? 'analysis' : 'columns')
+  const pane = (selectedPane === 'definitions' || selectedPane === 'analysis') && !dataset.canQuery ? 'columns' : selectedPane
   const [filter, setFilter] = useState('')
   const [kind, setKind] = useState<FieldCatalogKind>('all')
   const [selection, setSelection] = useState<{ node?: DatasetFieldNode; measure?: DatasetMeasure }>()
+  const analyze = (changes: Partial<AnalysisChoice>) => {
+    setChoice({ ...choice, ...changes })
+    setSelection(undefined)
+    setPane('analysis')
+    requestAnimationFrame(() => document.getElementById(`${tabsId}-tab-analysis`)?.focus())
+  }
+  const field = selection?.node && isFormulaField(selection.node) ? selection.node : undefined
+  const groupable = dataset.canQuery && field?.column.dimension && (dataset.kind !== 'table' || dataset.resultMode === 'aggregate')
+  const metric = selection?.measure ? `measure:${selection.measure.name}`
+    : field?.column.aggregatable && dataset.kind !== 'table' ? `field:${field.path}` : undefined
   const nodes = datasetFieldNodes(dataset.columns)
   const term = filter.trim().toLocaleLowerCase(locale)
   const measures = dataset.measures.filter((item) => measureMatches(item, term, locale))
@@ -245,6 +280,7 @@ function DatasetInspector({ dataset, domainName }: { dataset: WorkbenchDataset; 
     { value: 'columns', label: t('datasets.tabColumns') },
     { value: 'measures', label: t('datasets.tabMeasures') },
     ...(dataset.canQuery ? [{ value: 'definitions' as const, label: t('datasets.dataDefinitions') }] : []),
+    ...(dataset.canQuery ? [{ value: 'analysis' as const, label: t('datasets.analyze') }] : []),
     { value: 'about', label: t('datasets.domainAbout') },
   ]
 
@@ -258,7 +294,9 @@ function DatasetInspector({ dataset, domainName }: { dataset: WorkbenchDataset; 
         <PanelSearch value={filter} onChange={setFilter} placeholder={t('datasets.content.searchFields')} icon={<SearchIcon size={15} />} />
         {pane === 'columns' ? <FieldCatalogKindMenu columnsOnly kind={kind} onKind={setKind} /> : null}
       </div> : null}
-      {pane === 'definitions' ? <DatasetDefinitions home={space.homeKey} source={dataset} canEdit={space.canEdit} />
+      {pane === 'analysis' ? <div className="wb-dataset-inspector-scroll">
+        <DatasetAnalysis slug={dataset.slug} home={space.homeKey} onSql={(sql) => openSql(sql, choice)} choice={choice} onChange={setChoice} />
+      </div> : pane === 'definitions' ? <DatasetDefinitions home={space.homeKey} source={dataset} canEdit={space.canEdit} onAnalyze={analyze} />
         : <div className="wb-dataset-inspector-scroll">
         {pane === 'about' ? <div className="wb-dataset-about">
           {dataset.description ? <p>{dataset.description}</p> : null}
@@ -281,6 +319,13 @@ function DatasetInspector({ dataset, domainName }: { dataset: WorkbenchDataset; 
           })}</ul> : <DatasetFieldEmpty>{t(term ? 'common.nothingMatches' : 'datasets.content.noMeasures')}</DatasetFieldEmpty>}
       </div>}
     </div>
-    {selection ? <DatasetFieldDrawer {...selection} defaultLocale={dataset.defaultLocale} onClose={() => setSelection(undefined)} /> : null}
+    {selection ? <DatasetFieldDrawer {...selection} defaultLocale={dataset.defaultLocale} onClose={() => setSelection(undefined)}
+      footer={dataset.canQuery && (groupable || metric || field?.column.filterable) ? <>
+        {field?.column.filterable ? <Button size="sm" onClick={() => analyze({
+          conditions: [...(choice.conditions ?? []), { field: field.path, op: 'eq', value: '' }],
+        })}>{t('datasets.analysisByFilter')}</Button> : null}
+        {groupable ? <Button size="sm" onClick={() => analyze({ dimension: field.path, grain: '', weekStart: undefined, weekdays: undefined })}>{t('datasets.groupByField')}</Button> : null}
+        {metric ? <Button size="sm" variant="primary" onClick={() => analyze({ metric, fn: '' })}>{t('datasets.useMetric')}</Button> : null}
+      </> : undefined} /> : null}
   </>
 }

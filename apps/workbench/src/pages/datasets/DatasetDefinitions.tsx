@@ -10,16 +10,18 @@ import { useContentLanguage } from '@console/state/contentLanguage'
 import type { DatasetDefinition, WorkbenchDataset } from '@console/types'
 import { ExpressionBuilder, type Formula } from '@console/components/dataset/editor/ExpressionBuilder'
 import { DatasetFieldEmpty, DatasetFieldEntry, DatasetFieldProperties } from '@console/components/dataset/fields/DatasetFieldTree'
-import { columnFromShape, definitionKindLabel, fieldDisplayName, measureFromShape } from '@console/components/dataset/fields/fieldMetadata'
+import { columnFromShape, definitionKindLabel, definitionReference, fieldDisplayName, measureFromShape } from '@console/components/dataset/fields/fieldMetadata'
+import type { AnalysisChoice } from './analysis'
 import { ConfigurationDrawer } from '../../components/ConfigurationDrawer'
 import { PanelSearch } from '../shell/Pane'
 
 const newDefinition: DatasetDefinition = { name: '', kind: 'metric', description: '', expression: '', version: 0 }
 
-export function DatasetDefinitions({ home, source, canEdit }: {
+export function DatasetDefinitions({ home, source, canEdit, onAnalyze }: {
   home: string
   source: WorkbenchDataset
   canEdit: boolean
+  onAnalyze: (choice: Partial<AnalysisChoice>) => void
 }) {
   const { id: dataset, defaultLocale } = source
   const { t, errorText, fieldText, locale } = useI18n()
@@ -159,13 +161,17 @@ export function DatasetDefinitions({ home, source, canEdit }: {
       onClose={closeDrawer} dirty={dirty} busy={save.isPending || reloading}
       canSave={dirty && !(draft?.version && conflict) && !invalidName && hasRequiredLabel && Boolean(draft?.name.trim() && draft.expression.trim())}
       onSave={draft ? () => save.mutate({ ...draft, name: draft.name.trim(), labels: typeof labels === 'object' ? labels : undefined }) : undefined}
-      footer={selected && canEdit ? <>
-        <Button type="button" variant="ghost" icon={<TrashIcon size={15} />} onClick={() => { retire.reset(); setRetiring(selected) }}>
+      footer={selected && !draft ? <>
+        <Button type="button" variant="secondary" onClick={() => onAnalyze(selected.kind === 'metric'
+          ? { metric: definitionReference(selected), fn: '' } : { filter: selected.name })}>
+          {t('datasets.useDefinition')}
+        </Button>
+        {canEdit ? <><Button type="button" variant="ghost" icon={<TrashIcon size={15} />} onClick={() => { retire.reset(); setRetiring(selected) }}>
           {t('datasets.dataDefinitionRetire')}
         </Button>
         <Button ref={editButton} type="button" variant="primary" icon={<PencilIcon size={15} />} onClick={() => openEditor(selected)}>
           {t('datasets.dataDefinitionEdit')}
-        </Button>
+        </Button></> : null}
       </> : undefined}>
       {draft ? <>
         <LocalizedTextField key={draft.name && draft.version ? draft.name : 'new'} tabs label={t('datasets.displayName')} inputRef={focusInput}

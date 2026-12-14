@@ -99,7 +99,9 @@ function DatasetSQL({ home, directory }: { home: string; directory: string }) {
     ...(inspected ? shape.data?.sqlFunctions ?? [] : []).map((one) => ({ label: one.name, text: `${one.name}(`, detail: one.signature })),
     ...(inspected ? shape.data?.sqlFeatures ?? [] : []).map((one) => ({ label: one.name, text: one.name, detail: one.signature })),
   ]
-  const starter = datasetStarter(inspected)
+  const analysis = (location.state as { analysis?: { home: string; slug: string; sql: string } } | null)?.analysis
+  const starter = analysis && analysis.home === home && analysis.slug === inspected?.slug && typeof analysis.sql === 'string'
+    ? { sql: analysis.sql } : datasetStarter(inspected)
   const chooseDomain = (id: string) => {
     setSelected(undefined)
     setParams((old) => {

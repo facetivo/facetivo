@@ -117,6 +117,7 @@ it('only manual refreshKey changes trigger requests, not parent updates', async 
   const cache = client()
   const view = render(wrap(<ChartCard panel={query} refreshKey={0} />, cache))
   await waitFor(() => expect(mocks.ask).toHaveBeenCalledTimes(1))
+  expect(screen.queryByRole('button', { name: 'workbench.chartRefresh' })).toBeNull()
   view.rerender(wrap(<ChartCard panel={{ ...query }} refreshKey={0} />, cache))
   expect(mocks.ask).toHaveBeenCalledTimes(1)
   view.rerender(wrap(<ChartCard panel={query} refreshKey={1} />, cache))
