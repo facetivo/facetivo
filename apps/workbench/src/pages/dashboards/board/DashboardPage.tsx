@@ -1378,7 +1378,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
           </dl> : null}
         </form>
       </Modal>
-      {textEditing !== null ? <ConfigurationDrawer title={t('dashboards.textPanel')} onClose={() => setTextEditing(null)}
+      {textEditing !== null ? <ConfigurationDrawer size="lg" title={t('dashboards.textPanel')} onClose={() => setTextEditing(null)}
         dirty={JSON.stringify(textBaseline.current) !== JSON.stringify(textForm) || textSizeText !== String(textBaseline.current.size)}
         onSave={saveText} saveLabel={t('common.save')}>
           <LocalizedTextField key={textEditing === 'new' ? 'new' : textEditing?.id ?? 'closed'}
@@ -1482,7 +1482,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
         {deleteProblem ? <p className="field-error" role="alert">{deleteProblem}</p> : null}
       </Modal>
 
-      {settings ? <ConfigurationDrawer title={t('dashboards.settings')}
+      {settings ? <ConfigurationDrawer size="lg" title={t('dashboards.settings')}
         onClose={() => setSettings(undefined)} saveLabel={t('dashboards.apply')}
         dirty={settings.description !== draft.description || (settings.theme?.palette ?? 'default') !== (draft.theme?.palette ?? 'default')}
         onSave={() => {

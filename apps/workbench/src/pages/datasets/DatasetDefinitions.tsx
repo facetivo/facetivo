@@ -135,7 +135,7 @@ export function DatasetDefinitions({ home, dataset, defaultLocale, canEdit }: {
           type={t(definitionKindLabel(definition))} onSelect={() => setSelectedName(definition.name)} />)}
       </ul> : null}
     </div>
-    {draft || selected ? <ConfigurationDrawer
+    {draft || selected ? <ConfigurationDrawer size={draft ? 'lg' : 'md'}
       title={draft ? t(draft.version ? 'datasets.dataDefinitionEdit' : 'datasets.dataDefinitionNew') : selected ? displayName(selected) : ''}
       initialFocusRef={focusTarget}
       onClose={closeDrawer} dirty={dirty} busy={save.isPending || reloading}

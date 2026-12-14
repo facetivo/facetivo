@@ -153,7 +153,7 @@ export function GroupFilters({ section, home, editing, collapsed, values, onValu
         </Field>}
       </form>
     </Modal> : null}
-    {editing && editor ? <ConfigurationDrawer
+    {editing && editor ? <ConfigurationDrawer size="md"
       title={t(adding ? 'dashboards.addFilter' : 'dashboards.groupEditFilter')}
       onClose={() => openEditor(null)} dirty={definitionDirty} canSave={Boolean(definitionColumn)} saveLabel={t('dashboards.apply')}
       onSave={defined ? () => {

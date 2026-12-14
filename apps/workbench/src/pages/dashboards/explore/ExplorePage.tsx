@@ -248,7 +248,7 @@ function ConditionEditor({
       }} />
   )
 
-  return <ConfigurationDrawer onClose={onClose} title={t(editing ? 'dashboards.editCondition' : 'dashboards.addCondition')}
+  return <ConfigurationDrawer size="lg" onClose={onClose} title={t(editing ? 'dashboards.editCondition' : 'dashboards.addCondition')}
     initialFocusRef={columnSelect} dirty={Boolean(entry.trim()) || JSON.stringify(one) !== JSON.stringify(initial)}
     canSave={valid && !(multiple && entry.trim())} saveLabel={t('dashboards.apply')} onSave={onSave}>
       <Field label={t('dashboards.filterColumn')}>

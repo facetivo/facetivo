@@ -885,11 +885,12 @@ interface OverlayProps {
 // styles.css); a dialog that needs more than `xl` is a different surface, not a bigger dialog.
 export type ModalSize = 'sm' | 'md' | 'lg' | 'xl'
 
+export type DrawerSize = 'md' | 'lg'
 type DrawerProps = OverlayProps & { insideDialog?: boolean; className?: string; headerActions?: ReactNode }
 
 function OverlaySurface({
   open, onClose, title, description, help, children, footer, wide, busy = false, closeDisabled = false,
-  onBeforeClose, initialFocusRef, size = 'md', side = false, insideDialog = false, className, headerActions,
+  onBeforeClose, initialFocusRef, size, side = false, insideDialog = false, className, headerActions,
 }: DrawerProps & { size?: ModalSize; side?: boolean }) {
   const { t } = useI18n()
   const parentSurface = useContext(DialogSurfaceContext)
@@ -922,7 +923,7 @@ function OverlaySurface({
         <Surface
           ref={dialogRef as Ref<HTMLDivElement>}
           className={cn(prefix, side && wide && 'drawer-wide', className)}
-          data-size={side ? undefined : size}
+          data-size={side ? size : size ?? 'md'}
           role="dialog"
           tabIndex={-1}
           aria-modal="true"
@@ -959,7 +960,7 @@ export function Modal(props: OverlayProps & { size?: ModalSize }) {
   return <OverlaySurface {...props} />
 }
 
-export function Drawer(props: DrawerProps) {
+export function Drawer(props: DrawerProps & { size?: DrawerSize }) {
   return <OverlaySurface {...props} side />
 }
 

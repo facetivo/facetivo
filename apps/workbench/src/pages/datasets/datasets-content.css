@@ -20,7 +20,7 @@
   gap: 0.75rem;
 }
 
-@media (max-width: 400px) {
+@container form-drawer (max-width: 25rem) {
   .wb-definition-form-row { grid-template-columns: minmax(0, 1fr); }
 }
 

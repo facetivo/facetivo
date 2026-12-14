@@ -340,7 +340,7 @@ function ColumnProperties({ row, columns, disabled, defaultLocale,
     ? nameProblem(column.name, columns.some((other) => other !== column &&
       other.name.trim().toLowerCase() === column.name.trim().toLowerCase()))
     : undefined
-  return <Drawer open insideDialog onClose={onClose} title={rowName || t('datasets.addCalculated')}
+  return <Drawer open insideDialog size="lg" onClose={onClose} title={rowName || t('datasets.addCalculated')}
     description={fieldTypeLabel(column, t)}>
     <div className="column-inspector-form">
       {column.derived ? <>

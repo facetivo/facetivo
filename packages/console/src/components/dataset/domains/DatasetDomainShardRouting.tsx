@@ -286,7 +286,7 @@ function ShardTablePicker({ source, logicalTable, allowed, onApply, onClose }: {
     .filter((name): name is string => Boolean(name)).map(name => ({ value: name, label: name }))
   const namespaceLabel = t(postgres ? 'datasets.schema' : 'datasets.shardDatabase')
 
-  return <Drawer insideDialog open title={t('datasets.shardConfigureSource')} description={`${logicalTable} · ${source.name}`}
+  return <Drawer insideDialog open size="lg" title={t('datasets.shardConfigureSource')} description={`${logicalTable} · ${source.name}`}
     onClose={onClose} footer={<>
       <span className="field-hint">{t('datasets.shardTableCount', { count: selected.length })}</span>
       <div className="footer-actions">

@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode, type RefObject } from 'react'
-import { Button, Drawer, Modal } from '@console/components/ui'
+import { Button, Drawer, Modal, type DrawerSize } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { validateFields } from '@console/lib/validation'
 import { DiscardChangesDialog } from './DiscardChangesDialog'
@@ -20,7 +20,7 @@ type ConfigurationProps = {
   saveLabel?: string
 }
 
-export function ConfigurationDrawer(props: ConfigurationProps) {
+export function ConfigurationDrawer(props: ConfigurationProps & { size?: DrawerSize }) {
   return <ConfigurationForm {...props} />
 }
 
@@ -30,7 +30,8 @@ export function ConfigurationModal(props: ConfigurationProps) {
 
 function ConfigurationForm({
   title, description, help, children, footer, secondaryAction, initialFocusRef, onClose, onSave, canSave = true, busy = false, dirty = false, saveLabel, compact,
-}: ConfigurationProps & { compact?: boolean }) {
+  size,
+}: ConfigurationProps & { compact?: boolean; size?: DrawerSize }) {
   const { t } = useI18n()
   const formId = useId()
   const [confirming, setConfirming] = useState(false)
@@ -57,7 +58,7 @@ function ConfigurationForm({
   }
 
   return <>
-    {compact ? <Modal size="sm" {...surface} /> : <Drawer {...surface} />}
+    {compact ? <Modal size="sm" {...surface} /> : <Drawer size={size} {...surface} />}
     <DiscardChangesDialog open={confirming} onKeepEditing={() => setConfirming(false)} onDiscard={() => {
       setConfirming(false)
       onClose()

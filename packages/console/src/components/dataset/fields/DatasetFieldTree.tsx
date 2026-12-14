@@ -176,7 +176,7 @@ export function DatasetFieldDrawer({ node, measure, definition, defaultLocale, s
   const field = node?.column ?? measure
   const title = field ? node?.role ? t(fieldRoleLabels[node.role]) : fieldDisplayName(field, defaultLocale, locale)
     : definition ? fieldDisplayName(definition, defaultLocale, locale) : ''
-  return <Drawer open className="dataset-field-drawer" onClose={onClose} title={t('datasets.fieldProperties')} description={title} footer={footer}>
+  return <Drawer open size="md" className="dataset-field-drawer" onClose={onClose} title={t('datasets.fieldProperties')} description={title} footer={footer}>
     <DatasetFieldProperties node={node} measure={measure} definition={definition} defaultLocale={defaultLocale} sqlDefinitionReference={sqlDefinitionReference} />
     {children}
   </Drawer>

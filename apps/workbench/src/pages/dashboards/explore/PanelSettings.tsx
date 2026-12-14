@@ -248,7 +248,7 @@ function FieldRow({
         <ChevronRightIcon size={14} />
       </button>
       {open ? (
-        <Drawer open className="wb-panel-field-drawer" title={shown}
+        <Drawer open size="md" className="wb-panel-field-drawer" title={shown}
           onClose={() => setOpen(false)}
           footer={changed ? <Button size="sm" variant="ghost" onClick={() => { onLabel(undefined); onFormat(undefined) }}>
             {t('dashboards.fieldReset')}

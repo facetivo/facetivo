@@ -104,7 +104,7 @@ export function MeasureTable({
           </tbody>
         </table>
       </div>
-      {measure && expanded !== null ? <Drawer open insideDialog onClose={() => onExpand(null)}
+      {measure && expanded !== null ? <Drawer open insideDialog size="lg" onClose={() => onExpand(null)}
         title={t('datasets.measureProperties')} description={measure.name}>
         <div className="column-inspector-form">
           <div className="span-2">

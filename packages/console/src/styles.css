@@ -2226,6 +2226,38 @@ select:focus-visible {
   --drawer-width: min(64rem, 94vw);
 }
 
+/* Inspection and editing share a bounded gutter. A viewport grid column can
+   otherwise take more room than the value it surrounds on wide screens. */
+.drawer[data-size] {
+  --drawer-width: 34rem;
+  container: form-drawer / inline-size;
+}
+
+.drawer[data-size='lg'] {
+  --drawer-width: clamp(36rem, 46vw, 46rem);
+}
+
+.overlay-in-dialog > .drawer[data-size] {
+  --drawer-width: clamp(32rem, 62%, 40rem);
+}
+
+.drawer[data-size] > :is(.drawer-header, .drawer-body, .drawer-footer) {
+  padding-inline: clamp(1rem, 3.75cqi, 1.5rem);
+}
+
+.drawer[data-size] > .drawer-header {
+  align-items: center;
+  padding-block: 1rem;
+}
+
+.drawer[data-size] > .drawer-footer {
+  justify-content: flex-end;
+}
+
+.drawer[data-size] > .drawer-body > .dialog-stack {
+  gap: 1rem;
+}
+
 @keyframes drawer-slide-in {
   from {
     transform: translateX(100%);
