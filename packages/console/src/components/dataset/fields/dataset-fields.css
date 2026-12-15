@@ -146,17 +146,19 @@
 .dataset-field-property-usage {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.25rem;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.dataset-field-property-usage > li {
-  padding-inline: 0.375rem;
-  border-radius: var(--cui-radii-sm);
-  background: var(--cui-color-background-secondary);
-  font-size: 0.75rem;
+.dataset-field-property-usage > li:not(:last-child)::after {
+  content: ',';
+  padding-inline-end: 0.25em;
+}
+
+.dataset-field-property-usage:lang(zh) > li:not(:last-child)::after {
+  content: '、';
+  padding-inline-end: 0;
 }
 
 .dataset-field-properties code,

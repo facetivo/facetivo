@@ -513,8 +513,9 @@
 }
 
 .wb-explore-content .wb-explore-field {
-  height: var(--wb-control-height);
-  gap: 0.375rem;
+  height: auto;
+  min-height: var(--wb-control-height);
+  padding-block: 0.3125rem;
   font-size: 0.8125rem;
 }
 
@@ -557,43 +558,23 @@
   color: rgb(var(--link));
 }
 
-.wb-explore-inspect-icon {
-  opacity: 0;
-}
-
-.wb-explore-field:is(:hover, :focus-visible) .wb-explore-inspect-icon {
-  opacity: 1;
-}
-
 .wb-explore-catalog-label {
   cursor: default;
 }
 
-@media (hover: none) {
-  .wb-explore-inspect-icon {
-    opacity: 1;
-  }
+.wb-explore-field-row > .wb-explore-field-branch {
+  width: 1.25rem;
 }
 
-.wb-explore-content .wb-explore-field > svg {
-  flex: none;
-  color: rgb(var(--text-secondary));
+.wb-explore-field-branch + .wb-explore-field {
+  padding-inline-start: 0;
 }
 
 .wb-explore-field-branch[aria-expanded='false'] > svg {
   transform: rotate(-90deg);
 }
 
-.wb-explore-content .wb-explore-field.wb-explore-map-label {
-  padding-inline-start: calc(1.25rem + 2px);
-  cursor: default;
-}
-
-.wb-explore-map-label:hover {
-  background: transparent;
-}
-
-.wb-explore-field-row > .icon-btn[aria-expanded='true'] {
+.wb-explore-field-row > .icon-btn:not(.wb-explore-field-action)[aria-haspopup][aria-expanded='true'] {
   background: rgb(var(--surface-nav-selected));
   color: rgb(var(--link));
 }
@@ -761,11 +742,64 @@
   font-size: 0.8125rem;
 }
 
-.wb-explore-fields-menu .menu-item {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.wb-explore-fields-menu {
+  background: rgb(var(--surface-popover));
+}
+
+.wb-explore-fields-menu .combo-list {
+  overscroll-behavior: contain;
+}
+
+.wb-field-method-heading + .combo-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding-top: 0.25rem;
+}
+
+.wb-field-method-heading + .combo-list:focus-visible {
+  outline: none;
+}
+
+.wb-field-method-heading + .combo-list:focus-visible:not(:has(.combo-option-active)),
+.wb-field-method-heading + .combo-list:focus-visible .combo-option-active:not(:hover) {
+  outline: 1px solid rgb(var(--link));
+  outline-offset: -1px;
+  border-radius: var(--cui-radii-sm);
+}
+
+.wb-explore-fields-menu .combo-option {
+  min-height: 2rem;
+}
+
+.wb-field-choice-group,
+.wb-field-method-heading {
+  color: rgb(var(--text-secondary));
+  font-size: 0.75rem;
+}
+
+.wb-field-choice-group {
+  padding: 0.375rem 0.5rem 0.125rem;
+}
+
+.wb-field-method-heading {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 2.25rem;
+  max-height: 45%;
+  overflow-y: auto;
+  padding-inline: 0.25rem 0.5rem;
+  padding-bottom: 0.25rem;
+  border-bottom: 1px solid rgb(var(--border-light));
+}
+
+.wb-field-method-heading strong {
+  flex: 1;
+  color: rgb(var(--text-primary));
+  font-size: 0.8125rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .wb-explore-content .wb-explore-search .wb-pane-search {
@@ -883,6 +917,32 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0.375rem;
+}
+
+.wb-explore-recent {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(4rem, 0.75fr) minmax(5.5rem, 1fr);
+  align-items: end;
+  gap: 0.5rem;
+}
+
+.wb-explore-recent > .wb-filter-recent {
+  display: contents;
+}
+
+.wb-explore-recent .wb-filter-recent .field-error {
+  grid-column: 2 / -1;
+}
+
+@media (max-width: 26rem) {
+  .wb-explore-recent {
+    grid-template-columns: minmax(4rem, 0.75fr) minmax(6rem, 1fr);
+  }
+
+  .wb-explore-recent > .field,
+  .wb-explore-recent .wb-filter-recent .field-error {
+    grid-column: 1 / -1;
+  }
 }
 
 .wb-explore-condition-range {

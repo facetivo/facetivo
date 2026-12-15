@@ -76,7 +76,7 @@ function RangeFields({ picker, selection, weekStart, name, onChange, showDays }:
           <option value="custom">{t('dashboards.relativeRange')}</option>
           {Object.entries(presets).map(([key, title]) => <option key={key} value={key}>{t(title)}</option>)}
         </Select>
-        {custom ? <RecentInput hideLabel hours={picker === 'datetime-local'} span={rule.slice(4)}
+        {custom ? <RecentInput hours={picker === 'datetime-local'} span={rule.slice(4)}
           onChange={(next) => choose('last' + next)} /> : null}
       </div>
       {from && to ? <output className="field-hint wb-range-preview">

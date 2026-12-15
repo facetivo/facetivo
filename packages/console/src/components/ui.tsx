@@ -354,8 +354,8 @@ interface ComboboxProps {
   className?: string
 }
 
-function comboboxPosition(box: DOMRect) {
-  const width = Math.min(Math.max(box.width, 180), window.innerWidth - 16)
+export function comboboxPosition(box: DOMRect, minWidth = 180) {
+  const width = Math.min(Math.max(box.width, minWidth), window.innerWidth - 16)
   const left = Math.max(8, Math.min(box.left, window.innerWidth - width - 8))
   const below = window.innerHeight - box.bottom
   const above = below < 220 && box.top > below

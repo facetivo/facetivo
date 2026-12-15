@@ -5252,16 +5252,18 @@
   cursor: pointer;
 }
 
-.wb-explore-field:hover {
+.wb-explore-field-row:is(:hover, :has(:focus-visible), :has(.wb-explore-field-action[aria-expanded="true"])) {
   background: rgb(var(--surface-hover));
+}
+
+.wb-explore-field-row > .icon-btn:hover:not(:disabled) {
+  background: transparent;
 }
 
 .wb-explore-field-name {
   min-width: 0;
   flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .wb-explore-empty {

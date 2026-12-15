@@ -18,16 +18,14 @@ export function WeekStart({ value = '1', field, onChange }: {
   </Select>
 }
 
-export function RecentInput({ span, hours, onChange, hideLabel }: {
+export function RecentInput({ span, hours, onChange }: {
   span: string
   hours?: boolean
-  hideLabel?: boolean
   onChange: (next: string) => void
 }) {
   const { t } = useI18n()
   const { unit, count, valid } = parseSpan(span) ?? { unit: 'd', count: '', valid: false }
   return <div className="wb-filter-recent">
-    {!hideLabel ? <span>{t('dashboards.recent')}</span> : null}
     <Input type="number" min={1} max={unitLimit[unit]} step={1} inputMode="numeric"
       aria-label={t('dashboards.recentCount')} value={count} invalid={Boolean(span && !valid)}
       onChange={(event) => onChange(event.target.value + unit)} />

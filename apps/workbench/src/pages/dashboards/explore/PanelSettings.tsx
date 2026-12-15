@@ -1,15 +1,7 @@
-import { Seg } from '../SeriesControls'
-// The settings column of the panel editor, past the picture's slots: what each column is called and
-// how it writes its numbers, how it compares with earlier periods, and how the table is dressed.
-//
-// Every control here says what it does by what it is — a name, a choice of words, a colour — so
-// nothing in this column carries a sentence explaining it.
-
 import { useState, type ReactNode } from 'react'
 import { Button, Drawer, Field, InfoTip, Input, Select, Toggle } from '@console/components/ui'
 import { CalendarIcon, ChevronRightIcon, CloseIcon, PlusIcon } from '@console/components/icons'
 import type { MessageKey } from '@console/i18n'
-import type { Locale } from '@console/i18n/locales'
 import type {
   CompareGood,
   ConditionalIcon,
@@ -29,9 +21,8 @@ import type { ChartKind } from '../../../chart-spec/model/spec'
 import { GRAINS } from '../../../chart-spec/model/field'
 import { comparisonName, offsetUnits } from '../../../chart-spec/model/compare'
 import { HEADER_FILLS, HEADER_INKS } from '../../../chart-spec/model/header'
-import type { Localized } from '../../../chart-spec/model/text'
 import { displaySlots, type PanelDisplay } from '../model/dashboard'
-import { LocalizedTextField } from '@console/components/LocalizedContent'
+import { Seg } from '../SeriesControls'
 
 type T = (key: MessageKey, params?: Record<string, string | number>) => string
 
@@ -184,23 +175,14 @@ const UNITS: { value: NonNullable<PanelFieldFormat['unit']>; key: MessageKey }[]
 
 export const CURRENCIES = ['CNY', 'USD', 'EUR', 'JPY', 'HKD', 'SGD', 'GBP']
 
-/** A column's name and format, folded to one line until it is opened. */
-function FieldRow({
+function FieldFormatRow({
   shown,
-  defaultName,
-  label,
   format,
-  numeric,
-  onLabel,
   onFormat,
   t,
 }: {
   shown: string
-  defaultName: (locale: Locale) => string
-  label?: Localized
   format?: PanelFieldFormat
-  numeric: boolean
-  onLabel: (next: Localized | undefined) => void
   onFormat: (next: PanelFieldFormat | undefined) => void
   t: T
 }) {
@@ -213,7 +195,7 @@ function FieldRow({
     onFormat(Object.keys(merged).length > 0 ? merged : undefined)
   }
   const unit = format?.unit ?? 'none'
-  const changed = Boolean(label) || Boolean(format && Object.keys(format).length > 0)
+  const changed = Boolean(format && Object.keys(format).length > 0)
   return (
     <div className="wb-field-row">
       <button type="button" className="wb-field-row-head" title={shown}
@@ -225,193 +207,165 @@ function FieldRow({
       {open ? (
         <Drawer open size="md" className="wb-panel-field-drawer" title={shown}
           onClose={() => setOpen(false)}
-          footer={changed ? <Button size="sm" variant="ghost" onClick={() => { onLabel(undefined); onFormat(undefined) }}>
+          footer={changed ? <Button size="sm" variant="ghost" onClick={() => onFormat(undefined)}>
             {t('dashboards.fieldReset')}
           </Button> : null}>
-          <LocalizedTextField tabs label={t('datasets.displayName')} value={label} placeholder={defaultName} onChange={onLabel} />
-          {numeric ? (
-            <>
-              <div className="wb-pair">
-                <Field label={t('dashboards.formatUnit')}>
-                  <Select
-                    value={format?.unit ?? ''}
-                    onChange={(event) =>
-                      patch({ unit: (event.target.value || undefined) as PanelFieldFormat['unit'] })
-                    }
-                  >
-                    <option value="">—</option>
-                    {UNITS.map((one) => (
-                      <option key={one.value} value={one.value}>
-                        {t(one.key)}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-                <Field label={t('dashboards.formatDecimals')}>
-                  <Input
-                    type="number"
-                    min={0}
-                    max={6}
-                    value={format?.decimals === undefined ? '' : String(format.decimals)}
-                    onChange={(event) =>
-                      patch({
-                        decimals:
-                          event.target.value === ''
-                            ? undefined
-                            : Math.min(6, Math.max(0, Math.round(Number(event.target.value) || 0))),
-                      })
-                    }
-                  />
-                </Field>
-              </div>
-              {unit === 'currency' ? (
-                <Field label={t('dashboards.formatCurrencyCode')}>
-                  <Select value={format?.currency ?? 'CNY'} onChange={(event) => patch({ currency: event.target.value })}>
-                    {CURRENCIES.map((code) => (
-                      <option key={code} value={code}>
-                        {code}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-              ) : null}
-              {unit === 'bytes' ? (
-                <Field label={t('dashboards.formatBytesMode')}>
-                  <Seg
-                    label={t('dashboards.formatBytesMode')}
-                    value={format?.bytesMode ?? 'binary'}
-                    onChange={(value) => patch({ bytesMode: value })}
-                    options={[
-                      { value: 'binary', text: t('dashboards.formatBytesBinary') },
-                      { value: 'decimal', text: t('dashboards.formatBytesDecimal') },
-                    ]}
-                  />
-                </Field>
-              ) : null}
-              {unit === 'percent' ? (
-                <Field label={t('dashboards.percentScale')}>
-                  <Seg
-                    label={t('dashboards.percentScale')}
-                    value={format?.percentScale ?? 'value'}
-                    onChange={(value) => patch({ percentScale: value === 'value' ? undefined : value })}
-                    options={[
-                      { value: 'value', text: t('dashboards.percentValue') },
-                      { value: 'ratio', text: t('dashboards.percentRatio') },
-                    ]}
-                  />
-                </Field>
-              ) : null}
-              <div className="wb-pair">
-                <Field label={t('dashboards.prefix')}>
-                  <Input value={format?.prefix ?? ''} maxLength={8} onChange={(event) => patch({ prefix: event.target.value })} />
-                </Field>
-                <Field label={t('dashboards.suffix')}>
-                  <Input value={format?.suffix ?? ''} maxLength={8} onChange={(event) => patch({ suffix: event.target.value })} />
-                </Field>
-              </div>
-              <div className="wb-pair">
-                <Field label={t('dashboards.columnAlign')}>
-                  <Select
-                    value={format?.align ?? 'auto'}
-                    onChange={(event) =>
-                      patch({ align: event.target.value === 'auto' ? undefined : (event.target.value as PanelFieldFormat['align']) })
-                    }
-                  >
-                    <option value="auto">{t('dashboards.columnAlignAuto')}</option>
-                    <option value="left">{t('dashboards.columnAlignLeft')}</option>
-                    <option value="center">{t('dashboards.columnAlignCenter')}</option>
-                    <option value="right">{t('dashboards.columnAlignRight')}</option>
-                  </Select>
-                </Field>
-                <Field label={t('dashboards.formatSign')}>
-                  <Select
-                    value={format?.sign ?? 'auto'}
-                    onChange={(event) => patch({ sign: event.target.value === 'auto' ? undefined : 'plus' })}
-                  >
-                    <option value="auto">{t('dashboards.formatSignAuto')}</option>
-                    <option value="plus">{t('dashboards.formatSignPlus')}</option>
-                  </Select>
-                </Field>
-              </div>
-              <div className="wb-pair">
-                <Field label={t('dashboards.formatZero')}>
-                  <Select
-                    value={format?.zero ?? 'zero'}
-                    onChange={(event) =>
-                      patch({ zero: event.target.value === 'zero' ? undefined : (event.target.value as PanelFieldFormat['zero']) })
-                    }
-                  >
-                    <option value="zero">{t('dashboards.formatZeroZero')}</option>
-                    <option value="dash">{t('dashboards.formatZeroDash')}</option>
-                    <option value="blank">{t('dashboards.formatZeroBlank')}</option>
-                  </Select>
-                </Field>
-                <Field label={t('dashboards.formatNegative')}>
-                  <Select
-                    value={format?.negative ?? 'minus'}
-                    onChange={(event) =>
-                      patch({
-                        negative: event.target.value === 'minus' ? undefined : (event.target.value as PanelFieldFormat['negative']),
-                      })
-                    }
-                  >
-                    <option value="minus">{t('dashboards.formatNegativeMinus')}</option>
-                    <option value="parentheses">{t('dashboards.formatNegativeParens')}</option>
-                  </Select>
-                </Field>
-              </div>
-            </>
+          <div className="wb-pair">
+            <Field label={t('dashboards.formatUnit')}>
+              <Select
+                value={format?.unit ?? ''}
+                onChange={(event) =>
+                  patch({ unit: (event.target.value || undefined) as PanelFieldFormat['unit'] })
+                }
+              >
+                <option value="">—</option>
+                {UNITS.map((one) => (
+                  <option key={one.value} value={one.value}>
+                    {t(one.key)}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label={t('dashboards.formatDecimals')}>
+              <Input
+                type="number"
+                min={0}
+                max={6}
+                value={format?.decimals === undefined ? '' : String(format.decimals)}
+                onChange={(event) =>
+                  patch({
+                    decimals:
+                      event.target.value === ''
+                        ? undefined
+                        : Math.min(6, Math.max(0, Math.round(Number(event.target.value) || 0))),
+                  })
+                }
+              />
+            </Field>
+          </div>
+          {unit === 'currency' ? (
+            <Field label={t('dashboards.formatCurrencyCode')}>
+              <Select value={format?.currency ?? 'CNY'} onChange={(event) => patch({ currency: event.target.value })}>
+                {CURRENCIES.map((code) => (
+                  <option key={code} value={code}>
+                    {code}
+                  </option>
+                ))}
+              </Select>
+            </Field>
           ) : null}
+          {unit === 'bytes' ? (
+            <Field label={t('dashboards.formatBytesMode')}>
+              <Seg
+                label={t('dashboards.formatBytesMode')}
+                value={format?.bytesMode ?? 'binary'}
+                onChange={(value) => patch({ bytesMode: value })}
+                options={[
+                  { value: 'binary', text: t('dashboards.formatBytesBinary') },
+                  { value: 'decimal', text: t('dashboards.formatBytesDecimal') },
+                ]}
+              />
+            </Field>
+          ) : null}
+          {unit === 'percent' ? (
+            <Field label={t('dashboards.percentScale')}>
+              <Seg
+                label={t('dashboards.percentScale')}
+                value={format?.percentScale ?? 'value'}
+                onChange={(value) => patch({ percentScale: value === 'value' ? undefined : value })}
+                options={[
+                  { value: 'value', text: t('dashboards.percentValue') },
+                  { value: 'ratio', text: t('dashboards.percentRatio') },
+                ]}
+              />
+            </Field>
+          ) : null}
+          <div className="wb-pair">
+            <Field label={t('dashboards.prefix')}>
+              <Input value={format?.prefix ?? ''} maxLength={8} onChange={(event) => patch({ prefix: event.target.value })} />
+            </Field>
+            <Field label={t('dashboards.suffix')}>
+              <Input value={format?.suffix ?? ''} maxLength={8} onChange={(event) => patch({ suffix: event.target.value })} />
+            </Field>
+          </div>
+          <div className="wb-pair">
+            <Field label={t('dashboards.columnAlign')}>
+              <Select
+                value={format?.align ?? 'auto'}
+                onChange={(event) =>
+                  patch({ align: event.target.value === 'auto' ? undefined : (event.target.value as PanelFieldFormat['align']) })
+                }
+              >
+                <option value="auto">{t('dashboards.columnAlignAuto')}</option>
+                <option value="left">{t('dashboards.columnAlignLeft')}</option>
+                <option value="center">{t('dashboards.columnAlignCenter')}</option>
+                <option value="right">{t('dashboards.columnAlignRight')}</option>
+              </Select>
+            </Field>
+            <Field label={t('dashboards.formatSign')}>
+              <Select
+                value={format?.sign ?? 'auto'}
+                onChange={(event) => patch({ sign: event.target.value === 'auto' ? undefined : 'plus' })}
+              >
+                <option value="auto">{t('dashboards.formatSignAuto')}</option>
+                <option value="plus">{t('dashboards.formatSignPlus')}</option>
+              </Select>
+            </Field>
+          </div>
+          <div className="wb-pair">
+            <Field label={t('dashboards.formatZero')}>
+              <Select
+                value={format?.zero ?? 'zero'}
+                onChange={(event) =>
+                  patch({ zero: event.target.value === 'zero' ? undefined : (event.target.value as PanelFieldFormat['zero']) })
+                }
+              >
+                <option value="zero">{t('dashboards.formatZeroZero')}</option>
+                <option value="dash">{t('dashboards.formatZeroDash')}</option>
+                <option value="blank">{t('dashboards.formatZeroBlank')}</option>
+              </Select>
+            </Field>
+            <Field label={t('dashboards.formatNegative')}>
+              <Select
+                value={format?.negative ?? 'minus'}
+                onChange={(event) =>
+                  patch({
+                    negative: event.target.value === 'minus' ? undefined : (event.target.value as PanelFieldFormat['negative']),
+                  })
+                }
+              >
+                <option value="minus">{t('dashboards.formatNegativeMinus')}</option>
+                <option value="parentheses">{t('dashboards.formatNegativeParens')}</option>
+              </Select>
+            </Field>
+          </div>
         </Drawer>
       ) : null}
     </div>
   )
 }
 
-/** Every column of the answer: its name in each language, and how its numbers are written. */
-export function FieldsSection({
-  keys,
-  shown,
-  defaultName,
-  numeric,
-  labels,
-  fields,
-  onLabels,
-  onFields,
-  t,
+export function FieldFormats({
+  keys, shown, fields, onFields, t,
 }: {
   keys: string[]
   shown: (key: string) => string
-  defaultName: (key: string, locale: Locale) => string
-  numeric: (key: string) => boolean
-  labels?: Record<string, Localized>
   fields?: Record<string, PanelFieldFormat>
-  onLabels: (next: Record<string, Localized> | undefined) => void
   onFields: (next: Record<string, PanelFieldFormat> | undefined) => void
   t: T
 }) {
-  if (keys.length === 0) return null
-  const put = <V,>(current: Record<string, V> | undefined, key: string, value: V | undefined) => {
-    const next = { ...current }
-    if (value === undefined) delete next[key]
-    else next[key] = value
-    return Object.keys(next).length > 0 ? next : undefined
+  if (!keys.length) return null
+  const update = (key: string, format?: PanelFieldFormat) => {
+    const next = { ...fields }
+    if (format) next[key] = format
+    else delete next[key]
+    onFields(Object.keys(next).length ? next : undefined)
   }
   return (
-    <Group title={t('dashboards.fields')}>
+    <Group title={t('dashboards.fieldFormats')}>
       <div className="wb-field-rows">
         {keys.map((key) => (
-          <FieldRow
-            key={key}
-            shown={shown(key)}
-            defaultName={(locale) => defaultName(key, locale)}
-            label={labels?.[key]}
-            format={fields?.[key]}
-            numeric={numeric(key)}
-            onLabel={(next) => onLabels(put(labels, key, next))}
-            onFormat={(next) => onFields(put(fields, key, next))}
-            t={t}
-          />
+          <FieldFormatRow key={key} shown={shown(key)} format={fields?.[key]} onFormat={(next) => update(key, next)} t={t} />
         ))}
       </div>
     </Group>

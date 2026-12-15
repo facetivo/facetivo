@@ -25,7 +25,7 @@ it('keeps fields with multiple roles discoverable and inserts their full SQL nam
 
   const field = screen.getByRole('button', { name: label })
   const row = field.closest('li')
-  const roles = ['Dimension', 'Filterable', 'Aggregatable', 'Temporal']
+  const actions = ['Group rows', 'Filter data', 'Count or count distinct', 'Analyze by time']
   expect(row?.textContent).toBe(label + 'Text')
   expect(field).toHaveAttribute('aria-haspopup', 'dialog')
   expect(screen.queryByRole('dialog')).toBeNull()
@@ -42,7 +42,7 @@ it('keeps fields with multiple roles discoverable and inserts their full SQL nam
 
   fireEvent.click(field)
   expect(screen.getByText('"' + name + '"', { exact: true })).toBeVisible()
-  expect(within(screen.getByRole('dialog')).getAllByRole('listitem').map((item) => item.textContent)).toEqual(roles)
+  expect(within(screen.getByRole('dialog')).getAllByRole('listitem').map((item) => item.textContent)).toEqual(actions)
   expect(screen.getByText('paid_at', { exact: true })).toBeVisible()
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: `Insert ${name}` }))
   expect(insertName).toHaveBeenCalledWith(name)
@@ -73,7 +73,7 @@ it('finds and inserts named children while keeping anonymous collection paths ou
   fireEvent.click(screen.getByRole('button', { name: '分区时间' }))
   const detail = within(screen.getByRole('dialog', { name: '字段属性' }))
   expect(detail.getByText('毫秒分区时间')).toBeVisible()
-  expect(detail.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['可过滤', '时间'])
+  expect(detail.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['筛选数据', '按时间分析'])
   expect(detail.getByText('BIGINT')).toBeVisible()
   expect(detail.getByText('ms')).toBeVisible()
   fireEvent.click(detail.getByRole('button', { name: /插入/ }))

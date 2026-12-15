@@ -5,7 +5,7 @@ import { useI18n, type I18n } from '@console/i18n'
 import type { DatasetColumn, DatasetDefinitionMetadata, DatasetMeasure } from '@console/types'
 import { Drawer } from '@console/components/ui'
 import { DatasetFieldReference, FieldPathCopy } from './DatasetFieldReference'
-import { definitionReference, fieldDescription, fieldDisplayName, fieldRoleLabels, fieldTooltip, fieldType, fieldTypeLabels, fieldUsage, fieldUsageLabels, timeEncoding, type DatasetFieldNode, formatExtras } from './fieldMetadata'
+import { definitionReference, fieldDescription, fieldDisplayName, fieldRoleLabels, fieldTooltip, fieldType, fieldTypeLabels, fieldUsage, timeEncoding, type DatasetFieldNode, formatExtras } from './fieldMetadata'
 import './dataset-fields.css'
 
 export function fieldTypeLabel(column: DatasetColumn, t: I18n['t']): string {
@@ -99,6 +99,11 @@ export function DatasetFieldEntry({ name, type, title, onSelect, children }: {
   </li>
 }
 
+const usageActions = {
+  dimension: 'datasets.useGroup', filterable: 'datasets.useFilter',
+  aggregatable: 'datasets.useAggregate', temporal: 'datasets.useTime',
+} as const
+
 export function DatasetFieldProperties({ node, measure, definition, definitions, defaultLocale, sqlDefinitionReference = false }: {
   node?: DatasetFieldNode; measure?: DatasetMeasure; definition?: DatasetDefinitionMetadata; definitions?: DatasetDefinitionMetadata[]; defaultLocale: string; sqlDefinitionReference?: boolean
 }) {
@@ -140,6 +145,7 @@ export function DatasetFieldProperties({ node, measure, definition, definitions,
   const description = fieldDescription(field.description, defaultLocale, locale)
   const format = column?.format ?? {}
   const usage = column && fieldUsage(column)
+  const countOnly = column && ['text', 'boolean', 'date', 'time', 'datetime', 'instant'].includes(column.dataType)
   const extraFormat = formatExtras(format)
   const encoding = column && (format.kind === 'layout' || format.kind === 'epoch' || format.layout || format.unit)
   return <div className="dataset-field-properties">
@@ -168,8 +174,9 @@ export function DatasetFieldProperties({ node, measure, definition, definitions,
       {typeof format.tz === 'string' && format.tz ? <><dt>{t('datasets.timeZone')}</dt><dd>{format.tz}</dd></> : null}
       {Object.keys(extraFormat).length ? <><dt>{t('datasets.fieldFormat')}</dt><dd><code>{JSON.stringify(extraFormat)}</code></dd></> : null}
       {node?.role === 'key' ? <><dt>{t('datasets.fieldUsage')}</dt><dd>{t('datasets.schemaKeyFlags')}</dd></> : column ? <>
-        <dt>{t('datasets.fieldUsage')}</dt><dd>{usage?.length ? <ul className="dataset-field-property-usage">
-          {usage.map(flag => <li key={flag}>{t(fieldUsageLabels[flag])}</li>)}
+        <dt>{t('datasets.fieldUsage')}</dt>
+        <dd>{usage?.length ? <ul className="dataset-field-property-usage" lang={locale}>
+          {usage.map(flag => <li key={flag}>{t(flag === 'aggregatable' && countOnly ? 'datasets.useCount' : usageActions[flag])}</li>)}
         </ul> : t('datasets.fieldNoUsage')}</dd>
         {column.dataType === 'map' || column.dataType.startsWith('map<') ? <>
           <dt>{t('datasets.allowMapKeys')}</dt><dd>{t(column.allowMapKeys ? 'datasets.fieldAllowed' : 'datasets.fieldNotAllowed')}</dd>

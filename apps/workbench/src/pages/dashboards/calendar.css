@@ -56,7 +56,7 @@
 }
 
 .wb-filter-recent {
-  grid-template-columns: auto minmax(4rem, 1fr) minmax(6rem, 1.25fr);
+  grid-template-columns: minmax(4rem, 0.75fr) minmax(6rem, 1fr);
   gap: 0.5rem;
   font-size: 0.8125rem;
 }
@@ -120,7 +120,6 @@
 
 .wb-range-relative .wb-filter-recent {
   flex: 1;
-  grid-template-columns: minmax(4rem, 0.75fr) minmax(6rem, 1fr);
 }
 
 .wb-range-relative :is(.input, .select) {

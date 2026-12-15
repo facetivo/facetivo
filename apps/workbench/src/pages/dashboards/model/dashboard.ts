@@ -1134,7 +1134,7 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
     const call = aggregateFn(expr)
     const column = fieldPathOf(expr.args?.[0])
     if (call === 'count' && !expr.args?.length) return panel.question?.expandArrays?.length ? EXPANDED_COUNT : ROW_COUNT
-    if (panel.viz.kind === 'boxplot' && column) return `sum:${column}`
+    if (panel.viz.kind === 'boxplot' && column) return `col:${column}`
     const field = fieldPathOf(expr)
     if (field && (isNestedField(field) || panel.viz.kind === 'scatter' || panel.viz.kind === 'histogram')) return `col:${field}`
     return call && column ? `${call}:${column}` : (field ?? '')
@@ -1268,6 +1268,7 @@ export function buildQuestion(form: PanelForm): DatasetPanelQuestion {
   // A box is five numbers read off one column, so the question asks for all five at once.
   if (form.kind === 'boxplot') {
     const column = measureBase(measures.find((spec) => spec.includes(':')) ?? measures[0] ?? '')
+    if (!column) return { select, ...inputs, group: levels.map((_, at) => at + 1) }
     for (const share of [0, 0.25, 0.5, 0.75, 1]) {
       select.push({
         expr: {

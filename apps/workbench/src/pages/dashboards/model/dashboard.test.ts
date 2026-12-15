@@ -140,14 +140,14 @@ describe('filter and chart editing semantics', () => {
 
   it.each(['scatter', 'histogram', 'boxplot'] as const)('keeps Struct inputs when reopening a %s', (kind) => {
     const form = { ...emptyForm('orders'), kind,
-      ...(kind === 'boxplot' ? { rows: ['delivery.zone'], measures: ['sum:delivery.amount'] }
+      ...(kind === 'boxplot' ? { rows: ['delivery.zone'], measures: ['col:delivery.amount'] }
         : { measures: kind === 'scatter' ? ['col:delivery.amount', 'col:delivery.count'] : ['col:delivery.amount'] }),
     }
     const question = buildQuestion(form)
     const stored = { ...panel, question, viz: figure(form) }
     expect(isDashboardBody({ ...body, panels: [stored] })).toBe(true)
     const reopened = readPanelForm(stored)
-    expect(reopened.measures).toHaveLength(form.measures.length)
+    expect(reopened.measures).toEqual(form.measures)
     expect(buildQuestion(reopened)).toEqual(question)
   })
 
