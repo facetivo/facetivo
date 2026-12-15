@@ -6,7 +6,7 @@ import { fieldAggregations } from '@console/components/dataset/fields/aggregatio
 import { comparisonValue } from '@console/components/dataset/fields/conditions'
 import { parseChartSpec } from '../../chart-spec/model/spec'
 import { buildQuestion, readPanelForm } from '../dashboards/model/dashboard'
-import { analysisFields, analysisSource, buildAnalysis, defaultChoice, removeAnalysisMetric } from './analysis'
+import { analysisFields, analysisSource, buildAnalysis, changeAnalysisMetric, defaultChoice, removeAnalysisMetric } from './analysis'
 
 const t: I18n['t'] = (key) => catalogs.en.messages[key]
 const i18n = { locale: 'en' as const, t }
@@ -156,6 +156,26 @@ describe('dataset analysis', () => {
     expect(analysisSource(a, 'html', t)).toContain('"metricStart":1')
     expect(analyze(removeAnalysisMetric(choice, 0))?.chart.sql).toContain('ORDER BY 2 DESC')
     expect(analyze(removeAnalysisMetric(choice, 1))?.chart.sql).toContain('ORDER BY 1 DESC')
+  })
+
+  it('carries a mixed chart and two scales into a panel and document without changing the query', () => {
+    const choice = { ...defaultChoice, dimension: 'ordered', grain: 'month', metric: 'measure:revenue',
+      additional: [{ metric: '$rows', fn: '' }] }
+    const bars = changeAnalysisMetric(choice, 0, { type: 'bar' })
+    const combo = changeAnalysisMetric(bars, 1, { axis: 'right', type: 'line' })
+    const a = analyze(combo)!
+    const before = analyze(choice)!
+    expect(a.chart.sql).toBe(before.chart.sql)
+    expect(a.panel.question).toEqual(before.panel.question)
+    expect(a.panel.viz).toMatchObject({ kind: 'bar', series: [
+      { key: 'revenue', type: 'bar', axis: 'left' }, { key: 'row_count', type: 'line', axis: 'right' },
+    ] })
+    expect(a.chart.viz.series).toEqual(a.panel.viz.series)
+    expect(parseChartSpec(JSON.stringify(a.chart)).ok).toBe(true)
+    const reopened = readPanelForm({ ...a.panel, x: 0, y: 0, w: 6, h: 7, id: 'preview' })
+    expect(reopened).toMatchObject({ kind: 'bar', rightAxis: ['row_count'], seriesTypes: { row_count: 'line' } })
+    expect(analyze(removeAnalysisMetric(combo, 0))?.panel.viz.kind).toBe('line')
+    expect(analyze(removeAnalysisMetric(bars, 0))?.panel.viz.kind).toBe('line')
   })
 
   it('keeps summary measures out of table dimensions and permits distinct aggregations on one field', () => {

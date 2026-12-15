@@ -9,11 +9,12 @@ import { ComparisonValue } from '@console/components/dataset/editor/ComparisonVa
 import { comparisons, comparisonsFor, type Comparison } from '@console/components/dataset/fields/conditions'
 import type { DatasetShape, DatasetSQLCapability, DocumentFormat } from '@console/types'
 import ChartCard from '../../chart-spec/render/ChartCard'
+import { SeriesControls } from '../dashboards/SeriesControls'
 import { DayPicker, WeekStart } from '../dashboards/CalendarInputs'
 import { GRAINS } from '../../chart-spec/model/field'
 import { copyText } from '../../clipboard'
 import { useSpace } from '../../state/space'
-import { analysisConditions, analysisFields, analysisLimit, analysisMetrics, analysisRequirements, analysisSource, buildAnalysis, defaultChoice, defaultOrder, removeAnalysisMetric, validLimit,
+import { analysisConditions, analysisFields, analysisLimit, analysisMetrics, analysisRequirements, analysisSource, buildAnalysis, changeAnalysisMetric, defaultChoice, defaultOrder, removeAnalysisMetric, validLimit,
   type Analysis, type AnalysisChoice, type AnalysisCondition } from './analysis'
 import { AnalysisDashboard } from './AnalysisDashboard'
 import { MetricConditions } from './MetricConditions'
@@ -57,13 +58,13 @@ function AnalysisEditor({ shape, functions, onSql, onDashboard, insert, choice: 
   const [preview, setPreview] = useState<{ sql: string; revision: number }>()
   const [running, setRunning] = useState(false)
   const [edited, setEdited] = useState(false)
+  const update = onChange ?? setLocal
   const setChoice = (next: AnalysisChoice) => {
     // Returning to an earlier selection must not silently start another query.
     if (preview) setEdited(true)
     setPreview(undefined)
     setRunning(false)
-    if (onChange) onChange(next)
-    else setLocal(next)
+    update(next)
   }
   const [dialog, setDialog] = useState<'document' | 'dashboard'>()
   const analysis = buildAnalysis(shape, fields, choice, locale)
@@ -77,8 +78,7 @@ function AnalysisEditor({ shape, functions, onSql, onDashboard, insert, choice: 
     return variants.filter((fn) => !slots.some((one, at) => at !== index && one.field === item && one.fn === fn))
   }
   const updateMetric = (index: number, metric: string, fn: string) => {
-    const [primary, ...additional] = measures.map((item, at) => at === index ? { metric, fn } : item)
-    setChoice({ ...choice, ...primary, additional })
+    setChoice(changeAnalysisMetric(choice, index, { metric, fn }))
   }
   const incomplete = measures.some((item) => !item.metric)
   const canAdd = !incomplete && fields.metrics.some((item) => available(item, -1).length)
@@ -153,12 +153,20 @@ function AnalysisEditor({ shape, functions, onSql, onDashboard, insert, choice: 
             {available(field, index).map((item) => <option key={item} value={item}>{aggregationLabel(item, t)}</option>)}
           </Select>
         </Field> : null}
-        {slots.length > 1 ? <IconButton label={t('datasets.analysisRemoveMeasure', { name: label })}
-          onClick={() => setChoice(removeAnalysisMetric(choice, index))}><CloseIcon size={15} /></IconButton> : null}
-        {index === slots.length - 1 && canAdd ? <IconButton label={t('datasets.addMeasure')}
-          onClick={() => setChoice({ ...choice, additional: [...(choice.additional ?? []), { metric: '', fn: '' }] })}>
-          <PlusIcon size={16} />
-        </IconButton> : null}
+        {group && field ? <div className="wb-analysis-series">
+          <SeriesControls name={label} type={measures[index].type ?? (group.temporal ? 'line' : 'bar')}
+            axis={slots.length > 1 ? measures[index].axis ?? 'left' : undefined}
+            onType={(type) => update(changeAnalysisMetric(choice, index, { type }))}
+            onAxis={(axis) => update(changeAnalysisMetric(choice, index, { axis }))} />
+        </div> : null}
+        <div className="wb-analysis-measure-actions" data-multiple={slots.length > 1 || undefined}>
+          {slots.length > 1 ? <IconButton label={t('datasets.analysisRemoveMeasure', { name: label })}
+            onClick={() => setChoice(removeAnalysisMetric(choice, index))}><CloseIcon size={15} /></IconButton> : null}
+          {index === slots.length - 1 && canAdd ? <IconButton label={t('datasets.addMeasure')}
+            onClick={() => setChoice({ ...choice, additional: [...(choice.additional ?? []), { metric: '', fn: '' }] })}>
+            <PlusIcon size={16} />
+          </IconButton> : null}
+        </div>
       </div>
     })}
     <MetricConditions required={required} definitions={shape.dataDefinitions ?? []}

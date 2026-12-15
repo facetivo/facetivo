@@ -81,7 +81,8 @@ import {
   type PanelForm,
   editorSlots,
 } from '../model/dashboard'
-import { CompareSection, CURRENCIES, FieldsSection, Group, Seg, StyleSection } from './PanelSettings'
+import { SeriesControls } from '../SeriesControls'
+import { CompareSection, CURRENCIES, FieldsSection, Group, StyleSection } from './PanelSettings'
 import { buildFieldCatalog, catalogColumns, fieldsForRole, unexpandedArrays, type CatalogField, type ColumnRole } from './panelFields'
 import { MapKeyEditor } from './MapKeyEditor'
 import { ChartTypes } from './ChartTypes'
@@ -1006,7 +1007,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
   }
 
   const selectedMeasures = form.measures.filter(Boolean)
-  const canAddMeasure = oneMeasure || selectedMeasures.length < (form.kind === 'scatter' ? 2 : countOnly ? 1 : 4)
+  const canAddMeasure = oneMeasure || selectedMeasures.length < (form.kind === 'scatter' ? 2 : countOnly ? 1 : Infinity)
 
   const addFieldAction = (name: string, onAdd?: (trigger: HTMLButtonElement) => void, selected = false) =>
     onAdd ? <IconButton type="button" className="wb-explore-field-action" label={t('dashboards.addFieldNamed', { name })}
@@ -1740,12 +1741,9 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
                   return <div key={key} className="wb-explore-series" role="group" aria-label={name}>
                     <span className="wb-set-name" title={name}>{name}</span>
                     <div className="wb-explore-series-controls">
-                      {canMix ? <Seg label={t('dashboards.seriesType', { name })} value={seriesType(form, key)}
-                        options={[{ value: 'bar', text: t('dashboards.chartBar') }, { value: 'line', text: t('dashboards.chartLine') }]}
-                        onChange={(type) => chooseSeries(key, type)} /> : null}
-                      <Seg label={t('dashboards.seriesAxis', { name })} value={onRight(form, at) ? 'right' : 'left'}
-                        options={[{ value: 'left', text: t('dashboards.axisLeft') }, { value: 'right', text: t('dashboards.axisRight') }]}
-                        onChange={(axis) => { if ((axis === 'right') !== onRight(form, at)) toggleAxis(at) }} />
+                      <SeriesControls name={name} type={seriesType(form, key)} axis={onRight(form, at) ? 'right' : 'left'}
+                        onType={canMix ? (type) => chooseSeries(key, type) : undefined}
+                        onAxis={(axis) => { if ((axis === 'right') !== onRight(form, at)) toggleAxis(at) }} />
                     </div>
                   </div>
                 })}

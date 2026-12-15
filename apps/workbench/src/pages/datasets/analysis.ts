@@ -7,9 +7,9 @@ import { GRAIN_CHOICES, ROW_COUNT, weekShift } from '../../chart-spec/model/fiel
 import { validDays } from '../dashboards/model/calendar'
 import { metricRequirements } from './metricRequirements'
 import { fieldLabelsOf, pickText, structuredChartTitle } from '../../chart-spec/model/text'
-import { buildQuestion, distinctSlotKeys, emptyForm, figure, newDefinitionMeasure } from '../dashboards/model/dashboard'
+import { buildQuestion, distinctSlotKeys, emptyForm, figure, measureKey, newDefinitionMeasure } from '../dashboards/model/dashboard'
 
-export type AnalysisMetric = { metric: string; fn: string }
+export type AnalysisMetric = { metric: string; fn: string; type?: 'bar' | 'line'; axis?: 'left' | 'right' }
 
 export type AnalysisChoice = AnalysisMetric & {
   dimension: string
@@ -25,8 +25,13 @@ export type AnalysisChoice = AnalysisMetric & {
 
 export type AnalysisOrder = { by: 'dimension' | 'metric'; desc: boolean; metricIndex?: number }
 
-export function analysisMetrics({ metric, fn, additional = [] }: AnalysisChoice) {
-  return [{ metric, fn }, ...additional]
+export function analysisMetrics({ metric, fn, axis, type, additional = [] }: AnalysisChoice): AnalysisMetric[] {
+  return [{ metric, fn, axis, type }, ...additional]
+}
+
+export function changeAnalysisMetric(choice: AnalysisChoice, index: number, patch: Partial<AnalysisMetric>): AnalysisChoice {
+  const [primary, ...additional] = analysisMetrics(choice).map((item, at) => at === index ? { ...item, ...patch } : item)
+  return { ...choice, ...primary, additional }
 }
 
 export function analysisRequirements(shape: DatasetShape, choice: AnalysisChoice) {
@@ -45,7 +50,7 @@ export function removeAnalysisMetric(choice: AnalysisChoice, index: number): Ana
     if (sorted === index) order = undefined
     else if (sorted > index) order = { ...order, metricIndex: sorted - 1 }
   }
-  return { ...choice, ...primary, additional, order }
+  return { ...choice, type: undefined, axis: undefined, ...primary, additional, order }
 }
 
 export function defaultOrder(temporal: boolean): AnalysisOrder {
@@ -143,7 +148,8 @@ export function buildAnalysis(shape: DatasetShape, fields: ReturnType<typeof ana
   const dimension = fields.dimensions.find((one) => one.value === choice.dimension)
   const measures: string[] = []
   const expressions: string[] = []
-  for (const selection of analysisMetrics(choice)) {
+  const series = analysisMetrics(choice)
+  for (const selection of series) {
     const metric = fields.metrics.find((one) => one.value === selection.metric)
     if (!metric) return
     const fn = selection.fn || metric.functions[0]
@@ -169,15 +175,26 @@ export function buildAnalysis(shape: DatasetShape, fields: ReturnType<typeof ana
   if (dimension && byMetric && !measures[index]) return
   const limit = choice.limit
   if (dimension && !validLimit(limit)) return
+  const defaultType = dimension?.temporal ? 'line' : 'bar'
   const form = distinctSlotKeys({
     ...emptyForm(shape.slug), measures,
     filters: conditions.fixed,
     ...(shift && dimension && choice.weekStart ? { weekStarts: { [dimension.path]: choice.weekStart } } : {}),
-    kind: !dimension ? (measures.length > 1 ? 'table' : 'number') : dimension.temporal ? 'line' : 'bar',
+    kind: !dimension ? (measures.length > 1 ? 'table' : 'number') : choice.type ?? defaultType,
     ...(dimension ? { rows: [grain ? `${dimension.path}@${grain}` : dimension.path],
       order: { by: byMetric ? measures[index] : '', desc: order.desc }, limit } : {}),
     ...(filters.length ? { definitionFilters: filters.map((name) => ({ name })) } : {}),
   })
+  if (dimension && series.length > 1) {
+    const seriesTypes: NonNullable<typeof form.seriesTypes> = {}
+    for (const [at, item] of series.entries()) {
+      const key = measureKey(measures[at], form.measureAliases)
+      const type = item.type ?? defaultType
+      if (type !== form.kind) seriesTypes[key] = type
+      if (item.axis === 'right') form.rightAxis.push(key)
+    }
+    if (Object.keys(seriesTypes).length) form.seriesTypes = seriesTypes
+  }
   const question = buildQuestion(form)
   const viz = figure(form)
   const keys = question.select.map(({ key }) => key)

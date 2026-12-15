@@ -1,3 +1,4 @@
+import { Seg } from '../SeriesControls'
 // The settings column of the panel editor, past the picture's slots: what each column is called and
 // how it writes its numbers, how it compares with earlier periods, and how the table is dressed.
 //
@@ -33,45 +34,6 @@ import { displaySlots, type PanelDisplay } from '../model/dashboard'
 import { LocalizedTextField } from '@console/components/LocalizedContent'
 
 type T = (key: MessageKey, params?: Record<string, string | number>) => string
-
-/** A choice of a few words, side by side: the words are the control. */
-export function Seg<V extends string>({
-  value,
-  options,
-  onChange,
-  label,
-}: {
-  value: V
-  options: { value: V; text: string }[]
-  onChange: (value: V) => void
-  label: string
-}) {
-  return (
-    <div className="wb-seg" role="radiogroup" aria-label={label}>
-      {options.map((one, index) => (
-        <button
-          key={one.value}
-          type="button"
-          role="radio"
-          tabIndex={one.value === value ? 0 : -1}
-          onKeyDown={(event) => {
-            const step = ['ArrowLeft', 'ArrowUp'].includes(event.key) ? -1 : ['ArrowRight', 'ArrowDown'].includes(event.key) ? 1 : 0
-            if (!step) return
-            event.preventDefault()
-            const next = (index + step + options.length) % options.length
-            event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus()
-            onChange(options[next].value)
-          }}
-          aria-checked={one.value === value}
-          data-on={one.value === value ? '' : undefined}
-          onClick={() => onChange(one.value)}
-        >
-          {one.text}
-        </button>
-      ))}
-    </div>
-  )
-}
 
 function Switch({ on, onChange, label }: { on: boolean; onChange: (on: boolean) => void; label: string }) {
   return <Toggle checked={on} onChange={onChange} label={label} />

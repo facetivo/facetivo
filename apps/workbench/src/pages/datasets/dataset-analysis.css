@@ -30,12 +30,42 @@
 }
 
 .wb-analysis-measure > .field + .field {
-  flex: 0 1 35%;
+  flex: 0 1 min(28%, 10rem);
 }
 
-.wb-analysis-measure > .icon-btn {
-  flex: none;
-  margin-block-end: 0.125rem;
+.wb-analysis-series {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: var(--wb-control-height);
+  flex-wrap: wrap;
+}
+
+.wb-analysis-series .wb-seg button {
+  white-space: nowrap;
+}
+
+@container dataset-analysis (width < 40rem) {
+  .wb-analysis-measure {
+    flex-wrap: wrap;
+  }
+
+  .wb-analysis-series {
+    flex-basis: 100%;
+    order: 1;
+  }
+}
+
+.wb-analysis-measure-actions {
+  display: grid;
+  grid-template-columns: var(--wb-control-height);
+  align-items: center;
+  justify-items: center;
+  min-height: var(--wb-control-height);
+}
+
+.wb-analysis-measure-actions[data-multiple] {
+  grid-template-columns: repeat(2, var(--wb-control-height));
 }
 
 .wb-analysis-order {

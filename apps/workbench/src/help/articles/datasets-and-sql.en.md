@@ -13,7 +13,7 @@ A field can have different permissions for output and filtering. Use published d
 
 ## Start an analysis from a field
 
-Choose a grouping, measure or condition from field details, or open **Analyze** directly. Use **+** beside a measure to compare totals, counts and averages. You can aggregate the same field in several ways. Without a dimension you get a one-row summary table. With a dimension you can rank groups by any measure. Date groups start with the newest results. Other groups start with the highest measure values. Adjust the sort field, direction and row count to show, for example, the latest 12 months with data.
+Choose a grouping, measure or condition from field details, or open **Analyze** directly. Use **+** beside a measure to compare totals, counts and averages. You can aggregate the same field in several ways. Without a dimension you get a one-row summary table. With a dimension you can rank groups by any measure and choose a chart type and axis per measure. For example, use bars on the left axis for sales and a line on the right for order count. Changing the display reuses the current result. Date groups start with the newest results. Other groups start with the highest measure values. Adjust the sort field, direction and row count to show, for example, the latest 12 months with data.
 
 Add fixed conditions or a filter definition from the workspace as needed. Press the play button to preview the analysis. The table button lets you check the rows behind the chart.
 
