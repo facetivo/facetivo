@@ -104,6 +104,16 @@ export function runDisplayTests(): number {
     check(contrast('#000000', '#ffffff') > 20, 'contrast of black on white')
   })
 
+  test('boolean dimensions never contribute a 1 or 0 to numeric totals and shares', () => {
+    const rows = [[true, '12'], [false, 18]]
+    check(numericColumns(rows, 2).join() === 'false,true', 'boolean as category')
+    const looks = lookColumn([true, false], { field: 'paid', mode: 'sign', plus: true })
+    check(!looks[0].plus && !meets(true, 'eq', '1'), 'boolean as a positive number')
+    check(meets(false, 'eq', 'false'), 'boolean equality')
+    check(columnSums(rows, 2)[0] === null && shareOf(true, 10) === null, 'boolean share')
+    check(totalsOf(rows, 2, { fn: 'sum' }, false)?.values[0] === null, 'boolean sum')
+  })
+
   test('totals sum numeric columns and refuse a truncated answer', () => {
     const rows = [
       ['east', '10', 2],

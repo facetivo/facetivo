@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Button, Field, Input, Menu, Select, Spinner } from '@console/components/ui'
 import { LocalizedTextField, trimLocalizedValue } from '@console/components/LocalizedContent'
 import { ChevronDownIcon, FunnelIcon, MoreIcon, RefreshIcon } from '@console/components/icons'
+import { filterValueLabel } from '@console/components/dataset/fields/conditions'
 import { fieldDisplayName } from '@console/components/dataset/fields/fieldMetadata'
 import { useI18n, type MessageKey } from '@console/i18n'
 import { workbenchApi as api } from '@console/lib/api'
@@ -145,7 +146,8 @@ export function GroupFilters({ section, panels, weekStarts, home, editing, colla
       const [from, to] = held
       const relation = operator(filter, true)
       const describe = (value: string) => [relation, value].filter(Boolean).join(' ')
-      const range = filter.kind !== 'date' ? held.join(', ')
+      const fieldType = columns.find((one) => one.name === filter.slot.field)?.type
+      const range = filter.kind !== 'date' ? held.map((value) => filterValueLabel(value, fieldType, t)).join(', ')
         : from && to ? from === to ? from : `${from} – ${to}`
           : from ? `${t('dashboards.from')} ${from}` : to ? `${t('dashboards.to')} ${to}` : ''
       const date = filter.kind === 'date'
@@ -203,7 +205,7 @@ export function GroupFilters({ section, panels, weekStarts, home, editing, colla
       calendar={selected.kind === 'date'} onClose={close}>
       {selected.kind === 'enum' ? <DashboardFilterValues label={operator(selected) ? inputLabel(selected) : undefined}
         selected={groupFilterValues(selected, values[selected.id] ?? [])}
-        home={home} dataset={section.dataset} field={selected.slot.field} searchable={selectedColumn?.type === 'text'}
+        home={home} dataset={section.dataset} field={selected.slot.field} fieldType={selectedColumn?.type}
         multiple={selected.op !== 'eq' && selected.op !== 'ne'} onApply={apply} /> : selected.kind === 'date' ? <DateFilter name={nameOf(selected)} value={input} initialRule={activeRule(selected)}
         picker={momentInput(selectedColumn)} weekStart={weekStarts.get(selected.id)} showDays={canFilterDays(selectedColumn)} onApply={apply} /> :
         <form className="wb-dashboard-filter-form" onSubmit={(event) => {

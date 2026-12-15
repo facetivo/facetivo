@@ -1,6 +1,10 @@
 // How a value coming back from a driver is written down, and the two places where there is no
 // room to write all of it.
 
+import { filterValueLabel } from '@console/components/dataset/fields/conditions'
+import type { I18n } from '@console/i18n'
+import type { DatasetQueryModel, DatasetShape } from '@console/types'
+import { describeField, dimensionFieldOf } from './field'
 import type { PanelFormat } from './spec'
 
 /**
@@ -190,6 +194,17 @@ export function label(value: unknown, grain?: string): string {
   if (!stamp) return text
   const midnight = stamp[2] === '00:00' && /^\d{4}-\d{2}-\d{2}[T ]00:00(:00)?(\.0+)?(Z|[+-]\d\d:\d\d)?$/.test(text)
   return midnight && !['hour', 'minute', 'second'].includes(grain ?? '') ? stamp[1] : `${stamp[1]} ${stamp[2]}`
+}
+
+// A projected boolean may arrive as text. Without field metadata only a column
+// of native booleans is safe to translate, since a literal "true" can be a tag.
+export function booleanLabels(
+  rows: unknown[][], column: number, expr: DatasetQueryModel | undefined, shape: DatasetShape | undefined, t: I18n['t'],
+) {
+  const field = dimensionFieldOf(expr)
+  const type = field && describeField(shape, field.path).at(-1)?.column.type
+  const isBoolean = type ? type === 'boolean' : rows.every((row) => row[column] == null || typeof row[column] === 'boolean')
+  if (isBoolean) return (value: unknown) => filterValueLabel(cell(value), 'boolean', t)
 }
 
 /** Use the full value when shortening time labels would merge distinct chart categories. */

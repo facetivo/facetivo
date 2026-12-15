@@ -164,6 +164,38 @@ it('uses group conditions and fixed query conditions together and exports all re
   expect(mocks.ask).toHaveBeenCalledTimes(1)
 })
 
+it('labels boolean dimensions on axes and in rows without translating text lookalikes or changing CSV data', async () => {
+  mocks.home = { homeKey: 'team' }
+  const rows = [[true, 'true', 10], [false, 'false', 5]]
+  const columns = ['paid', 'tag', 'orders']
+  mocks.ask.mockResolvedValue({ ...data, columns, rows, rowCount: 2 })
+  render(wrap(<ChartCard inspectable panel={{ sql: 'SELECT paid, tag, orders FROM orders',
+    viz: { kind: 'bar', x: 'paid', split: 'tag', y: 'orders' } }} />))
+  const drawn = JSON.parse((await screen.findByTestId('drawn')).textContent!)
+  expect(drawn.labels).toEqual(['dashboards.filterTrue', 'dashboards.filterFalse'])
+  expect(drawn.series.map((item: { dimensionValue: string }) => item.dimensionValue)).toEqual(['true', 'false'])
+  fireEvent.click(screen.getByRole('button', { name: 'dashboards.resultRows' }))
+  for (const value of ['dashboards.filterTrue', 'dashboards.filterFalse', 'true', 'false']) {
+    expect(screen.getByRole('cell', { name: value })).toBeVisible()
+  }
+  fireEvent.click(screen.getByRole('button', { name: 'workbench.chartCsvTitle' }))
+  expect(mocks.csv).toHaveBeenCalledWith(expect.any(String), columns, [[true, 'true', 10], [false, 'false', 5]])
+  expect(mocks.ask).toHaveBeenCalledTimes(1)
+})
+
+it('uses the field type for a driver returning boolean strings under a projected name', async () => {
+  mocks.home = { homeKey: 'team' }
+  mocks.shape.mockResolvedValue({ dataset: { columns: [{ name: 'paid', type: 'boolean' }], measures: [] } })
+  mocks.ask.mockResolvedValue({ ...data, columns: ['is_paid', 'orders'], rows: [['true', 7], ['false', 2]], rowCount: 2 })
+  render(wrap(<ChartCard inspectable panel={{ dataset: 'orders', question: { select: [
+    { key: 'is_paid', expr: { kind: 'column', name: 'paid' } }, { key: 'orders', expr: { kind: 'call', fn: 'count' } },
+  ] }, viz: { kind: 'bar', x: 'is_paid', y: 'orders' } }} />))
+  await waitFor(() => expect(JSON.parse(screen.getByTestId('drawn').textContent!).labels)
+    .toEqual(['dashboards.filterTrue', 'dashboards.filterFalse']))
+  fireEvent.click(screen.getByRole('button', { name: 'dashboards.resultRows' }))
+  expect(screen.getByRole('cell', { name: 'dashboards.filterFalse' })).toBeVisible()
+})
+
 it('keeps each visible result aligned with its own previous-period values', async () => {
   mocks.home = { homeKey: 'team' }
   const answer = { columns: ['region', 'count'], rows: [['North', 150], ['South', 30]], rowCount: 2, truncated: false, elapsedMs: 2 }

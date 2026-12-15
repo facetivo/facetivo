@@ -1,5 +1,11 @@
 import type { DataType, DatasetColumn, PanelFilter } from '@console/types'
-import type { MessageKey } from '@console/i18n'
+import type { I18n, MessageKey } from '@console/i18n'
+
+/** Display the field's typed value without changing its wire representation. */
+export function filterValueLabel(value: string, type: string | undefined, t: I18n['t']) {
+  if (type !== 'boolean') return value
+  return value === 'true' ? t('dashboards.filterTrue') : value === 'false' ? t('dashboards.filterFalse') : value
+}
 
 export const comparisons = {
   eq: { sql: '=', label: 'dashboards.opEq' },

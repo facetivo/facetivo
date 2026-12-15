@@ -687,6 +687,37 @@ it('shows the applied exclusion, comparison and text operation in the filter row
   ] }))
 })
 
+it('translates only boolean values while passing the original choices through the URL and query', async () => {
+  const group = { id: 'sales', title: 'Sales', dataset: 'orders', filters: [
+    { id: 'paid', name: 'Paid', slot: { field: 'paid' }, kind: 'enum' as const },
+    { id: 'memo', name: 'Note', slot: { field: 'memo' }, kind: 'enum' as const },
+  ] }
+  mocks.dashboard.mockResolvedValue({ dashboard: { ...board, body: { ...board.body, sections: [group], panels: [
+    { ...panel, dataset: undefined, section: group.id },
+  ] } } })
+  mocks.shape.mockResolvedValue({ dataset: { slug: 'orders', columns: [
+    { name: 'paid', type: 'boolean', filter: true, show: true }, { name: 'memo', type: 'text', filter: true, show: true },
+  ] } })
+  mocks.values.mockResolvedValue({ rows: [[true], [false]] })
+  const user = userEvent.setup()
+  const router = mount('/s/me/dashboard/test?f.paid=false&f.memo=true')
+  const trigger = await screen.findByRole('button', { name: 'Paid · dashboards.filterFalse' })
+  expect(screen.getByRole('button', { name: 'Note · true' })).toBeVisible()
+  await user.click(trigger)
+  const options = within(screen.getByRole('dialog', { name: 'Paid' }))
+  const no = await options.findByRole('checkbox', { name: 'dashboards.filterFalse' })
+  expect(no).toBeChecked()
+  await user.click(no)
+  await user.click(await options.findByRole('checkbox', { name: 'dashboards.filterTrue' }))
+  await user.click(options.getByRole('button', { name: 'dashboards.apply' }))
+  expect(trigger).toHaveAttribute('title', 'Paid · dashboards.filterTrue')
+  expect(trigger).toHaveAccessibleName('Paid · dashboards.filterTrue')
+  expect(new URLSearchParams(router.state.location.search).get('f.paid')).toBe('true')
+  expect(mocks.chart).toHaveBeenLastCalledWith(expect.objectContaining({ filters: [
+    { field: 'paid', op: 'in', values: ['true'] }, { field: 'memo', op: 'in', values: ['true'] },
+  ] }))
+})
+
 it('resolves enum values from the group dataset and applies them only to that group', async () => {
   const group = { id: 'sales', title: 'Sales', dataset: 'orders', filters: [
     { id: 'region', name: 'Region', slot: { field: 'region' }, kind: 'enum' as const, default: ['east'] },

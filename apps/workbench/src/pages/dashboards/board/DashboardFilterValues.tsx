@@ -1,19 +1,21 @@
 import { useState } from 'react'
 import { Button, Input, Spinner } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
+import { filterValueLabel } from '@console/components/dataset/fields/conditions'
 import { useColumnValues } from '../model/useColumnValues'
 
-export function DashboardFilterValues({ home, dataset, field, searchable, selected, multiple, label, onApply }: {
+export function DashboardFilterValues({ home, dataset, field, fieldType, selected, multiple, label, onApply }: {
   home: string
   dataset: string
   field: string
-  searchable: boolean
+  fieldType?: string
   selected: string[]
   multiple: boolean
   label?: string
   onApply: (values: string[]) => void
 }) {
   const { t, locale, errorText } = useI18n()
+  const searchable = fieldType === 'text'
   const [draft, setDraft] = useState(() => multiple ? selected : selected.slice(0, 1))
   const [search, setSearch] = useState('')
   const query = useColumnValues(home, dataset, field, true, searchable ? search : '')
@@ -38,18 +40,21 @@ export function DashboardFilterValues({ home, dataset, field, searchable, select
         <Button size="sm" onClick={() => void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())}>{t('common.retry')}</Button>
       </div> : null}
       {matches.length ? <div className="wb-dashboard-filter-options wb-dashboard-dimension-options">
-        {matches.map((value) => <label className="dashboard-field" key={value}>
-          <input type={multiple ? 'checkbox' : 'radio'} name={multiple ? undefined : 'dashboard-filter-value'}
-            checked={draft.includes(value)} onChange={(event) => {
-              const checked = event.currentTarget.checked
-              if (!multiple) {
-                setDraft([value])
-                return
-              }
-              setDraft((current) => checked ? [...current, value] : current.filter((entry) => entry !== value))
-            }} />
-          <span title={value}>{value}</span>
-        </label>)}
+        {matches.map((value) => {
+          const text = filterValueLabel(value, fieldType, t)
+          return <label className="dashboard-field" key={value}>
+            <input type={multiple ? 'checkbox' : 'radio'} name={multiple ? undefined : 'dashboard-filter-value'}
+              checked={draft.includes(value)} onChange={(event) => {
+                const checked = event.currentTarget.checked
+                if (!multiple) {
+                  setDraft([value])
+                  return
+                }
+                setDraft((current) => checked ? [...current, value] : current.filter((entry) => entry !== value))
+              }} />
+            <span title={text}>{text}</span>
+          </label>
+        })}
       </div> : !loading && !error ? <p className="muted">{t(term ? 'common.nothingMatches' : 'dashboards.filterNoValues')}</p> : null}
       {query.hasNextPage && !loading && !error ? <div><Button type="button" size="sm" loading={query.isFetchingNextPage}
         onClick={() => void query.fetchNextPage({ cancelRefetch: false })}>{t('common.loadMore')}</Button></div> : null}

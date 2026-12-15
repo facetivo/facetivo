@@ -3,12 +3,12 @@ import { CodeIcon, CopyIcon, DashboardIcon, DownloadIcon, RefreshIcon, TableIcon
 import { downloadCsv } from '../../components/tools/csv'
 import { useQuery } from '@tanstack/react-query'
 import { useSpaceOrNull } from '../../state/space'
-import { useI18n } from '@console/i18n'
+import { useI18n, type I18n } from '@console/i18n'
 import { Modal } from '@console/components/ui'
 import { ApiError, workbenchApi as api } from '@console/lib/api'
 import { metricError } from '@console/components/dataset/fields/metricError'
 import type { DatasetAnswer, DatasetShape, PanelCompareAnswer, PanelFilter, QueryFilter } from '@console/types'
-import { categoryLabels, figure, formatFor } from '../model/format'
+import { booleanLabels, categoryLabels, figure, formatFor } from '../model/format'
 import { describeField, dimensionFieldOf } from '../model/field'
 import { Number as NumberView } from './Number'
 import { Cell, ChangeText, scaleVars, Table, TOTALS_TEXT } from './Table'
@@ -533,15 +533,10 @@ function Body({
   const { t } = useI18n()
   const { kind } = panel.viz
 
-  // The two words a tooltip names a comparison with: the canvas is outside the page's own text.
-  const words = useMemo(
-    () => ({ yoy: t('dashboards.compareYoY'), previous: comparisonName('previous', panel.viz.compare?.offset, t) }),
-    [t, panel.viz.compare?.offset],
-  )
   // Memoize the drawing so subsequent text in a streaming reply does not redraw an unchanged answer.
   const read_ = useMemo(
-    () => read(answer, panel, headers, compare, locale, words, shape),
-    [answer, panel, headers, compare, locale, words, shape],
+    () => read(answer, panel, headers, compare, locale, shape, t),
+    [answer, panel, headers, compare, locale, shape, t],
   )
 
   if (answer.rows.length === 0) {
@@ -702,10 +697,10 @@ function read(
   answer: DatasetAnswer,
   panel: ChartPanel,
   headers: string[],
-  compare: PanelCompareAnswer | null = null,
-  locale = 'en',
-  words: Record<Change['kind'], string> = { yoy: 'YoY', previous: 'PoP' },
-  shape?: DatasetShape,
+  compare: PanelCompareAnswer | null,
+  locale: string,
+  shape: DatasetShape | undefined,
+  t: I18n['t'],
 ): Read {
   const viz = panel.viz
   const x = viz.x ?? ''
@@ -735,7 +730,8 @@ function read(
     const existing = labelsByColumn.get(column)
     if (existing) return existing
     const selection = panel.question?.select.find((one) => one.key === answer.columns[column])
-    const label = categoryLabels(answer.rows.map((row) => row[column]), dimensionFieldOf(selection?.expr)?.grain)
+    const label = booleanLabels(answer.rows, column, selection?.expr, shape, t)
+      ?? categoryLabels(answer.rows.map((row) => row[column]), dimensionFieldOf(selection?.expr)?.grain)
     labelsByColumn.set(column, label)
     return label
   }
@@ -963,6 +959,7 @@ function read(
   }
 
   const comparing = compare && compareActive(viz.compare) ? viz.compare : undefined
+  const words = { yoy: t('dashboards.compareYoY'), previous: comparisonName('previous', viz.compare?.offset, t) }
   const comparedIndices = comparing ? comparedColumns(answer.columns, comparing) : []
   const comparisonsFor = (column: number, format: PanelFormat | undefined, rows: (number | undefined)[]) => {
     if (!compare || !comparing || !comparedIndices.includes(column)) return undefined

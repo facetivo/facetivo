@@ -26,7 +26,7 @@ export interface CellLook {
 
 /** A value as a number, or nothing. A blank is a blank, not a zero. */
 export function numeric(value: unknown): number | null {
-  if (value === null || value === undefined || value === '') return null
+  if (value === null || value === undefined || value === '' || typeof value === 'boolean') return null
   const parsed = Number(value)
   return Number.isFinite(parsed) ? parsed : null
 }

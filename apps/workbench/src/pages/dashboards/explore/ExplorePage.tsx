@@ -35,6 +35,7 @@ import {
   PlusIcon,
 } from '@console/components/icons'
 import type { DashboardPanel, DatasetDefinitionMetadata, DatasetShape, DatasetMeasure, PanelFilter } from '@console/types'
+import { filterValueLabel } from '@console/components/dataset/fields/conditions'
 import { fieldDisplayName, fieldTooltip, fieldUsageLabels, measureFromShape, measureMatches, type DatasetFieldNode } from '@console/components/dataset/fields/fieldMetadata'
 import { DatasetFieldDrawer, DatasetFieldTree, fieldNodeMatches } from '@console/components/dataset/fields/DatasetFieldTree'
 import ChartCard from '../../../chart-spec/render/ChartCard'
@@ -166,7 +167,7 @@ function ConditionEditor({
   const multiple = one.op === 'in' || one.op === 'not_in'
   const { errorText } = useI18n()
   const query = useColumnValues(enumeration?.home ?? '', enumeration?.dataset ?? '', one.field,
-    Boolean(enumeration && !definition), field?.type === 'text' ? (multiple ? entry : one.values[0] ?? '') : '')
+    Boolean(enumeration && !definition), multiple ? entry : one.values[0] ?? '')
   const choices = enumeration ? query.values : []
   const changeBound = (index: number, value: string) => {
     const next = range ? [one.values[0] ?? '', one.values[1] ?? ''] : [one.values[0] ?? '']
@@ -203,10 +204,13 @@ function ConditionEditor({
   const span = (one.values[0] ?? '').replace(/^now-/, '')
   const valid = Boolean(field && one.values.some((item) => item !== '') && (!range || rangeIsOrdered(one.values))
     && (!relative || parseSpan(span)?.valid))
-  const value = field?.type === 'array' && valueField?.type === 'boolean' ? (
-    <Select value={one.values[0] ?? ''} onChange={(event) => onChange({ values: [event.target.value] })}>
+  const displayValue = (item: string) => filterValueLabel(item, valueField?.type, t)
+  const value = valueField?.type === 'boolean' ? (
+    <Select value={multiple ? entry : one.values[0] ?? ''} onChange={({ target }) => multiple ? setEntry(target.value) : onChange({ values: [target.value] })}>
       <option value="">{t('dashboards.conditionValue')}</option>
-      <option value="true">true</option><option value="false">false</option>
+      {['true', 'false'].map((item) => <option key={item} value={item} disabled={multiple && one.values.includes(item)}>
+        {displayValue(item)}
+      </option>)}
     </Select>
   ) : (
     <Input type={valueField?.type === 'number' ? 'number' : 'text'} step={valueField?.type === 'number' ? 'any' : undefined}
@@ -295,9 +299,9 @@ function ConditionEditor({
         </div>
         {one.values.length !== 0 ? <div className="wb-explore-condition-values">
           {one.values.map((item) => <div className="wb-explore-condition-row" key={item}>
-            <span className="wb-explore-condition-summary" title={item}>{item}</span>
+            <span className="wb-explore-condition-summary" title={displayValue(item)}>{displayValue(item)}</span>
             <button type="button" className="wb-explore-chip-drop"
-              aria-label={t('dashboards.removeConditionValue', { value: item })}
+              aria-label={t('dashboards.removeConditionValue', { value: displayValue(item) })}
               onClick={() => onChange({ values: one.values.filter((value) => value !== item) })}>×</button>
           </div>)}
         </div> : null}
@@ -582,7 +586,10 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
           : one.values.length === 7 ? t('dashboards.weekAll') : one.values.map((day) => t(dayNames[day])).join(', ')
       return `${name} · ${label}`
     }
-    return `${name} ${op} ${one.values.join(', ')}`
+    const column = fieldsByName.get(one.field)
+    const type = column?.type === 'array' ? column.element?.type : column?.type
+    const values = one.values.map((value) => filterValueLabel(value, type, t))
+    return `${name} ${op} ${values.join(', ')}`
   }
 
   // The chip being dragged within its own slot, and where it would land.
@@ -1960,7 +1967,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
           if (item) addDefinition(item)
           setEditingCondition(null)
         }}
-        enumeration={conditionField?.show && ['text', 'boolean'].includes(conditionField.type) && !conditionField.time &&
+        enumeration={conditionField?.show && conditionField.type === 'text' && !conditionField.time &&
           !arrayParents(conditionField.name).length ? { home: homeKey, dataset: form.dataset } : undefined}
         label={fieldLabel}
         t={t}

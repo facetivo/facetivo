@@ -3,6 +3,7 @@
 // total of all of them is the one number on the page that would be wrong.
 
 import type { PanelTotals } from '@console/types'
+import { numeric as numericValue } from './conditional'
 
 export interface TotalsRow {
   /** One cell per column: a number for a numeric column, null for anything else. */
@@ -16,7 +17,7 @@ export function numericColumns(rows: unknown[][], width: number): boolean[] {
     for (const row of rows) {
       const value = row[column]
       if (value === null || value === undefined || value === '') continue
-      if (!Number.isFinite(Number(value))) return false
+      if (numericValue(value) === null) return false
       seen = true
     }
     return seen
@@ -51,9 +52,8 @@ export function totalsOf(
 /** One value's share of its column's sum, 0–1, or null when there is no sum to share. */
 export function shareOf(value: unknown, columnSum: number | null): number | null {
   if (columnSum === null || columnSum === 0) return null
-  if (value === null || value === undefined || value === '') return null
-  const parsed = Number(value)
-  return Number.isFinite(parsed) ? parsed / columnSum : null
+  const parsed = numericValue(value)
+  return parsed === null ? null : parsed / columnSum
 }
 
 /** Each column's sum, for shares: computed even when the totals row shows an average. */

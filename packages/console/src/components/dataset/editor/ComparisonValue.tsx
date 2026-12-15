@@ -17,7 +17,7 @@ export function ComparisonValue({ type, value, onChange, label, disabled }: {
     {type === 'boolean'
       ? <Select value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)}>
         <option value="">{t('dashboards.conditionValue')}</option>
-        <option value="true">true</option><option value="false">false</option>
+        <option value="true">{t('dashboards.filterTrue')}</option><option value="false">{t('dashboards.filterFalse')}</option>
       </Select>
       : <Input type={input} inputMode={type === 'number' ? 'decimal' : undefined}
         step={input === 'time' || input === 'datetime-local' ? 'any' : undefined}
