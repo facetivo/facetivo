@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { workbenchApi as api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
-import { Button, Combobox, Field, IconButton, Modal, Select, Spinner } from '@console/components/ui'
+import { Button, Combobox, Field, IconButton, Input, Modal, Select, Spinner } from '@console/components/ui'
 import { CloseIcon, CodeIcon, CopyIcon, DashboardIcon, FunnelIcon, NotePenIcon, PlayIcon, RefreshIcon } from '@console/components/icons'
 import { aggregationLabel } from '@console/components/dataset/fields/aggregations'
 import { ComparisonValue } from '@console/components/dataset/editor/ComparisonValue'
@@ -13,7 +13,8 @@ import { DayPicker, WeekStart } from '../dashboards/CalendarInputs'
 import { GRAINS } from '../../chart-spec/model/field'
 import { copyText } from '../../clipboard'
 import { useSpace } from '../../state/space'
-import { analysisConditions, analysisFields, analysisSource, buildAnalysis, defaultChoice, type Analysis, type AnalysisChoice, type AnalysisCondition } from './analysis'
+import { analysisConditions, analysisFields, analysisLimit, analysisSource, buildAnalysis, defaultChoice, defaultOrder, validLimit,
+  type Analysis, type AnalysisChoice, type AnalysisCondition } from './analysis'
 import { AnalysisDashboard } from './AnalysisDashboard'
 import './dataset-analysis.css'
 
@@ -69,6 +70,8 @@ function AnalysisEditor({ shape, functions, onSql, onDashboard, insert, choice: 
   const sql = analysis?.chart.sql
   const showing = preview && preview.sql === sql
   const group = fields.dimensions.find((one) => one.value === choice.dimension)
+  const order = choice.order ?? defaultOrder(Boolean(group?.temporal))
+  const invalidLimit = group && !validLimit(choice.limit)
   const { valid, missing } = analysisConditions(shape, fields, choice)
   const conditions = choice.conditions ?? []
   const changeConditions = (next: AnalysisCondition[]) => setChoice({ ...choice, conditions: next })
@@ -77,7 +80,7 @@ function AnalysisEditor({ shape, functions, onSql, onDashboard, insert, choice: 
     <div className="wb-analysis-controls">
       {fields.dimensions.length || choice.dimension ? <Field label={t('datasets.analysisDimension')}>
         <Combobox options={[{ value: '', label: t('datasets.analysisAll') }, ...fields.dimensions]}
-          value={choice.dimension} onChange={(dimension) => setChoice({ ...choice, dimension, grain: '', weekStart: undefined, weekdays: undefined })} />
+          value={choice.dimension} onChange={(dimension) => setChoice({ ...choice, dimension, grain: '', order: undefined, weekStart: undefined, weekdays: undefined })} />
       </Field> : null}
       {group?.grains.length ? <Field label={t('dashboards.grain')}>
         <Select value={choice.grain} onChange={(event) => setChoice({ ...choice, grain: event.target.value, weekStart: undefined })}>
@@ -102,11 +105,28 @@ function AnalysisEditor({ shape, functions, onSql, onDashboard, insert, choice: 
       </Field> : null}
       {group?.weekdays ? <DayPicker value={choice.weekdays ?? []} weekStart={choice.weekStart}
         onChange={(weekdays) => setChoice({ ...choice, weekdays })} /> : null}
-      {choice.dimension ? <Field label={t(group?.temporal ? 'datasets.analysisFirst' : 'datasets.analysisLimit')}>
-        <Select value={choice.limit} onChange={(event) => setChoice({ ...choice, limit: Number(event.target.value) })}>
-          {[5, 10, 20, 50, 100, 500].map((count) => <option value={count} key={count}>{t('datasets.analysisCount', { count })}</option>)}
-        </Select>
-      </Field> : null}
+      {group ? <>
+        <Field label={t('dashboards.order')}>
+          <Select value={order.by} onChange={(event) => setChoice({ ...choice,
+            order: { ...order, by: event.target.value === 'dimension' ? 'dimension' : 'metric' } })}>
+            <option value="dimension">{group.label}</option>
+            <option value="metric">{metric?.label ?? t('datasets.analysisMetric')}</option>
+          </Select>
+        </Field>
+        <div className="wb-analysis-order">
+          <Field label={t('dashboards.orderDirection')}>
+            <Select value={order.desc ? 'desc' : 'asc'}
+              onChange={(event) => setChoice({ ...choice, order: { ...order, desc: event.target.value === 'desc' } })}>
+              <option value="desc">{t(group.temporal && order.by === 'dimension' ? 'datasets.analysisLatest' : 'dashboards.orderDesc')}</option>
+              <option value="asc">{t(group.temporal && order.by === 'dimension' ? 'datasets.analysisFirst' : 'dashboards.orderAsc')}</option>
+            </Select>
+          </Field>
+          <Field label={t('datasets.analysisLimit')} error={invalidLimit ? t('datasets.analysisLimitRange', { max: analysisLimit }) : undefined}>
+            <Input type="number" value={choice.limit || ''} min={1} max={analysisLimit} step={1} inputMode="numeric"
+              onChange={(event) => setChoice({ ...choice, limit: Number(event.target.value) })} />
+          </Field>
+        </div>
+      </> : null}
     </div>
     {conditions.map((item, index) => {
       const field = fields.filterable.find((one) => one.value === item.field)
@@ -157,7 +177,7 @@ function AnalysisEditor({ shape, functions, onSql, onDashboard, insert, choice: 
         {t(insert.format === 'markdown' ? 'datasets.analysisInsertChart' : 'datasets.analysisInsertTable')}
       </Button>}
     </div>
-    {!valid ? <p className="wb-analysis-hint" role="status">{t('datasets.analysisFillConditions')}</p>
+    {invalidLimit ? null : !valid ? <p className="wb-analysis-hint" role="status">{t('datasets.analysisFillConditions')}</p>
       : !analysis ? <div role="alert"><p className="field-error">{t('datasets.analysisInvalid')}</p>
         <Button size="sm" onClick={() => setChoice(defaultChoice)}>{t('datasets.analysisReset')}</Button></div>
       : showing ? <ChartCard panel={insert ? { ...analysis.chart, viz: analysis.panel.viz } : analysis.panel}

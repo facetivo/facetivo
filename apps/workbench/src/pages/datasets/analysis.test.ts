@@ -127,7 +127,7 @@ it('uses the same Saturday boundary and weekday mask for dataset SQL, embedded c
   })
 
   it('uses the same bounded, ordered aggregate for nested dimensions in SQL and the dashboard', () => {
-    const a = analyze({ dimension: 'line.code', metric: 'field:amount', fn: 'percentile(0.95)', limit: 5000 })!
+    const a = analyze({ dimension: 'line.code', metric: 'field:amount', fn: 'percentile(0.95)', limit: 500 })!
     expect(a.chart.sql).toContain('SELECT "line"."code" AS "' + a.panel.viz.x + '", PERCENTILE("amount", 0.95) AS "p95_amount"')
     expect(a.chart.sql).toContain('GROUP BY 1\nORDER BY 2 DESC\nLIMIT 500')
     expect(a.panel.question.order).toEqual([{ expr: a.panel.question.select[1].expr, desc: true }])
@@ -137,8 +137,21 @@ it('uses the same Saturday boundary and weekday mask for dataset SQL, embedded c
     expect(a.headers[1]).toBe('P95 · Amount')
   })
 
+  it('orders recent buckets and category ranks consistently in SQL and editable panels', () => {
+    const recent = analyze({ dimension: 'ordered', grain: 'month', limit: 12 })!
+    expect(recent.chart.sql).toContain('ORDER BY 1 DESC\nLIMIT 12')
+    expect(recent.form.order).toEqual({ by: '', desc: true })
+    const low = analyze({ dimension: 'ordered', metric: 'measure:revenue', order: { by: 'metric', desc: false }, limit: 8 })!
+    expect(low.chart.sql).toContain('ORDER BY 2 ASC\nLIMIT 8')
+    expect(low.panel.question.order).toEqual([{ expr: low.panel.question.select[1].expr, desc: false }])
+    expect(analysisSource(low, 'markdown', t)).toContain('ORDER BY 2 ASC')
+    expect(analysisSource(low, 'html', t)).toContain('ORDER BY 2 ASC')
+    for (const limit of [0, -1, 1.5, 501, NaN]) expect(analyze({ dimension: 'region', limit })).toBeUndefined()
+    expect(analyze({ limit: 0 })?.chart.sql).not.toContain('LIMIT')
+  })
+
   it('keeps workspace references and a monthly time bucket editable across all destinations', () => {
-    const a = analyze({ dimension: 'ordered', grain: 'month', metric: '@units', filter: 'paid' })!
+    const a = analyze({ dimension: 'ordered', grain: 'month', metric: '@units', filter: 'paid', order: { by: 'dimension', desc: false } })!
     expect(a.chart.sql).toBe([
       'SELECT DATE_TRUNC(\'month\', "ordered") AS "ordered_month", @units AS "definition_units"',
       'FROM "orders"', 'WHERE @paid', 'GROUP BY 1', 'ORDER BY 1 ASC', 'LIMIT 10',

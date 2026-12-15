@@ -17,6 +17,16 @@
   min-width: 0;
 }
 
+.wb-analysis-order {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(4.5rem, 0.65fr);
+  gap: 0.5rem;
+}
+
+.wb-analysis-order > .field {
+  min-width: 0;
+}
+
 .wb-analysis-actions {
   display: flex;
   flex-wrap: wrap;

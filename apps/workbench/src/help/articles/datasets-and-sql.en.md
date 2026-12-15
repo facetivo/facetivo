@@ -13,7 +13,9 @@ A field can have different permissions for output and filtering. Use published d
 
 ## Start an analysis from a field
 
-Choose a grouping, measure or condition from field details, or open **Analyze** directly. Choose a dimension and a measure. For dates, select a time grain. Add fixed conditions or a filter definition from the workspace as needed. Select **Preview analysis**. The table button lets you check the rows behind the chart.
+Choose a grouping, measure or condition from field details, or open **Analyze** directly. Choose a dimension and a measure. Date groups start with the newest results. Other groups start with the highest measure values. Adjust the sort field, direction and row count to show, for example, the latest 12 months with data.
+
+Add fixed conditions or a filter definition from the workspace as needed. Press the play button to preview the analysis. The table button lets you check the rows behind the chart.
 
 - **Open in SQL** loads the query in the SQL editor. Return to the dataset to continue editing the analysis.
 - **Add to dashboard** creates a draft or opens a new panel in an existing dashboard. Choose an independent panel or a group that uses this dataset. Review the chart before applying it to the draft. Any new panel already in progress is preserved.

@@ -18,6 +18,19 @@ export type AnalysisChoice = {
   filter: string
   conditions?: AnalysisCondition[]
   limit: number
+  order?: AnalysisOrder
+}
+
+export type AnalysisOrder = { by: 'dimension' | 'metric'; desc: boolean }
+
+export function defaultOrder(temporal: boolean): AnalysisOrder {
+  return { by: temporal ? 'dimension' : 'metric', desc: true }
+}
+
+export const analysisLimit = 500
+
+export function validLimit(value: number) {
+  return Number.isInteger(value) && value >= 1 && value <= analysisLimit
 }
 
 export type AnalysisCondition = { field: string; op: Comparison; value: string }
@@ -116,14 +129,17 @@ export function buildAnalysis(shape: DatasetShape, fields: ReturnType<typeof ana
   if (choice.weekStart && (grain !== 'week' || !dimension?.weekStart || !validDays([choice.weekStart]))) return
   const shift = weekShift(choice.weekStart)
   const spec = fn ? `${fn}:${metric.spec}` : metric.spec
-  const limit = Math.min(500, Math.max(1, Math.round(choice.limit) || 10))
+  const order = choice.order ?? defaultOrder(Boolean(dimension?.temporal))
+  const byMetric = order.by === 'metric'
+  const limit = choice.limit
+  if (dimension && !validLimit(limit)) return
   const form = distinctSlotKeys({
     ...emptyForm(shape.slug), measures: [spec],
     filters: conditions.fixed,
     ...(shift && dimension && choice.weekStart ? { weekStarts: { [dimension.path]: choice.weekStart } } : {}),
     kind: !dimension ? 'number' : dimension.temporal ? 'line' : 'bar',
     ...(dimension ? { rows: [grain ? `${dimension.path}@${grain}` : dimension.path],
-      order: dimension.temporal ? { by: '', desc: false } : { by: spec, desc: true }, limit } : {}),
+      order: { by: byMetric ? spec : '', desc: order.desc }, limit } : {}),
     ...(filter ? { definitionFilters: [{ name: filter.value }] } : {}),
   })
   const question = buildQuestion(form)
@@ -137,7 +153,7 @@ export function buildAnalysis(shape: DatasetShape, fields: ReturnType<typeof ana
     'SELECT ' + values.map((value, at) => `${value} AS ${quote(keys[at])}`).join(', '),
     `FROM ${quote(shape.slug)}`,
     ...(where.length ? [`WHERE ${where.join(' AND ')}`] : []),
-    ...(dimension ? ['GROUP BY 1', dimension.temporal ? 'ORDER BY 1 ASC' : 'ORDER BY 2 DESC', `LIMIT ${limit}`] : []),
+    ...(dimension ? ['GROUP BY 1', `ORDER BY ${byMetric ? 2 : 1} ${order.desc ? 'DESC' : 'ASC'}`, `LIMIT ${limit}`] : []),
   ].join('\n')
   const declared = fieldLabelsOf(shape, question, { semantic: true })
   const labels = Object.fromEntries(keys.map((key) => [key, declared[key] ?? key]))
