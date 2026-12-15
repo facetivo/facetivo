@@ -19,10 +19,12 @@ import (
 )
 
 type structuredPanelQuery struct {
-	Dataset  string                        `json:"dataset"`
-	Question json.RawMessage               `json:"question"`
-	TimeZone string                        `json:"timezone,omitempty"`
-	Filters  []domain.DashboardPanelFilter `json:"filters,omitempty"`
+	// Inherited is set only for a panel read from a saved board.
+	Inherited []domain.DataDefinitionRef    `json:"-"`
+	Dataset   string                        `json:"dataset"`
+	Question  json.RawMessage               `json:"question"`
+	TimeZone  string                        `json:"timezone,omitempty"`
+	Filters   []domain.DashboardPanelFilter `json:"filters,omitempty"`
 }
 
 func structuredPanelOf(panel structuredPanelQuery) (structuredPanelQuery, error) {
@@ -83,6 +85,17 @@ func readPanelQuestion(raw json.RawMessage) (dashboardQuestion, error) {
 	return question, nil
 }
 
+func groupDefinitions(body *domain.DashboardBody, id string) []domain.DataDefinitionRef {
+	for _, section := range body.Sections {
+		if section.ID == id {
+			return section.DefinitionFilters
+		}
+	}
+	return nil
+}
+
+// A group's named conditions apply to every data panel. Preserve panel-local
+// references so that moving the panel out of a group retains its own conditions.
 func addDefinitionFilters(q *domain.Question, lists ...[]domain.DataDefinitionRef) {
 	seen := make(map[string]bool)
 	for _, list := range lists {
@@ -184,7 +197,7 @@ func panelQuestion(panel structuredPanelQuery, conditions []panelCondition, decl
 		question.From.As = "panel_source"
 		question.Joins = joins
 	}
-	addDefinitionFilters(&question, input.DefinitionFilters)
+	addDefinitionFilters(&question, panel.Inherited, input.DefinitionFilters)
 	zone := strings.TrimSpace(panel.TimeZone)
 	if zone != "" {
 		if _, err := time.LoadLocation(zone); err != nil {

@@ -41,8 +41,10 @@ import { DashboardGrid } from './DashboardGrid'
 import { EditHistoryButtons, useEditHistory } from '../model/useEditHistory'
 import { GroupFilters } from './GroupFilters'
 import { metricError } from '@console/components/dataset/fields/metricError'
+import { fieldDisplayName } from '@console/components/dataset/fields/fieldMetadata'
+import { metricRequirements } from '../../datasets/metricRequirements'
 import { PrometheusPanel } from './PrometheusPanel'
-import { usePanelRequirements } from '../model/usePanelRequirements'
+import { panelMetrics, usePanelRequirements } from '../model/usePanelRequirements'
 import { useDashboardDatasets } from '../model/datasets'
 import { useDashboardDraft } from '../model/useDashboardDraft'
 import { captureBoard, savePng, waitForBoard } from './export'
@@ -57,6 +59,7 @@ import {
   parseDashboard,
   parseDashboardBody,
   asChartPanel,
+  effectiveConditions,
   dashboardDraftQueryKey,
   dashboardEditorParams,
   datasetOf,
@@ -432,19 +435,21 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
   const openSection = (section?: DashboardSection) => {
     setSectionTitle(section?.title ?? '')
     setSectionDataset(section?.dataset ?? '')
+    setSectionConditions(section?.definitionFilters?.map((one) => one.name) ?? [])
     setSectionEditing(section ?? 'new')
   }
 
   const saveSection = () => {
     if (!draft || sectionEditing === null) return
     const title = sectionTitle.trim()
-    if (!title || !sectionDataset) return
+    if (!title || !sectionDataset || groupNeeds.length) return
     const sections = draft.sections ?? []
     if (sectionEditing === 'new' && sections.length >= 20) return
+    const definitionFilters = sectionConditions.length ? sectionConditions.map((name) => ({ name })) : undefined
     const next =
       sectionEditing === 'new'
-        ? [...sections, { id: `sec-${newID()}`, title, dataset: sectionDataset, y: nextRow(panels) }]
-        : sections.map((one) => (one.id === sectionEditing.id ? { ...one, title } : one))
+        ? [...sections, { id: `sec-${newID()}`, title, dataset: sectionDataset, definitionFilters, y: nextRow(panels) }]
+        : sections.map((one) => (one.id === sectionEditing.id ? { ...one, title, definitionFilters } : one))
     commit({ ...draft, sections: next })
     setSectionEditing(null)
   }
@@ -606,7 +611,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
     const section = boardSections.find((one) => one.id === panel.section)
     const dataset = datasetOf(panel, boardSections)
     return <ChartCard
-      panel={asChartPanel(panel, dataset)}
+      panel={asChartPanel(panel, dataset, section?.definitionFilters)}
       filters={groupConditions(section?.filters ?? [], values)}
       fixedFilters={panel.filters}
       onChrome={report}
@@ -973,14 +978,25 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
   const [textSizeText, setTextSizeText] = useState('16')
   const [sectionTitle, setSectionTitle] = useState('')
   const [sectionDataset, setSectionDataset] = useState('')
+  const [sectionConditions, setSectionConditions] = useState<string[]>([])
   const datasetsQuery = useDashboardDatasets(space.homeKey, sectionEditing === 'new')
-  const boundDataset = sectionEditing && sectionEditing !== 'new' ? sectionEditing.dataset : ''
+  const boundDataset = sectionEditing ? sectionDataset : ''
   const groupDatasetQuery = useQuery({
-    queryKey: ['dataset-shape', space.homeKey, boundDataset],
-    queryFn: () => api.datasetShape(boundDataset, { group: space.homeKey }),
+    queryKey: ['dataset-shape', space.homeKey, boundDataset, 'metadata'],
+    queryFn: () => api.datasetShape(boundDataset, { group: space.homeKey, expressions: true }),
     enabled: Boolean(boundDataset),
     staleTime: 60_000,
   })
+  const groupShape = groupDatasetQuery.data?.dataset
+  const definitions = groupShape?.dataDefinitions ?? []
+  const conditionOptions = effectiveConditions(definitions.filter((one) => one.kind === 'filter'), sectionConditions.map((name) => ({ name })))
+  const definitionLabel = (name: string) => {
+    const item = definitions.find((one) => one.name === name)
+    return item ? fieldDisplayName(item, groupShape?.defaultLocale ?? 'en', locale) : '@' + name
+  }
+  const groupNeeds = sectionEditing && sectionEditing !== 'new'
+    ? panels.filter((one) => one.section === sectionEditing.id && one.question).flatMap((one) =>
+      metricRequirements(definitions, panelMetrics(one), [...sectionConditions, ...effectiveConditions(one.question?.definitionFilters)])) : []
   const addButton = useRef<HTMLButtonElement>(null)
   // The body as text, for editing somewhere else and pasting back. Held here rather than derived so
   // that a half-typed document survives re-renders.
@@ -1378,7 +1394,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
         footer={
           <>
             <Button onClick={() => setSectionEditing(null)}>{t('common.cancel')}</Button>
-            <Button variant="primary" type="submit" form="dashboard-section-form" disabled={!sectionTitle.trim() || !sectionDataset}>{t('common.save')}</Button>
+            <Button variant="primary" type="submit" form="dashboard-section-form" disabled={!sectionTitle.trim() || !sectionDataset || Boolean(groupNeeds.length)}>{t('common.save')}</Button>
           </>
         }
       >
@@ -1390,7 +1406,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
             {datasetsQuery.isPending ? <Spinner /> : datasetsQuery.isError ? <>
               <p className="field-error" role="alert">{datasetsQuery.error.message}</p>
               <Button size="sm" onClick={() => void datasetsQuery.refetch()}>{t('common.retry')}</Button>
-            </> : <Combobox aria-label={t('dashboards.dataset')} value={sectionDataset} onChange={setSectionDataset}
+            </> : <Combobox aria-label={t('dashboards.dataset')} value={sectionDataset} onChange={(value) => { setSectionDataset(value); setSectionConditions([]) }}
               placeholder={t('dashboards.dataset')} options={(datasetsQuery.data ?? []).map((one) => ({
                 value: one.slug, label: one.name, keywords: one.slug,
               }))} />}
@@ -1400,6 +1416,25 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
               {groupDatasetQuery.data?.dataset.name || (groupDatasetQuery.isPending ? <Spinner /> : t('datasets.detailLoadError'))}
             </dd>
           </dl> : null}
+          {boundDataset && groupDatasetQuery.isError ? <div className="field-error" role="alert">
+            {errorText(groupDatasetQuery.error)}
+            <Button size="sm" onClick={() => void groupDatasetQuery.refetch()}>{t('common.retry')}</Button>
+          </div> : null}
+          {boundDataset && conditionOptions.length ? <div className="field" role="group" aria-label={t('dashboards.groupConditions')}>
+            <span className="field-label">{t('dashboards.groupConditions')}</span>
+            <div className="wb-group-choice-list">
+              {conditionOptions.map((name) => <label key={name}>
+                <input type="checkbox" checked={sectionConditions.includes(name)}
+                  onChange={(event) => setSectionConditions(event.target.checked
+                    ? [...sectionConditions, name] : sectionConditions.filter((one) => one !== name))} />
+                <span title={definitions.find((one) => one.name === name)?.description}>{definitionLabel(name)}</span>
+              </label>)}
+            </div>
+            <span className="field-hint">{t('dashboards.groupConditionsHint')}</span>
+            {[...new Set(groupNeeds.map(({ metric, missing, mode }) => t('datasets.chartRequirement', {
+              metric: definitionLabel(metric.name), conditions: missing.map(definitionLabel).join(t(mode === 'any' ? 'datasets.conditionsOr' : 'datasets.conditionsAnd')),
+            })))].map((message) => <span className="field-error" key={message} role="status">{message}</span>)}
+          </div> : null}
         </form>
       </Modal>
       {textEditing !== null ? <ConfigurationDrawer size="lg" title={t('dashboards.textPanel')} onClose={() => setTextEditing(null)}

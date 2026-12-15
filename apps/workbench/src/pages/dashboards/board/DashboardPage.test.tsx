@@ -392,17 +392,26 @@ const panel: DashboardPanel = { id: 'panel', title: 'Actual panel', dataset: 'or
   question: { select: [{ key: 'region', expr: { kind: 'column', name: 'region' } }] },
   x: 0, y: 0, w: 6, h: 7, viz: { kind: 'number' } }
 
-it('reports missing metric conditions before preview, save or publish', async () => {
+it('reports a lost group requirement until the move is undone or the metric is fixed', async () => {
+  const section = { id: 'sales', title: 'Sales', dataset: 'orders', definitionFilters: [{ name: 'paid_only' }] }
   const question = { select: [{ key: 'receipts', expr: { kind: 'definition', name: 'received' } }] }
-  mocks.dashboard.mockResolvedValue({ dashboard: { ...board, body: { ...board.body, panels: [{ ...panel, question }] } } })
+  const grouped = { ...panel, section: section.id, dataset: undefined, question }
+  mocks.dashboard.mockResolvedValue({ dashboard: { ...board, body: { ...board.body, sections: [section], panels: [grouped] } } })
   mocks.shape.mockResolvedValue({ dataset: { slug: 'orders', defaultLocale: 'en', columns: [], measures: [], dataDefinitions: [
     { name: 'paid_only', kind: 'filter', labels: { en: 'Paid orders' } },
     { name: 'received', kind: 'metric', labels: { en: 'Received' }, requires: { mode: 'all', conditions: ['paid_only'] } },
   ] } })
   const user = userEvent.setup()
   mount()
-  const name = await nameEditor(user)
-  await user.type(name, ' draft')
+  await nameEditor(user)
+  expect(screen.queryByText(/Received requires/)).toBeNull()
+  await user.click(await screen.findByRole('button', { name: 'dashboards.sectionSettings' }))
+  const settings = within(screen.getByRole('dialog', { name: 'dashboards.sectionSettings' }))
+  await user.click(await settings.findByRole('checkbox', { name: 'Paid orders' }))
+  expect(settings.getByRole('button', { name: 'common.save' })).toBeDisabled()
+  expect(settings.getByText('Received requires Paid orders')).toBeVisible()
+  await user.click(settings.getByRole('button', { name: 'common.cancel' }))
+  await user.click(screen.getByRole('button', { name: 'dashboards.removeFromSection' }))
   const warning = await screen.findByRole('alert')
   const review = within(warning).getByRole('button', { name: 'dashboards.reviewConditions' })
   expect(review).toHaveAttribute('title', 'Actual panel')
@@ -411,6 +420,9 @@ it('reports missing metric conditions before preview, save or publish', async ()
   expect(card.queryByText('Chart body')).toBeNull()
   expect(screen.getByRole('button', { name: 'dashboards.saveDraft' })).toBeDisabled()
   expect(screen.getByRole('button', { name: 'dashboards.publish' })).toBeDisabled()
+  expect(dashboardDrafts.get('', board.id)?.body.panels[0].question).toEqual(question)
+  await user.click(screen.getByRole('button', { name: 'dashboards.undo' }))
+  expect(screen.queryByRole('alert')).toBeNull()
   expect(mocks.save).not.toHaveBeenCalled()
 })
 

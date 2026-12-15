@@ -186,7 +186,9 @@ func (s *Service) validateAgentBoard(ctx context.Context, rt tooling.Runtime, na
 	for index, panel := range body.Panels {
 		before, existed := old[panel.ID]
 		dataset := body.DatasetOf(panel)
-		if existed && reflect.DeepEqual(before, panel) && dataset == previous.DatasetOf(before) {
+		inherited := groupDefinitions(body, panel.Section)
+		if existed && reflect.DeepEqual(before, panel) && dataset == previous.DatasetOf(before) &&
+			slices.Equal(inherited, groupDefinitions(&previous, before.Section)) {
 			continue
 		}
 		path := fmt.Sprintf("body.panels[%d]", index)
@@ -196,7 +198,7 @@ func (s *Service) validateAgentBoard(ctx context.Context, rt tooling.Runtime, na
 		if isTextPanel(&panel) || panel.Prometheus != nil {
 			continue
 		}
-		query := structuredPanelQuery{Dataset: dataset, Question: panel.Question, TimeZone: panel.TimeZone, Filters: panel.Filters}
+		query := structuredPanelQuery{Inherited: inherited, Dataset: dataset, Question: panel.Question, TimeZone: panel.TimeZone, Filters: panel.Filters}
 		if err := s.declarations.ValidateStructuredDataset(ctx, rt.Actor, rt.GroupID, dataset, func(decl *domain.Dataset) (domain.Question, error) {
 			question, err := panelQuestion(query, nil, decl)
 			if err != nil {

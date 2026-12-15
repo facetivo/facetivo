@@ -62,6 +62,7 @@ export function GroupFilters({ section, panels, weekStarts, home, editing, colla
 }) {
   const { t, locale, errorText } = useI18n()
   const filters = section.filters ?? []
+  const conditions = section.definitionFilters ?? []
   const changed = (id: string) => JSON.stringify(values[id] ?? []) !== JSON.stringify(defaults[id] ?? [])
   const [selectedId, setSelectedId] = useState<string>()
   const selected = filters.find((item) => item.id === selectedId)
@@ -90,7 +91,7 @@ export function GroupFilters({ section, panels, weekStarts, home, editing, colla
   const shapeQuery = useQuery({
     queryKey: ['dataset-shape', home, section.dataset, 'metadata'],
     queryFn: () => api.datasetShape(section.dataset, { group: home, expressions: true }),
-    enabled: !collapsed && (adding || filters.length !== 0),
+    enabled: !collapsed && (adding || filters.length !== 0 || conditions.length !== 0),
     staleTime: 60_000,
   })
   const shape = shapeQuery.data?.dataset
@@ -123,7 +124,15 @@ export function GroupFilters({ section, panels, weekStarts, home, editing, colla
   const addFilter = editing && !collapsed && filters.length < 12 ? <Button type="button" size="sm" variant="ghost"
     iconLabel={t('dashboards.addFilter')} icon={<FunnelIcon size={16} />} aria-haspopup="dialog"
     onClick={() => openEditor({ id: Math.random().toString(36).slice(2, 10) })} /> : null
-  const filterBar = filters.length > 0 ? <div className="wb-group-filters" role="group" aria-label={t('dashboards.groupFilters')}>
+  const filterBar = filters.length || conditions.length ? <div className="wb-group-filters" role="group" aria-label={t('dashboards.groupFilters')}
+    data-reading={shapeQuery.isFetching || undefined}>
+    {conditions.map(({ name }) => {
+      const item = shape?.dataDefinitions?.find((one) => one.name === name)
+      const display = item ? fieldDisplayName(item, shape?.defaultLocale ?? 'en', locale) : '@' + name
+      return <span className="wb-group-condition" key={name} title={item?.description || display}>
+        {t('dashboards.groupCondition')} · {display}
+      </span>
+    })}
     {filters.map((filter) => {
       const held = values[filter.id] ?? []
       const [from, to] = held

@@ -456,6 +456,39 @@ it('keeps all five categories in order and opens only one, including during sear
   expect(headings).toHaveLength(5)
 })
 
+it.each([true, false])('shows a shared named condition once and saves only its panel reference (remove %s)', async (remove) => {
+  const user = userEvent.setup()
+  const { dataset } = await mocks.shape()
+  const refs = [{ name: 'paid' }]
+  mocks.shape.mockResolvedValue({ dataset: { ...dataset, defaultLocale: 'en', dataDefinitions: [
+    { name: 'net', kind: 'metric', labels: { en: 'Received' }, requires: { mode: 'all', conditions: ['paid'] } },
+    { name: 'paid', kind: 'filter', labels: { en: 'Paid orders' } },
+  ] } })
+  const source = { ...form, measures: ['definition:net'], definitionFilters: refs }
+  const section = { id: 'sales', dataset: 'orders', title: 'Sales', definitionFilters: refs }
+  const panel = { ...board.body.panels[0], dataset: undefined, section: section.id, question: buildQuestion(source), viz: figure(source) }
+  mocks.dashboard.mockResolvedValue({ dashboard: { ...board, body: { ...board.body, sections: [section], panels: [panel] } } })
+  mount()
+  const filters = within(await screen.findByRole('group', { name: 'dashboards.conditions' }))
+  expect(await filters.findByRole('button', { name: 'Paid orders' })).toBeVisible()
+  expect(filters.getAllByText(/Paid orders/)).toHaveLength(1)
+  expect(filters.getByText('dashboards.conditionBoth')).toBeVisible()
+  const clear = filters.getByRole('button', { name: 'dashboards.removeLocalCondition' })
+  expect(clear).toHaveAttribute('title', 'dashboards.removeLocalCondition')
+  if (remove) {
+    await user.click(clear)
+    expect(filters.getByText('dashboards.groupCondition')).toBeVisible()
+    expect(filters.queryByRole('button', { name: 'dashboards.removeLocalCondition' })).toBeNull()
+    expect(screen.queryByRole('status', { name: 'datasets.requiredConditions' })).toBeNull()
+  }
+  expect(mocks.chart.mock.calls.at(-1)?.[0].panel.question.definitionFilters).toEqual(refs)
+  await user.click(screen.getByRole('button', { name: 'dashboards.savePanel' }))
+  await screen.findByRole('heading', { name: 'Dashboard draft' })
+  const saved = dashboardDrafts.get('', board.id)?.body
+  expect(saved?.panels[0].question?.definitionFilters).toEqual(remove ? undefined : refs)
+  expect(saved?.sections?.[0].definitionFilters).toEqual(refs)
+})
+
 it('finds and adds data definitions by display name and previews their structured references', async () => {
   const user = userEvent.setup()
   const { dataset } = await mocks.shape()

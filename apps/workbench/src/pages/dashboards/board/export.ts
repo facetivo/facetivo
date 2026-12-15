@@ -26,6 +26,15 @@ export async function waitForBoard(flow: HTMLElement) {
   return flow.querySelector('.wb-chart-bad, .wb-prometheus-panel-error') ? 'failed' : 'ready'
 }
 
+// Export the full human-readable conditions in the same order as the group.
+// A condition's title may contain help text, and the compact buttons may show
+// only a count or a shortened range.
+export function groupImageSummary(head: Element) {
+  return [...head.querySelectorAll('.wb-group-condition, .wb-group-filter-value[data-active]')]
+    .map((item) => (item.getAttribute('aria-label') ?? item.textContent)?.trim())
+    .filter(Boolean).join('   /   ')
+}
+
 /** Build an inert copy of the rendered board. Removing controls on the real board
  *  changes the available chart size and would disturb the user's scroll position. */
 function snapshot(flow: HTMLElement, title: string) {
@@ -72,10 +81,10 @@ function snapshot(flow: HTMLElement, title: string) {
     const name = document.createElement('h2')
     name.textContent = head.querySelector('.wb-dashboard-section-title')?.textContent ?? ''
     group.append(name)
-    const filters = [...head.querySelectorAll('.wb-group-filter-value[data-active]')].map((filter) => filter.getAttribute('aria-label'))
-    if (filters.length) {
+    const filters = groupImageSummary(head)
+    if (filters) {
       const summary = document.createElement('p')
-      summary.textContent = filters.join('   /   ')
+      summary.textContent = filters
       group.append(summary)
     }
     head.replaceWith(group)

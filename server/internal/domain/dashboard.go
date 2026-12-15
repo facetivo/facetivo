@@ -48,11 +48,12 @@ type DashboardBody struct {
 
 // DashboardSection is a panel group. Its data panels inherit its dataset and filters.
 type DashboardSection struct {
-	ID        string            `json:"id"`
-	Title     string            `json:"title"`
-	Dataset   string            `json:"dataset"`
-	Filters   []DashboardFilter `json:"filters,omitempty"`
-	Collapsed bool              `json:"collapsed,omitempty"`
+	ID                string              `json:"id"`
+	Title             string              `json:"title"`
+	Dataset           string              `json:"dataset"`
+	Filters           []DashboardFilter   `json:"filters,omitempty"`
+	DefinitionFilters []DataDefinitionRef `json:"definitionFilters,omitempty"`
+	Collapsed         bool                `json:"collapsed,omitempty"`
 	// Y fixes the group's position independently of the panels inside it.
 	Y *int `json:"y,omitempty"`
 }

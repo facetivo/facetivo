@@ -3,7 +3,7 @@ import type { DashboardBody, DashboardFilter, DashboardPanel } from '@console/ty
 import { dashboardDrafts } from '../../../state/dashboardDraft'
 import { dimensionFieldOf, mapKeySuffix, ROW_COUNT } from '../../../chart-spec/model/field'
 import { filterChanges, buildQuestion, panelQueryShape, changeAggregation, datasetOf, DISTINCT_COUNT, distinctSlotKeys, emptyForm, figure,
-  isDashboardBody, isPanelForm, groupConditions, newDefinitionMeasure, parseDashboardBody, readPanelForm,
+  asChartPanel, isDashboardBody, isPanelForm, groupConditions, newDefinitionMeasure, parseDashboardBody, readPanelForm,
   withMeasures, type PanelForm } from './dashboard'
 
 const panel: DashboardPanel = { id: 'one', x: 0, y: 0, w: 6, h: 7, dataset: 'orders',
@@ -33,6 +33,17 @@ describe('dashboard external input validation', () => {
   it('accepts the complete internal shape and fills the default grid', () => {
     expect(isDashboardBody(body)).toBe(true)
     expect(parseDashboardBody({ panels: [] })).toMatchObject({ grid: { columns: 12 } })
+  })
+
+  it('combines named conditions only when rendering and preserves the original panel query', () => {
+    const inherited = [{ name: 'paid' }, { name: 'shipped' }]
+    const saved = { ...panel, question: { ...panel.question!, definitionFilters: [{ name: 'paid' }, { name: 'domestic' }] } }
+    const section = { id: 'group', dataset: 'orders', title: 'Revenue', definitionFilters: inherited }
+    expect(isDashboardBody({ ...body, sections: [section] })).toBe(true)
+    expect(isDashboardBody({ ...body, sections: [{ ...section, definitionFilters: ['paid = true'] }] })).toBe(false)
+    expect(isDashboardBody({ ...body, sections: [{ ...section, definitionFilters: [...inherited, inherited[0]] }] })).toBe(false)
+    expect(asChartPanel(saved, 'orders', inherited).question?.definitionFilters).toEqual([...inherited, { name: 'domestic' }])
+    expect(asChartPanel(saved).question?.definitionFilters).toEqual([{ name: 'paid' }, { name: 'domestic' }])
   })
 
   it.each([

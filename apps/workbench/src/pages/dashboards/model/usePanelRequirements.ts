@@ -5,7 +5,7 @@ import type { DashboardPanel, DashboardSection } from '@console/types'
 import { useI18n } from '@console/i18n'
 import { fieldLabelsOf, pickText, structuredChartTitle } from '../../../chart-spec/model/text'
 import { metricRequirements } from '../../datasets/metricRequirements'
-import { datasetOf } from './dashboard'
+import { datasetOf, effectiveConditions } from './dashboard'
 
 export function panelMetrics({ question }: DashboardPanel) {
   return [...(question?.select ?? []), ...(question?.order ?? [])]
@@ -32,7 +32,8 @@ export function usePanelRequirements(home: string, panels: DashboardPanel[], sec
   return affected.flatMap(({ panel, metrics, slug }) => {
     const shape = shapes[slugs.indexOf(slug)].data?.dataset
     if (!shape?.dataDefinitions) return []
-    const applied = panel.question?.definitionFilters?.map((one) => one.name) ?? []
+    const group = sections.find((one) => one.id === panel.section)
+    const applied = effectiveConditions(group?.definitionFilters, panel.question?.definitionFilters)
     const needs = metricRequirements(shape.dataDefinitions, metrics, applied)
     if (!needs.length) return []
     const label = (name: string) => {

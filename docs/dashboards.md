@@ -61,9 +61,13 @@ The field catalog shows localized names of data definitions available in the das
 A metric can occupy a chart's measure slot, and a filter definition acts as a fixed condition on the
 chart. A dashboard saves the selected definition's stable name. Each panel run expands the current
 definition and checks the fields and operations against the current dataset declaration.
-A metric that requires a condition must reference it by name in the chart's fixed filters.
-The editor and server check these references before saving or publishing a dashboard.
-See [metric requirements](./datasets.md#conditions-required-by-a-workspace-metric).
+A metric requirement checks named conditions in the panel's `question.definitionFilters` and its
+group's `definitionFilters`. Each reference is an object such as `{"name":"paid_only"}`.
+The effective query combines these conditions with AND and uses each name once. Group references
+remain on the group. Moving a panel out of the group removes those inherited conditions. A reader's
+filter values and equivalent field comparisons cannot establish a required reference. Validation
+runs on draft save, publication and execution. Adding a condition explicitly affects all metrics
+in the query or group. See [metric requirements](./datasets.md#conditions-required-by-a-workspace-metric).
 
 ## Execution and access
 
@@ -72,7 +76,7 @@ See [metric requirements](./datasets.md#conditions-required-by-a-workspace-metri
 resolved group conditions alongside the fixed filters on each panel query and run through the Dataset compiler.
 When an API client supplies a structured `where` expression, the same reference checks apply
 to its AND, OR and NOT branches as in Dataset SQL. Saved boards use named metrics as
-whole measure slots and combine named filters with AND.
+whole measure slots and combine the group's and panel's named filters with AND.
 Executions check the reader's
 dataset access in the dashboard workspace and the declared permissions of the fields they use.
 The dashboard body stores definitions and layout. Query results follow the Dataset answer cache.

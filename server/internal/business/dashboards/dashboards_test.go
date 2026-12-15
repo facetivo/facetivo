@@ -111,6 +111,37 @@ func TestDashboardSavesDefinitionsByName(t *testing.T) {
 	}
 }
 
+func TestDashboardInheritedConditions(t *testing.T) {
+	p := panel("one", "")
+	p.Section = "group"
+	p.Question = json.RawMessage(`{"select":[{"expr":{"kind":"definition","name":"revenue"},"key":"total"}],"definitionFilters":[{"name":"paid"},{"name":"domestic"}]}`)
+	body := domain.DashboardBody{Panels: []domain.DashboardPanel{p}, Sections: []domain.DashboardSection{{
+		ID: "group", Title: "Group", Dataset: "orders", DefinitionFilters: []domain.DataDefinitionRef{{Name: "paid", LegacyVersion: 4}, {Name: "shipped"}},
+	}}}
+	if fields := check("Revenue", &body); len(fields) > 0 {
+		t.Fatal(fields)
+	}
+	refs := groupDefinitions(&body, "group")
+	if refs[0].LegacyVersion != 0 || groupDefinitions(&body, "") != nil {
+		t.Fatalf("unexpected section references: %+v", refs)
+	}
+	question, err := panelQuestion(structuredPanelQuery{Question: p.Question, Inherited: refs}, nil, nil)
+	if err != nil || len(question.Where) != 3 || question.Where[0].Name != "paid" || question.Where[1].Name != "shipped" || question.Where[2].Name != "domestic" {
+		t.Fatalf("expected distinct group and panel conditions, got %+v, %v", question.Where, err)
+	}
+	if strings.Contains(string(body.Panels[0].Question), "shipped") {
+		t.Fatal("group references must not be copied into the panel")
+	}
+	refs[1].Name = "paid"
+	if fields := check("Revenue", &body); fields["body.sections[0].definitionFilters[1]"] == "" {
+		t.Fatalf("duplicate condition accepted: %v", fields)
+	}
+	refs[0].Name = "paid = true"
+	if fields := check("Revenue", &body); fields["body.sections[0].definitionFilters[0]"] == "" {
+		t.Fatalf("raw condition accepted: %v", fields)
+	}
+}
+
 func TestDashboardValidatesLayoutAndGroupFilterDefinitions(t *testing.T) {
 	badPlacement := panel("one", "orders")
 	badPlacement.X = 8

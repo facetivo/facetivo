@@ -2204,6 +2204,8 @@ export interface DashboardSection {
   title: string
   dataset: string
   filters?: DashboardFilter[]
+  /** Workspace conditions shared by the data panels in this group. */
+  definitionFilters?: DatasetDefinitionRef[]
   collapsed?: boolean
   /** Where the section sits, fixed when its first panel arrives; absent is derived from members. */
   y?: number

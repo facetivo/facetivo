@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { waitForBoard } from './export'
+import { groupImageSummary, waitForBoard } from './export'
 
 describe('dashboard image readiness', () => {
   let flow: HTMLElement
@@ -11,6 +11,25 @@ describe('dashboard image readiness', () => {
   afterEach(() => {
     flow.remove()
     vi.useRealTimers()
+  })
+
+  it('keeps named conditions on their own, alongside reader filters and after a reset', () => {
+    flow.innerHTML = `
+      <span class="wb-group-condition" title="Internal tooltip">Group · Paid</span>
+      <span class="wb-group-condition">Group · Shipped</span>
+      <button class="wb-group-filter-value" aria-label="Channel · All">Channel</button>
+      <button class="wb-group-filter-edit">Edit</button>`
+    const fixed = 'Group · Paid   /   Group · Shipped'
+    expect(groupImageSummary(flow)).toBe(fixed)
+    const button = flow.querySelector('button')!
+    button.dataset.active = 'true'
+    button.textContent = '2 excluded'
+    button.setAttribute('aria-label', 'Channel · Exclude East, West')
+    expect(groupImageSummary(flow)).toBe(fixed + '   /   Channel · Exclude East, West')
+    delete button.dataset.active
+    expect(groupImageSummary(flow)).toBe(fixed)
+    flow.innerHTML = '<button class="wb-group-filter-value">All</button>'
+    expect(groupImageSummary(flow)).toBe('')
   })
 
   it('waits for a refresh, lazy chart and actual drawing before hiding the tooltip', async () => {

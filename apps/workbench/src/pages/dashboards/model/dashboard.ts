@@ -221,6 +221,8 @@ export function isDashboardBody(value: unknown): value is ExternalDashboardBody 
     if (!Array.isArray(value.sections) || value.sections.length > 20) return false
     for (const one of value.sections) {
       if (!object(one) || typeof one.id !== 'string' || !/^[A-Za-z0-9_-]{1,32}$/.test(one.id) ||
+        !validDefinitionFilters(one.definitionFilters) || (Array.isArray(one.definitionFilters) &&
+          new Set(one.definitionFilters.map((ref) => ref.name)).size !== one.definitionFilters.length) ||
         sectionIds.has(one.id) || typeof one.dataset !== 'string' || !one.dataset.trim() || typeof one.title !== 'string' || one.title.trim() === '' ||
         [...one.title].length > 120 || (one.collapsed !== undefined && typeof one.collapsed !== 'boolean') ||
         (one.y !== undefined && !integer(one.y, 0, 400))) return false
@@ -487,10 +489,18 @@ export function groupConditions(filters: DashboardFilter[], values: FilterValues
   return out
 }
 
+/** Inherited conditions only enter the effective question, never the saved panel. */
+export function effectiveConditions(group?: DatasetDefinitionRef[], local?: DatasetDefinitionRef[]) {
+  return [...new Set([...(group ?? []), ...(local ?? [])].map((ref) => ref.name))]
+}
+
 /** One panel as a drawing reads it: what it asks, and how it is drawn. */
-export function asChartPanel(panel: DashboardPanel, dataset = panel.dataset ?? ''): ChartPanel {
+export function asChartPanel(panel: DashboardPanel, dataset = panel.dataset ?? '', group?: DatasetDefinitionRef[]): ChartPanel {
+  const question = panel.question && group?.length
+    ? { ...panel.question, definitionFilters: effectiveConditions(group, panel.question.definitionFilters).map((name) => ({ name })) }
+    : panel.question
   return {
-    ...(dataset ? { dataset, question: panel.question } : {}),
+    ...(dataset ? { dataset, question } : {}),
     viz: panel.viz,
     // A card drawn outside a dashboard header — the editor preview — still carries the name; a
     // dashboard card is `bare` and never draws it, so the header's word is not repeated.

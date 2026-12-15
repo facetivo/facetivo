@@ -47,6 +47,7 @@ import '../board/dashboard-content.css'
 import {
   arrayGrainChange,
   asChartPanel,
+  effectiveConditions,
   parseDashboardBody,
   parseDashboard,
   PANEL_LIMIT,
@@ -782,8 +783,8 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
   }, [form, originalForm, editing?.question, section?.dataset])
   const viz = useMemo(() => form ? figure(form, originalForm && panelSlotShape(form) === panelSlotShape(originalForm) ? editing?.viz : undefined) : undefined,
     [form, originalForm, editing?.viz])
-  const required = metricRequirements(dataDefinitions, form?.measures.map(definitionMeasureName) ?? [],
-    form?.definitionFilters?.map((one) => one.name) ?? [])
+  const appliedConditions = effectiveConditions(section?.definitionFilters, form?.definitionFilters)
+  const required = metricRequirements(dataDefinitions, form?.measures.map(definitionMeasureName) ?? [], appliedConditions)
   const ready = !required.length && form !== null && formReady(form) && (!aggregateOnly || form.measures.some((spec) => spec && measureFn(spec) !== 'col'))
   const styled = form !== null && hasStyle(form.kind)
   const keysOfAnswer = useMemo(() => question?.select.map(({ key }) => key) ?? [], [question])
@@ -988,7 +989,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
       ?? fieldSections.find((group) => group.hasFields)?.kind ?? 'dimension'
   const hasDefinition = (definition: DatasetDefinitionMetadata) => definition.kind === 'metric'
     ? form.measures.some((spec) => definitionMeasureName(spec) === definition.name)
-    : form.definitionFilters?.some((ref) => ref.name === definition.name) ?? false
+    : appliedConditions.includes(definition.name)
 
   const availableConditions = dataDefinitions.filter((one) => one.kind === 'filter' && !hasDefinition(one))
   const definitionMetricSpec = (name: string) => newDefinitionMeasure(name, new Set([
@@ -1627,19 +1628,30 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
                     </button>
                   </div>
                 })}
-                {form.definitionFilters?.map((ref) => {
-                  const definition = dataDefinitions.find((one) => one.name === ref.name)
-                  const name = label(definition) || ref.name
-                  const users = dataDefinitions.filter((item) => item.requires?.conditions.includes(ref.name) && hasDefinition(item))
+                {appliedConditions.map((key) => {
+                  const definition = dataDefinitions.find((one) => one.name === key)
+                  const name = label(definition) || key
+                  const local = form.definitionFilters?.some((ref) => ref.name === key)
+                  const inherited = section?.definitionFilters?.some((ref) => ref.name === key) ? section : undefined
+                  const source = inherited && t(local ? 'dashboards.conditionBoth' : 'dashboards.groupCondition')
+                  const users = dataDefinitions.filter((item) => item.requires?.conditions.includes(key) && hasDefinition(item))
                   const usage = users.length ? t('datasets.requiredBy', { metrics: users.map((item) => label(item)).join(', ') }) : definition?.description
-                  return <div className="wb-explore-condition-row" key={ref.name} title={usage}>
+                  const help = [name, inherited && t('dashboards.conditionFromGroup', { name: inherited.title }), usage].filter(Boolean).join(' · ')
+                  const remove = inherited ? t('dashboards.removeLocalCondition', { value: name, name: inherited.title })
+                    : t('dashboards.removeConditionValue', { value: name })
+                  return <div className="wb-explore-condition-row" key={key}>
                     {definition ? <button type="button" className="wb-explore-condition-summary" aria-haspopup="dialog"
-                      title={usage || name} onClick={() => setFieldDetails({ dataset: form.dataset, definition })}>
+                      title={help} onClick={() => setFieldDetails({ dataset: form.dataset, definition })}>
                       <FunnelIcon size={12} /> {name}</button>
-                      : <span className="wb-explore-condition-summary" title={name}>{name}</span>}
-                    <button type="button" className="wb-explore-chip-drop"
-                      aria-label={t('dashboards.removeConditionValue', { value: name })}
-                      onClick={() => patch({ definitionFilters: form.definitionFilters?.filter((one) => one.name !== ref.name) })}><CloseIcon size={12} /></button>
+                      : <span className="wb-explore-condition-summary" title={help}>{name}</span>}
+                    {source ? <span className="wb-explore-condition-source" title={help}>{source}</span> : null}
+                    {local ? <button type="button" className="wb-explore-chip-drop"
+                      aria-label={remove} title={remove}
+                      onClick={(event) => {
+                        const focus = event.currentTarget.parentElement?.querySelector<HTMLButtonElement>('button.wb-explore-condition-summary')
+                        patch({ definitionFilters: form.definitionFilters?.filter((one) => one.name !== key) })
+                        requestAnimationFrame(() => (inherited && focus?.isConnected ? focus : addConditionButton.current)?.focus({ preventScroll: true }))
+                      }}><CloseIcon size={12} /></button> : null}
                   </div>
                 })}
                 <button
@@ -1661,7 +1673,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
           <div className="wb-explore-preview">
             {required.length ? <MetricConditions required={required} definitions={dataDefinitions}
               defaultLocale={shape?.defaultLocale ?? 'en'} add={addDefinition} /> : preview ? (
-              <ChartCard panel={asChartPanel(preview)} filters={previewFilters} fixedFilters={preview.filters} inspectable />
+              <ChartCard panel={asChartPanel(preview, preview.dataset, section?.definitionFilters)} filters={previewFilters} fixedFilters={preview.filters} inspectable />
             ) : (
               <p className="wb-explore-placeholder">
                 {!form.dataset ? t('dashboards.groupChooseDataset')

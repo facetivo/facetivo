@@ -17,6 +17,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/business/promquery"
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
+	"github.com/facetivo/facetivo/server/internal/platform/sqlparse"
 )
 
 var (
@@ -205,12 +206,19 @@ func (s *Service) checkDashboardSources(ctx context.Context, actor *domain.User,
 	fields := map[string]string{}
 	for i, section := range body.Sections {
 		old := oldSections[section.ID]
-		if old.Dataset == section.Dataset && reflect.DeepEqual(old.Filters, section.Filters) {
+		if len(section.DefinitionFilters) == 0 && old.Dataset == section.Dataset && reflect.DeepEqual(old.Filters, section.Filters) {
 			continue
 		}
 		decl, err := datasetOf(section.Dataset)
 		if err != nil {
 			return err
+		}
+		if len(section.DefinitionFilters) != 0 {
+			var question domain.Question
+			addDefinitionFilters(&question, section.DefinitionFilters)
+			if err := s.declarations.ValidateDashboardDefinitions(ctx, actor, groupID, decl, question); err != nil {
+				return err
+			}
 		}
 		for j, filter := range section.Filters {
 			col, expr, ok := filterableField(decl, filter.Slot.Field)
@@ -266,7 +274,7 @@ func (s *Service) checkDashboardSources(ctx context.Context, actor *domain.User,
 			if err != nil {
 				return err
 			}
-			addDefinitionFilters(&question.Question, question.DefinitionFilters)
+			addDefinitionFilters(&question.Question, groupDefinitions(body, panel.Section), question.DefinitionFilters)
 			if err := s.declarations.ValidateDashboardDefinitions(ctx, actor, groupID, decl, question.Question); err != nil {
 				var failure *httpx.Error
 				if errors.As(err, &failure) && failure.Details != nil {
@@ -382,6 +390,15 @@ func checkDashboard(fields map[string]string, name, description string, body *do
 		section.Dataset = strings.TrimSpace(section.Dataset)
 		if section.Dataset == "" {
 			fields[path+".dataset"] = "Select a dataset for this panel group."
+		}
+		seenConditions := map[string]bool{}
+		for i := range section.DefinitionFilters {
+			ref := &section.DefinitionFilters[i]
+			if !sqlparse.ValidDataDefinitionName(ref.Name) || seenConditions[ref.Name] {
+				fields[fmt.Sprintf("%s.definitionFilters[%d]", path, i)] = "Choose a distinct condition from the group's dataset."
+			}
+			seenConditions[ref.Name] = true
+			ref.LegacyVersion = 0
 		}
 		if len(section.Filters) > dashboardFiltersLimit {
 			fields[path+".filters"] = fmt.Sprintf("A panel group holds at most %d filters.", dashboardFiltersLimit)
