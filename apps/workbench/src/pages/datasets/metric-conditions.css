@@ -1,0 +1,20 @@
+.wb-required-conditions {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  padding-block: 0.375rem;
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+
+.wb-required-conditions > div {
+  display: flex;
+  gap: 0.25rem;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.wb-required-conditions .btn {
+  max-width: 100%;
+  color: rgb(var(--link));
+}

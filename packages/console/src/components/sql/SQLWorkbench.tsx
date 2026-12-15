@@ -3,6 +3,8 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import { Button, IconButton, InfoTip, Select, Spinner, Tabs } from '../ui'
 import { ChevronLeftIcon, ChevronRightIcon, ClockIcon, CopyIcon, DownloadIcon, PanelLeftIcon, PlayIcon } from '../icons'
 import { useI18n } from '../../i18n'
+import { ApiError } from '../../lib/api'
+import { metricError, metricErrorOffset } from '../dataset/fields/metricError'
 import type { SQLResultPage, SQLRun, SQLRunError, SQLRunInput } from '../../types'
 import type { SQLEditorHandle, SQLCompletion } from './SQLEditor'
 import { statementAt, type SQLDialect } from './statement'
@@ -157,6 +159,13 @@ export function SQLWorkbench({
     const { from, to } = current()
     return sql.slice(from, to).trim()
   }
+  const reveal = (offset: number) => {
+    if (editor.current) editor.current.reveal(offset)
+    else if (fallback.current) {
+      fallback.current.focus()
+      fallback.current.setSelectionRange(offset, offset)
+    }
+  }
   const insert: CatalogInsert = (text, starterEdit) => {
     const caret = selection()
     const { from, to, text: value } = !draft && !caret.intentional && starterEdit
@@ -164,14 +173,7 @@ export function SQLWorkbench({
     if (editor.current) editor.current.insert(value, { from, to })
     else if (sql.slice(from, to) !== value) changeSQL(sql.slice(0, from) + value + sql.slice(to))
     if (compact) setCompactPanel(null)
-    requestAnimationFrame(() => {
-      const offset = from + value.length
-      if (editor.current) editor.current.reveal(offset)
-      else if (fallback.current) {
-        fallback.current.focus()
-        fallback.current.setSelectionRange(offset, offset)
-      }
-    })
+    requestAnimationFrame(() => reveal(from + value.length))
   }
   const execute = (wholeScript: boolean) => {
     if (!canRun || submitting.current) return
@@ -191,7 +193,10 @@ export function SQLWorkbench({
     })
   }
 
-  const issue = submit.error ? Object.values(fieldText(submit.error)).join(' · ') || errorText(submit.error) : ''
+  const currentError = submit.variables?.sql === sql && submit.variables.input.domainId === domainId ? submit.error : undefined
+  const rejected = currentError instanceof ApiError ? currentError : undefined
+  const issue = currentError ? metricError(rejected, { t, locale }) || Object.values(fieldText(currentError)).join(' · ') || errorText(currentError) : ''
+  const location = submit.variables && metricErrorOffset(rejected, submit.variables.input.sql)
   const resultEntries = run?.results ?? []
   const hasResultError = resultEntries.some((result) => result.kind === 'error')
   const scriptStopped = run?.status === 'failed' && hasResultError && resultEntries.length > 1
@@ -204,11 +209,12 @@ export function SQLWorkbench({
   const showFailure = (error: SQLRunError) => {
     const position = Number(error.fields?.position)
     const details = Object.entries(error.fields ?? {}).filter(([key]) => key !== 'position').map(([, value]) => value)
-    const canReveal = position > 0 && run && submitted?.run === run.id && submitted.draft === sql
+    const metricOffset = run && metricErrorOffset(error, run.sql)
+    const canReveal = (metricOffset !== undefined || position > 0) && run && submitted?.run === run.id && submitted.draft === sql
     return <div className="sql-workbench-error">
-      <p role="alert">{details.join(' · ') || error.message}</p>
+      <p role="alert">{metricError(error, { t, locale }) || details.join(' · ') || error.message}</p>
       {canReveal ? <Button size="sm" onClick={() => {
-        editor.current?.reveal([...run.sql].slice(0, position - 1).join('').length + submitted.offset)
+        reveal((metricOffset ?? [...run.sql].slice(0, position - 1).join('').length) + submitted.offset)
       }}>{t('sql.errorLocation')}</Button> : null}
     </div>
   }
@@ -287,7 +293,12 @@ export function SQLWorkbench({
           </div>
         </div>
         {scopeNotice ?? (movedDraft ? <p className="sql-workbench-scope-notice" role="status">{t('sql.scopeChangedDraft')}</p> : null)}
-        {issue ? <p className="sql-workbench-error" role="alert">{issue}</p> : null}
+        {issue ? <div className="sql-workbench-error">
+          <p role="alert">{issue}</p>
+          {location !== undefined ? <Button type="button" size="sm" onClick={() => reveal(location + (submit.variables?.offset ?? 0))}>
+            {t('sql.errorLocation')}
+          </Button> : null}
+        </div> : null}
         <div id={editorId} className="sql-workbench-editor" style={{ '--editor-height': `${editorSize}vh` } as CSSProperties}>
           <Suspense fallback={<textarea ref={fallback} aria-label={t('sql.editor')} value={sql}
             onFocus={() => { focusedStarter.current = sql }} onChange={(event) => changeSQL(event.target.value)} onKeyDown={(event) => {

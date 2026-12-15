@@ -23,7 +23,20 @@ func ToQuestion(q *Query, declared map[string]*domain.Dataset) (*domain.Question
 type DataDefinitionLookup func(dataset *domain.Dataset, name string) (domain.Expr, bool, error)
 
 func ToQuestionWithDataDefinitions(q *Query, declared map[string]*domain.Dataset, lookup DataDefinitionLookup) (*domain.Question, error) {
-	c := &converter{declared: declared, dataDefinition: lookup, cteRefs: map[*Query]string{}, usedNames: map[string]bool{}}
+	return ToQuestionWithDefinitionChecks(q, declared, lookup, nil)
+}
+
+// DefinitionUse records where a named definition was expanded. The same body can
+// belong to different metrics and the same dataset can have multiple aliases.
+type DefinitionUse struct {
+	Dataset     *domain.Dataset
+	Name, Alias string
+	At          Position
+}
+type DefinitionCheck func(*Query, []DefinitionUse) error
+
+func ToQuestionWithDefinitionChecks(q *Query, declared map[string]*domain.Dataset, lookup DataDefinitionLookup, check DefinitionCheck) (*domain.Question, error) {
+	c := &converter{declared: declared, dataDefinition: lookup, check: check, cteRefs: map[*Query]string{}, usedNames: map[string]bool{}}
 	for _, dataset := range declared {
 		if dataset != nil {
 			c.usedNames[strings.ToLower(dataset.Table)] = true
@@ -42,6 +55,8 @@ type converter struct {
 	scope             []Relation
 	dataDefinition    DataDefinitionLookup
 	definitionUses    int
+	check             DefinitionCheck
+	uses              []DefinitionUse
 	definitionDataset *domain.Dataset
 	cteRefs           map[*Query]string
 	usedNames         map[string]bool
@@ -53,9 +68,9 @@ func (c *converter) question(q *Query) (*domain.Question, error) {
 	if err != nil {
 		return nil, err
 	}
-	saved := c.scope
-	c.scope = expanded.From
-	defer func() { c.scope = saved }()
+	saved, parentUses := c.scope, c.uses
+	c.scope, c.uses = expanded.From, nil
+	defer func() { c.scope, c.uses = saved, parentUses }()
 	out := &domain.Question{Distinct: expanded.Distinct, Limit: expanded.Limit, LimitZero: expanded.LimitZero, Offset: expanded.Offset}
 	if len(expanded.UnionAll) > 0 {
 		for _, branch := range expanded.UnionAll {
@@ -65,7 +80,7 @@ func (c *converter) question(q *Query) (*domain.Question, error) {
 			}
 			out.UnionAll = append(out.UnionAll, converted)
 		}
-		return out, c.order(out, expanded.Order, out.UnionAll[0].Select)
+		return c.complete(out, expanded, out.UnionAll[0].Select)
 	}
 
 	// A relation is the question's own source, and every other one is a join. The chain is what the
@@ -205,7 +220,19 @@ func (c *converter) question(q *Query) (*domain.Question, error) {
 	if out.Having, err = c.exprs(expanded.Having); err != nil {
 		return nil, err
 	}
-	return out, c.order(out, expanded.Order, out.Select)
+	return c.complete(out, expanded, out.Select)
+}
+
+func (c *converter) complete(out *domain.Question, query *Query, selections []domain.Select) (*domain.Question, error) {
+	if err := c.order(out, query.Order, selections); err != nil {
+		return nil, err
+	}
+	if c.check != nil && len(c.uses) != 0 {
+		if err := c.check(query, c.uses); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 func (c *converter) order(out *domain.Question, order []Sort, selections []domain.Select) error {
@@ -417,6 +444,9 @@ func emptyExpr(e Expr) bool {
 func validateExpr(e Expr) error {
 	unused := e
 	unused.Kind = ""
+	if e.Kind == domain.ExprBinary && e.Op == domain.OpOr || e.Kind == domain.ExprUnary && e.Op == domain.OpNot {
+		unused.At = Position{}
+	}
 	valid := true
 	switch e.Kind {
 	case domain.ExprColumn:

@@ -6,6 +6,7 @@ import { useSpaceOrNull } from '../../state/space'
 import { useI18n } from '@console/i18n'
 import { Modal } from '@console/components/ui'
 import { ApiError, workbenchApi as api } from '@console/lib/api'
+import { metricError } from '@console/components/dataset/fields/metricError'
 import type { DatasetAnswer, DatasetShape, PanelCompareAnswer, PanelFilter, QueryFilter } from '@console/types'
 import { categoryLabels, figure, formatFor } from '../model/format'
 import { describeField, dimensionFieldOf } from '../model/field'
@@ -162,7 +163,7 @@ export default function ChartCard({
   const askLive = !inline && !panel.objectId && space !== null && Boolean(panel.sql || panel.dataset)
   const comparing = askLive && compareActive(panel.viz.compare)
   const question = panel.question
-  const usesDefinitions = Boolean(question?.definitionFilters?.length ||
+  const usesDefinitions = Boolean(panel.sql?.includes('@') || question?.definitionFilters?.length ||
     question?.select.some(({ expr }) => expr.kind === 'definition') ||
     question?.order?.some(({ expr }) => expr.kind === 'definition'))
   const revalidate = Boolean(conversationId) || usesDefinitions
@@ -237,7 +238,8 @@ export default function ChartCard({
   const inlineAnswer = useMemo<DatasetAnswer | undefined>(() => inline && validRows(inline) ? {
     columns: inline.columns, rows: inline.rows, rowCount: inline.rows.length, truncated: false, elapsedMs: 0,
   } : undefined, [inline])
-  const accessDenied = live.error instanceof ApiError && (live.error.status === 403 || live.error.status === 404)
+  const constraintError = live.error instanceof ApiError ? metricError(live.error, { t, locale }, shapeQuery.data?.dataset) : undefined
+  const accessDenied = Boolean(constraintError) || live.error instanceof ApiError && (live.error.status === 403 || live.error.status === 404)
   const hasStored = Boolean(panel.objectId) && space !== null
   const unavailable = panel.viz.kind !== 'text' && !inline && !askLive && !hasStored
   const drawn = inline ? inlineAnswer : askLive ? (accessDenied ? undefined : live.data?.answer) : hasStored ? stored.data : undefined
@@ -420,7 +422,7 @@ export default function ChartCard({
       </div> : null}
       {unavailable ? <p className="wb-chart-note">{t('workbench.chartUnavailable')}</p> : null}
       {reading ? <p className="wb-chart-note">{t('workbench.chartReading')}</p> : null}
-      {failed ? <p className="wb-chart-note wb-chart-bad">{reason(failure, fieldText)}</p> : null}
+      {failed ? <p className="wb-chart-note wb-chart-bad">{constraintError || reason(failure, fieldText)}</p> : null}
       {drawn && headers ? (
         <Body
           shape={shape}

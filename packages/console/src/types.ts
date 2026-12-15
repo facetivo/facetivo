@@ -471,7 +471,20 @@ export interface SQLRunInput {
 
 export type SQLRunStatus = 'queued' | 'running' | 'cancelling' | 'succeeded' | 'failed' | 'cancelled' | 'timed_out' | 'interrupted'
 
+export interface MetricViolation {
+  metric: string
+  dataset: string
+  alias?: string
+  conditions: string[]
+  mode: 'all' | 'any'
+  reason: 'missing' | 'widened'
+  issue?: 'or' | 'negated' | 'predicate'
+  line?: number
+  column?: number
+}
+
 export interface SQLRunError {
+  details?: { violations?: MetricViolation[]; panelId?: string }
   code: string
   message: string
   fields?: Record<string, string>
@@ -1576,7 +1589,13 @@ export interface DatasetDefinitionRef {
   version?: number
 }
 
+export interface MetricRequirements {
+  mode: 'all' | 'any'
+  conditions: string[]
+}
+
 export interface DatasetDefinitionMetadata {
+  requires?: MetricRequirements
   name: string
   kind: 'metric' | 'filter'
   labels?: Record<string, string>

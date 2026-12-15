@@ -41,7 +41,10 @@ Use these rules when writing a statement:
 - The dataDefinitions field in dataset_describe lists reusable metrics and filters for this dataset
   in the current workspace (personal or group). Use the current workspace's definitions when
   composing a statement. Use @name with one source and qualify it as o.@name with multiple sources.
-  Each reference uses the current definition. For example:
+  A metric with requires must have its named conditions satisfied by WHERE on that same source
+  in this SELECT. Every OR branch must include the required @reference, even if raw fields match.
+  Use every condition for mode all or at least one for any. Never silently change
+  the requested population to satisfy a requirement. Each reference uses the current definition. For example:
 
       SELECT @net_revenue AS net_revenue FROM orders WHERE @valid_order
 

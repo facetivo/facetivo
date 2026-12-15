@@ -460,7 +460,8 @@ it('finds and adds data definitions by display name and previews their structure
   const user = userEvent.setup()
   const { dataset } = await mocks.shape()
   mocks.shape.mockResolvedValue({ dataset: { ...dataset, defaultLocale: 'zh', dataDefinitions: [
-    { name: 'net_revenue', kind: 'metric', labels: { zh: '净收入' }, description: '', expression: 'SUM(amount)' },
+    { name: 'net_revenue', kind: 'metric', labels: { zh: '净收入' }, description: '', expression: 'SUM(amount)',
+      requires: { mode: 'all', conditions: ['east_orders'] } },
     { name: 'east_orders', kind: 'filter', labels: { zh: '华东订单' }, description: '', expression: "region = 'east'" },
   ] } })
   mount()
@@ -470,11 +471,17 @@ it('finds and adds data definitions by display name and previews their structure
   const definitions = () => within(screen.getByRole('group', { name: 'dashboards.fieldGroupDefinitions' }))
   expect(definitions().getByRole('button', { name: '净收入' })).toBeVisible()
   await user.click(definitions().getByRole('button', { name: 'dashboards.addFieldNamed 净收入' }))
+  expect(screen.getByRole('button', { name: 'dashboards.savePanel' })).toBeDisabled()
+  expect(screen.getByRole('status', { name: 'datasets.requiredConditions' })).toHaveTextContent('华东订单')
+  expect(screen.queryByTestId('preview-result')).toBeNull()
   await user.clear(search)
   await user.type(search, '华东订单')
-  await user.click(definitions().getByRole('button', { name: 'dashboards.addFieldNamed 华东订单' }))
+  const conditions = within(screen.getByRole('group', { name: 'dashboards.fieldGroupFilters' }))
+  await user.click(conditions.getByRole('button', { name: 'dashboards.addFieldNamed 华东订单' }))
   expect(within(screen.getByRole('group', { name: 'dashboards.conditions' })).getByRole('button', { name: '华东订单' })).toBeVisible()
   expect(screen.queryByText(/@net_revenue|@east_orders/)).toBeNull()
+  expect(screen.getByRole('button', { name: 'dashboards.savePanel' })).toBeEnabled()
+  expect(screen.queryByRole('status', { name: 'datasets.requiredConditions' })).toBeNull()
   expect(mocks.chart.mock.calls.at(-1)?.[0].panel.question).toMatchObject({
     select: [...buildQuestion(form).select, { key: 'definition_net_revenue', expr: { kind: 'definition', name: 'net_revenue' } }],
     definitionFilters: [{ name: 'east_orders' }],

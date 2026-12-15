@@ -21,7 +21,7 @@ type Expr struct {
 	Window   *windowSpec
 	Whens    []When
 	Else     *Expr
-	At       Position // Location of a data definition reference.
+	At       Position // Location of a data definition reference, OR or NOT.
 	Clause   string
 	// Query preserves the tree shape but is neither parsed nor accepted by conversion.
 	Query *Query

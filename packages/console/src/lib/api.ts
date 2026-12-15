@@ -74,6 +74,7 @@ import type {
   PanelCompareAnswer,
   PanelCompareQuery,
   SQLRun,
+  SQLRunError,
   SQLRunInput,
   SQLRunPolicy,
   SQLResultPage,
@@ -158,23 +159,19 @@ export interface DashboardInput {
   expectedVersion?: number
 }
 
-interface ErrorEnvelope {
-  code: string
-  message: string
-  fields?: Record<string, string>
-}
-
 export class ApiError extends Error {
   readonly status: number
   readonly code: string
   readonly fields: Record<string, string>
+  readonly details?: SQLRunError['details']
 
-  constructor(status: number, payload: ErrorEnvelope) {
+  constructor(status: number, payload: SQLRunError) {
     super(payload.message)
     this.name = 'ApiError'
     this.status = status
     this.code = payload.code
     this.fields = payload.fields ?? {}
+    this.details = payload.details
   }
 }
 
@@ -223,11 +220,12 @@ async function parsed<T>(response: Response): Promise<T> {
   }
 
   if (!response.ok) {
-    const envelope = (payload as { error?: ErrorEnvelope } | null)?.error
+    const envelope = (payload as { error?: SQLRunError } | null)?.error
     throw new ApiError(response.status, {
       code: envelope?.code ?? 'unknown_error',
       message: envelope?.message ?? `Request failed with status ${response.status}.`,
       fields: envelope?.fields,
+      details: envelope?.details,
     })
   }
 
@@ -1155,7 +1153,8 @@ export const workbenchApi = {
   saveDatasetDefinition: (groupId: string, datasetId: string, item: DatasetDefinition) =>
     workbenchRequest<DatasetDefinition>(`${datasetDefinitionsPath(groupId, datasetId)}/${encodeURIComponent(item.name)}`, {
       method: 'PUT',
-      body: JSON.stringify({ kind: item.kind, labels: item.labels, description: item.description, expression: item.expression, expectedVersion: item.version }),
+      body: JSON.stringify({ kind: item.kind, labels: item.labels, description: item.description, expression: item.expression,
+        requires: item.requires, expectedVersion: item.version }),
     }),
 
   deleteDatasetDefinition: (groupId: string, datasetId: string, item: Pick<DatasetDefinition, 'name' | 'version'>) =>

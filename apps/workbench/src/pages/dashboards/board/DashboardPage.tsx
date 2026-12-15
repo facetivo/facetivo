@@ -25,7 +25,7 @@ import { MobileEditNotice } from '../../../components/MobileEditNotice'
 import ChartCard from '../../../chart-spec/render/ChartCard'
 import type { ChartChrome } from '../../../chart-spec/render/ChartCard'
 import { BoardPalette } from '../../../chart-spec/render/palette'
-import { CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, DashboardIcon, DownloadIcon, EyeIcon, GlobeIcon,
+import { AlertIcon, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, DashboardIcon, DownloadIcon, EyeIcon, GlobeIcon,
   MinimizeIcon, MoreIcon, PencilIcon, PlusIcon, SaveIcon, SettingsIcon, ShareIcon, TrashIcon } from '@console/components/icons'
 import { pickText } from '../../../chart-spec/model/text'
 import { press } from '@console/lib/analytics'
@@ -40,7 +40,9 @@ import { dashboardDrafts } from '../../../state/dashboardDraft'
 import { DashboardGrid } from './DashboardGrid'
 import { EditHistoryButtons, useEditHistory } from '../model/useEditHistory'
 import { GroupFilters } from './GroupFilters'
+import { metricError } from '@console/components/dataset/fields/metricError'
 import { PrometheusPanel } from './PrometheusPanel'
+import { usePanelRequirements } from '../model/usePanelRequirements'
 import { useDashboardDatasets } from '../model/datasets'
 import { useDashboardDraft } from '../model/useDashboardDraft'
 import { captureBoard, savePng, waitForBoard } from './export'
@@ -386,6 +388,13 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
       if (currentIdentity.current !== identity) return
       if (error instanceof ApiError && error.status === 409) setConflict(true)
       const fields = Object.entries(fieldText(error))
+      const issue = error instanceof ApiError ? metricError(error, { t, locale }) : undefined
+      if (issue && error instanceof ApiError) {
+        const panel = next.panels.find((one) => one.id === error.details?.panelId)
+        const title = panel && (pickText(panel.title, locale, panel.defaultLocale) || panel.id)
+        setSaveProblem(title ? title + ' · ' + issue : issue)
+        return
+      }
       setSaveProblem(fields.length ? fields.map(([path, message]) => `${path} · ${message}`).join(' / ') : errorText(error))
     } finally {
       writing.current = false
@@ -589,8 +598,11 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
   const weekStarts = useMemo(() => groupCalendars(visibleBoard?.sections ?? [], panels), [visibleBoard?.sections, panels])
   const boardSections = visibleBoard?.sections ?? []
   const ungrouped = panels.filter((panel) => !panel.section)
+  const blocked = usePanelRequirements(space.homeKey, showDraft && !readOnly ? panels : [], boardSections)
   const renderBoardPanel = (panel: DashboardPanel, report: (chrome: ChartChrome | null) => void) => {
     if (panel.prometheus) return <PrometheusPanel panel={{ ...panel, prometheus: panel.prometheus }} group={space.homeKey} report={report} />
+    const issue = blocked.find((one) => one.panel.id === panel.id)
+    if (issue) return <p className="wb-chart-note wb-chart-bad wb-panel-required">{issue.message}</p>
     const section = boardSections.find((one) => one.id === panel.section)
     const dataset = datasetOf(panel, boardSections)
     return <ChartCard
@@ -1072,7 +1084,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
       /> : <h1 className="wb-resource-title" title={visibleBoard.name}>{visibleBoard.name}</h1>}
     </div>
   )
-  const writeDisabled = saving || !sharedReady || !draft.name.trim() || conflict || remote || baseConflict
+  const writeDisabled = saving || !sharedReady || !draft.name.trim() || conflict || remote || baseConflict || blocked.length > 0
   const canDiscardDraft = !readOnly && sharedReady && Boolean(dirty || shared)
   const showWriteActions = canDiscardDraft && (editingLayout || previewingDraft || embedded || unpublished)
   const copyLink = async () => {
@@ -1136,10 +1148,17 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
         {!unpublished && !embedded ? <Button size="sm" variant="ghost" iconLabel={t('dashboards.viewPublished')}
           icon={<GlobeIcon />} onClick={() => changeMode('read')} /> : null}
       </> : null}
-      <span className="wb-dashboard-draft-label" role="status">
+      {blocked.length ? <span className="wb-dashboard-required" role="alert">
+        <Button size="sm" variant="ghost" icon={<AlertIcon size={15} />}
+          title={blocked.map(({ title }) => title).join(', ')}
+          aria-label={t('dashboards.reviewConditions', { name: blocked[0].title })}
+          onClick={() => openPanel(blocked[0].panel)}>
+          {t('dashboards.blockedConditions', { count: blocked.length })}
+        </Button>
+      </span> : <span className="wb-dashboard-draft-label" role="status">
         {t(previewingDraft ? dirty ? 'dashboards.previewingUnsavedDraft' : 'dashboards.previewingDraft' : dirty ? 'dashboards.unsaved' : shared
           ? showDraft ? 'dashboards.boardDraftStatus' : 'dashboards.hasDraft' : 'dashboards.editingBoard')}
-      </span>
+      </span>}
     </div>
     <div className="wb-dashboard-save">
       {editingLayout ? <Button size="sm" variant="ghost" icon={dirty || shared || unpublished ? <EyeIcon /> : <CheckIcon />}
@@ -1188,7 +1207,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
         <span>{errorText(sharedQuery.error)}</span>
         <Button size="sm" onClick={() => void sharedQuery.refetch()}>{t('common.retry')}</Button>
       </div> : null}
-      {!readOnly && saveProblem ? <p className="field-error" role="alert">{saveProblem}</p> : null}
+      {!readOnly && !blocked.length && saveProblem ? <p className="field-error" role="alert">{saveProblem}</p> : null}
       {visibleBoard.description ? <p className="wb-dashboard-description">{visibleBoard.description}</p> : null}
       {sectionBlocks.length === 0 ? <section className="wb-dashboard-empty-state">
         <h2>{t('dashboards.emptySection')}</h2>

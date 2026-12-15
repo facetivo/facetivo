@@ -2,6 +2,7 @@ package sqlparse
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 )
@@ -63,7 +64,14 @@ func (c *converter) expandDataDefinition(e Expr) (domain.Expr, error) {
 				return refusal(fmt.Sprintf("data definition @%s uses calculated column %q whose native expression cannot be bound to a JOIN alias; evaluate it in a CTE", e.Name, field))
 			}
 		}
-		return BindDatasetExpression(body, source.As), nil
+		alias := source.As
+		if len(c.scope) > 1 {
+			alias = source.Name()
+		}
+		if c.check != nil {
+			c.uses = append(c.uses, DefinitionUse{Dataset: item, Name: e.Name, Alias: alias, At: e.At})
+		}
+		return BindDatasetExpression(body, alias), nil
 	}
 	return refusal(fmt.Sprintf("%q is not a dataset alias in this query", e.From))
 }
@@ -166,4 +174,107 @@ func BindDatasetExpression(e domain.Expr, alias string) domain.Expr {
 		e.Else = &other
 	}
 	return e
+}
+
+// ConditionCoverage explains whether every admitted row has a positive
+// reference. On failure At locates the Boolean operator that broke coverage.
+type ConditionCoverage struct {
+	Required bool
+	At       Position
+	Issue    string
+}
+
+// The two Ask paths provide different expression trees. Only the Boolean
+// operators and the identity of a positive reference affect row coverage.
+type predicate[E any] struct {
+	required bool
+	op       string
+	args     []E
+	at       Position
+}
+
+func checkPredicates[E any](predicates []E, read func(*E) predicate[E]) ConditionCoverage {
+	var visit func(*E) ConditionCoverage
+	visit = func(expr *E) ConditionCoverage {
+		node := read(expr)
+		if node.required {
+			return ConditionCoverage{Required: true}
+		}
+		if node.op == domain.OpNot && len(node.args) == 1 {
+			if inner := visit(&node.args[0]); inner.Required || inner.Issue != "" {
+				return ConditionCoverage{At: node.at, Issue: "negated"}
+			}
+		}
+		if len(node.args) != 2 {
+			return ConditionCoverage{}
+		}
+		switch node.op {
+		case domain.OpAnd:
+			return visit(&node.args[0]).and(visit(&node.args[1]))
+		case domain.OpOr:
+			left, right := visit(&node.args[0]), visit(&node.args[1])
+			if left.Required && right.Required {
+				return left
+			}
+			// Report a more specific failure inside a branch first.
+			if left.Issue != "" {
+				return left
+			}
+			if right.Issue != "" {
+				return right
+			}
+			if left.Required || right.Required {
+				return ConditionCoverage{At: node.at, Issue: "or"}
+			}
+		}
+		return ConditionCoverage{}
+	}
+	var found ConditionCoverage
+	for i := range predicates {
+		found = found.and(visit(&predicates[i]))
+		if found.Required {
+			break
+		}
+	}
+	return found
+}
+
+func predicateOp(kind, op string) string {
+	if kind == domain.ExprUnary && op == domain.OpNot || kind == domain.ExprBinary && (op == domain.OpAnd || op == domain.OpOr) {
+		return op
+	}
+	return ""
+}
+
+// CheckCondition works on references in the original SELECT, before expansion.
+func (q *Query) CheckCondition(alias string, names []string) ConditionCoverage {
+	read := func(e *Expr) predicate[Expr] {
+		ref := e.Kind == exprDataDefinition && (e.From == alias || len(q.From) == 1) && slices.Contains(names, e.Name)
+		return predicate[Expr]{required: ref, op: predicateOp(e.Kind, e.Op), args: e.Args, at: e.At}
+	}
+	found := checkPredicates(q.Where, read)
+	for i, join := range q.From {
+		if i > 0 && (join.Join == domain.JoinInner || join.Join == "") {
+			found = found.and(checkPredicates([]Expr{join.On}, read))
+		}
+	}
+	return found
+}
+
+// CheckPanelConditions checks the structured predicates of one dataset. A
+// group or panel's named filters are top-level conjuncts in this same list.
+func CheckPanelConditions(where []domain.Expr, names []string) ConditionCoverage {
+	return checkPredicates(where, func(e *domain.Expr) predicate[domain.Expr] {
+		ref := e.Kind == domain.ExprDataDefinition && e.From == "" && slices.Contains(names, e.Name)
+		return predicate[domain.Expr]{required: ref, op: predicateOp(e.Kind, e.Op), args: e.Args}
+	})
+}
+
+// Either conjunct can establish the requirement. Keep the first explanation
+// when neither one succeeds.
+func (left ConditionCoverage) and(right ConditionCoverage) ConditionCoverage {
+	if left.Required || (!right.Required && left.Issue != "") {
+		return left
+	}
+	return right
 }

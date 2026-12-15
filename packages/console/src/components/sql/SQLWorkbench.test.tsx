@@ -4,6 +4,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
+import { ApiError } from '../../lib/api'
 import { I18nProvider } from '../../i18n'
 import { SQLWorkbench, type SQLWorkbenchAPI } from './SQLWorkbench'
 
@@ -133,4 +134,32 @@ it('keeps directory state when switching compact SQL panels', async () => {
   filter.focus()
   await user.keyboard('{Escape}')
   expect(catalog).toHaveFocus()
+})
+
+it('locates a widening OR within selected SQL and clears its guidance after an edit', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+  localStorage.setItem('facetivo.locale', 'en')
+  const api = fakeAPI()
+  vi.mocked(api.submit).mockRejectedValue(new ApiError(422, {
+    code: 'metric_constraint_unsatisfied', message: 'condition required', details: { violations: [{
+      reason: 'widened', issue: 'or', dataset: 'sales', metric: 'received', mode: 'all', conditions: ['paid_only'],
+      line: 3, column: 3,
+    }] },
+  }))
+  const statement = 'SELECT @received FROM sales\nWHERE @paid_only\n  OR quantity > 2'
+  const sql = 'SELECT 1 FROM sales;\n    ' + statement
+  const user = userEvent.setup()
+  render(<QueryClientProvider client={new QueryClient()}><I18nProvider>
+    <SQLWorkbench title="SQL workspace" scopeKey="test" runID="" openRun={() => {}} api={api} dialect="dataset"
+      target={null} completions={[]} initialSQL={sql} catalog={() => null} />
+  </I18nProvider></QueryClientProvider>)
+  const editor = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'SQL editor' })
+  editor.setSelectionRange(sql.indexOf('    '), sql.length)
+  await user.click(screen.getByRole('button', { name: 'Run' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('@received requires @paid_only. This OR')
+  expect(api.submit).toHaveBeenCalledWith(expect.objectContaining({ sql: statement }))
+  await user.click(screen.getByRole('button', { name: 'Go to error' }))
+  expect(editor.selectionStart).toBe(sql.indexOf('OR'))
+  await user.keyboard('{Delete}{Delete}AND')
+  expect(screen.queryByRole('alert')).toBeNull()
 })

@@ -5,6 +5,7 @@ import { comparisons, comparisonsFor, comparisonType, comparisonValue, type Comp
 import { columnFromShape, definitionReference, fieldDisplayName, quoteFieldName as quote } from '@console/components/dataset/fields/fieldMetadata'
 import { GRAIN_CHOICES, ROW_COUNT, weekShift } from '../../chart-spec/model/field'
 import { validDays } from '../dashboards/model/calendar'
+import { metricRequirements } from './metricRequirements'
 import { fieldLabelsOf, pickText, structuredChartTitle } from '../../chart-spec/model/text'
 import { buildQuestion, distinctSlotKeys, emptyForm, figure, newDefinitionMeasure } from '../dashboards/model/dashboard'
 
@@ -16,7 +17,7 @@ export type AnalysisChoice = AnalysisMetric & {
   weekStart?: string
   weekdays?: string[]
   additional?: AnalysisMetric[]
-  filter: string
+  filters?: string[]
   conditions?: AnalysisCondition[]
   limit: number
   order?: AnalysisOrder
@@ -26,6 +27,11 @@ export type AnalysisOrder = { by: 'dimension' | 'metric'; desc: boolean; metricI
 
 export function analysisMetrics({ metric, fn, additional = [] }: AnalysisChoice) {
   return [{ metric, fn }, ...additional]
+}
+
+export function analysisRequirements(shape: DatasetShape, choice: AnalysisChoice) {
+  const metrics = analysisMetrics(choice).map(({ metric }) => metric.startsWith('@') ? metric.slice(1) : undefined)
+  return metricRequirements(shape.dataDefinitions ?? [], metrics, choice.filters ?? [])
 }
 
 export function removeAnalysisMetric(choice: AnalysisChoice, index: number): AnalysisChoice {
@@ -54,7 +60,7 @@ export function validLimit(value: number) {
 
 export type AnalysisCondition = { field: string; op: Comparison; value: string }
 
-export const defaultChoice: AnalysisChoice = { dimension: '', grain: '', metric: ROW_COUNT, fn: '', filter: '', limit: 10 }
+export const defaultChoice: AnalysisChoice = { dimension: '', grain: '', metric: ROW_COUNT, fn: '', limit: 10 }
 
 export function analysisFields(shape: DatasetShape, functions: DatasetSQLCapability[] | undefined, { locale, t }: Pick<I18n, 'locale' | 't'>) {
   const columns = shape.columns.map(columnFromShape)
@@ -129,7 +135,7 @@ export function analysisConditions(shape: DatasetShape, fields: ReturnType<typeo
     return Boolean(choice.additional?.length) || choice.fn !== DISTINCT_COUNT || !fields.metrics.some((item) => item.value === choice.metric && item.spec === key)
   })
   // Only the server can resolve the current definition and check its predicates.
-  return { fixed, predicates, missing, valid: valid && (!missing.length || Boolean(choice.filter)) }
+  return { fixed, predicates, missing, valid: valid && (!missing.length || Boolean(choice.filters?.length)) }
 }
 
 /** Build the panel and Dataset SQL together. Only choices resolved against this shape may enter either. */
@@ -147,11 +153,12 @@ export function buildAnalysis(shape: DatasetShape, fields: ReturnType<typeof ana
     measures.push(spec)
     expressions.push(fn ? aggregateSQL(fn, metric.sql) : metric.sql)
   }
-  const filter = fields.filters.find((one) => one.value === choice.filter)
-  if ((choice.dimension && !dimension) || (choice.filter && !filter)) return
+  const filters = [...new Set(choice.filters ?? [])]
+  if ((choice.dimension && !dimension) || filters.some((value) => !fields.filters.some((one) => one.value === value)) ||
+    analysisRequirements(shape, choice).length) return
   const conditions = analysisConditions(shape, fields, choice)
   if (!conditions.valid) return
-  const where = [...(filter ? [filter.sql] : []), ...conditions.predicates]
+  const where = [...filters.map((name) => definitionReference({ name })), ...conditions.predicates]
   const grain = choice.grain
   if (grain && !dimension?.grains.includes(grain)) return
   if (choice.weekStart && (grain !== 'week' || !dimension?.weekStart || !validDays([choice.weekStart]))) return
@@ -169,7 +176,7 @@ export function buildAnalysis(shape: DatasetShape, fields: ReturnType<typeof ana
     kind: !dimension ? (measures.length > 1 ? 'table' : 'number') : dimension.temporal ? 'line' : 'bar',
     ...(dimension ? { rows: [grain ? `${dimension.path}@${grain}` : dimension.path],
       order: { by: byMetric ? measures[index] : '', desc: order.desc }, limit } : {}),
-    ...(filter ? { definitionFilters: [{ name: filter.value }] } : {}),
+    ...(filters.length ? { definitionFilters: filters.map((name) => ({ name })) } : {}),
   })
   const question = buildQuestion(form)
   const viz = figure(form)

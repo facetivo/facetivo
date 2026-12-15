@@ -799,14 +799,23 @@ func (c *datasetGroupConn) QueryContext(_ context.Context, query string, args []
 	case strings.Contains(query, "FROM dataset_measures WHERE dataset_id = $1"):
 		return &datasetGroupRows{count: 7}, nil
 	case strings.Contains(query, "FROM dataset_definitions d JOIN"):
-		if item, ok := state.definitions[definitions.Scope{Kind: domain.PrincipalType(arg(0)), ID: arg(1)}][arg(2)]; ok {
+		items := state.definitions[definitions.Scope{Kind: domain.PrincipalType(arg(0)), ID: arg(1)}]
+		item, ok := items[arg(2)]
+		if arg(3) != "" && (!ok || item.Name != arg(3)) {
+			item, ok = items[arg(2)+":"+arg(3)]
+		}
+		if ok {
 			if arg(3) == "" || arg(3) == item.Name {
 				if len(args) < 5 || args[4].Value == int64(0) || args[4].Value == item.Version {
-					return datasetGroupRow(item.Name, item.Kind, item.Description, item.Expression, platformdb.EncodeTextMap(item.Labels), item.Version), nil
+					var rule []byte
+					if item.Requires != nil {
+						rule, _ = json.Marshal(item.Requires)
+					}
+					return datasetGroupRow(item.Name, item.Kind, item.Description, item.Expression, platformdb.EncodeTextMap(item.Labels), item.Version, rule), nil
 				}
 			}
 		}
-		return &datasetGroupRows{count: 6}, nil
+		return &datasetGroupRows{count: 7}, nil
 	case strings.Contains(query, "SELECT EXISTS (SELECT 1 FROM datasets d WHERE d.enabled"):
 		id := arg(len(args) - 2)
 		group := ""

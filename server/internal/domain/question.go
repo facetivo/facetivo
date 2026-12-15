@@ -131,6 +131,42 @@ type Expr struct {
 	Query *Question `json:"query,omitempty" desc:"Deprecated: expression subqueries are unsupported; use FROM/JOIN."`
 }
 
+// WalkUntil visits an expression and its children in place, stopping at the
+// first true result. Query sources are checked separately by the caller.
+func (expr *Expr) WalkUntil(visit func(*Expr) bool) bool {
+	if visit(expr) {
+		return true
+	}
+	for i := range expr.Args {
+		if expr.Args[i].WalkUntil(visit) {
+			return true
+		}
+	}
+	for i := range expr.Whens {
+		if expr.Whens[i].Cond.WalkUntil(visit) || expr.Whens[i].Then.WalkUntil(visit) {
+			return true
+		}
+	}
+	for _, child := range []*Expr{expr.Else, expr.Filter} {
+		if child != nil && child.WalkUntil(visit) {
+			return true
+		}
+	}
+	if expr.Window != nil {
+		for i := range expr.Window.Partition {
+			if expr.Window.Partition[i].WalkUntil(visit) {
+				return true
+			}
+		}
+		for i := range expr.Window.Order {
+			if expr.Window.Order[i].Expr.WalkUntil(visit) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // TypeNull is the untyped SQL NULL literal. Expressions infer its type from their other operands.
 const TypeNull = "null"
 

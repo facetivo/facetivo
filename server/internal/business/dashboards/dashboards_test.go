@@ -68,6 +68,23 @@ func TestDashboardRejectsQuestionsWithOtherSources(t *testing.T) {
 	}
 }
 
+func TestPanelDefinitionUsesNestedInExpressions(t *testing.T) {
+	raw := json.RawMessage(`{"select":[{"key":"amount","expr":{"kind":"binary","op":"add","args":[{"kind":"definition","name":"received"},{"kind":"literal","type":"number","value":"1"}]}}]}`)
+	q, err := readPanelQuestion(raw)
+	if err != nil || !q.usesDefinitions() {
+		t.Fatalf("missing reference in a calculated metric: %v", err)
+	}
+	p := panel("sales", "orders")
+	p.Question = raw
+	if fields := check("Growth", &domain.DashboardBody{Panels: []domain.DashboardPanel{p}}); fields["body.panels[0].question"] == "" {
+		t.Fatal("a nested named measure cannot round-trip through the board editor")
+	}
+	invalid := strings.Replace(string(raw), "received", "not a name", 1)
+	if _, err := readPanelQuestion(json.RawMessage(invalid)); err == nil {
+		t.Fatal("invalid nested definition was accepted")
+	}
+}
+
 func TestDashboardSavesDefinitionsByName(t *testing.T) {
 	p := panel("one", "orders")
 	p.Question = json.RawMessage(`{

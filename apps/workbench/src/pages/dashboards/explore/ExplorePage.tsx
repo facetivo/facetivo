@@ -87,6 +87,8 @@ import { ChartTypes } from './ChartTypes'
 import { EditHistoryButtons, useEditHistory } from '../model/useEditHistory'
 import { DayPicker, RecentInput, WeekStart } from '../CalendarInputs'
 import { dayNames, days, parseSpan, units, weekdays, weekend } from '../model/calendar'
+import { MetricConditions } from '../../datasets/MetricConditions'
+import { metricRequirements } from '../../datasets/metricRequirements'
 
 const OP_TEXT: Record<PanelFilter['op'], MessageKey> = {
   eq: 'dashboards.opEq',
@@ -123,6 +125,8 @@ function ConditionEditor({
   columns,
   choices,
   moreChoices,
+  saved,
+  onUse,
   label,
   t,
   onChange,
@@ -135,6 +139,8 @@ function ConditionEditor({
   allowDays: boolean
   columns: DatasetShape['columns']
   choices: string[]
+  saved: { name: string; label: string; description: string }[]
+  onUse: (name: string) => void
   moreChoices?: { loading: boolean; load: () => void; error?: string }
   label: (name: string) => string
   t: ReturnType<typeof useI18n>['t']
@@ -145,6 +151,8 @@ function ConditionEditor({
 }) {
   const valuesId = useId()
   const [initial] = useState(one)
+  const [named, setNamed] = useState(!columns.length ? saved[0]?.name : '')
+  const definition = saved.find((entry) => entry.name === named)
   const [entry, setEntry] = useState('')
   const columnSelect = useRef<HTMLSelectElement>(null)
   const field = columns.find((two) => two.name === one.field)
@@ -210,14 +218,18 @@ function ConditionEditor({
   )
 
   return <ConfigurationDrawer size="lg" onClose={onClose} title={t(editing ? 'dashboards.editCondition' : 'dashboards.addCondition')}
-    initialFocusRef={columnSelect} dirty={Boolean(entry.trim()) || JSON.stringify(one) !== JSON.stringify(initial)}
-    canSave={valid && !(multiple && entry.trim())} saveLabel={t('dashboards.apply')} onSave={onSave}>
-      <Field label={t('dashboards.filterColumn')}>
+    initialFocusRef={columnSelect} dirty={Boolean(named || entry.trim()) || JSON.stringify(one) !== JSON.stringify(initial)}
+    canSave={Boolean(definition) || valid && !(multiple && entry.trim())} saveLabel={t('dashboards.apply')}
+    onSave={() => definition ? onUse(definition.name) : onSave()}>
+      <Field label={t(saved.length ? 'dashboards.conditions' : 'dashboards.filterColumn')}>
         <Select
           ref={columnSelect}
-          value={one.field}
+          value={definition ? '@' + definition.name : one.field}
           onChange={(event) => {
             const next = event.target.value
+            const selected = saved.find((item) => '@' + item.name === next)
+            setNamed(selected?.name ?? '')
+            if (selected) return
             // A moment is asked about as a span: arriving at a time column with `=` still chosen
             // leaves one date box asking for a single instant nobody wants.
             const nextField = columns.find((two) => two.name === next)
@@ -226,14 +238,19 @@ function ConditionEditor({
             onChange({ field: next, values: [], op: opsFor(nextField)[0] })
           }}
         >
-          {!field ? <option value={one.field}>{one.field}</option> : null}
-          {columns.map((two) => (
-              <option key={two.name} value={two.name}>
-                {label(two.name)}
-              </option>
-            ))}
+          {saved.length ? <optgroup label={t('datasets.namedCondition')}>
+            {saved.map((item) => <option key={item.name} value={'@' + item.name}>{item.label}</option>)}
+          </optgroup> : null}
+          {columns.length || one.field ? <optgroup label={t('datasets.manualCondition')}>
+            {!field ? <option value={one.field}>{one.field}</option> : null}
+            {columns.map((two) => <option key={two.name} value={two.name}>{label(two.name)}</option>)}
+          </optgroup> : null}
         </Select>
       </Field>
+      {definition ? <>
+        {definition.description ? <p>{definition.description}</p> : null}
+        <p className="field-hint">{t('datasets.requirementScope')}</p>
+      </> : <>
       <Field label={t('dashboards.filterOp')}>
         <Select
           value={one.op}
@@ -296,6 +313,7 @@ function ConditionEditor({
           ))}
         </datalist>
       ) : null}
+      </>}
   </ConfigurationDrawer>
 }
 
@@ -595,9 +613,9 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
 
   const addCondition = (field?: string, trigger = addConditionButton.current) => {
     const chosen = field ? filterableColumns.find((one) => one.name === field) : filterableColumns[0]
-    if (!form || !chosen) return
+    if (!form || !chosen && !availableConditions.length) return
     trigger?.focus({ preventScroll: true })
-    setEditingCondition({ filter: { field: chosen.name, op: opsFor(chosen)[0], values: [] } })
+    setEditingCondition({ filter: { field: chosen?.name ?? '', op: opsFor(chosen)[0], values: [] } })
   }
 
   const fieldOf = (name: string) => fieldsByName.get(name)
@@ -764,7 +782,9 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
   }, [form, originalForm, editing?.question, section?.dataset])
   const viz = useMemo(() => form ? figure(form, originalForm && panelSlotShape(form) === panelSlotShape(originalForm) ? editing?.viz : undefined) : undefined,
     [form, originalForm, editing?.viz])
-  const ready = form !== null && formReady(form) && (!aggregateOnly || form.measures.some((spec) => spec && measureFn(spec) !== 'col'))
+  const required = metricRequirements(dataDefinitions, form?.measures.map(definitionMeasureName) ?? [],
+    form?.definitionFilters?.map((one) => one.name) ?? [])
+  const ready = !required.length && form !== null && formReady(form) && (!aggregateOnly || form.measures.some((spec) => spec && measureFn(spec) !== 'col'))
   const styled = form !== null && hasStyle(form.kind)
   const keysOfAnswer = useMemo(() => question?.select.map(({ key }) => key) ?? [], [question])
   const declaredLabels = useMemo(() => fieldLabelsOf(shape, question), [shape, question])
@@ -953,12 +973,14 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
   const columnGroups = { dimension: columnsFor('dimension'), aggregatable: columnsFor('aggregatable'), filterable: columnsFor('filterable') }
   const matchingMeasures = measures.filter((one) => measureMatches(measureFromShape(one), needleLower, locale))
   const matchingDefinitions = dataDefinitions.filter((one) => matches(one.name, label(one), one.description, one.expression))
+  const savedConditions = matchingDefinitions.filter((one) => one.kind === 'filter')
+  const localMetrics = matchingDefinitions.filter((one) => one.kind === 'metric')
   const fieldSections: { kind: FieldGroup; label: MessageKey; hasFields: boolean }[] = [
     { kind: 'dimension', label: fieldUsageLabels.dimension, hasFields: columnGroups.dimension.length > 0 },
     { kind: 'aggregatable', label: fieldUsageLabels.aggregatable, hasFields: columnGroups.aggregatable.length > 0 || showCount && matches(countLabel) },
     { kind: 'measure', label: 'datasets.tabMeasures', hasFields: matchingMeasures.length > 0 },
-    { kind: 'definitions', label: 'dashboards.fieldGroupDefinitions', hasFields: matchingDefinitions.length > 0 },
-    { kind: 'filterable', label: 'dashboards.fieldGroupFilters', hasFields: columnGroups.filterable.length > 0 },
+    { kind: 'definitions', label: 'dashboards.fieldGroupDefinitions', hasFields: localMetrics.length > 0 },
+    { kind: 'filterable', label: 'dashboards.fieldGroupFilters', hasFields: savedConditions.length > 0 || columnGroups.filterable.length > 0 },
   ]
   const currentFieldSection = fieldSection?.dataset === form.dataset ? fieldSection : undefined
   const expandedFieldGroup = currentFieldSection?.query === needleLower ? currentFieldSection.kind
@@ -968,6 +990,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
     ? form.measures.some((spec) => definitionMeasureName(spec) === definition.name)
     : form.definitionFilters?.some((ref) => ref.name === definition.name) ?? false
 
+  const availableConditions = dataDefinitions.filter((one) => one.kind === 'filter' && !hasDefinition(one))
   const definitionMetricSpec = (name: string) => newDefinitionMeasure(name, new Set([
     ...columns.map((one) => one.name), ...measures.map((one) => one.name), ...keysOfAnswer,
   ]))
@@ -1107,17 +1130,23 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
         {addFieldAction(name, canAdd ? () => addMeasure(one.name) : undefined, selected)}
       </div>
     })
-    if (kind === 'definitions') return matchingDefinitions.map((definition) => {
+    const entries = (kind === 'definitions' ? localMetrics : savedConditions).map((definition) => {
       const name = label(definition)
       const selected = hasDefinition(definition)
       const canAdd = !selected && (definition.kind === 'filter' || acceptsMetricDefinition && canAddMeasure)
       return <div className="wb-explore-field-row" key={definition.name}>
-        {catalogEntry(name, name, () => setFieldDetails({ dataset: form.dataset, definition }),
+        {catalogEntry(name, definition.description || name, () => setFieldDetails({ dataset: form.dataset, definition }),
           canAdd ? definition.kind === 'filter' ? { kind: 'definitionFilter', definition } : { kind: 'measure', name: definitionMetricSpec(definition.name) } : null)}
         {addFieldAction(name, canAdd ? () => addDefinition(definition) : undefined, selected)}
       </div>
     })
+    if (kind === 'definitions') return entries
     return <>
+      {kind === 'filterable' && entries.length ? <>
+        <div className="wb-explore-subheading">{t('datasets.namedCondition')}</div>
+        {entries}
+        {columnGroups.filterable.length ? <div className="wb-explore-subheading">{t('datasets.manualCondition')}</div> : null}
+      </> : null}
       {kind === 'aggregatable' && showCount && matches(countLabel) ?
         <div className="wb-explore-field-row" role="group" aria-label={countLabel}
           draggable={canAddMeasure && !form.measures.includes(countSpec)}
@@ -1428,7 +1457,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
             </FieldSection>
           })}
         </aside>
-        {displayedDetails ? <DatasetFieldDrawer node={displayedDetails.node} measure={displayedDetails.measure} definition={displayedDetails.definition}
+        {displayedDetails ? <DatasetFieldDrawer node={displayedDetails.node} measure={displayedDetails.measure} definition={displayedDetails.definition} definitions={dataDefinitions}
           defaultLocale={shape?.defaultLocale ?? 'en'} onClose={() => setFieldDetails(undefined)}
           footer={
             displayedDetails.definition && !hasDefinition(displayedDetails.definition) &&
@@ -1436,7 +1465,9 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
               <Button size="sm" type="button" icon={<PlusIcon size={14} />} onClick={() => {
                 addDefinition(displayedDetails.definition!)
                 setFieldDetails(undefined)
-              }}>{t('dashboards.add')}</Button>
+              }}>{t(displayedDetails.definition.kind === 'filter' ? 'datasets.addFixedCondition' : 'dashboards.add')}</Button>
+              : displayedDetails.definition?.kind === 'filter' && hasDefinition(displayedDetails.definition)
+                ? <span className="field-hint">{t('datasets.conditionActive')}</span>
               : fieldCount && acceptsMetricDefinition && canAddMeasure && displayedDetails.node?.depth === 0 &&
                 displayedDetails.node.column.dimension && displayedDetails.node.column.aggregatable &&
                 !form.measures.includes(`count:${displayedDetails.node.column.name}`) ?
@@ -1599,9 +1630,12 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
                 {form.definitionFilters?.map((ref) => {
                   const definition = dataDefinitions.find((one) => one.name === ref.name)
                   const name = label(definition) || ref.name
-                  return <div className="wb-explore-condition-row" key={ref.name}>
+                  const users = dataDefinitions.filter((item) => item.requires?.conditions.includes(ref.name) && hasDefinition(item))
+                  const usage = users.length ? t('datasets.requiredBy', { metrics: users.map((item) => label(item)).join(', ') }) : definition?.description
+                  return <div className="wb-explore-condition-row" key={ref.name} title={usage}>
                     {definition ? <button type="button" className="wb-explore-condition-summary" aria-haspopup="dialog"
-                      title={name} onClick={() => setFieldDetails({ dataset: form.dataset, definition })}>{name}</button>
+                      title={usage || name} onClick={() => setFieldDetails({ dataset: form.dataset, definition })}>
+                      <FunnelIcon size={12} /> {name}</button>
                       : <span className="wb-explore-condition-summary" title={name}>{name}</span>}
                     <button type="button" className="wb-explore-chip-drop"
                       aria-label={t('dashboards.removeConditionValue', { value: name })}
@@ -1614,7 +1648,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
                   className="wb-explore-add"
                   aria-label={t('dashboards.addCondition')}
                   aria-haspopup="dialog"
-                  disabled={filterableColumns.length === 0}
+                  disabled={filterableColumns.length === 0 && !availableConditions.length}
                   title={t('dashboards.addCondition')}
                   onClick={() => addCondition()}
                 >
@@ -1625,7 +1659,8 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
           </div>
 
           <div className="wb-explore-preview">
-            {preview ? (
+            {required.length ? <MetricConditions required={required} definitions={dataDefinitions}
+              defaultLocale={shape?.defaultLocale ?? 'en'} add={addDefinition} /> : preview ? (
               <ChartCard panel={asChartPanel(preview)} filters={previewFilters} fixedFilters={preview.filters} inspectable />
             ) : (
               <p className="wb-explore-placeholder">
@@ -1908,6 +1943,14 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
         one={editingCondition.filter}
         weekStart={form.weekStarts?.[editingCondition.filter.field]}
         columns={filterableColumns}
+        saved={editingCondition.at === undefined ? availableConditions.map((item) => ({
+          name: item.name, label: label(item), description: item.description,
+        })) : []}
+        onUse={(name) => {
+          const item = availableConditions.find((item) => item.name === name)
+          if (item) addDefinition(item)
+          setEditingCondition(null)
+        }}
         choices={conditionValues.values}
         moreChoices={conditionValues.hasNextPage ? {
           loading: conditionValues.isFetchingNextPage,

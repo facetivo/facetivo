@@ -60,11 +60,12 @@ func (s *DatasetService) writeDataDefinition(w http.ResponseWriter, r *http.Requ
 		return httpx.ValidationError(map[string]string{"name": "Use up to 64 lowercase letters, numbers and underscores, starting with a letter or underscore."})
 	}
 	var input struct {
-		Kind            string            `json:"kind"`
-		Description     string            `json:"description"`
-		Expression      string            `json:"expression"`
-		Labels          map[string]string `json:"labels"`
-		ExpectedVersion int64             `json:"expectedVersion"`
+		Kind            string                     `json:"kind"`
+		Description     string                     `json:"description"`
+		Expression      string                     `json:"expression"`
+		Labels          map[string]string          `json:"labels"`
+		Requires        *domain.MetricRequirements `json:"requires"`
+		ExpectedVersion int64                      `json:"expectedVersion"`
 	}
 	if err := httpx.DecodeJSON(r, &input); err != nil {
 		return err
@@ -76,7 +77,7 @@ func (s *DatasetService) writeDataDefinition(w http.ResponseWriter, r *http.Requ
 		w.WriteHeader(http.StatusNoContent)
 		return nil
 	}
-	item := domain.DataDefinition{Name: name, Kind: input.Kind,
+	item := domain.DataDefinition{Name: name, Kind: input.Kind, Requires: input.Requires,
 		Description: strings.TrimSpace(input.Description), Expression: strings.TrimSpace(input.Expression)}
 	if item.Kind != "metric" && item.Kind != "filter" {
 		return httpx.ValidationError(map[string]string{"kind": "Choose a metric or a filter."})

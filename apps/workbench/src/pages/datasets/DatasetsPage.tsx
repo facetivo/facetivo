@@ -270,7 +270,8 @@ function DatasetInspector({ dataset, domainName, openSql, openDashboard, initial
   const analyze = (changes: Partial<AnalysisChoice>) => {
     // Opening an existing measure from the catalog keeps its aggregation and sort position.
     if (!changes.metric || ![choice, ...choice.additional ?? []].some((one) => one.metric === changes.metric)) {
-      setChoice({ ...choice, ...changes })
+      setChoice({ ...choice, ...changes, ...(changes.filters
+        ? { filters: [...new Set([...(choice.filters ?? []), ...changes.filters])] } : {}) })
     }
     setSelection(undefined)
     setPane('analysis')

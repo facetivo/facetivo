@@ -3,7 +3,7 @@ import { Button, IconButton, InfoTip } from '@console/components/ui'
 import { PlusIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import type { DatasetDefinitionMetadata, DatasetMeasure, DatasetShape } from '@console/types'
-import { allFieldNodes, columnFromShape, datasetFieldNodes, definitionKindLabel, definitionReference, fieldDisplayName, measureFromShape, measureMatches, type DatasetFieldNode } from '@console/components/dataset/fields/fieldMetadata'
+import { allFieldNodes, columnFromShape, datasetFieldNodes, definitionReference, fieldDisplayName, measureFromShape, measureMatches, type DatasetFieldNode } from '@console/components/dataset/fields/fieldMetadata'
 import { DatasetFieldDrawer, DatasetFieldTree, DatasetFieldEntry, fieldNodeMatches } from '@console/components/dataset/fields/DatasetFieldTree'
 import { FieldCatalogFilter, acceptsCatalogColumn, type FieldCatalogKind } from '@console/components/dataset/fields/FieldCatalogFilter'
 import './dataset-sql-fields.css'
@@ -59,13 +59,14 @@ export function DatasetSQLFields({ dataset, insertName }: {
       {definitions.map(definition => {
         const reference = definitionReference(definition)
         return <DatasetFieldEntry key={'definition:' + definition.name} name={fieldDisplayName(definition, dataset.defaultLocale, locale)} title={reference}
-          type={t(definitionKindLabel(definition))} onSelect={() => setSelection({ definition })}>
+          type={definition.requires ? t('datasets.requiresCount', { count: definition.requires.conditions.length })
+            : t(definition.kind === 'filter' ? 'datasets.conditionType' : 'datasets.metricType')} onSelect={() => setSelection({ definition })}>
           {insertButton(reference, () => insertName(reference, true))}
         </DatasetFieldEntry>
       })}
     </ul> : null}
     {!showsColumns && !measures.length && !definitions.length ? <p className="muted">{t('common.nothingMatches')}</p> : null}
-    {selection ? <DatasetFieldDrawer {...selection} defaultLocale={dataset.defaultLocale} sqlDefinitionReference onClose={() => setSelection(undefined)}
+    {selection ? <DatasetFieldDrawer {...selection} definitions={dataset.dataDefinitions} defaultLocale={dataset.defaultLocale} sqlDefinitionReference onClose={() => setSelection(undefined)}
       footer={selection.node?.sql || selection.measure || selection.definition ? <Button size="sm" type="button"
         aria-label={t('sql.insertField', { name: selection.node?.path ?? selection.measure?.name ?? (selection.definition ? definitionReference(selection.definition) : '') })}
         icon={<PlusIcon size={13} />} onClick={() => {

@@ -13,9 +13,10 @@ import { DayPicker, WeekStart } from '../dashboards/CalendarInputs'
 import { GRAINS } from '../../chart-spec/model/field'
 import { copyText } from '../../clipboard'
 import { useSpace } from '../../state/space'
-import { analysisConditions, analysisFields, analysisLimit, analysisMetrics, analysisSource, buildAnalysis, defaultChoice, defaultOrder, removeAnalysisMetric, validLimit,
+import { analysisConditions, analysisFields, analysisLimit, analysisMetrics, analysisRequirements, analysisSource, buildAnalysis, defaultChoice, defaultOrder, removeAnalysisMetric, validLimit,
   type Analysis, type AnalysisChoice, type AnalysisCondition } from './analysis'
 import { AnalysisDashboard } from './AnalysisDashboard'
+import { MetricConditions } from './MetricConditions'
 import './dataset-analysis.css'
 
 type Destination = {
@@ -87,6 +88,9 @@ function AnalysisEditor({ shape, functions, onSql, onDashboard, insert, choice: 
   const order = choice.order ?? defaultOrder(Boolean(group?.temporal))
   const invalidLimit = group && !validLimit(choice.limit)
   const { valid, missing } = analysisConditions(shape, fields, choice)
+  const required = analysisRequirements(shape, choice)
+  const filters = choice.filters ?? []
+  const addFilter = (name: string) => setChoice({ ...choice, filters: [...new Set([...filters, name])] })
   const conditions = choice.conditions ?? []
   const changeConditions = (next: AnalysisCondition[]) => setChoice({ ...choice, conditions: next })
   const add = (field: string) => changeConditions([...conditions, { field, op: 'eq', value: '' }])
@@ -103,10 +107,6 @@ function AnalysisEditor({ shape, functions, onSql, onDashboard, insert, choice: 
       </Field> : null}
       {group?.weekStart && choice.grain === 'week' ? <Field label={t('dashboards.weekStart')}>
         <WeekStart value={choice.weekStart} onChange={(day) => setChoice({ ...choice, weekStart: day === '1' ? undefined : day })} />
-      </Field> : null}
-      {fields.filters.length ? <Field label={t('datasets.analysisFilter')}>
-        <Combobox options={[{ value: '', label: t('datasets.analysisNoFilter') }, ...fields.filters]}
-          value={choice.filter} onChange={(filter) => setChoice({ ...choice, filter })} />
       </Field> : null}
       {group?.weekdays ? <DayPicker value={choice.weekdays ?? []} weekStart={choice.weekStart}
         onChange={(weekdays) => setChoice({ ...choice, weekdays })} /> : null}
@@ -161,6 +161,23 @@ function AnalysisEditor({ shape, functions, onSql, onDashboard, insert, choice: 
         </IconButton> : null}
       </div>
     })}
+    <MetricConditions required={required} definitions={shape.dataDefinitions ?? []}
+      defaultLocale={shape.defaultLocale} add={(item) => addFilter(item.name)} />
+    {fields.filters.length || filters.length ? <div className="wb-analysis-filters">
+      {filters.map((name) => {
+        const field = fields.filters.find((one) => one.value === name)
+        return <span key={name} className="wb-analysis-saved-condition">
+          <FunnelIcon size={13} /><span>{field?.label ?? name}</span>
+          <IconButton label={t('dashboards.removeConditionValue', { value: field?.label ?? name })}
+            onClick={() => setChoice({ ...choice, filters: filters.filter((entry) => entry !== name) })}>
+            <CloseIcon size={13} />
+          </IconButton>
+        </span>
+      })}
+      {fields.filters.some((one) => !filters.includes(one.value)) ? <Combobox value=""
+        options={fields.filters.filter((one) => !filters.includes(one.value))} aria-label={t('datasets.analysisFilter')}
+        placeholder={t('datasets.savedConditionPicker')} onChange={addFilter} /> : null}
+    </div> : null}
     {conditions.map((item, index) => {
       const field = fields.filterable.find((one) => one.value === item.field)
       const update = (next: Partial<AnalysisCondition>) => changeConditions(conditions.map((one, i) => i === index ? { ...one, ...next } : one))
@@ -184,7 +201,7 @@ function AnalysisEditor({ shape, functions, onSql, onDashboard, insert, choice: 
     {conditions.length ? <span className="field-hint">{t('datasets.analysisConditionScope')}</span> : null}
     {missing.length ? <div className="wb-analysis-actions" role="status">
       <span className="field-hint">{t(shape.shardFanout ? 'datasets.shardKeysFanout' : 'datasets.shardKeysRequired', { keys: missing.join(', ') })}</span>
-      {choice.filter ? <span className="field-hint">{t('datasets.analysisShardDefinition')}</span> : null}
+      {filters.length ? <span className="field-hint">{t('datasets.analysisShardDefinition')}</span> : null}
       {fields.filterable.filter((one) => missing.includes(one.path) && !conditions.some((item) => item.field === one.value && item.op === 'eq'))
         .map((one) => <Button key={one.value} size="sm" onClick={() => add(one.value)}>
           {t('datasets.analysisFixShard', { name: one.label })}
@@ -210,7 +227,7 @@ function AnalysisEditor({ shape, functions, onSql, onDashboard, insert, choice: 
         {t(insert.format === 'markdown' ? 'datasets.analysisInsertChart' : 'datasets.analysisInsertTable')}
       </Button>}
     </div>
-    {invalidLimit ? null : incomplete ? <p className="wb-analysis-hint" role="status">{t('datasets.analysisPickMeasure')}</p>
+    {invalidLimit || required.length ? null : incomplete ? <p className="wb-analysis-hint" role="status">{t('datasets.analysisPickMeasure')}</p>
       : !valid ? <p className="wb-analysis-hint" role="status">{t('datasets.analysisFillConditions')}</p>
       : !analysis ? <div role="alert"><p className="field-error">{t('datasets.analysisInvalid')}</p>
         <Button size="sm" onClick={() => setChoice(defaultChoice)}>{t('datasets.analysisReset')}</Button></div>

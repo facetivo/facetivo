@@ -29,7 +29,8 @@ vi.mock('../../shell/Shell', () => ({ useShell: () => ({ phone: mocks.phone }) }
 vi.mock('@console/i18n', async (original) => ({ ...(await original<typeof import('@console/i18n')>()),
   useI18n: () => ({
     locale: 'en',
-    t: (key: string) => key,
+    t: (key: string, params?: Record<string, string>) => key === 'datasets.chartRequirement'
+      ? params?.metric + ' requires ' + params?.conditions : key,
     dateTime: (value: string) => value,
     fieldText: (error: unknown) => error instanceof ApiError ? error.fields : {},
     errorText: (error: unknown) => error instanceof Error ? error.message : String(error),
@@ -390,6 +391,28 @@ it('reads the saved dashboard on a phone without applying or clearing an existin
 const panel: DashboardPanel = { id: 'panel', title: 'Actual panel', dataset: 'orders',
   question: { select: [{ key: 'region', expr: { kind: 'column', name: 'region' } }] },
   x: 0, y: 0, w: 6, h: 7, viz: { kind: 'number' } }
+
+it('reports missing metric conditions before preview, save or publish', async () => {
+  const question = { select: [{ key: 'receipts', expr: { kind: 'definition', name: 'received' } }] }
+  mocks.dashboard.mockResolvedValue({ dashboard: { ...board, body: { ...board.body, panels: [{ ...panel, question }] } } })
+  mocks.shape.mockResolvedValue({ dataset: { slug: 'orders', defaultLocale: 'en', columns: [], measures: [], dataDefinitions: [
+    { name: 'paid_only', kind: 'filter', labels: { en: 'Paid orders' } },
+    { name: 'received', kind: 'metric', labels: { en: 'Received' }, requires: { mode: 'all', conditions: ['paid_only'] } },
+  ] } })
+  const user = userEvent.setup()
+  mount()
+  const name = await nameEditor(user)
+  await user.type(name, ' draft')
+  const warning = await screen.findByRole('alert')
+  const review = within(warning).getByRole('button', { name: 'dashboards.reviewConditions' })
+  expect(review).toHaveAttribute('title', 'Actual panel')
+  const card = within(screen.getByRole('region', { name: 'Actual panel' }))
+  expect(card.getByText('Received requires Paid orders')).toBeVisible()
+  expect(card.queryByText('Chart body')).toBeNull()
+  expect(screen.getByRole('button', { name: 'dashboards.saveDraft' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'dashboards.publish' })).toBeDisabled()
+  expect(mocks.save).not.toHaveBeenCalled()
+})
 
 it('restores and redoes a removal with all compacted positions as a single edit', async () => {
   const user = userEvent.setup()

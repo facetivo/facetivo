@@ -129,3 +129,34 @@
   .wb-analysis-condition > .icon-btn { grid-column: 3; grid-row: 1; }
   .wb-analysis-condition > :nth-child(3) { grid-column: 2 / 4; }
 }
+
+.wb-analysis-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.wb-analysis-filters > :not(.wb-analysis-saved-condition) {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.wb-analysis-saved-condition {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  max-width: 100%;
+  min-height: var(--wb-control-height);
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 0.375rem;
+  padding-inline-start: 0.5rem;
+  font-size: 0.8125rem;
+}
+
+.wb-analysis-saved-condition > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

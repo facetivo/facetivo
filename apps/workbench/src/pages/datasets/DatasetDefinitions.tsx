@@ -2,20 +2,21 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Field, Input, Modal, Select, Spinner, Textarea } from '@console/components/ui'
 import { CodeField } from '@console/components/editor/CodeField'
-import { PencilIcon, PlusIcon, SearchIcon, TrashIcon } from '@console/components/icons'
+import { FunnelIcon, PencilIcon, PlusIcon, SearchIcon, StarIcon, TrashIcon } from '@console/components/icons'
 import { languageValue, LocalizedTextField, trimLocalizedValue } from '@console/components/LocalizedContent'
 import { useI18n } from '@console/i18n'
 import { ApiError, workbenchApi as api } from '@console/lib/api'
 import { useContentLanguage } from '@console/state/contentLanguage'
-import type { DatasetDefinition, WorkbenchDataset } from '@console/types'
+import type { DatasetDefinition, MetricRequirements, WorkbenchDataset } from '@console/types'
 import { ExpressionBuilder, type Formula } from '@console/components/dataset/editor/ExpressionBuilder'
-import { DatasetFieldEmpty, DatasetFieldEntry, DatasetFieldProperties } from '@console/components/dataset/fields/DatasetFieldTree'
+import { DatasetFieldEmpty, DatasetFieldProperties } from '@console/components/dataset/fields/DatasetFieldTree'
 import { columnFromShape, definitionKindLabel, definitionReference, fieldDisplayName, measureFromShape } from '@console/components/dataset/fields/fieldMetadata'
 import type { AnalysisChoice } from './analysis'
 import { ConfigurationDrawer } from '../../components/ConfigurationDrawer'
 import { PanelSearch } from '../shell/Pane'
 
 const newDefinition: DatasetDefinition = { name: '', kind: 'metric', description: '', expression: '', version: 0 }
+const kinds = ['metric', 'filter'] as const
 
 export function DatasetDefinitions({ home, source, canEdit, onAnalyze }: {
   home: string
@@ -30,6 +31,7 @@ export function DatasetDefinitions({ home, source, canEdit, onAnalyze }: {
   const key = ['dataset-definitions', home, dataset]
   const listing = useQuery({ queryKey: key, queryFn: () => api.datasetDefinitions(home, dataset) })
   const [search, setSearch] = useState('')
+  const [preferredKind, setKind] = useState<DatasetDefinition['kind']>()
   const [selectedName, setSelectedName] = useState<string>()
   const [editor, setEditor] = useState<{ original: DatasetDefinition; draft: DatasetDefinition; generated?: Formula }>()
   const [retiring, setRetiring] = useState<DatasetDefinition>()
@@ -44,10 +46,23 @@ export function DatasetDefinitions({ home, source, canEdit, onAnalyze }: {
     enabled: Boolean(canEdit && draft),
   })
   const definitions = listing.data?.items ?? []
+  const kind = preferredKind ?? (definitions.length && definitions.every((item) => item.kind === 'filter') ? 'filter' : 'metric')
   const selected = definitions.find((definition) => definition.name === selectedName)
+  const dependencies = new Map<string, DatasetDefinition[]>()
+  for (const item of definitions) {
+    for (const ref of item.requires?.conditions ?? []) {
+      const entries = dependencies.get(ref) ?? []
+      entries.push(item)
+      dependencies.set(ref, entries)
+    }
+  }
+  const consumers = (name: string) => dependencies.get(name) ?? []
+  const selectedConsumers = selected ? consumers(selected.name) : []
+  const conditions = definitions.filter((definition) => definition.kind === 'filter')
   const displayName = (definition: DatasetDefinition) => fieldDisplayName(definition, defaultLocale, locale)
   const term = search.trim().toLocaleLowerCase(locale)
-  const shown = definitions.filter((definition) => [definition.name, ...Object.values(definition.labels ?? {}), definition.description, t(definitionKindLabel(definition))]
+  const shown = definitions.filter((definition) => [definition.name, ...Object.values(definition.labels ?? {}), definition.description,
+    definition.expression, t(definitionKindLabel(definition))]
     .some((part) => part.toLocaleLowerCase(locale).includes(term)))
 
   const invalidate = () => {
@@ -63,6 +78,7 @@ export function DatasetDefinitions({ home, source, canEdit, onAnalyze }: {
           .sort((a, b) => a.name.localeCompare(b.name)),
       }))
       if (!editor?.original.version) setSearch('')
+      setKind(saved.kind)
       setSelectedName(saved.name)
       setEditor(undefined)
       invalidate()
@@ -96,6 +112,7 @@ export function DatasetDefinitions({ home, source, canEdit, onAnalyze }: {
   const dirty = Boolean(editor && (
     editor.original.name.trim() !== draft?.name.trim() || editor.original.kind !== draft?.kind ||
     editor.original.expression !== draft?.expression || editor.original.description !== draft?.description ||
+    JSON.stringify(editor.original.requires) !== JSON.stringify(draft?.requires) ||
     JSON.stringify(trimLocalizedValue(editor.original.labels)) !== JSON.stringify(labels)
   ))
   const set = (patch: Partial<DatasetDefinition>) => {
@@ -137,23 +154,45 @@ export function DatasetDefinitions({ home, source, canEdit, onAnalyze }: {
 
   return <section className="wb-dataset-definitions" aria-label={t('datasets.dataDefinitions')}>
     <div className="wb-dataset-field-toolbar wb-definition-toolbar">
+      <div className="segmented" role="group" aria-label={t('sql.fieldKind')}>
+        {kinds.map((value) => <button type="button" key={value} aria-pressed={kind === value}
+          onClick={() => setKind(value)}>{t(value === 'metric' ? 'datasets.workspaceMetrics' : 'datasets.workspaceConditions')}</button>)}
+      </div>
       <PanelSearch value={search} inputRef={searchInput} onChange={setSearch}
         placeholder={t('datasets.dataDefinitionSearch')} icon={<SearchIcon size={15} />} />
       {canEdit && listing.data ? <Button ref={newButton} size="sm" variant="primary" iconLabel={t('datasets.dataDefinitionNew')}
-        icon={<PlusIcon size={16} />} onClick={() => openEditor(newDefinition)} /> : null}
+        icon={<PlusIcon size={16} />} onClick={() => openEditor({ ...newDefinition, kind })} /> : null}
     </div>
     <div className="wb-dataset-inspector-scroll">
       <p className="field-hint">{t('datasets.localScope')}</p>
       {listing.isPending ? <div className="wb-dataset-notice" role="status"><Spinner /></div> : null}
       {listing.isError ? <div className="wb-dataset-notice" role="alert"><p className="field-error">{errorText(listing.error)}</p>
         <Button size="sm" onClick={() => void listing.refetch()}>{t('common.retry')}</Button></div> : null}
-      {listing.isSuccess && !shown.length ? <DatasetFieldEmpty>
-        {term ? t('common.nothingMatches') : t('datasets.dataDefinitionEmpty')}
+      {listing.isSuccess && !shown.some((one) => one.kind === kind) ? <DatasetFieldEmpty>
+        {term ? t('common.nothingMatches') : t(kind === 'metric' ? 'datasets.emptyMetrics' : 'datasets.emptyConditions')}
       </DatasetFieldEmpty> : null}
-      {shown.length ? <ul className="dataset-field-tree">
-        {shown.map((definition) => <DatasetFieldEntry key={definition.name} name={displayName(definition)}
-          type={t(definitionKindLabel(definition))} onSelect={() => setSelectedName(definition.name)} />)}
-      </ul> : null}
+      <ul className="dataset-field-tree">
+        {shown.filter((one) => one.kind === kind).map((definition) => {
+          const rule = definition.requires
+          const used = consumers(definition.name)
+          const related = rule ? rule.conditions.map((name) => {
+            const ref = conditions.find((item) => item.name === name)
+            return ref ? displayName(ref) : name
+          }) : used.map(displayName)
+          return <li key={definition.name}>
+            <button className="wb-definition-row" type="button" onClick={() => setSelectedName(definition.name)}>
+              {definition.kind === 'metric' ? <StarIcon size={15} /> : <FunnelIcon size={15} />}
+              <span><strong>{displayName(definition)}</strong>
+                {definition.description ? <span title={definition.description}>{definition.description}</span> : null}
+              </span>
+              {related.length ? <span className="wb-definition-related" title={related.join(', ')}>
+                {rule ? t(rule.conditions.length === 1 ? 'datasets.requiredConditions' : rule.mode === 'all' ? 'datasets.allRequired' : 'datasets.anyRequired') : t('datasets.dependsOn')}
+                {' · '}{related.join(locale === 'zh' ? '、' : ', ')}
+              </span> : null}
+            </button>
+          </li>
+        })}
+      </ul>
     </div>
     {draft || selected ? <ConfigurationDrawer size={draft ? 'lg' : 'md'}
       title={draft ? t(draft.version ? 'datasets.dataDefinitionEdit' : 'datasets.dataDefinitionNew') : selected ? displayName(selected) : ''}
@@ -163,10 +202,11 @@ export function DatasetDefinitions({ home, source, canEdit, onAnalyze }: {
       onSave={draft ? () => save.mutate({ ...draft, name: draft.name.trim(), labels: typeof labels === 'object' ? labels : undefined }) : undefined}
       footer={selected && !draft ? <>
         <Button type="button" variant="secondary" onClick={() => onAnalyze(selected.kind === 'metric'
-          ? { metric: definitionReference(selected), fn: '' } : { filter: selected.name })}>
+          ? { metric: definitionReference(selected), fn: '' } : { filters: [selected.name] })}>
           {t('datasets.useDefinition')}
         </Button>
-        {canEdit ? <><Button type="button" variant="ghost" icon={<TrashIcon size={15} />} onClick={() => { retire.reset(); setRetiring(selected) }}>
+        {canEdit ? <><Button type="button" variant="ghost" icon={<TrashIcon size={15} />} disabled={Boolean(selectedConsumers.length)}
+          title={selectedConsumers.length ? t('datasets.dependentHelp') : undefined} onClick={() => { retire.reset(); setRetiring(selected) }}>
           {t('datasets.dataDefinitionRetire')}
         </Button>
         <Button ref={editButton} type="button" variant="primary" icon={<PencilIcon size={15} />} onClick={() => openEditor(selected)}>
@@ -187,7 +227,8 @@ export function DatasetDefinitions({ home, source, canEdit, onAnalyze }: {
               disabled={save.isPending || reloading} onChange={(event) => set({ name: event.target.value })} />
           </Field>
           <Field label={t('sql.fieldKind')} error={fields.kind}>
-            <Select value={draft.kind} disabled={save.isPending || reloading} onChange={(event) => set({ kind: event.target.value === 'filter' ? 'filter' : 'metric' })}>
+            <Select value={draft.kind} disabled={Boolean(draft.requires?.conditions.length || selectedConsumers.length) || save.isPending || reloading}
+              onChange={(event) => set({ kind: event.target.value === 'filter' ? 'filter' : 'metric', requires: undefined })}>
               <option value="metric">{t('datasets.dataDefinitionMetric')}</option>
               <option value="filter">{t('datasets.dataDefinitionFilter')}</option>
             </Select>
@@ -205,6 +246,9 @@ export function DatasetDefinitions({ home, source, canEdit, onAnalyze }: {
             placeholder={draft.kind === 'metric' ? 'SUM(amount)' : "status = 'paid'"}
             value={draft.expression} readOnly={save.isPending || reloading} onChange={(expression) => set({ expression })} />
         </Field>
+        {draft.kind === 'metric' ? <RequirementsEditor value={draft.requires} conditions={conditions} nameOf={displayName}
+          disabled={save.isPending || reloading} onChange={(requires) => set({ requires: !requires.conditions.length && !editor?.original.requires ? undefined : requires })} /> : null}
+        {fields.requires ? <p role="alert" className="field-error">{fields.requires}</p> : null}
         <Field label={t('datasets.description')} error={fields.description}>
           <Textarea value={draft.description} rows={3} disabled={save.isPending || reloading} maxLength={500} onChange={(event) => set({ description: event.target.value })} />
         </Field>
@@ -214,7 +258,10 @@ export function DatasetDefinitions({ home, source, canEdit, onAnalyze }: {
           <Button type="button" size="sm" disabled={reloading} onClick={() => void reload()}>{t('datasets.dataDefinitionReload')}</Button>
           {listing.isError ? <p className="field-error" role="alert">{errorText(listing.error)}</p> : null}
         </div> : null}
-      </> : selected ? <DatasetFieldProperties definition={selected} defaultLocale={defaultLocale} /> : null}
+      </> : selected ? <>
+        <DatasetFieldProperties definition={selected} definitions={definitions} defaultLocale={defaultLocale} />
+        {selectedConsumers.length && canEdit ? <p className="field-hint">{t('datasets.dependentHelp')}</p> : null}
+      </> : null}
     </ConfigurationDrawer> : null}
     {retiring ? <Modal open size="sm" title={t('datasets.dataDefinitionRetire')} busy={retire.isPending || reloading}
       onClose={() => setRetiring(undefined)} footer={<>
@@ -233,4 +280,46 @@ export function DatasetDefinitions({ home, source, canEdit, onAnalyze }: {
       {retire.isError ? <p role="alert" className="field-error">{errorText(retire.error)}</p> : null}
     </Modal> : null}
   </section>
+}
+
+function RequirementsEditor({ value, conditions, nameOf, onChange, disabled }: {
+  value?: MetricRequirements
+  conditions: DatasetDefinition[]
+  nameOf: (one: DatasetDefinition) => string
+  onChange: (next: MetricRequirements) => void
+  disabled: boolean
+}) {
+  const { t, locale } = useI18n()
+  const [search, setSearch] = useState('')
+  const selected = value?.conditions ?? []
+  const mode = value?.mode ?? 'all'
+  const term = search.trim().toLocaleLowerCase(locale)
+  const missing = selected.filter((name) => !conditions.some((item) => item.name === name))
+  const shown = conditions.filter((item) => !term || [nameOf(item), item.name, item.description, item.expression]
+    .some((part) => part.toLocaleLowerCase(locale).includes(term)))
+  const toggle = (name: string) => {
+    const next = selected.includes(name) ? selected.filter((one) => one !== name) : [...selected, name]
+    onChange({ conditions: next, mode: next.length > 1 ? mode : 'all' })
+  }
+  return <fieldset className="wb-metric-conditions" disabled={disabled}>
+    <legend>{t('datasets.requiredConditions')}</legend>
+    <p className="field-hint">{t(conditions.length ? 'datasets.requiresHelp' : 'datasets.noConditions')}</p>
+    {selected.length > 1 ? <div className="segmented" role="group" aria-label={t('datasets.requiredConditions')}>
+      {(['all', 'any'] as const).map((kind) => <button type="button" key={kind} aria-pressed={kind === mode}
+        onClick={() => onChange({ mode: kind, conditions: selected })}>{t(kind === 'all' ? 'datasets.requiresAll' : 'datasets.requiresAny')}</button>)}
+    </div> : null}
+    {conditions.length > 6 ? <Input type="search" value={search} aria-label={t('datasets.findCondition')}
+      placeholder={t('datasets.findCondition')} onChange={(event) => setSearch(event.target.value)} /> : null}
+    {term && !shown.length ? <span className="field-hint">{t('datasets.ruleNoMatch')}</span> : null}
+    {missing.length || shown.length ? <div className="wb-rule-list">
+      {missing.map((name) => <label key={name} className="field-error">
+        <input type="checkbox" checked onChange={() => toggle(name)} />{t('datasets.ruleUnknown', { name })}
+      </label>)}
+      {shown.map((one) => <label key={one.name}>
+        <input type="checkbox" checked={selected.includes(one.name)} onChange={() => toggle(one.name)} />
+        <span>{nameOf(one)}</span>
+        <span className="field-hint" title={one.expression}>{one.description || one.expression}</span>
+      </label>)}
+    </div> : null}
+  </fieldset>
 }

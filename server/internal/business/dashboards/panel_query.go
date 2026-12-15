@@ -67,14 +67,57 @@ func readPanelQuestion(raw json.RawMessage) (dashboardQuestion, error) {
 		}
 	}
 	for _, expr := range panelExpressions(&question.Question) {
-		if expr.Kind == domain.ExprDataDefinition && !sqlparse.ValidDataDefinitionName(expr.Name) {
+		if expr.WalkUntil(func(node *domain.Expr) bool {
+			if node.Kind != domain.ExprDataDefinition {
+				return false
+			}
+			return !sqlparse.ValidDataDefinitionName(node.Name) || len(node.Args)+len(node.Whens) > 0 ||
+				node.Filter != nil || node.Else != nil || node.Window != nil || node.Op != "" || node.Fn != ""
+		}) {
 			return question, fmt.Errorf("select a data definition")
 		}
-		if walkPanelExpr(expr, func(node *domain.Expr) bool { return node.From != "" || node.Query != nil }) {
+		if expr.WalkUntil(func(node *domain.Expr) bool { return node.From != "" || node.Query != nil }) {
 			return question, sourcesError
 		}
 	}
 	return question, nil
+}
+
+func addDefinitionFilters(q *domain.Question, lists ...[]domain.DataDefinitionRef) {
+	seen := make(map[string]bool)
+	for _, list := range lists {
+		for _, ref := range list {
+			if !seen[ref.Name] {
+				seen[ref.Name] = true
+				q.Where = append(q.Where, domain.Expr{Kind: domain.ExprDataDefinition, Name: ref.Name})
+			}
+		}
+	}
+}
+
+func (q *dashboardQuestion) usesDefinitions() bool {
+	if len(q.DefinitionFilters) > 0 {
+		return true
+	}
+	for _, expr := range panelExpressions(&q.Question) {
+		if expr.WalkUntil(func(node *domain.Expr) bool { return node.Kind == domain.ExprDataDefinition }) {
+			return true
+		}
+	}
+	return false
+}
+
+// The editor stores a named measure as one complete slot. An ad hoc Ask can
+// contain calculations that the saved board could not reopen in the editor.
+func (q *dashboardQuestion) hasNestedDefinition() bool {
+	for _, expr := range panelExpressions(&q.Question) {
+		if expr.WalkUntil(func(node *domain.Expr) bool {
+			return node != expr && node.Kind == domain.ExprDataDefinition
+		}) {
+			return true
+		}
+	}
+	return false
 }
 
 func (q *dashboardQuestion) clearLegacyDefinitionVersions() bool {
@@ -86,7 +129,7 @@ func (q *dashboardQuestion) clearLegacyDefinitionVersions() bool {
 		}
 	}
 	for _, expr := range panelExpressions(&q.Question) {
-		walkPanelExpr(expr, func(node *domain.Expr) bool {
+		expr.WalkUntil(func(node *domain.Expr) bool {
 			if node.LegacyDefinitionVersion != 0 {
 				node.LegacyDefinitionVersion = 0
 				changed = true
@@ -111,40 +154,6 @@ func panelExpressions(question *domain.Question) []*domain.Expr {
 		}
 	}
 	return expressions
-}
-
-func walkPanelExpr(expr *domain.Expr, visit func(*domain.Expr) bool) bool {
-	if visit(expr) {
-		return true
-	}
-	for i := range expr.Args {
-		if walkPanelExpr(&expr.Args[i], visit) {
-			return true
-		}
-	}
-	for i := range expr.Whens {
-		if walkPanelExpr(&expr.Whens[i].Cond, visit) || walkPanelExpr(&expr.Whens[i].Then, visit) {
-			return true
-		}
-	}
-	for _, child := range []*domain.Expr{expr.Else, expr.Filter} {
-		if child != nil && walkPanelExpr(child, visit) {
-			return true
-		}
-	}
-	if expr.Window != nil {
-		for i := range expr.Window.Partition {
-			if walkPanelExpr(&expr.Window.Partition[i], visit) {
-				return true
-			}
-		}
-		for i := range expr.Window.Order {
-			if walkPanelExpr(&expr.Window.Order[i].Expr, visit) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func (s *Service) queryStructuredPanel(ctx context.Context, actor *domain.User, groupID string,
@@ -175,11 +184,7 @@ func panelQuestion(panel structuredPanelQuery, conditions []panelCondition, decl
 		question.From.As = "panel_source"
 		question.Joins = joins
 	}
-	for _, ref := range input.DefinitionFilters {
-		question.Where = append(question.Where, domain.Expr{
-			Kind: domain.ExprDataDefinition, Name: ref.Name,
-		})
-	}
+	addDefinitionFilters(&question, input.DefinitionFilters)
 	zone := strings.TrimSpace(panel.TimeZone)
 	if zone != "" {
 		if _, err := time.LoadLocation(zone); err != nil {
@@ -224,7 +229,7 @@ func bindPanelElements(question *domain.Question, decl *domain.Dataset, arrays m
 		return !ok
 	}
 	for _, expr := range panelExpressions(question) {
-		if walkPanelExpr(expr, bind) {
+		if expr.WalkUntil(bind) {
 			return fmt.Errorf("expand the array before querying one of its elements")
 		}
 	}
@@ -248,19 +253,19 @@ func bindPanelElements(question *domain.Question, decl *domain.Dataset, arrays m
 			return false
 		}
 		for i := range expr.Args {
-			if walkPanelExpr(&expr.Args[i], func(arg *domain.Expr) bool { return arg.Kind == domain.ExprColumn && arg.From == "" }) {
+			if expr.Args[i].WalkUntil(func(arg *domain.Expr) bool { return arg.Kind == domain.ExprColumn && arg.From == "" }) {
 				return true
 			}
 		}
 		return false
 	}
 	for _, selectItem := range question.Select {
-		if walkPanelExpr(&selectItem.Expr, usesOriginalMeasure) {
+		if selectItem.Expr.WalkUntil(usesOriginalMeasure) {
 			return fmt.Errorf("use an element-grain measure or count distinct original rows in a panel with expanded arrays")
 		}
 	}
 	for _, sort := range question.Order {
-		if walkPanelExpr(&sort.Expr, usesOriginalMeasure) {
+		if sort.Expr.WalkUntil(usesOriginalMeasure) {
 			return fmt.Errorf("sort by an element-grain measure or a count of distinct original rows")
 		}
 	}

@@ -61,12 +61,19 @@ The field catalog shows localized names of data definitions available in the das
 A metric can occupy a chart's measure slot, and a filter definition acts as a fixed condition on the
 chart. A dashboard saves the selected definition's stable name. Each panel run expands the current
 definition and checks the fields and operations against the current dataset declaration.
+A metric that requires a condition must reference it by name in the chart's fixed filters.
+The editor and server check these references before saving or publishing a dashboard.
+See [metric requirements](./datasets.md#conditions-required-by-a-workspace-metric).
 
 ## Execution and access
 
 `POST /api/workbench/panels/ask` executes a structured question against its selected dataset.
 `POST /api/workbench/panels/compare` uses the same model for period comparisons. Both accept
-resolved group conditions alongside the fixed filters on each panel query and run through the Dataset compiler. Executions check the reader's
+resolved group conditions alongside the fixed filters on each panel query and run through the Dataset compiler.
+When an API client supplies a structured `where` expression, the same reference checks apply
+to its AND, OR and NOT branches as in Dataset SQL. Saved boards use named metrics as
+whole measure slots and combine named filters with AND.
+Executions check the reader's
 dataset access in the dashboard workspace and the declared permissions of the fields they use.
 The dashboard body stores definitions and layout. Query results follow the Dataset answer cache.
 

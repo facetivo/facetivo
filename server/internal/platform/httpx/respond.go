@@ -16,6 +16,7 @@ type Error struct {
 	Code    string            `json:"code"`
 	Message string            `json:"message"`
 	Fields  map[string]string `json:"fields,omitempty"`
+	Details any               `json:"details,omitempty"`
 }
 
 // Error reads out the reasons as well as the sentence. A form gets them in `fields` and can put

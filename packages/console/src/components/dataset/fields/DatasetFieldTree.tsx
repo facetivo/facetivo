@@ -5,7 +5,7 @@ import { useI18n, type I18n } from '@console/i18n'
 import type { DatasetColumn, DatasetDefinitionMetadata, DatasetMeasure } from '@console/types'
 import { Drawer } from '@console/components/ui'
 import { DatasetFieldReference, FieldPathCopy } from './DatasetFieldReference'
-import { definitionKindLabel, definitionReference, fieldDescription, fieldDisplayName, fieldRoleLabels, fieldTooltip, fieldType, fieldTypeLabels, fieldUsage, fieldUsageLabels, timeEncoding, type DatasetFieldNode, formatExtras } from './fieldMetadata'
+import { definitionReference, fieldDescription, fieldDisplayName, fieldRoleLabels, fieldTooltip, fieldType, fieldTypeLabels, fieldUsage, fieldUsageLabels, timeEncoding, type DatasetFieldNode, formatExtras } from './fieldMetadata'
 import './dataset-fields.css'
 
 export function fieldTypeLabel(column: DatasetColumn, t: I18n['t']): string {
@@ -99,20 +99,34 @@ export function DatasetFieldEntry({ name, type, title, onSelect, children }: {
   </li>
 }
 
-export function DatasetFieldProperties({ node, measure, definition, defaultLocale, sqlDefinitionReference = false }: {
-  node?: DatasetFieldNode; measure?: DatasetMeasure; definition?: DatasetDefinitionMetadata; defaultLocale: string; sqlDefinitionReference?: boolean
+export function DatasetFieldProperties({ node, measure, definition, definitions, defaultLocale, sqlDefinitionReference = false }: {
+  node?: DatasetFieldNode; measure?: DatasetMeasure; definition?: DatasetDefinitionMetadata; definitions?: DatasetDefinitionMetadata[]; defaultLocale: string; sqlDefinitionReference?: boolean
 }) {
   const { t, locale } = useI18n()
   if (definition) {
     const name = sqlDefinitionReference ? definitionReference(definition) : definition.name
+    const rule = definition.requires
+    const consumers = definitions?.filter((item) => item.requires?.conditions.includes(definition.name)) ?? []
+    const label = (key: string) => {
+      const condition = definitions?.find((item) => item.name === key)
+      const reference = definitionReference({ name: key })
+      if (!condition) return reference
+      const display = fieldDisplayName(condition, defaultLocale, locale)
+      return sqlDefinitionReference ? `${display} (${reference})` : display
+    }
     return <div className="dataset-field-properties">
+      <dl className="dataset-field-property-list">
+        <dt>{t('sql.fieldKind')}</dt><dd>{t(definition.kind === 'filter' ? 'datasets.conditionType' : 'datasets.metricType')}</dd>
+        {rule ? <><dt>{t(rule.conditions.length === 1 ? 'datasets.requiredConditions' : rule.mode === 'all' ? 'datasets.allRequired' : 'datasets.anyRequired')}</dt>
+          <dd>{rule.conditions.map(label).join(locale === 'zh' ? '、' : ', ')}</dd></> : null}
+        {consumers.length ? <><dt>{t('datasets.dependsOn')}</dt>
+          <dd>{consumers.map((one) => label(one.name)).join(locale === 'zh' ? '、' : ', ')}</dd></> : null}
+      </dl>
+      {definition.description ? <p className="dataset-field-property-description">{definition.description}</p> : null}
+      {definition.kind === 'filter' ? <p className="dataset-field-property-note">{t('datasets.conditionApplies')}</p> : null}
       <dl className="dataset-field-property-reference">
         <dt>{t('datasets.dataDefinitionKey')}</dt><dd className="dataset-field-reference"><code>{name}</code>
           <DatasetFieldReference value={name} label={t('datasets.content.copyField', { name })} /></dd>
-      </dl>
-      {definition.description ? <p className="dataset-field-property-description">{definition.description}</p> : null}
-      <dl className="dataset-field-property-list">
-        <dt>{t('sql.fieldKind')}</dt><dd>{t(definitionKindLabel(definition))}</dd>
       </dl>
       <section className="dataset-field-property-section">
         <h3>{t('datasets.columnExpression')}</h3><pre>{definition.expression}</pre>
@@ -169,8 +183,8 @@ export function DatasetFieldProperties({ node, measure, definition, defaultLocal
   </div>
 }
 
-export function DatasetFieldDrawer({ node, measure, definition, defaultLocale, sqlDefinitionReference, onClose, children, footer }: {
-  node?: DatasetFieldNode; measure?: DatasetMeasure; definition?: DatasetDefinitionMetadata; defaultLocale: string; sqlDefinitionReference?: boolean
+export function DatasetFieldDrawer({ node, measure, definition, definitions, defaultLocale, sqlDefinitionReference, onClose, children, footer }: {
+  node?: DatasetFieldNode; measure?: DatasetMeasure; definition?: DatasetDefinitionMetadata; definitions?: DatasetDefinitionMetadata[]; defaultLocale: string; sqlDefinitionReference?: boolean
   onClose: () => void; children?: ReactNode; footer?: ReactNode
 }) {
   const { t, locale } = useI18n()
@@ -178,7 +192,7 @@ export function DatasetFieldDrawer({ node, measure, definition, defaultLocale, s
   const title = field ? node?.role ? t(fieldRoleLabels[node.role]) : fieldDisplayName(field, defaultLocale, locale)
     : definition ? fieldDisplayName(definition, defaultLocale, locale) : ''
   return <Drawer open size="md" className="dataset-field-drawer" onClose={onClose} title={t('datasets.fieldProperties')} description={title} footer={footer}>
-    <DatasetFieldProperties node={node} measure={measure} definition={definition} defaultLocale={defaultLocale} sqlDefinitionReference={sqlDefinitionReference} />
+    <DatasetFieldProperties node={node} measure={measure} definition={definition} definitions={definitions} defaultLocale={defaultLocale} sqlDefinitionReference={sqlDefinitionReference} />
     {children}
   </Drawer>
 }

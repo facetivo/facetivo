@@ -362,6 +362,31 @@ Every execution resolves the current active definition, including background Dat
 dashboard panels. SQL references use the name alone. Retiring a definition takes it out of discovery
 and makes references to it unavailable.
 
+### Conditions required by a workspace metric
+
+A metric may declare `"requires": {"mode":"all","conditions":["paid_only","domestic"]}`.
+Each name must resolve to an active filter on the same dataset in this workspace. Use `any` for
+alternatives. An empty condition list explicitly clears the requirement. An update that omits it
+keeps the current rule. A condition in use cannot be retired or changed into a metric.
+
+Both Ask endpoints check the rows feeding each referenced metric before fetching any cached
+answer. A requirement never adds a predicate. For example, `SELECT @received FROM orders WHERE
+@paid_only AND country = 'CN'` satisfies a metric requiring `paid_only`. The same condition
+on another alias or outside the SELECT that calculated the metric does not count. HAVING,
+aggregate FILTER and CASE expressions do not restrict all input rows. Each branch of a UNION
+and each period of a comparison must qualify independently.
+
+Only named references satisfy a requirement. Inline expressions such as `paid = TRUE` can
+narrow the result but cannot replace `@paid_only`, even when the definitions happen to match
+today. An AND can add restrictions. Every OR branch must independently require the condition
+(or an allowed alternative for `any`). Negating or wrapping a reference does not establish it.
+The API returns HTTP 422
+with code `metric_constraint_unsatisfied` and `error.details.violations`, including the metric,
+dataset, source alias and required conditions. A missing reference points to the metric.
+For a widened query, `issue` distinguishes `or`, `negated` and `predicate`. The SQL position
+points to the operator or to a reference that does not filter all input rows. Line and column
+are one-based and count Unicode characters. This check applies to the named metric. Dataset permissions continue to govern access to underlying fields.
+
 ## Two names, and they are not the same word
 
 A column is called two things, and confusing them is how a platform ends up with columns named

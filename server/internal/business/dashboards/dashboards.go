@@ -182,8 +182,10 @@ func (s *Service) Update(ctx context.Context, actor *domain.User, id string,
 }
 
 // checkDashboardSources checks newly selected datasets and changed filter definitions using the
-// dashboard's workspace grants. Existing definitions can still be rearranged after a grant changes.
+// dashboard's workspace grants. Named definitions follow the current revision,
+// including when an unchanged draft is published after the metric changed.
 func (s *Service) checkDashboardSources(ctx context.Context, actor *domain.User, groupID string, body, previous *domain.DashboardBody) error {
+	ctx = datamodule.WithDataDefinitionSnapshot(ctx)
 	loaded := make(map[string]*domain.Dataset)
 	datasetOf := func(slug string) (*domain.Dataset, error) {
 		if decl, ok := loaded[slug]; ok {
@@ -259,6 +261,25 @@ func (s *Service) checkDashboardSources(ctx context.Context, actor *domain.User,
 		dataset := body.DatasetOf(panel)
 		old := oldPanels[panel.ID]
 		question, _ := readPanelQuestion(panel.Question)
+		if question.usesDefinitions() {
+			decl, err := datasetOf(dataset)
+			if err != nil {
+				return err
+			}
+			addDefinitionFilters(&question.Question, question.DefinitionFilters)
+			if err := s.declarations.ValidateDashboardDefinitions(ctx, actor, groupID, decl, question.Question); err != nil {
+				var failure *httpx.Error
+				if errors.As(err, &failure) && failure.Details != nil {
+					annotated := *failure
+					annotated.Message = fmt.Sprintf("Panel %q. %s", panel.ID, failure.Message)
+					if details, ok := failure.Details.(map[string]any); ok {
+						annotated.Details = map[string]any{"panelId": panel.ID, "violations": details["violations"]}
+					}
+					return &annotated
+				}
+				return err
+			}
+		}
 		oldQuestion, _ := readPanelQuestion(old.Question)
 		if dataset == previous.DatasetOf(old) && reflect.DeepEqual(old.Filters, panel.Filters) &&
 			slices.Equal(oldQuestion.ExpandArrays, question.ExpandArrays) {
@@ -471,6 +492,8 @@ func checkDashboard(fields map[string]string, name, description string, body *do
 			fields[path+".question"] = err.Error()
 		} else if len(question.Where) != 0 || len(question.Having) != 0 {
 			fields[path+".question"] = "Use group filters or fixed panel filters."
+		} else if question.hasNestedDefinition() {
+			fields[path+".question"] = "Use a named metric as a complete measure in the saved chart."
 		} else if question.clearLegacyDefinitionVersions() {
 			// The panel stores its dataset separately. Keep the source out of the question.
 			panel.Question, err = json.Marshal(struct {

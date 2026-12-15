@@ -22,9 +22,10 @@ func Parse(text string) (*Query, error) {
 }
 
 type parser struct {
-	src    string
-	tokens []token
-	at     int
+	src          string
+	tokens       []token
+	at           int
+	lastPosition Position
 	// clause is the part of the statement being read. It is carried so a refusal can say which
 	// part failed without anyone parsing the message afterwards.
 	clause string
@@ -36,6 +37,24 @@ type parser struct {
 	// from its own body is the loop a `recursive` clause exists for.
 	ctes     map[string]*Query
 	defining map[string]bool
+}
+
+// Positions are usually requested in source order. Advance from the last
+// point so long chains of predicates only scan the statement once.
+func (p *parser) position(at int) Position {
+	last := p.lastPosition
+	if last.Line == 0 || at < last.Offset {
+		p.lastPosition = positionIn(p.src, at)
+		return p.lastPosition
+	}
+	next := positionIn(p.src[last.Offset:], at-last.Offset)
+	if next.Line == 1 {
+		next.Column += last.Column - 1
+	}
+	next.Line += last.Line - 1
+	next.Offset = at
+	p.lastPosition = next
+	return next
 }
 
 func (p *parser) peek() token { return p.tokens[p.at] }
@@ -307,14 +326,14 @@ func (p *parser) projection() (Projection, error) {
 	// kept as a node rather than expanded here because a parser has no declaration to expand it
 	// against, and expanding it against the table instead would expose whatever that has today.
 	if p.isPunct("*") {
-		at := positionIn(p.src, p.peek().at)
+		at := p.position(p.peek().at)
 		p.at++
 		return Projection{Star: true, At: at}, nil
 	}
 	if t := p.peek(); t.kind == kindName && p.peekAt(1).kind == kindPunct && p.peekAt(1).text == "." &&
 		p.peekAt(2).kind == kindPunct && p.peekAt(2).text == "*" {
 		p.at += 3
-		return Projection{Star: true, From: t.ident(), At: positionIn(p.src, t.at)}, nil
+		return Projection{Star: true, From: t.ident(), At: p.position(t.at)}, nil
 	}
 	expr, err := p.expr()
 	if err != nil {

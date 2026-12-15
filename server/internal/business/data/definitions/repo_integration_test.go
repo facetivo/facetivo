@@ -68,4 +68,47 @@ func TestDefinitionLabelsFollowRevisions(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(historical, created) {
 		t.Fatalf("historical labels changed: %+v, %v", historical, err)
 	}
+
+	condition := domain.DataDefinition{Name: "paid", Kind: "filter", Expression: "paid = true"}
+	paid, err := repo.Save(ctx, scope, datasetID, condition, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metric := updated
+	for _, bad := range [][]string{{"missing"}, {"paid", "paid"}, {metric.Name}} {
+		metric.Requires = &domain.MetricRequirements{Mode: "all", Conditions: bad}
+		if _, err := repo.Save(ctx, scope, datasetID, metric, updated.Version); !errors.As(err, &validation) || validation.Fields["requires"] == "" {
+			t.Fatalf("accepted invalid references %v: %v", bad, err)
+		}
+	}
+	metric.Requires = &domain.MetricRequirements{Mode: "all", Conditions: []string{"paid"}}
+	saved, err = repo.Save(ctx, scope, datasetID, metric, updated.Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preserved, err := repo.Save(ctx, scope, datasetID, legacy, saved.Version)
+	if err != nil || !reflect.DeepEqual(preserved.Requires, metric.Requires) {
+		t.Fatalf("lost condition: %+v %v", preserved, err)
+	}
+	if err := repo.Retire(ctx, scope, datasetID, paid.Name, paid.Version); !errors.As(err, &validation) || validation.Fields["requires"] == "" {
+		t.Fatalf("retired a referenced condition: %v", err)
+	}
+	change := paid
+	change.Kind = "metric"
+	if _, err := repo.Save(ctx, scope, datasetID, change, paid.Version); !errors.As(err, &validation) || validation.Fields["requires"] == "" {
+		t.Fatalf("changed a referenced condition into a metric: %v", err)
+	}
+	remove := preserved
+	remove.Requires = &domain.MetricRequirements{Mode: "all", Conditions: []string{}}
+	cleared, err := repo.Save(ctx, scope, datasetID, remove, preserved.Version)
+	if err != nil || cleared.Requires != nil {
+		t.Fatalf("clear: %+v %v", cleared, err)
+	}
+	if err := repo.Retire(ctx, scope, datasetID, paid.Name, paid.Version); err != nil {
+		t.Fatal(err)
+	}
+	historical, err = repo.Get(ctx, scope, datasetID, metric.Name, saved.Version)
+	if err != nil || !reflect.DeepEqual(historical.Requires, metric.Requires) {
+		t.Fatalf("historical constraints: %+v %v", historical, err)
+	}
 }

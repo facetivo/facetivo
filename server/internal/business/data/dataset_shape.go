@@ -42,11 +42,12 @@ type datasetShape struct {
 
 // dataDefinitionShape describes a current definition in query and panel authoring.
 type dataDefinitionShape struct {
-	Name        string            `json:"name"`
-	Kind        string            `json:"kind"`
-	Description string            `json:"description"`
-	Expression  string            `json:"expression"`
-	Labels      map[string]string `json:"labels,omitempty"`
+	Requires    *domain.MetricRequirements `json:"requires,omitempty"`
+	Name        string                     `json:"name"`
+	Kind        string                     `json:"kind"`
+	Description string                     `json:"description"`
+	Expression  string                     `json:"expression"`
+	Labels      map[string]string          `json:"labels,omitempty"`
 }
 
 // columnShape says what a column may be used for, in the words of the thing a question does with it.
@@ -208,7 +209,7 @@ func (s *DatasetService) describeShape(ctx context.Context, actor *domain.User,
 	for _, definition := range published {
 		shape.DataDefinitions = append(shape.DataDefinitions, dataDefinitionShape{
 			Name: definition.Name, Kind: definition.Kind, Description: definition.Description,
-			Expression: definition.Expression, Labels: definition.Labels,
+			Expression: definition.Expression, Labels: definition.Labels, Requires: definition.Requires,
 		})
 	}
 	if expressions {

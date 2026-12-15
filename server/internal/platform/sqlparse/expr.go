@@ -21,11 +21,13 @@ func (p *parser) or() (Expr, error) {
 		return Expr{}, err
 	}
 	for p.eatWord("or") {
+		at := p.position(p.tokens[p.at-1].at)
 		right, err := p.and()
 		if err != nil {
 			return Expr{}, err
 		}
 		left = binary(domain.OpOr, left, right)
+		left.At = at
 	}
 	return left, nil
 }
@@ -49,11 +51,14 @@ func (p *parser) and() (Expr, error) {
 // reads and what a reader that bound it tighter would quietly invert.
 func (p *parser) not() (Expr, error) {
 	if p.eatWord("not") {
+		at := p.position(p.tokens[p.at-1].at)
 		inner, err := p.not()
 		if err != nil {
 			return Expr{}, err
 		}
-		return unary(domain.OpNot, inner), nil
+		out := unary(domain.OpNot, inner)
+		out.At = at
+		return out, nil
 	}
 	return p.comparison()
 }
@@ -332,7 +337,7 @@ func (p *parser) dataDefinition(from string) (Expr, error) {
 		return Expr{}, p.failAt(name.at, "use an unquoted data definition name with letters, digits and underscores")
 	}
 	return Expr{
-		Kind: exprDataDefinition, Name: name.ident(), From: from, At: positionIn(p.src, at),
+		Kind: exprDataDefinition, Name: name.ident(), From: from, At: p.position(at),
 		Clause: p.clause,
 	}, nil
 }

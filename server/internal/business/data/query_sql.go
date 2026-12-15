@@ -52,7 +52,12 @@ func (s *DatasetService) resolveSQL(ctx context.Context, actor *domain.User, gro
 	if err != nil {
 		return nil, nil, "", err
 	}
-	question, err := sqlparse.ToQuestionWithDataDefinitions(query, declared, s.definitionLookup(WithDataDefinitionSnapshot(ctx), definitions.ForWorkspace(actor, groupID)))
+	ctx = WithDataDefinitionSnapshot(ctx)
+	scope := definitions.ForWorkspace(actor, groupID)
+	question, err := sqlparse.ToQuestionWithDefinitionChecks(query, declared, s.definitionLookup(ctx, scope),
+		func(q *sqlparse.Query, uses []sqlparse.DefinitionUse) error {
+			return s.checkMetricRequirements(ctx, scope, uses, q.CheckCondition)
+		})
 	if err != nil {
 		var parseError *sqlparse.Error
 		if !errors.As(err, &parseError) {

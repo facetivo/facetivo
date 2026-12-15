@@ -63,14 +63,14 @@ describe('dataset analysis', () => {
 
   it.each([
     { metric: 'field:private' }, { metric: 'field:amount', fn: 'avg' }, { dimension: 'amount' },
-    { metric: 'measure:revenue', fn: 'sum' }, { filter: 'retired' }, { grain: 'month' },
+    { metric: 'measure:revenue', fn: 'sum' }, { filters: ['retired'] }, { grain: 'month' },
     { dimension: 'ordered', grain: 'minute' }, { dimension: 'region', grain: 'week' },
   ])('stops when a selection cannot be resolved against current permissions and functions %j', (selection) => {
     expect(analyze(selection)).toBeUndefined()
   })
 
   it('resolves fixed conditions once for SQL, document code and editable panel filters', () => {
-    const a = analyze({ filter: 'paid', conditions: [
+    const a = analyze({ filters: ['paid'], conditions: [
       { field: 'line.code', op: 'eq', value: "O'Reilly" },
       { field: 'amount', op: 'gte', value: '9007199254740993' },
       { field: 'ordered', op: 'lt', value: '2026-11-30' },
@@ -109,12 +109,28 @@ describe('dataset analysis', () => {
     expect(run({ conditions: [region], dimension: 'ordered' }, true)).toBeDefined()
     expect(run({ conditions: [region], dimension: 'ordered', grain: 'month' }, true)).toBeUndefined()
     expect(run({ conditions: [region, { ...date, op: 'gte' }] })).toBeUndefined()
-    expect(run({ filter: 'paid' })).toBeDefined()
-    expect(run({ filter: 'gone' })).toBeUndefined()
+    expect(run({ filters: ['paid'] })).toBeDefined()
+    expect(run({ filters: ['gone'] })).toBeUndefined()
     const distinct = { ...shape, shardKeys: ['amount'], shardFanout: true }
     const count = { ...defaultChoice, metric: 'field:amount', fn: 'count distinct' }
     expect(buildAnalysis(distinct, fields, count, 'en')).toBeDefined()
     expect(buildAnalysis(distinct, fields, { ...count, dimension: 'region' }, 'en')).toBeUndefined()
+  })
+
+  it('accepts only referenced conditions and sends the same intersection to all destinations', () => {
+    const condition = { kind: 'filter' as const, name: 'east', expression: "region = 'east'", description: '' }
+    const rule = { mode: 'all' as const, conditions: ['paid', 'east'] }
+    const dataset = { ...shape, dataDefinitions: [
+      { ...shape.dataDefinitions![0], requires: rule }, shape.dataDefinitions![1], condition,
+    ] }
+    const run = (filters: string[]) => buildAnalysis(dataset, analysisFields(dataset, functions, i18n),
+      { ...defaultChoice, metric: '@units', filters, conditions: [{ field: 'region', op: 'eq', value: 'east' }] }, 'en')
+    expect(run(['paid'])).toBeUndefined()
+    const a = run(['paid', 'east', 'paid'])!
+    expect(a.chart.sql).toContain('WHERE @paid AND @east AND "region"')
+    expect(a.panel.question.definitionFilters).toEqual([{ name: 'paid' }, { name: 'east' }])
+    expect(analysisSource(a, 'markdown', t)).toContain('WHERE @paid AND @east')
+    expect(analysisSource(a, 'html', t)).toContain('WHERE @paid AND @east')
   })
 
   it('starts with a scalar count and keeps limits off ungrouped metrics', () => {
@@ -180,7 +196,7 @@ describe('dataset analysis', () => {
   })
 
   it('keeps workspace references and a monthly time bucket editable across all destinations', () => {
-    const a = analyze({ dimension: 'ordered', grain: 'month', metric: '@units', filter: 'paid', order: { by: 'dimension', desc: false } })!
+    const a = analyze({ dimension: 'ordered', grain: 'month', metric: '@units', filters: ['paid'], order: { by: 'dimension', desc: false } })!
     expect(a.chart.sql).toBe([
       'SELECT DATE_TRUNC(\'month\', "ordered") AS "ordered_month", @units AS "definition_units"',
       'FROM "orders"', 'WHERE @paid', 'GROUP BY 1', 'ORDER BY 1 ASC', 'LIMIT 10',
