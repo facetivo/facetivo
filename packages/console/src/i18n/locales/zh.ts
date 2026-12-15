@@ -2875,6 +2875,8 @@ export const zh: Record<MessageKey, string> = {
   'dashboards.chartNumber': '数字',
   'dashboards.filterOp': '比较',
   'dashboards.opIn': '属于',
+  'dashboards.exclude': '排除',
+  'dashboards.excludedCount': '排除 {count} 项',
   'dashboards.opNotIn': '不属于',
   'dashboards.opContains': '包含',
   'dashboards.opEq': '等于',

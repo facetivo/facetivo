@@ -9,7 +9,7 @@ import { workbenchApi as api } from '@console/lib/api'
 import type { DashboardFilter, DashboardPanel, DashboardSection, DatasetShape, FilterOp } from '@console/types'
 import { momentInput } from '../../../chart-spec/model/field'
 import { outputLabel } from '../../../chart-spec/model/text'
-import { groupWeekStart, type FilterValues } from '../model/dashboard'
+import { groupFilterOp, groupFilterValues, groupWeekStart, type FilterValues } from '../model/dashboard'
 import { dayNames, matchingWeekRule, parseSpan, presets, units, weekdays, weekend } from '../model/calendar'
 import { FilterPopover } from './FilterPopover'
 import { DateDefault, DateFilter, validDateDefault } from './DateFilter'
@@ -25,6 +25,8 @@ const OPERATORS: Record<DashboardFilter['kind'], FilterOp[]> = {
   date: ['range'], enum: ['in', 'not_in', 'eq'], text: ['contains', 'eq', 'ne'],
   number: ['eq', 'ne', 'gt', 'gte', 'lt', 'lte'],
 }
+
+const comparisonMark: Partial<Record<FilterOp, string>> = { gt: '>', gte: '≥', lt: '<', lte: '≤', eq: '=', ne: '≠' }
 
 type Column = DatasetShape['columns'][number]
 function compactDates(from: string, to: string) {
@@ -108,6 +110,13 @@ export function GroupFilters({ section, panels, weekStarts, home, editing, colla
     const column = columns.find((one) => one.name === filter.slot.field)
     return outputLabel(filter.name, column?.labels, locale, shape?.defaultLocale, shape?.defaultLocale) ?? filter.slot.field
   }
+  const operator = (filter: DashboardFilter, compact = false) => {
+    const op = groupFilterOp(filter)
+    if (op === 'range' || op === 'in') return ''
+    if (op === 'not_in') return t('dashboards.exclude')
+    return compact ? comparisonMark[op] ?? t(OP_LABELS[op]) : t(OP_LABELS[op])
+  }
+  const inputLabel = (filter: DashboardFilter) => [nameOf(filter), operator(filter)].filter(Boolean).join(' · ')
   const apply = (next: string[], rule?: string) => {
     if (!selected) return
     if (selected.kind === 'date') setRules((current) => ({ ...current, [selected.id]: { rule, dates: next.slice(0, 2) } }))
@@ -132,8 +141,10 @@ export function GroupFilters({ section, panels, weekStarts, home, editing, colla
       </span>
     })}
     {filters.map((filter) => {
-      const held = values[filter.id] ?? []
+      const held = groupFilterValues(filter, values[filter.id] ?? [])
       const [from, to] = held
+      const relation = operator(filter, true)
+      const describe = (value: string) => [relation, value].filter(Boolean).join(' ')
       const range = filter.kind !== 'date' ? held.join(', ')
         : from && to ? from === to ? from : `${from} – ${to}`
           : from ? `${t('dashboards.from')} ${from}` : to ? `${t('dashboards.to')} ${to}` : ''
@@ -143,14 +154,15 @@ export function GroupFilters({ section, panels, weekStarts, home, editing, colla
       const weekText = week.join() === weekdays.join() ? t('dashboards.weekDaysOnly') : week.join() === weekend.join()
         ? t('dashboards.weekendOnly') : week.map((day) => t(dayNames[day])).join(', ')
       const selection = [date ? range.replaceAll(/(\d)T(\d)/g, '$1 $2') : range, weekText].filter(Boolean).join(' · ')
-      const summary = selection || t('dashboards.filterAll')
+      const summary = selection ? describe(selection) : t('dashboards.filterAll')
       const rule = date ? activeRule(filter) : undefined
       const span = rule?.startsWith('last') && parseSpan(rule.slice(4))
       const relative = rule && Object.hasOwn(presets, rule) ? t(presets[rule as keyof typeof presets])
         : span ? t('dashboards.lookbackLabel', { count: span.count, unit: t(units[span.unit]) }) : ''
       const selectedDays = week.length > 2 && week.join() !== weekdays.join() ? t('dashboards.weekCount', { count: week.length }) : weekText
       const dates = from && to ? compactDates(from, to) ?? t('dashboards.fixedRangeLabel') : range.replace('T', ' ')
-      const compact = date ? relative || dates || selectedDays : held.length > 1 ? t('shared.selected', { count: held.length }) : range
+      const compact = date ? relative || dates || selectedDays : !selection ? '' : held.length === 1 ? describe(range)
+        : t(groupFilterOp(filter) === 'not_in' ? 'dashboards.excludedCount' : 'shared.selected', { count: held.length })
       const currentDefault = date ? rule ?? (range ? held.slice(0, 2) : undefined) : filter.kind === 'enum' ? held : held[0]
       const setDefault = (value?: DashboardFilter['default'], selectedDays?: string[]) =>
         onChange(filters.map((one) => one.id === filter.id ? { ...one, default: value, weekdays: selectedDays?.length ? selectedDays : undefined } : one))
@@ -187,18 +199,19 @@ export function GroupFilters({ section, panels, weekStarts, home, editing, colla
   </div> : null
   return <>
     {children({ addFilter, filterBar })}
-    {!collapsed && selected ? <FilterPopover key={selected.id} anchor={anchor} id={popupId} label={nameOf(selected)}
+    {!collapsed && selected ? <FilterPopover key={selected.id} anchor={anchor} id={popupId} label={inputLabel(selected)}
       calendar={selected.kind === 'date'} onClose={close}>
-      {selected.kind === 'enum' ? <DashboardFilterValues selected={values[selected.id] ?? []}
+      {selected.kind === 'enum' ? <DashboardFilterValues label={operator(selected) ? inputLabel(selected) : undefined}
+        selected={groupFilterValues(selected, values[selected.id] ?? [])}
         home={home} dataset={section.dataset} field={selected.slot.field} searchable={selectedColumn?.type === 'text'}
-        multiple={selected.op !== 'eq'} onApply={apply} /> : selected.kind === 'date' ? <DateFilter name={nameOf(selected)} value={input} initialRule={activeRule(selected)}
+        multiple={selected.op !== 'eq' && selected.op !== 'ne'} onApply={apply} /> : selected.kind === 'date' ? <DateFilter name={nameOf(selected)} value={input} initialRule={activeRule(selected)}
         picker={momentInput(selectedColumn)} weekStart={weekStarts.get(selected.id)} showDays={canFilterDays(selectedColumn)} onApply={apply} /> :
         <form className="wb-dashboard-filter-form" onSubmit={(event) => {
           event.preventDefault()
           apply(input.map((value) => value.trim()))
         }}>
           <div className="wb-dashboard-dimension-content">
-            <Field label={t('dashboards.conditionValue')}>
+            <Field label={inputLabel(selected)}>
               <Input data-autofocus type={selected.kind === 'number' ? 'number' : 'text'} step={selected.kind === 'number' ? 'any' : undefined}
                 value={input[0] ?? ''} onChange={(event) => setInput([event.target.value])} />
             </Field>

@@ -2905,6 +2905,8 @@ export const en = {
   'dashboards.chartNumber': 'Number',
   'dashboards.filterOp': 'Compares',
   'dashboards.opIn': 'is any of',
+  'dashboards.exclude': 'Exclude',
+  'dashboards.excludedCount': '{count} excluded',
   'dashboards.opNotIn': 'is none of',
   'dashboards.opContains': 'contains',
   'dashboards.opEq': 'equals',

@@ -14,6 +14,7 @@ import type {
   DatasetPanelQuestion,
   DatasetQueryModel,
   DatasetQuerySelect,
+  FilterOp,
   PanelCompare,
   PanelConditional,
   PanelFieldFormat,
@@ -327,7 +328,7 @@ export function filterChanges(before: DashboardSection[] = [], after: DashboardS
   if (before === after) return []
   const signatures = (sections: DashboardSection[]) => new Map(sections.flatMap((section) =>
     (section.filters ?? []).map((filter) => [filter.id, {
-      binding: JSON.stringify([section.dataset, filter.slot.field, filter.kind, filter.op ?? defaultFilterOps[filter.kind]]),
+      binding: JSON.stringify([section.dataset, filter.slot.field, filter.kind, groupFilterOp(filter)]),
       preset: filter.default || filter.weekdays?.length ? JSON.stringify([filter.default, filter.weekdays]) : undefined,
     }] as const)))
   const from = signatures(before)
@@ -341,7 +342,20 @@ export function filterChanges(before: DashboardSection[] = [], after: DashboardS
   })
 }
 
-const defaultFilterOps = { date: 'range', text: 'contains', number: 'eq', enum: 'in' } as const
+export function groupFilterOp(filter: DashboardFilter): FilterOp {
+  if (filter.kind === 'date') return 'range'
+  if (filter.kind === 'enum') return filter.op === 'eq' || filter.op === 'ne' || filter.op === 'not_in' ? filter.op : 'in'
+  return filter.op ?? (filter.kind === 'text' ? 'contains' : 'eq')
+}
+
+/** Keep summaries and queries on the same effective values, including URLs with repeated keys. */
+export function groupFilterValues(filter: DashboardFilter, held: string[]): string[] {
+  if (filter.kind === 'date') return held
+  const kept = held.filter((one) => one !== '')
+  if (filter.kind === 'number' && !kept.every((one) => Number.isFinite(Number(one)))) return []
+  const op = groupFilterOp(filter)
+  return op === 'in' || op === 'not_in' ? kept : kept.slice(0, 1)
+}
 
 export const weekdayKey = (id: string) => filterKey(id) + '.days'
 
@@ -465,26 +479,8 @@ export function groupConditions(filters: DashboardFilter[], values: FilterValues
       if (validDays(held.slice(2))) out.push({ field, op: 'weekday', values: held.slice(2) })
       continue
     }
-    const kept = held.filter((one) => one !== '')
-    if (kept.length === 0) continue
-    if (filter.kind === 'number') {
-      if (!kept.every((one) => Number.isFinite(Number(one)))) continue
-      const op = filter.op ?? 'eq'
-      out.push({ field, op, values: op === 'in' || op === 'not_in' ? kept : [kept[0]] })
-      continue
-    }
-    if (filter.kind === 'text') {
-      const op = filter.op ?? 'contains'
-      out.push({ field, op, values: op === 'in' || op === 'not_in' ? kept : [kept[0]] })
-      continue
-    }
-    if (filter.op === 'eq' || filter.op === 'ne') {
-      out.push({ field, op: filter.op, values: [kept[0]] })
-      continue
-    }
-    // A set of values is one condition and not n of them: `in` is what an engine can push down, and
-    // three `or`s are three chances for a predicate it cannot.
-    out.push({ field, op: filter.op === 'not_in' ? 'not_in' : 'in', values: kept })
+    const selected = groupFilterValues(filter, held)
+    if (selected.length) out.push({ field, op: groupFilterOp(filter), values: selected })
   }
   return out
 }

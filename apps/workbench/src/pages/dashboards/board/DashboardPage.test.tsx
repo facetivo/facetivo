@@ -656,6 +656,37 @@ it('restores weekday selections and explicit clears on a group deletion through 
   await waitFor(() => expect([...params().keys()]).toEqual(['dashboardMode']))
 })
 
+it('shows the applied exclusion, comparison and text operation in the filter row and dropdown', async () => {
+  const group = { id: 'sales', title: 'Sales', dataset: 'orders', filters: [
+    { id: 'region', name: 'Region', slot: { field: 'region' }, kind: 'enum' as const, op: 'not_in' as const },
+    { id: 'price', name: 'Price', slot: { field: 'price' }, kind: 'number' as const, op: 'gte' as const },
+    { id: 'brand', name: 'Brand', slot: { field: 'brand' }, kind: 'text' as const },
+    { id: 'team', name: 'Team', slot: { field: 'team' }, kind: 'text' as const, op: 'ne' as const },
+  ] }
+  mocks.dashboard.mockResolvedValue({ dashboard: { ...board, body: { ...board.body, sections: [group], panels: [
+    { ...panel, dataset: undefined, section: group.id },
+  ] } } })
+  const user = userEvent.setup()
+  mount('/s/me/dashboard/test?f.region=east&f.price=3&f.price=8&f.brand=blue&f.team=north')
+  const region = await screen.findByRole('button', { name: 'Region · dashboards.exclude east' })
+  expect(region).toHaveTextContent('dashboards.exclude east')
+  expect(region).toHaveAttribute('title', 'Region · dashboards.exclude east')
+  expect(screen.getByRole('button', { name: 'Price · ≥ 3' })).toHaveTextContent('≥ 3')
+  expect(screen.getByRole('button', { name: 'Team · ≠ north' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Brand · dashboards.opContains blue' })).toBeVisible()
+  await user.click(region)
+  const dialog = within(screen.getByRole('dialog', { name: 'Region · dashboards.exclude' }))
+  expect(dialog.getByText('Region · dashboards.exclude')).toBeVisible()
+  await user.click(await dialog.findByRole('checkbox', { name: 'west' }))
+  await user.click(dialog.getByRole('button', { name: 'dashboards.apply' }))
+  expect(region).toHaveAccessibleName('Region · dashboards.exclude east, west')
+  expect(region).toHaveTextContent('dashboards.excludedCount')
+  expect(mocks.chart).toHaveBeenLastCalledWith(expect.objectContaining({ filters: [
+    { field: 'region', op: 'not_in', values: ['east', 'west'] }, { field: 'price', op: 'gte', values: ['3'] },
+    { field: 'brand', op: 'contains', values: ['blue'] }, { field: 'team', op: 'ne', values: ['north'] },
+  ] }))
+})
+
 it('resolves enum values from the group dataset and applies them only to that group', async () => {
   const group = { id: 'sales', title: 'Sales', dataset: 'orders', filters: [
     { id: 'region', name: 'Region', slot: { field: 'region' }, kind: 'enum' as const, default: ['east'] },

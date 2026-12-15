@@ -3,13 +3,14 @@ import { Button, Input, Spinner } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { useColumnValues } from '../model/useColumnValues'
 
-export function DashboardFilterValues({ home, dataset, field, searchable, selected, multiple, onApply }: {
+export function DashboardFilterValues({ home, dataset, field, searchable, selected, multiple, label, onApply }: {
   home: string
   dataset: string
   field: string
   searchable: boolean
   selected: string[]
   multiple: boolean
+  label?: string
   onApply: (values: string[]) => void
 }) {
   const { t, locale, errorText } = useI18n()
@@ -27,6 +28,7 @@ export function DashboardFilterValues({ home, dataset, field, searchable, select
 
   return <>
     <div className="wb-dashboard-dimension-content">
+      {label ? <div className="wb-dashboard-dimension-name" title={label}>{label}</div> : null}
       {searchable ? <Input data-autofocus aria-label={t('dashboards.filterSearchValues')}
         placeholder={t('dashboards.filterSearchValues')}
         value={search} onChange={(event) => setSearch(event.target.value)} /> : null}
