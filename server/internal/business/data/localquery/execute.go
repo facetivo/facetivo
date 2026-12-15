@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"time"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
@@ -14,12 +15,12 @@ import (
 
 // A frame executes a bound plan over one table of platform-owned rows.
 type frame struct {
-	rows [][]any
-	at   map[string]int
+	*queryplan.LocalTable
+	at map[string]int
 }
 
 func frameOf(table *queryplan.LocalTable) *frame {
-	out := &frame{rows: table.Rows, at: make(map[string]int, len(table.Columns))}
+	out := &frame{LocalTable: table, at: make(map[string]int, len(table.Columns))}
 	for i, column := range table.Columns {
 		out.at[column.Name] = i
 	}
@@ -75,8 +76,8 @@ func Execute(plan queryplan.Bound) ([]string, [][]any, error) {
 }
 
 func (f *frame) answer(plan queryplan.Bound) ([]string, [][]any, error) {
-	kept := make([]frameRow, 0, len(f.rows))
-	for _, values := range f.rows {
+	kept := make([]frameRow, 0, len(f.Rows))
+	for _, values := range f.Rows {
 		row := frameRow(values)
 		ok := true
 		for _, condition := range plan.Where {
@@ -210,7 +211,8 @@ func sortAnswer(rows [][]any, selections []queryplan.Selection[*queryplan.Expr],
 			if entry.Nulls != "" && (left == nil) != (right == nil) {
 				return (left == nil) == (entry.Nulls == "first")
 			}
-			if same, ok := querylang.CompareLocal(left, right); ok && same != 0 {
+			kind := selections[position].Returns
+			if same, ok := compareValues(kind, kind, left, right); ok && same != 0 {
 				if entry.Desc {
 					return same > 0
 				}
@@ -273,6 +275,42 @@ func (f *frame) value(expr *queryplan.Expr, row frameRow) (any, error) {
 	return nil, fmt.Errorf("a %q expression cannot be read over rows the platform keeps", expr.Op)
 }
 
+func (f *frame) kind(expr *queryplan.Expr) string {
+	for expr.Op == queryplan.Parentheses {
+		expr = expr.Args[0]
+	}
+	if expr.Op == queryplan.Column {
+		return f.Columns[f.at[expr.Name]].Type
+	}
+	return expr.Type
+}
+
+// Only declared times use chronological comparison. Ordinary text and encoded
+// partition keys keep their storage order.
+func compareValues(lhs, rhs string, left, right any) (int, bool) {
+	a, aText := left.(string)
+	b, bText := right.(string)
+	if !aText || !bText || lhs != rhs {
+		return querylang.CompareLocal(left, right)
+	}
+	switch lhs {
+	case datasource.TypeInstant, datasource.TypeDateTime, datasource.TypeTime:
+		// A panel may send the local clock without an offset. In-process
+		// datasets have no connection clock, so parse that form in UTC.
+		if lhs == datasource.TypeInstant {
+			lhs = datasource.TypeDateTime
+		}
+		parse := func(text string) (time.Time, error) {
+			layout, _ := queryplan.TemporalLiteralLayout(lhs, text)
+			return time.Parse(layout, text)
+		}
+		x, errX := parse(a)
+		y, errY := parse(b)
+		return x.Compare(y), errX == nil && errY == nil
+	}
+	return querylang.CompareLocal(left, right)
+}
+
 func (f *frame) binary(expr *queryplan.Expr, row frameRow) (any, error) {
 	left, err := f.value(expr.Args[0], row)
 	if err != nil {
@@ -295,7 +333,7 @@ func (f *frame) binary(expr *queryplan.Expr, row frameRow) (any, error) {
 				return nil, err
 			}
 			hasNull = hasNull || right == nil
-			if same, comparable := querylang.CompareLocal(left, right); comparable && same == 0 {
+			if same, comparable := compareValues(f.kind(expr.Args[0]), f.kind(entry), left, right); comparable && same == 0 {
 				return expr.Name == domain.OpIn, nil
 			}
 		}
@@ -349,7 +387,7 @@ func (f *frame) binary(expr *queryplan.Expr, row frameRow) (any, error) {
 
 	switch expr.Name {
 	case domain.OpEq, domain.OpNe, domain.OpDistinct, domain.OpNotDistinct, domain.OpGt, domain.OpGte, domain.OpLt, domain.OpLte:
-		order, ok := querylang.CompareLocal(left, right)
+		order, ok := compareValues(f.kind(expr.Args[0]), f.kind(expr.Args[1]), left, right)
 		if !ok {
 			return nil, fmt.Errorf("%v and %v cannot be compared", left, right)
 		}

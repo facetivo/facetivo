@@ -18,6 +18,11 @@ func TemporalLiteralLayout(kind, value string) (string, bool) {
 		if strings.Contains(value, "T") {
 			return time.RFC3339Nano, true
 		}
+		// SQL timestamps use a space between the date and the time, including
+		// when an explicit UTC offset follows the seconds or fractional seconds.
+		if strings.LastIndexAny(value, "+-") > len(time.DateOnly) {
+			return time.DateTime + "-07:00", true
+		}
 		return time.DateTime, true
 	case datasource.TypeTime:
 		if strings.Count(value, ":") == 1 {
@@ -28,9 +33,53 @@ func TemporalLiteralLayout(kind, value string) (string, bool) {
 	return "", false
 }
 
+// BindTemporalLiteral validates typed constants only. An explicit offset
+// identifies an instant independently of the database session's time zone.
+func BindTemporalLiteral(literal *Expr) error {
+	layout, temporal := TemporalLiteralLayout(literal.Type, literal.Value)
+	if !temporal {
+		return nil
+	}
+	parsed, err := time.Parse(layout, literal.Value)
+	if err != nil {
+		return err
+	}
+	// time.Parse silently discards digits after the ninth fractional place.
+	// Never turn a nonzero fraction into an apparently exact storage boundary.
+	if dot := strings.IndexAny(literal.Value, ".,"); dot >= 0 {
+		fraction := literal.Value[dot+1:]
+		if i := strings.IndexAny(fraction, "+-Z"); i >= 0 {
+			fraction = fraction[:i]
+		}
+		if len(fraction) > 9 && strings.Trim(fraction[9:], "0") != "" {
+			return fmt.Errorf("time is more precise than a nanosecond")
+		}
+	}
+	if literal.Type == datasource.TypeDateTime && layout != time.DateTime {
+		_, offset := parsed.Zone()
+		if offset < -14*3600 || offset > 14*3600 || strings.HasSuffix(literal.Value, ":60") {
+			return fmt.Errorf("invalid timestamp offset")
+		}
+		// An outer CAST to DATE reads the original calendar day. Encode the
+		// instant in its target zone only when the comparison is known.
+		literal.Type, literal.Value = datasource.TypeInstant, parsed.Format(time.RFC3339Nano)
+	}
+	if literal.Type == datasource.TypeTime {
+		// Some engines store times of day as strings. Use one sortable
+		// spelling for equivalent values such as 09:00 and 09:00:00.000.
+		literal.Value = parsed.Format(time.TimeOnly + ".999999999")
+	}
+	literal.Op = TemporalLiteral
+	return nil
+}
+
 // EncodeTimeBoundary encodes only a constant. A physical time or partition column stays bare.
 func EncodeTimeBoundary(literal Expr, at Moment) (Expr, error) {
 	layout, typedTime := TemporalLiteralLayout(literal.Type, literal.Value)
+	if literal.Op == TemporalLiteral && literal.Type == datasource.TypeInstant {
+		layout, typedTime = time.RFC3339Nano, true
+	}
+	wall := at.DataType == datasource.TypeDateTime && at.Zone != "" && literal.Type == datasource.TypeInstant
 	literal.Op = Literal
 	if !typedTime {
 		// Quoted calendar digits often come from SQL or a structured filter. Only accept a
@@ -43,7 +92,7 @@ func EncodeTimeBoundary(literal Expr, at Moment) (Expr, error) {
 		literal.Type = at.DataType
 		return literal, nil
 	}
-	if at.Layout == "" && at.EpochUnit == "" {
+	if !wall && at.Layout == "" && at.EpochUnit == "" {
 		if at.DataType == datasource.TypeText {
 			literal.Type = datasource.TypeText
 			return literal, nil
@@ -67,6 +116,11 @@ func EncodeTimeBoundary(literal Expr, at Moment) (Expr, error) {
 		return literal, fmt.Errorf("the time comparison has an invalid literal")
 	}
 	literal.Type = at.DataType
+	if wall {
+		literal.Op = TemporalLiteral
+		literal.Value = value.In(loc).Format(time.DateTime + ".999999999")
+		return literal, nil
+	}
 	if at.Layout != "" {
 		encoded := value.In(loc).Format(at.Layout)
 		roundTrip, err := time.ParseInLocation(at.Layout, encoded, loc)

@@ -38,7 +38,23 @@ func TestBigIntHourlyPartitionPredicates(t *testing.T) {
 		{where: "partition_time IN ('2026120909', TIMESTAMP '2026-12-09 10:00:00')", want: "partition_time IN (2026120909, 2026120910)"},
 		{where: "partition_time NOT IN ('2026120909')", want: "partition_time NOT IN (2026120909)"},
 		{where: "partition_time >= TIMESTAMP '2026-12-09T01:00:00Z'", want: "partition_time >= 2026120909"},
+		{where: "partition_time >= TIMESTAMP '2026-12-09 01:00:00+00:00'", want: "partition_time >= 2026120909"},
+		{where: "partition_time >= CAST('2026-12-09 15:00:00+14:00' AS TIMESTAMP)", want: "partition_time >= 2026120909"},
+		{where: "partition_time >= TIMESTAMP '2026-12-09 15:00:00+14:01'", refusal: "not a valid datetime literal"},
+		{where: "partition_time >= TIMESTAMP '2026-12-09 09:00:00+08:60'", refusal: "not a valid datetime literal"},
 		{where: "partition_time = DATE '2026-12-09'", want: "partition_time = 2026120900"},
+		{where: "CAST('2026-12-09' AS DATE) <= partition_time", want: "2026120900 <= partition_time"},
+		{where: "partition_time = CAST(' 2026-12-09 ' AS DATE)", want: "partition_time = 2026120900"},
+		{where: "partition_time = CAST(DATE '2026-12-09' AS TIMESTAMP)", want: "partition_time = 2026120900"},
+		{where: "partition_time = CAST(TIMESTAMP '2026-12-09 01:00:00+08:00' AS DATE)", want: "partition_time = 2026120900"},
+		{where: "partition_time = CAST(TIMESTAMP '2026-12-09 99:00:00' AS DATE)", refusal: "not a valid datetime literal"},
+		{where: "partition_time = TIMESTAMP '2026-12-09 09:00:00.0000000001+08:00'", refusal: "not a valid datetime literal"},
+		{where: "partition_time IN (CAST('2026-12-09' AS DATE), CAST('2026-12-09 09:00:00' AS TIMESTAMP))", want: "partition_time IN (2026120900, 2026120909)"},
+		{where: "partition_time BETWEEN CAST('2026-12-09' AS DATE) AND CAST('2026-12-10' AS DATE)", want: "partition_time >= 2026120900 AND partition_time <= 2026121000"},
+		{where: "partition_time >= CAST('2026-12-09 09:30:00' AS TIMESTAMP)", refusal: "cannot be represented"},
+		{where: "partition_time >= CAST('2026-02-29' AS DATE)", refusal: "not a valid date literal"},
+		{where: "partition_time >= CAST(partition_time AS DATE)", refusal: "use a typed date"},
+		{where: "partition_time >= TIME '09:00:00'", refusal: "time-of-day"},
 		{where: "partition_time >= TIMESTAMP '2026-12-09 09:30:00'", refusal: "cannot be represented"},
 		{where: "partition_time = '2026120924'", refusal: "2006010215"},
 		{where: "partition_time IN ('2026023009')", refusal: "2006010215"},
@@ -59,8 +75,35 @@ func TestBigIntHourlyPartitionPredicates(t *testing.T) {
 	}
 }
 
+func TestEpochRangeUsesExplicitTemporalConstants(t *testing.T) {
+	items := hourlyPartitions()
+	items["events"].Columns[0].Format = []byte(`{"kind":"epoch","unit":"ms","tz":"Asia/Shanghai"}`)
+	const prefix = "SELECT partition_time FROM events WHERE partition_time >= "
+	for _, engine := range []datasource.Engine{datasource.MySQL, datasource.PostgreSQL, datasource.StarRocks, datasource.ClickHouse} {
+		for _, predicate := range []string{
+			"DATE '2026-07-01' AND partition_time < TIMESTAMP '2026-08-01 00:00:00.123'",
+			"CAST('2026-07-01' AS DATE) AND partition_time < CAST('2026-08-01 00:00:00.123' AS TIMESTAMP)",
+			"CAST(CAST('2026-07-01' AS DATE) AS TIMESTAMP) AND partition_time < CAST(' 2026-08-01 00:00:00.123 ' AS TIMESTAMP)",
+			"TIMESTAMP '2026-06-30 16:00:00+00:00' AND partition_time < TIMESTAMP '2026-07-31 11:00:00.123-05:00'",
+		} {
+			sql, fields := compileNested(t, engine, prefix+predicate, items)
+			if len(fields) != 0 || !strings.Contains(testquery.Unquoted(sql), "partition_time >= 1782835200000 AND partition_time < 1785513600123") {
+				t.Fatalf("%s: %s produced %q, %v", engine, predicate, sql, fields)
+			}
+		}
+		_, fields := compileNested(t, engine, prefix+"'2026-07-01' AND partition_time < '2026-08-01'", items)
+		if !strings.Contains(fields["where[0]"], "use a typed date") || !strings.Contains(fields["where[1]"], "use a typed date") {
+			t.Fatalf("%s: expected two untyped boundary errors, got %v", engine, fields)
+		}
+		_, fields = compileNested(t, engine, prefix+"CAST('2026-07-01 00:00:00.0001+08:00' AS TIMESTAMP)", items)
+		if !strings.Contains(fields["where[0]"], "cannot be represented") {
+			t.Fatalf("%s: sub-millisecond boundary lost precision: %v", engine, fields)
+		}
+	}
+}
+
 func TestBigIntHourlyPartitionRoutesWithStorageValue(t *testing.T) {
-	for _, literal := range []string{"2026120909", "'2026120909'", "TIMESTAMP '2026-12-09 09:00:00'"} {
+	for _, literal := range []string{"2026120909", "'2026120909'", "TIMESTAMP '2026-12-09 09:00:00'", "CAST('2026-12-09 09:00:00' AS TIMESTAMP)"} {
 		t.Run(literal, func(t *testing.T) {
 			items := hourlyPartitions()
 			items["events"].ShardKeys = []string{"partition_time"}

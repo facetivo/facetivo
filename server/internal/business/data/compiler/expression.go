@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
@@ -196,13 +195,10 @@ func (r *resolver) analyze(e domain.Expr, path string, insideAggregate bool) (ex
 			return r.error(path, fmt.Sprintf("%q is not a %s", e.Value, e.Type))
 		}
 		sql := literalPlan(e, path)
-		if layout, temporal := queryplan.TemporalLiteralLayout(e.Type, e.Value); temporal {
-			if _, err := time.Parse(layout, e.Value); err != nil {
-				return r.error(path, fmt.Sprintf("%q is not a valid %s literal", e.Value, e.Type))
-			}
-			sql.Op = queryplan.TemporalLiteral
+		if err := queryplan.BindTemporalLiteral(sql); err != nil {
+			return r.error(path, fmt.Sprintf("%q is not a valid %s literal", e.Value, e.Type))
 		}
-		return expression{plan: sql, returns: e.Type, precedence: 100}, true
+		return expression{plan: sql, returns: sql.Type, precedence: 100}, true
 	case domain.ExprCall:
 		if e.Window != nil {
 			if insideAggregate || r.publishingMeasure {
@@ -349,7 +345,7 @@ func (r *resolver) analyzeBinary(e domain.Expr, path string, inside bool) (expre
 			if !ok {
 				return expression{}, false
 			}
-			if err := bindTimeBoundary(entry, &value, left); err != nil {
+			if err := bindTimeBoundary(&value, left); err != nil {
 				return r.error(entryPath, err.Error())
 			}
 			if value.returns != domain.TypeNull && value.returns != left.returns {
@@ -383,14 +379,13 @@ func (r *resolver) analyzeBinary(e domain.Expr, path string, inside bool) (expre
 			return r.error(path, "this stored time layout cannot be compared by range without changing the time column")
 		}
 		for _, pair := range []struct {
-			literal domain.Expr
-			value   *expression
-			column  expression
-		}{{e.Args[1], &right, left}, {e.Args[0], &left, right}} {
+			value  *expression
+			column expression
+		}{{&right, left}, {&left, right}} {
 			if !comparison(e.Op) {
 				break
 			}
-			if err := bindTimeBoundary(pair.literal, pair.value, pair.column); err != nil {
+			if err := bindTimeBoundary(pair.value, pair.column); err != nil {
 				return r.error(path, err.Error())
 			}
 			if (pair.column.moment.Layout != "" || pair.column.moment.EpochUnit != "") &&

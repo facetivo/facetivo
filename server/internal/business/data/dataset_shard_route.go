@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/facetivo/facetivo/server/internal/business/data/schema"
 	"github.com/facetivo/facetivo/server/internal/business/data/sharding"
@@ -297,11 +296,8 @@ func previewShardValues(in ShardRoutePreviewInput) (map[string]sharding.Value, e
 			boolean, ok := raw.(bool)
 			text, valid = fmt.Sprint(boolean), ok
 		}
-		if layout, temporal := queryplan.TemporalLiteralLayout(typ, text); temporal {
-			_, err := time.Parse(layout, text)
-			valid = valid && err == nil
-		}
-		if !valid || !querylang.ValidLiteral(typ, text) {
+		if !valid || !querylang.ValidLiteral(typ, text) ||
+			queryplan.BindTemporalLiteral(&queryplan.Expr{Type: typ, Value: text}) != nil {
 			return nil, fmt.Errorf("enter a %s value for shard key %q", typ, key)
 		}
 		values[key] = sharding.Value{Type: typ, Text: text}

@@ -197,11 +197,13 @@ Syntax forms (see dataset_describe for the specific engine):
   authorized statistics. To filter the window's output, project it from a CTE and filter outside.
 - An aggregate FILTER (WHERE ...) affects only that metric. Filter fields need filter access.
   A query can use NULL, explicit NULLS FIRST/LAST, and ORDER BY plus LIMIT inside a subquery.
-- CAST accepts integer, decimal(p,s), double, text, boolean, date and datetime when the engine
+- CAST accepts integer, decimal(p,s), double, text, boolean, date and timestamp when the engine
   supports the target. A cast preserves the input's field permissions.
-- Use DATE or TIMESTAMP literals for temporal boundaries. The compiler writes a constant in the
-  field's storage format. Keep the partition column as stored and use a time-ordered layout
-  for range filtering. StarRocks uses an approximate percentile.
+- Use DATE or TIMESTAMP literals for temporal boundaries, for example
+  WHERE ordered_on >= DATE '2026-07-01' AND ordered_on < DATE '2026-08-01'.
+  For a time within a day use TIMESTAMP '2026-07-01 12:00:00'. A bare quoted string is text.
+  Keep the partition column bare. The compiler encodes the constant in the column's storage
+  format. Range filters require a time-ordered layout. StarRocks uses an approximate percentile.
 
 HAVING checks showable group values or approved statistics; SQL grouping is checked independently.
 JOIN reads a bare dataset or a subquery, supports multiple joins, and never invents grouping or

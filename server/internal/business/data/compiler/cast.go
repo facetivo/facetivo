@@ -2,6 +2,8 @@ package compiler
 
 import (
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/facetivo/facetivo/server/internal/platform/querylang"
 	"github.com/facetivo/facetivo/server/internal/platform/queryplan"
@@ -11,17 +13,27 @@ import (
 )
 
 func (r *resolver) analyzeCast(e domain.Expr, fn, path string, inside bool) (expression, bool) {
-	if len(e.Args) == 0 || r.engine == "local" {
+	target := fn[len("cast_"):]
+	if len(e.Args) == 0 {
 		return r.error(path, "CAST needs a value and a database connection")
 	}
 	value, ok := r.analyze(e.Args[0], path+".args[0]", inside)
 	if !ok {
 		return expression{}, false
 	}
+	// Resolve every operand first, including the source of a nested CAST.
+	// Only constants with a deterministic conversion can be used for routing.
+	if len(e.Args) == 1 {
+		if literal, ok := temporalCastLiteral(value.plan, target); ok {
+			return r.analyze(literal, path, inside)
+		}
+	}
+	if r.engine == "local" {
+		return r.error(path, "CAST needs a value and a database connection")
+	}
 	if !querylang.IsScalar(value.returns) {
 		return r.error(path, "CAST can only convert scalar values")
 	}
-	target := fn[len("cast_"):]
 	precision, scale := 0, 0
 	if target == "decimal" {
 		if len(e.Args) != 3 || !nonnegativeInteger(e.Args[1]) || !nonnegativeInteger(e.Args[2]) {
@@ -48,6 +60,37 @@ func (r *resolver) analyzeCast(e domain.Expr, fn, path string, inside bool) (exp
 	out.plan = operation(path, "this database cannot perform the requested CAST", queryplan.Cast, target, value.plan)
 	out.plan.Precision, out.plan.Scale, out.returns = precision, scale, kind
 	return out, true
+}
+
+// A date promotes to midnight. Projecting a timestamp keeps the calendar
+// date it was written with, even when the corresponding UTC day differs.
+func temporalCastLiteral(value *queryplan.Expr, target string) (domain.Expr, bool) {
+	literal := domain.Expr{Kind: domain.ExprLiteral, Type: target, Value: value.Value}
+	switch target {
+	case datasource.TypeDate, datasource.TypeDateTime, datasource.TypeTime:
+	default:
+		return domain.Expr{}, false
+	}
+	if value.Op == queryplan.Literal && value.Type == datasource.TypeText {
+		literal.Value = strings.Trim(value.Value, " ")
+		return literal, true
+	}
+	if value.Op != queryplan.TemporalLiteral {
+		return domain.Expr{}, false
+	}
+	switch {
+	case value.Type == target, value.Type == datasource.TypeInstant && target == datasource.TypeDateTime:
+		return literal, true
+	case value.Type == datasource.TypeDate && target == datasource.TypeDateTime:
+		literal.Value += " 00:00:00"
+	case (value.Type == datasource.TypeDateTime || value.Type == datasource.TypeInstant) && target == datasource.TypeDate:
+		literal.Value = value.Value[:len(time.DateOnly)]
+	case value.Type == datasource.TypeDateTime && target == datasource.TypeTime:
+		literal.Value = value.Value[len(time.DateOnly)+1:]
+	default:
+		return domain.Expr{}, false
+	}
+	return literal, true
 }
 
 func (r *resolver) analyzeArgExtremum(e domain.Expr, fn, path string, inside bool) (expression, bool) {

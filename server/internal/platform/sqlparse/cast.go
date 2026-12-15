@@ -33,7 +33,7 @@ func (p *parser) cast() (Expr, error) {
 		kind = "decimal"
 	case "double", "float":
 		kind = "number"
-	case "boolean", "date":
+	case "boolean", "date", "time":
 	default:
 		return Expr{}, p.failAt(target.at, "%q is not a platform CAST target", target.text)
 	}

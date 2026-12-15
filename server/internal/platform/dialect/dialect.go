@@ -151,8 +151,34 @@ func binaryStringLiteral(dataType, value string) (string, bool) {
 	return encodedLiteral(dataType, value, "unhex")
 }
 
+// Preserve the instant in databases with a zoned type and use the session
+// clock for local types.
+func (d Dialect) instantLiteral(value string) (string, bool) {
+	at, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil {
+		return "", false
+	}
+	utc := at.UTC().Format(time.DateTime + ".999999999")
+	switch d.Name {
+	case "postgresql":
+		return "CAST(" + quote(utc+"+00:00") + " AS TIMESTAMPTZ)", true
+	case "mysql":
+		return "CAST(" + quote(utc+"+00:00") + " AS DATETIME(6))", true
+	case "starrocks":
+		return "convert_tz(" + quote(utc) + ", 'UTC', @@session.time_zone)", true
+	case "clickhouse":
+		return "toDateTime64(" + quote(utc) + ", 9, 'UTC')", true
+	}
+	return "", false
+}
+
 // TemporalLiteral gives a validated date, time or datetime literal its SQL type.
 func (d Dialect) TemporalLiteral(kind, value string) string {
+	// These engines use text for time-of-day columns in local relations.
+	// StarRocks casts fractional TIME strings to NULL.
+	if kind == datasource.TypeTime && (d.Name == "starrocks" || d.Name == "clickhouse") {
+		return value
+	}
 	switch d.Name {
 	case "clickhouse":
 		if kind == datasource.TypeDate {
@@ -161,8 +187,11 @@ func (d Dialect) TemporalLiteral(kind, value string) string {
 		if kind == datasource.TypeDateTime {
 			return "toDateTime64(" + value + ", 6)"
 		}
-		return value // Older ClickHouse versions have no standalone time-of-day type.
+		return value
 	case "mysql", "starrocks":
+		if d.Name == "mysql" && strings.Contains(value, ".") && (kind == datasource.TypeDateTime || kind == datasource.TypeTime) {
+			return "CAST(" + value + " AS " + strings.ToUpper(kind) + "(6))"
+		}
 		return "CAST(" + value + " AS " + strings.ToUpper(kind) + ")"
 	default:
 		if kind == datasource.TypeDateTime {

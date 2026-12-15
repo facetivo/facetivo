@@ -32,7 +32,9 @@ const (
 	sourceDataset        = "dataset"
 	answerCacheLimit     = 256 * 1024
 	queryCompilerVersion = "lineage-v6-bound-plan"
-	answerSemantics      = "olap-calculation-v1"
+	// Older answers can reflect a discarded time zone or fractional second.
+	// Version cached results independently of the bindings used by queued SQL.
+	answerSemantics = "olap-calculation-v2"
 )
 
 type askedQuestion struct {

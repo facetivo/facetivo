@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
+	"github.com/facetivo/facetivo/server/internal/platform/datasource"
 	"github.com/facetivo/facetivo/server/internal/platform/queryplan"
 )
 
@@ -120,6 +121,9 @@ func (l *lowerer) write(node *queryplan.Expr) (string, bool) {
 	case queryplan.Literal, queryplan.TemporalLiteral:
 		if node.Type == domain.TypeNull {
 			return "NULL", true
+		}
+		if node.Op == queryplan.TemporalLiteral && node.Type == datasource.TypeInstant {
+			return d.instantLiteral(node.Value)
 		}
 		sql, ok := d.Literal(node.Type, node.Value)
 		if ok && node.Op == queryplan.TemporalLiteral {

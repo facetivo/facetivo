@@ -8,6 +8,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/business/data/compiler"
 	"github.com/facetivo/facetivo/server/internal/business/data/queryscope"
 	"github.com/facetivo/facetivo/server/internal/platform/queryplan"
+	"github.com/facetivo/facetivo/server/internal/platform/sqlparse"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
@@ -207,5 +208,90 @@ func TestFrameExecutesBoundAliasesAndRewrittenTimeFilters(t *testing.T) {
 	names, rows, err := answerFrameQuestion(dataset, q)
 	if err != nil || len(names) != 1 || names[0] != "day" || len(rows) != 1 || rows[0][0] != "20261202" {
 		t.Fatalf("bound local result = %v %v %v", names, rows, err)
+	}
+}
+
+func TestLocalTimeRangeUsesTheSameBoundariesForLiteralsAndCasts(t *testing.T) {
+	dataset := &domain.Dataset{
+		Slug: "events", Kind: domain.DatasetTable,
+		Columns: []domain.DatasetColumn{{
+			Name: "part", DataType: datasource.TypeText, Dimension: true, Filterable: true, Temporal: true,
+			Format: []byte(`{"kind":"layout","layout":"2006010215","tz":"Asia/Shanghai"}`),
+		}},
+		Rows: [][]any{{"2026063023"}, {"2026070100"}, {"2026070101"}, {nil}},
+	}
+	for _, predicate := range []string{
+		"part >= DATE '2026-07-01' AND part < TIMESTAMP '2026-06-30 17:00:00+00:00'",
+		"part >= CAST('2026-07-01' AS DATE) AND part < CAST('2026-07-01 01:00:00' AS TIMESTAMP)",
+	} {
+		ast, err := sqlparse.Parse("SELECT part FROM events WHERE " + predicate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q, err := sqlparse.ToQuestion(ast, map[string]*domain.Dataset{dataset.Slug: dataset})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, rows, err := answerFrameQuestion(dataset, *q)
+		if err != nil || len(rows) != 1 || rows[0][0] != "2026070100" {
+			t.Fatalf("%s: got %v, %v", predicate, rows, err)
+		}
+	}
+}
+
+func TestLocalTemporalComparisonsKeepOffsetsAndPrecision(t *testing.T) {
+	dataset := &domain.Dataset{
+		Slug: "events", Kind: domain.DatasetTable,
+		Columns: []domain.DatasetColumn{
+			{Name: "recorded", DataType: datasource.TypeInstant, Dimension: true, Filterable: true, Temporal: true},
+			{Name: "clock", DataType: datasource.TypeTime, Dimension: true, Filterable: true, Temporal: true},
+			{Name: "label", DataType: datasource.TypeText, Dimension: true, Filterable: true},
+		},
+		Rows: [][]any{
+			{"2026-06-30T16:00:00.001Z", "00:00:00.001", "b"},
+			{"2026-07-01T00:00:00+08:00", "00:00:00.000", "a"},
+			{nil, nil, "c"},
+		},
+	}
+	// Structured panel filters can carry a connection-local timestamp.
+	condition := domain.Expr{Kind: domain.ExprBinary, Op: domain.OpEq, Args: []domain.Expr{
+		frameColumnRef("recorded"),
+		{Kind: domain.ExprLiteral, Type: datasource.TypeInstant, Value: "2026-06-30 16:00:00"},
+	}}
+	_, matches, err := answerFrameQuestion(dataset, domain.Question{
+		From: domain.Source{Dataset: dataset.Slug}, Where: []domain.Expr{condition},
+		Select: []domain.Select{{Expr: frameColumnRef("label"), Key: "label"}},
+	})
+	if err != nil || len(matches) != 1 || matches[0][0] != "a" {
+		t.Fatalf("panel timestamp: got %v, %v", matches, err)
+	}
+	for _, c := range []struct {
+		predicate, want string
+	}{
+		{"recorded = TIMESTAMP '2026-06-30 16:00:00+00:00'", "a"},
+		{"recorded IN (CAST('2026-06-30 16:00:00+00:00' AS TIMESTAMP))", "a"},
+		{"recorded > TIMESTAMP '2026-07-01 00:00:00+08:00'", "b"},
+		{"clock = CAST(TIMESTAMP '2026-07-01 00:00:00' AS TIME)", "a"},
+		{"TIME '00:00:00.000' = TIME '00:00:00'", "abc"},
+		{"TIMESTAMP '2026-07-01 00:00:00.001+08:00' > TIMESTAMP '2026-06-30 16:00:00+00:00'", "abc"},
+		{"TIMESTAMP '2026-07-01 00:00:00' = TIMESTAMP '2026-07-01 00:00:00.000'", "abc"},
+		{"'00:00:00.000' = '00:00:00'", ""},
+	} {
+		ast, err := sqlparse.Parse("SELECT label, recorded FROM events WHERE " + c.predicate + " ORDER BY recorded NULLS LAST")
+		if err != nil {
+			t.Fatal(err)
+		}
+		q, err := sqlparse.ToQuestion(ast, map[string]*domain.Dataset{dataset.Slug: dataset})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, rows, err := answerFrameQuestion(dataset, *q)
+		var got string
+		for _, row := range rows {
+			got += row[0].(string)
+		}
+		if err != nil || got != c.want {
+			t.Fatalf("%s: got %v, %v, want %q", c.predicate, rows, err, c.want)
+		}
 	}
 }

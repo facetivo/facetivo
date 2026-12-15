@@ -33,21 +33,19 @@ func sortableMoment(moment queryplan.Moment) bool {
 	return layout == "" || (strings.HasPrefix(layout, ".") && len(layout) <= 10 && strings.Trim(layout[1:], "0") == "")
 }
 
-// bindTimeBoundary converts a comparison literal before shard routing reads the predicate.
-func bindTimeBoundary(literal domain.Expr, value *expression, column expression) error {
-	if literal.Kind != domain.ExprLiteral {
-		return nil
-	}
+// bindTimeBoundary converts a constant before shard routing reads the predicate.
+func bindTimeBoundary(value *expression, column expression) error {
 	at := column.moment
 	if at.DataType == "" {
 		at.DataType = column.returns
 	}
-	_, typedTime := queryplan.TemporalLiteralLayout(literal.Type, literal.Value)
-	storedNumber := literal.Type == datasource.TypeText && at.DataType == datasource.TypeNumber && at.Layout != ""
-	if !typedTime && !storedNumber {
+	storedNumber := value.plan.Op == queryplan.Literal && value.returns == datasource.TypeText &&
+		at.DataType == datasource.TypeNumber && at.Layout != ""
+	if value.plan.Op != queryplan.TemporalLiteral && !storedNumber {
 		return nil
 	}
-	if at.Layout == "" && at.EpochUnit == "" && at.DataType != datasource.TypeText {
+	wall := at.DataType == datasource.TypeDateTime && at.Zone != "" && value.returns == datasource.TypeInstant
+	if !wall && at.Layout == "" && at.EpochUnit == "" && at.DataType != datasource.TypeText {
 		return nil
 	}
 	if at.Zone == "" && column.field != nil {

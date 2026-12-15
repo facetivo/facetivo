@@ -288,6 +288,19 @@ constant using the column's layout or epoch unit. An integer partition stored as
 compares directly to `20261115`. The predicate leaves the column bare so the engine can prune
 partitions or use its index.
 
+For a full calendar month, include the first day and exclude the start of the next month.
+
+```sql
+SELECT COUNT(*) AS n
+FROM events
+WHERE partition_time >= DATE '2026-07-01'
+  AND partition_time < DATE '2026-08-01'
+```
+
+`CAST('2026-07-01' AS DATE)` supplies the same boundary. A bare `'2026-07-01'` is text and
+cannot be compared directly to a numeric epoch. For an epoch column declared in
+`Asia/Shanghai`, the start above also equals `TIMESTAMP '2026-06-30 16:00:00+00:00'`.
+
 Range predicates require the stored representation to sort chronologically. Layouts such as
 `2006-01-02`, `20060102` and `2006-01` meet that requirement. A layout like `02/01/2006` can still be
 published and used for equality with an exact boundary. Dataset SQL refuses range predicates on it.
