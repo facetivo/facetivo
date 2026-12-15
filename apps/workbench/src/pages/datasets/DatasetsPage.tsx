@@ -14,7 +14,7 @@ import { DirectoryToolbar } from '../../components/ResourceDirectory'
 import { useSpace } from '../../state/space'
 import { workspaceRouteID } from '../../routing/workspaceUrl'
 import { DatasetDomainPicker } from '@console/components/dataset/domains/DatasetDomainPicker'
-import { datasetFieldNodes, fieldDescription, fieldDisplayName, type DatasetFieldNode } from '@console/components/dataset/fields/fieldMetadata'
+import { datasetFieldNodes, measureMatches, fieldDisplayName, type DatasetFieldNode } from '@console/components/dataset/fields/fieldMetadata'
 import { DatasetFieldReference, FieldPathCopy } from '@console/components/dataset/fields/DatasetFieldReference'
 import { DatasetFieldDrawer, DatasetFieldEmpty, DatasetFieldEntry, DatasetFieldTree } from '@console/components/dataset/fields/DatasetFieldTree'
 import { DatasetDefinitions } from './DatasetDefinitions'
@@ -239,10 +239,7 @@ function DatasetInspector({ dataset, domainName }: { dataset: WorkbenchDataset; 
   const [selection, setSelection] = useState<{ node?: DatasetFieldNode; measure?: DatasetMeasure }>()
   const nodes = datasetFieldNodes(dataset.columns)
   const term = filter.trim().toLocaleLowerCase(locale)
-  const matches = (measure: DatasetMeasure) =>
-    [measure.name, fieldDisplayName(measure, dataset.defaultLocale, locale), fieldDescription(measure.description, dataset.defaultLocale, locale), measure.expression]
-      .some(value => value.toLocaleLowerCase(locale).includes(term))
-  const measures = dataset.measures.filter(matches)
+  const measures = dataset.measures.filter((item) => measureMatches(item, term, locale))
   const bound = (value: number | null | undefined) => value ? `${value} s` : t('datasets.defaultBound')
   const panes: { value: typeof pane; label: string }[] = [
     { value: 'columns', label: t('datasets.tabColumns') },

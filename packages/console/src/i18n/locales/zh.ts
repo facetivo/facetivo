@@ -2315,6 +2315,7 @@ export const zh: Record<MessageKey, string> = {
   'datasets.columnName': '列',
   'datasets.columnType': '类型',
   'datasets.columnRole': '用途',
+  'datasets.searchMeasures': '搜索指标、表达式或标签…',
   'datasets.measureName': '指标',
   'datasets.measureExpression': '表达式',
   'datasets.dataDefinitions': '数据口径',

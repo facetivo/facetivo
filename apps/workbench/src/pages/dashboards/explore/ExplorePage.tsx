@@ -35,7 +35,7 @@ import {
   PlusIcon,
 } from '@console/components/icons'
 import type { DashboardPanel, DatasetDefinitionMetadata, DatasetShape, DatasetMeasure, PanelFilter } from '@console/types'
-import { fieldDescription, fieldDisplayName, fieldTooltip, fieldUsageLabels, measureFromShape, type DatasetFieldNode } from '@console/components/dataset/fields/fieldMetadata'
+import { fieldDisplayName, fieldTooltip, fieldUsageLabels, measureFromShape, measureMatches, type DatasetFieldNode } from '@console/components/dataset/fields/fieldMetadata'
 import { DatasetFieldDrawer, DatasetFieldTree, fieldNodeMatches } from '@console/components/dataset/fields/DatasetFieldTree'
 import ChartCard from '../../../chart-spec/render/ChartCard'
 import { fieldLabelsOf, outputLabel, pickText, structuredChartTitle, type Localized } from '../../../chart-spec/model/text'
@@ -952,8 +952,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
   const columnsFor = (role: ColumnRole) => fieldsForRole(catalog, role, (field) => field.key ? matches(field.key.value, field.path)
     : fieldNodeMatches(field.node, needle, localeOfFields, locale, t))
   const columnGroups = { dimension: columnsFor('dimension'), aggregatable: columnsFor('aggregatable'), filterable: columnsFor('filterable') }
-  const matchingMeasures = measures.filter((one) =>
-    matches(one.name, label(one), fieldDescription(one.descriptions ?? one.description, localeOfFields, locale)))
+  const matchingMeasures = measures.filter((one) => measureMatches(measureFromShape(one), needleLower, locale))
   const matchingDefinitions = dataDefinitions.filter((one) => matches(one.name, label(one), one.description, one.expression))
   const fieldSections: { kind: FieldGroup; label: MessageKey; hasFields: boolean }[] = [
     { kind: 'dimension', label: fieldUsageLabels.dimension, hasFields: columnGroups.dimension.length > 0 },

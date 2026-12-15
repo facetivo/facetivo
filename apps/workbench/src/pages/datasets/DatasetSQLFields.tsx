@@ -3,7 +3,7 @@ import { Button, IconButton, InfoTip } from '@console/components/ui'
 import { PlusIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import type { DatasetDefinitionMetadata, DatasetMeasure, DatasetShape } from '@console/types'
-import { allFieldNodes, columnFromShape, datasetFieldNodes, definitionKindLabel, definitionReference, fieldDescription, fieldDisplayName, measureFromShape, type DatasetFieldNode } from '@console/components/dataset/fields/fieldMetadata'
+import { allFieldNodes, columnFromShape, datasetFieldNodes, definitionKindLabel, definitionReference, fieldDisplayName, measureFromShape, measureMatches, type DatasetFieldNode } from '@console/components/dataset/fields/fieldMetadata'
 import { DatasetFieldDrawer, DatasetFieldTree, DatasetFieldEntry, fieldNodeMatches } from '@console/components/dataset/fields/DatasetFieldTree'
 import { FieldCatalogFilter, acceptsCatalogColumn, type FieldCatalogKind } from '@console/components/dataset/fields/FieldCatalogFilter'
 import './dataset-sql-fields.css'
@@ -21,7 +21,7 @@ export function DatasetSQLFields({ dataset, insertName }: {
   const term = search.trim().toLocaleLowerCase(locale)
   const matches = (...values: string[]) => values.some(value => value.toLocaleLowerCase(locale).includes(term))
   const measures = filter === 'all' || filter === 'measure' ? dataset.measures.map(measureFromShape).filter(measure =>
-    matches(measure.name, fieldDisplayName(measure, dataset.defaultLocale, locale), fieldDescription(measure.description, dataset.defaultLocale, locale))) : []
+    measureMatches(measure, term, locale)) : []
   const definitions = filter === 'all' || filter === 'definition'
     ? (dataset.dataDefinitions ?? []).filter(definition => matches(definitionReference(definition), definition.description, ...Object.values(definition.labels ?? {}))) : []
   const showsColumns = allFieldNodes(nodes).some(node => acceptsColumn(node) && fieldNodeMatches(node, search, dataset.defaultLocale, locale, t))

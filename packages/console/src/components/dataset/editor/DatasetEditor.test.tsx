@@ -149,6 +149,34 @@ describe('dataset editing permissions and saving', () => {
     }, expect.any(AbortSignal))
   })
 
+  it('finds measures by translations, tags and formulas while editing the original row', async () => {
+    const user = userEvent.setup()
+    const model = { ...dataset, measures: [
+      dataset.measures[0],
+      { name: 'units', expression: 'COUNT(*)', position: 1, description: { en: 'Accepted orders' },
+        labels: { en: 'Units sold', zh: '销量' }, tags: ['Retail'] },
+    ] }
+    mocks.api.dataset.mockResolvedValue({ dataset: model })
+    mount({ dataset: model })
+    await waitFor(() => expect(screen.getByLabelText('datasets.name')).toHaveValue('Original'))
+    await user.click(screen.getByRole('tab', { name: /datasets.tabMeasures/ }))
+    const search = screen.getByLabelText('datasets.searchMeasures')
+    for (const term of ['销量', 'retail', 'Accepted', 'count(']) {
+      fireEvent.change(search, { target: { value: term } })
+      expect(screen.getByText('Units sold')).toBeVisible()
+      expect(screen.queryByDisplayValue('revenue')).toBeNull()
+    }
+    await user.click(screen.getByRole('button', { name: 'datasets.measureProperties' }))
+    const drawer = within(screen.getByRole('dialog', { name: 'datasets.measureProperties' }))
+    expect(drawer.getByLabelText('datasets.measureExpression')).toHaveValue('COUNT(*)')
+    await user.click(drawer.getByRole('button', { name: 'common.close' }))
+    await user.click(screen.getByRole('button', { name: 'datasets.remove' }))
+    expect(screen.getByText('common.nothingMatches')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'datasets.addMeasure' }))
+    expect(search).toHaveValue('')
+    expect(screen.getByDisplayValue('revenue')).toBeVisible()
+  })
+
   it('prepares a bilingual percentile measure from the current schema and only writes it on save', async () => {
     const user = userEvent.setup()
     const source = { id: 'warehouse', slug: 'warehouse', name: 'Warehouse', engine: 'postgresql' } as DataSource

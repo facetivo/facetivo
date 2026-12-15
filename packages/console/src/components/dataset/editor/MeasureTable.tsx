@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { EyeIcon, PencilIcon, PlusIcon, TrashIcon } from '@console/components/icons'
 import { Drawer, Field, IconButton, InfoTip, Input, cn } from '@console/components/ui'
 import { CodeField } from '@console/components/editor/CodeField'
@@ -5,6 +6,7 @@ import { useI18n } from '@console/i18n'
 import type { Locale } from '@console/i18n/locales'
 import type { DatasetMeasure } from '@console/types'
 import { expressionProblem, nameProblem } from '../../../lib/validation'
+import { fieldDescription, fieldDisplayName, measureMatches } from '../fields/fieldMetadata'
 import { DatasetFieldContent } from './DatasetFieldContent'
 import './column-table.css'
 
@@ -29,11 +31,21 @@ export function MeasureTable({
   onAdd: () => void
   onRemove: (index: number) => void
 }) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
+  const [search, setSearch] = useState('')
+  // Keep the focused row available if editing its name stops matching the search.
+  const [focused, setFocused] = useState<number>()
+  const visible = measures.map((item, index) => ({ item, index })).filter(({ item, index }) =>
+    index === focused || index === expanded || measureMatches(item, search, locale))
   const measure = expanded === null ? undefined : measures[expanded]
   const measureIssue = measure?.expression.trim() ? expressionProblem(measure.expression) : ''
 
-  return (
+  return <>
+    {measures.length ? <div className="dataset-toolbar">
+      <Input className="column-search" aria-label={t('datasets.searchMeasures')} placeholder={t('datasets.searchMeasures')}
+        value={search} onChange={(event) => { setSearch(event.target.value); setFocused(undefined) }} />
+      <span className="field-hint" role="status">{visible.length} / {measures.length}</span>
+    </div> : null}
     <div className="table-card dataset-grid">
       <div className="table-scroll">
         <table className="table table-columns table-measures">
@@ -45,15 +57,17 @@ export function MeasureTable({
             </tr>
           </thead>
           <tbody>
-            {measures.length === 0 ? (
+            {visible.length === 0 ? (
               <tr>
                 <td colSpan={3} className="table-empty">
-                  {t('datasets.measuresEmpty')}
+                  {t(measures.length ? 'common.nothingMatches' : 'datasets.measuresEmpty')}
                 </td>
               </tr>
             ) : null}
 
-            {measures.map((measure, index) => {
+            {visible.map(({ item: measure, index }) => {
+              const display = fieldDisplayName(measure, defaultLocale, locale)
+              const description = fieldDescription(measure.description, defaultLocale, locale)
               // A problem is only shown once there is something to be wrong about: a row somebody
               // just added is empty on purpose, and marking it red would be scolding them for
               // starting. Format problems appear as they are typed.
@@ -63,11 +77,13 @@ export function MeasureTable({
               const expressionIssue = measure.expression.trim() ? expressionProblem(measure.expression) : ''
               return <tr key={index} data-open={expanded === index}>
                 <td>
+                  {display && display !== measure.name ? <span className="measure-label" title={description || display}>{display}</span> : null}
                   <div className="cell-row">
                     <input disabled={disabled}
                       className={cn('cell-input', nameIssue && 'cell-input-invalid')}
                       autoFocus={!measure.name && index === measures.length - 1}
-                      value={measure.name}
+                      value={measure.name} aria-label={t('datasets.measureName')}
+                      onFocus={() => setFocused(index)} onBlur={() => setFocused(undefined)}
                       placeholder="revenue"
                       title={nameIssue ? t(nameIssue) : measure.name}
                       onChange={(event) => onChange(index, { name: event.target.value })}
@@ -95,7 +111,7 @@ export function MeasureTable({
             })}
             <tr>
               <td colSpan={3} className="table-add-cell">
-                <button type="button" className="table-add" onClick={onAdd} disabled={disabled}>
+                <button type="button" className="table-add" onClick={() => { setSearch(''); onAdd() }} disabled={disabled}>
                   <PlusIcon size={13} />
                   {t('datasets.addMeasure')}
                 </button>
@@ -146,5 +162,5 @@ export function MeasureTable({
         </div>
       </Drawer> : null}
     </div>
-  )
+  </>
 }

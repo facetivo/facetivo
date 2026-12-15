@@ -145,6 +145,15 @@ export function columnFromShape(shape: DatasetColumnShape): DatasetColumn {
   }
 }
 
+/** Search the metadata available in this view, including alternate display languages. */
+export function measureMatches(measure: DatasetMeasure, search: string, locale: string) {
+  const term = search.trim().toLocaleLowerCase(locale)
+  if (!term) return true
+  return [measure.name, measure.expression, ...Object.values(measure.labels ?? {}),
+    ...Object.values(measure.description ?? {}), ...(measure.tags ?? [])]
+    .some((value) => value?.toLocaleLowerCase(locale).includes(term))
+}
+
 export function measureFromShape(shape: DatasetMeasureShape): DatasetMeasure {
   return { name: shape.name, expression: shape.expression ?? '', labels: shape.labels, tags: shape.tags, position: 0,
     description: shape.descriptions ?? (shape.description ? { '': shape.description } : {}) }

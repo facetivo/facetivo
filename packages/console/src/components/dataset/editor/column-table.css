@@ -10,6 +10,16 @@
   min-width: 0;
 }
 
+.table-measures .measure-label {
+  display: block;
+  padding: 0.25rem 0.5rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--cui-color-text-default);
+  font-weight: 500;
+}
+
 .column-browser {
   height: min(58vh, 38rem);
   min-height: 18rem;

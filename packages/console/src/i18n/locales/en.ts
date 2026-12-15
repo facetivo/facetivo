@@ -2338,6 +2338,7 @@ export const en = {
   'datasets.columnName': 'Column',
   'datasets.columnType': 'Type',
   'datasets.columnRole': 'Role',
+  'datasets.searchMeasures': 'Find a measure, expression or tag…',
   'datasets.measureName': 'Measure',
   'datasets.measureExpression': 'Expression',
   'datasets.dataDefinitions': 'Data definitions',
