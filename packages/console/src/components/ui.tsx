@@ -358,9 +358,14 @@ function comboboxPosition(box: DOMRect) {
   const width = Math.min(Math.max(box.width, 180), window.innerWidth - 16)
   const left = Math.max(8, Math.min(box.left, window.innerWidth - width - 8))
   const below = window.innerHeight - box.bottom
-  return below < 220 && box.top > below
-    ? { left, width, bottom: below + 4 }
-    : { left, width, top: box.bottom + 4 }
+  const above = below < 220 && box.top > below
+  const available = (above ? box.top : below) - 12
+  return {
+    left, width,
+    top: above ? undefined : box.bottom + 4,
+    bottom: above ? window.innerHeight - box.top + 4 : undefined,
+    maxHeight: `min(18rem, ${Math.max(0, available)}px)`,
+  }
 }
 
 // A list long enough to scroll is a list nobody finds a name in by scrolling. This is the select for
@@ -386,9 +391,7 @@ export function Combobox({
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [cursor, setCursor] = useState(0)
-  const [at, setAt] = useState<{ left: number; width: number; top?: number; bottom?: number }>(
-    { left: 0, width: 0, top: 0 },
-  )
+  const [at, setAt] = useState<CSSProperties>({})
   const listId = useId()
   const buttonRef = useRef<HTMLButtonElement>(null)
   // Whichever control is on screen is what the panel hangs from.
@@ -440,7 +443,7 @@ export function Combobox({
     // better than a list floating over what it no longer belongs to. The list's own scrolling is
     // not that: it is the one place inside the panel where things move.
     const onMove = (event: Event) => {
-      if (panelRef.current?.contains(event.target as Node)) return
+      if (event.target instanceof Node && panelRef.current?.contains(event.target)) return
       if (event.type === 'scroll' && control && anchor) {
         const next = control.getBoundingClientRect()
         // A queued scroll event may arrive after the picker was already positioned.
@@ -564,13 +567,7 @@ export function Combobox({
             <div
               ref={panelRef}
               className="combo-panel"
-              style={{
-                left: at.left,
-                top: at.top,
-                bottom: at.bottom,
-                width: at.width,
-                maxHeight: at.bottom === undefined ? undefined : at.bottom - 12,
-              }}
+              style={at}
             >
               {editable ? null : <input
                 ref={inputRef}
@@ -882,10 +879,8 @@ interface OverlayProps {
   wide?: boolean
 }
 
-// Dialog widths are a scale rather than a number per dialog: what a dialog says it is, not what
-// it measured. `sm` is a confirmation, `md` a form, `lg` something you read a while, `xl`
-// something you scan across. The height it may grow to comes with the size (see `.modal` in
-// styles.css); a dialog that needs more than `xl` is a different surface, not a bigger dialog.
+// Sizes describe usable content: confirmations, forms, long-form reading and
+// wide editors. The frame adds its own insets and fits the viewport grid.
 export type ModalSize = 'sm' | 'md' | 'lg' | 'xl'
 
 export type DrawerSize = 'md' | 'lg'

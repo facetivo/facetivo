@@ -1362,12 +1362,12 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
         footer={<><Button disabled={reloading} onClick={() => setReloadOpen(false)}>{t('dashboards.keepEditing')}</Button><Button variant="danger" loading={reloading} onClick={() => void reload()}>{t('common.retry')}</Button></>}>
         <p>{draft?.name}</p>{saveProblem ? <p className="field-error" role="alert">{saveProblem}</p> : null}
       </Modal>
-      <Modal open={blocker.state === 'blocked'} onClose={() => blocker.state === 'blocked' && blocker.reset()}
+      <Modal open={blocker.state === 'blocked'} size="sm" onClose={() => blocker.state === 'blocked' && blocker.reset()}
         title={t('dashboards.unsavedTitle')} description={t('dashboards.unsavedHint')}
         footer={<>
           <Button onClick={() => blocker.state === 'blocked' && blocker.reset()}>{t('dashboards.keepEditing')}</Button>
           <Button variant="primary" onClick={() => blocker.state === 'blocked' && blocker.proceed()}>{t('dashboards.leaveDraft')}</Button>
-        </>}><span /></Modal>
+        </>} />
       <Modal
         open={sectionDeleting !== null}
         onClose={() => setSectionDeleting(null)}
@@ -1414,7 +1414,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
             {datasetsQuery.isPending ? <Spinner /> : datasetsQuery.isError ? <>
               <p className="field-error" role="alert">{datasetsQuery.error.message}</p>
               <Button size="sm" onClick={() => void datasetsQuery.refetch()}>{t('common.retry')}</Button>
-            </> : <Combobox aria-label={t('dashboards.dataset')} value={sectionDataset} onChange={(value) => { setSectionDataset(value); setSectionConditions([]); setSectionPanelIds([]) }}
+            </> : <Combobox className="wb-dataset-picker" aria-label={t('dashboards.dataset')} value={sectionDataset} onChange={(value) => { setSectionDataset(value); setSectionConditions([]); setSectionPanelIds([]) }}
               placeholder={t('dashboards.dataset')} options={(datasetsQuery.data ?? []).map((one) => ({
                 value: one.slug, label: one.name, keywords: one.slug,
               }))} />}

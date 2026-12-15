@@ -238,10 +238,10 @@ function PrometheusExploreEditor({ dashboard, draftVersion, editing, target }: {
       <Button size="sm" loading={connections.isFetching} onClick={() => void connections.refetch()}>{t('common.retry')}</Button>
     </div> : connections.isSuccess && !sources.length
       ? <p className="wb-dashboard-inline-status" role="status">{t('prometheus.noConnections')}</p> : null}
-    <Modal open={navigation.blocker.state === 'blocked'} onClose={navigation.cancel}
+    <Modal open={navigation.blocker.state === 'blocked'} size="sm" onClose={navigation.cancel}
       title={t('dashboards.unsavedTitle')} description={t('dashboards.unsavedHint')}
       footer={<><Button onClick={navigation.cancel}>{t('dashboards.keepEditing')}</Button>
-        <Button variant="primary" onClick={navigation.discard}>{t('dashboards.leaveDraft')}</Button></>}><span /></Modal>
+        <Button variant="primary" onClick={navigation.discard}>{t('dashboards.leaveDraft')}</Button></>} />
     {compact ? <div className="wb-prometheus-compact-tabs"><Tabs id={compactTabsId} value={compactTab} onChange={setCompactTab}
       label={t('prometheus.editPanel')} items={[
         { value: 'metrics', label: t('prometheus.metrics') }, { value: 'preview', label: t('prometheus.preview') },

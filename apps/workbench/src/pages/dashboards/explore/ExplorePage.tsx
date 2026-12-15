@@ -1417,12 +1417,12 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
           {compact ? null : source}</div>
       </PageHead>
       {problem ? <p className="field-error" role="alert">{problem}</p> : null}
-      <Modal open={navigation.blocker.state === 'blocked'} onClose={navigation.cancel}
+      <Modal open={navigation.blocker.state === 'blocked'} size="sm" onClose={navigation.cancel}
         title={t('dashboards.unsavedTitle')} description={t('dashboards.unsavedHint')}
         footer={<>
           <Button onClick={navigation.cancel}>{t('dashboards.keepEditing')}</Button>
           <Button variant="primary" onClick={navigation.discard}>{t('dashboards.leaveDraft')}</Button>
-        </>}><span /></Modal>
+        </>} />
       {compact ? <div className="wb-explore-toolbar">{source}</div> : null}
       {shapeQuery.isError ? <div className="wb-dashboard-inline-status" role="alert">
         <span>{shapeQuery.error.message}</span>
@@ -2037,7 +2037,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
         </div> : null}
       </Modal> : null}
 
-      <Modal open={sourceOpen && !section} onClose={cancelSource} size="sm"
+      <Modal open={sourceOpen && !section} onClose={cancelSource} size="md"
         title={t('dashboards.dataset')} description={form.dataset ? t('dashboards.sourceHint') : undefined}
         footer={<>
           <Button onClick={cancelSource}>{t('common.cancel')}</Button>
@@ -2047,7 +2047,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
           {datasetsQuery.isPending ? <Spinner /> : datasetsQuery.isError ? <>
             <p className="field-error" role="alert">{datasetsQuery.error.message}</p>
             <Button size="sm" onClick={() => void datasetsQuery.refetch()}>{t('common.retry')}</Button>
-          </> : <Combobox aria-label={t('dashboards.dataset')} value={sourceDraft}
+          </> : <Combobox className="wb-dataset-picker" aria-label={t('dashboards.dataset')} value={sourceDraft}
             onChange={setSourceDraft} placeholder={t('dashboards.dataset')}
             options={datasets.map((one) => ({ value: one.slug, label: one.name, keywords: one.slug }))} />}
         </div>

@@ -14,6 +14,18 @@
   font-size: 0.875rem;
 }
 
+/* Dataset names often differ only in the suffix. Keep it visible after selection. */
+.wb-dataset-picker .combo-btn {
+  min-height: var(--wb-control-height);
+  height: auto;
+  padding-block: 0.25rem;
+}
+
+.wb-dataset-picker .combo-value {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* The viewport sets the column pitch. Each pane owns the remaining space,
    including when it is resized independently of the viewport. */
 .wb-page-host :is(.wb-main, .wb-view, .wb-pane-inner),

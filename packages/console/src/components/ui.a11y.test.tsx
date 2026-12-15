@@ -402,6 +402,29 @@ describe('shared Field and associated controls', () => {
     fireEvent.scroll(scroller)
     expect(screen.queryByRole('listbox')).toBeNull()
   })
+
+  it.each([
+    { below: 240, edge: 'top' },
+    { below: 136, edge: 'bottom' },
+  ] as const)('keeps the dataset list clear of the field when anchored by its $edge', async ({ below, edge }) => {
+    const user = userEvent.setup()
+    render(<Modal open title="Data panel" onClose={() => {}}>
+      <Combobox value="" onChange={() => {}} options={[{ value: 'orders', label: 'Orders' }]} aria-label="Dataset" />
+    </Modal>)
+    const trigger = screen.getByRole('combobox', { name: 'Dataset' })
+    const field = new DOMRect(20, window.innerHeight - below - 32, 336, 32)
+    vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue(field)
+    await user.click(trigger)
+    const panel = screen.getByRole('listbox').parentElement!
+    const space = edge === 'top' ? below : field.top
+    const offset = parseFloat(panel.style[edge])
+    expect(edge === 'top' ? offset - field.bottom : field.top - (window.innerHeight - offset)).toBe(4)
+    expect(panel.style.maxHeight).toBe(`min(18rem, ${space - 12}px)`)
+    fireEvent.resize(window)
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(trigger).toHaveFocus()
+    expect(screen.getByRole('dialog')).toBeVisible()
+  })
 })
 
 describe('responsive style regressions', () => {

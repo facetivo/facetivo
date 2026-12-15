@@ -546,6 +546,27 @@ try {
       && await page.locator('.wb-dashboard-actions').getByRole('button', { name: 'Add filter', exact: true }).count() === 0)
     await checkGrid('Dashboard editor')
     await shot('dashboards-edit-desktop')
+    const name = page.locator('.wb-dashboard-name')
+    const original = await name.inputValue()
+    await name.fill('Unsaved dashboard name')
+    await page.getByRole('button', { name: 'All dashboards', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Unsaved changes', exact: true })
+    await dialog.waitFor()
+    for (const width of [1920, 1280, 1024]) {
+      await page.setViewportSize({ width, height: 1000 })
+      const layout = await dialog.evaluate(async modal => {
+        await Promise.all(modal.getAnimations().map(animation => animation.finished))
+        const header = getComputedStyle(modal.querySelector('.modal-header'))
+        const usable = modal.clientWidth - parseFloat(header.paddingLeft) - parseFloat(header.paddingRight)
+        const row = [...modal.querySelectorAll('.modal-footer button')].map(button => button.offsetTop)
+        return { usable, row, emptyHeight: modal.querySelector('.modal-body').offsetHeight }
+      })
+      check(`${width}px unsaved changes keeps the content width and both actions on one row`,
+        layout.usable >= 352 && layout.row.length === 2 && layout.row[0] === layout.row[1] && layout.emptyHeight === 0, layout)
+    }
+    await dialog.getByRole('button', { name: 'Keep editing', exact: true }).click()
+    await page.getByRole('button', { name: 'Undo', exact: true }).click()
+    check('Closing the dialog preserves the dashboard undo history', await name.inputValue() === original)
     await page.setViewportSize({ width: 768, height: 1000 })
     const arrange = page.locator('.wb-dashboard-edit-toolbar .wb-dashboard-arrange')
     await arrange.click()
