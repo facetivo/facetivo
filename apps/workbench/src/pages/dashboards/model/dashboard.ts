@@ -1064,8 +1064,11 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
   // A drawing names its axis; a table names nothing, and its rows are the selections that do not
   // aggregate. Reading only `viz.x` left a table with no rows at all, which made the editor think
   // the panel was incomplete and kept Apply disabled.
+  // A published measure is also a bare reference. In a summary table the series
+  // mark these references as values even without a grouping clause.
+  const tableMeasures = panel.viz.kind === 'table' ? new Set(panel.viz.series?.map(({ key }) => key)) : undefined
   const ungrouped = select
-    .filter((one) => dimensionFieldOf(one.expr))
+    .filter((one) => dimensionFieldOf(one.expr) && !tableMeasures?.has(one.key))
     .map((one) => one.key ?? one.expr?.name ?? '')
     .filter((one) => one !== '')
   // A number panel has no axis, so every selection in one is a measure. Anything else starts with

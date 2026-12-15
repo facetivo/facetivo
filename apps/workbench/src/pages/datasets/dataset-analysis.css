@@ -17,6 +17,27 @@
   min-width: 0;
 }
 
+.wb-analysis-measure {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.wb-analysis-measure > .field {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.wb-analysis-measure > .field + .field {
+  flex: 0 1 35%;
+}
+
+.wb-analysis-measure > .icon-btn {
+  flex: none;
+  margin-block-end: 0.125rem;
+}
+
 .wb-analysis-order {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(4.5rem, 0.65fr);

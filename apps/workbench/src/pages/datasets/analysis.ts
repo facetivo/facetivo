@@ -8,20 +8,39 @@ import { validDays } from '../dashboards/model/calendar'
 import { fieldLabelsOf, pickText, structuredChartTitle } from '../../chart-spec/model/text'
 import { buildQuestion, distinctSlotKeys, emptyForm, figure, newDefinitionMeasure } from '../dashboards/model/dashboard'
 
-export type AnalysisChoice = {
+export type AnalysisMetric = { metric: string; fn: string }
+
+export type AnalysisChoice = AnalysisMetric & {
   dimension: string
   grain: string
   weekStart?: string
   weekdays?: string[]
-  metric: string
-  fn: string
+  additional?: AnalysisMetric[]
   filter: string
   conditions?: AnalysisCondition[]
   limit: number
   order?: AnalysisOrder
 }
 
-export type AnalysisOrder = { by: 'dimension' | 'metric'; desc: boolean }
+export type AnalysisOrder = { by: 'dimension' | 'metric'; desc: boolean; metricIndex?: number }
+
+export function analysisMetrics({ metric, fn, additional = [] }: AnalysisChoice) {
+  return [{ metric, fn }, ...additional]
+}
+
+export function removeAnalysisMetric(choice: AnalysisChoice, index: number): AnalysisChoice {
+  const metrics = analysisMetrics(choice)
+  if (metrics.length < 2 || !metrics[index]) return choice
+  metrics.splice(index, 1)
+  const [primary, ...additional] = metrics
+  let { order } = choice
+  if (order?.by === 'metric') {
+    const sorted = order.metricIndex ?? 0
+    if (sorted === index) order = undefined
+    else if (sorted > index) order = { ...order, metricIndex: sorted - 1 }
+  }
+  return { ...choice, ...primary, additional, order }
+}
 
 export function defaultOrder(temporal: boolean): AnalysisOrder {
   return { by: temporal ? 'dimension' : 'metric', desc: true }
@@ -107,7 +126,7 @@ export function analysisConditions(shape: DatasetShape, fields: ReturnType<typeo
     if (fixed.some((item) => item.op === 'eq' && item.field === key)) return false
     if (!shape.shardFanout) return true
     if (choice.dimension) return Boolean(choice.grain) || !fields.dimensions.some((item) => item.value === choice.dimension && item.path === key)
-    return choice.fn !== DISTINCT_COUNT || !fields.metrics.some((item) => item.value === choice.metric && item.spec === key)
+    return Boolean(choice.additional?.length) || choice.fn !== DISTINCT_COUNT || !fields.metrics.some((item) => item.value === choice.metric && item.spec === key)
   })
   // Only the server can resolve the current definition and check its predicates.
   return { fixed, predicates, missing, valid: valid && (!missing.length || Boolean(choice.filter)) }
@@ -116,30 +135,40 @@ export function analysisConditions(shape: DatasetShape, fields: ReturnType<typeo
 /** Build the panel and Dataset SQL together. Only choices resolved against this shape may enter either. */
 export function buildAnalysis(shape: DatasetShape, fields: ReturnType<typeof analysisFields>, choice: AnalysisChoice, locale: I18n['locale']) {
   const dimension = fields.dimensions.find((one) => one.value === choice.dimension)
-  const metric = fields.metrics.find((one) => one.value === choice.metric)
+  const measures: string[] = []
+  const expressions: string[] = []
+  for (const selection of analysisMetrics(choice)) {
+    const metric = fields.metrics.find((one) => one.value === selection.metric)
+    if (!metric) return
+    const fn = selection.fn || metric.functions[0]
+    if (fn && !metric.functions.includes(fn)) return
+    const spec = fn ? `${fn}:${metric.spec}` : metric.spec
+    if (measures.includes(spec)) return
+    measures.push(spec)
+    expressions.push(fn ? aggregateSQL(fn, metric.sql) : metric.sql)
+  }
   const filter = fields.filters.find((one) => one.value === choice.filter)
-  if (!metric || (choice.dimension && !dimension) || (choice.filter && !filter)) return
+  if ((choice.dimension && !dimension) || (choice.filter && !filter)) return
   const conditions = analysisConditions(shape, fields, choice)
   if (!conditions.valid) return
   const where = [...(filter ? [filter.sql] : []), ...conditions.predicates]
-  const fn = choice.fn || metric.functions[0]
-  if (fn && !metric.functions.includes(fn)) return
   const grain = choice.grain
   if (grain && !dimension?.grains.includes(grain)) return
   if (choice.weekStart && (grain !== 'week' || !dimension?.weekStart || !validDays([choice.weekStart]))) return
   const shift = weekShift(choice.weekStart)
-  const spec = fn ? `${fn}:${metric.spec}` : metric.spec
   const order = choice.order ?? defaultOrder(Boolean(dimension?.temporal))
   const byMetric = order.by === 'metric'
+  const index = order.metricIndex ?? 0
+  if (dimension && byMetric && !measures[index]) return
   const limit = choice.limit
   if (dimension && !validLimit(limit)) return
   const form = distinctSlotKeys({
-    ...emptyForm(shape.slug), measures: [spec],
+    ...emptyForm(shape.slug), measures,
     filters: conditions.fixed,
     ...(shift && dimension && choice.weekStart ? { weekStarts: { [dimension.path]: choice.weekStart } } : {}),
-    kind: !dimension ? 'number' : dimension.temporal ? 'line' : 'bar',
+    kind: !dimension ? (measures.length > 1 ? 'table' : 'number') : dimension.temporal ? 'line' : 'bar',
     ...(dimension ? { rows: [grain ? `${dimension.path}@${grain}` : dimension.path],
-      order: { by: byMetric ? spec : '', desc: order.desc }, limit } : {}),
+      order: { by: byMetric ? measures[index] : '', desc: order.desc }, limit } : {}),
     ...(filter ? { definitionFilters: [{ name: filter.value }] } : {}),
   })
   const question = buildQuestion(form)
@@ -148,19 +177,20 @@ export function buildAnalysis(shape: DatasetShape, fields: ReturnType<typeof ana
   const group = dimension && (shift
     ? `DATE_SUB('day', ${shift}, DATE_TRUNC('week', DATE_ADD('day', ${shift}, DATE_TRUNC('day', ${dimension.sql}))))`
     : grain ? `DATE_TRUNC('${grain}', ${dimension.sql})` : dimension.sql)
-  const values = [...(group ? [group] : []), fn ? aggregateSQL(fn, metric.sql) : metric.sql]
+  const values = [...(group ? [group] : []), ...expressions]
+  if (keys.length !== values.length) return
   const sql = [
     'SELECT ' + values.map((value, at) => `${value} AS ${quote(keys[at])}`).join(', '),
     `FROM ${quote(shape.slug)}`,
     ...(where.length ? [`WHERE ${where.join(' AND ')}`] : []),
-    ...(dimension ? ['GROUP BY 1', `ORDER BY ${byMetric ? 2 : 1} ${order.desc ? 'DESC' : 'ASC'}`, `LIMIT ${limit}`] : []),
+    ...(dimension ? ['GROUP BY 1', `ORDER BY ${byMetric ? index + 2 : 1} ${order.desc ? 'DESC' : 'ASC'}`, `LIMIT ${limit}`] : []),
   ].join('\n')
   const declared = fieldLabelsOf(shape, question, { semantic: true })
   const labels = Object.fromEntries(keys.map((key) => [key, declared[key] ?? key]))
   const title = structuredChartTitle({ question, viz }, labels, locale, shape.defaultLocale) ?? shape.name
   const panel = { dataset: shape.slug, question, viz, ...(form.filters.length ? { filters: form.filters } : {}) }
   const chart = { sql, ...(shape.domainId ? { domainId: shape.domainId } : {}), labels, title,
-    viz: { type: viz.kind, x: viz.x, y: viz.y } }
+    viz: { type: viz.kind, ...(viz.kind === 'table' ? {} : { x: viz.x, y: viz.y, series: viz.series }) } }
   const headers = keys.map((key) => pickText(labels[key], locale, shape.defaultLocale) ?? key)
   return { form, panel, chart, headers }
 }
@@ -168,9 +198,9 @@ export function buildAnalysis(shape: DatasetShape, fields: ReturnType<typeof ana
 export type Analysis = NonNullable<ReturnType<typeof buildAnalysis>>
 
 // A document holds a live definition, never rows or an account-specific preview.
-export function analysisSource({ chart, headers }: Analysis, format: DocumentFormat, t: I18n['t']) {
+export function analysisSource({ chart, headers, form }: Analysis, format: DocumentFormat, t: I18n['t']) {
   if (format === 'markdown') return ['```chart', JSON.stringify(chart, null, 2), '```'].join('\n')
-  const data = JSON.stringify({ sql: chart.sql, label: chart.title, domainId: chart.domainId, headers,
+  const data = JSON.stringify({ sql: chart.sql, label: chart.title, domainId: chart.domainId, headers, metricStart: form.rows.length,
     empty: t('datasets.analysisNoRows'), failed: t('datasets.analysisReadFail'), truncated: t('datasets.analysisTruncated'),
     loading: t('datasets.analysisLoading') }).replaceAll('<', '\\u003c')
   return `<section aria-live="polite" style="display:flow-root"></section>
@@ -195,7 +225,7 @@ export function analysisSource({ chart, headers }: Analysis, format: DocumentFor
     for (const values of result.rows) {
       const row = body.insertRow()
       values.forEach((value, index) => {
-        const metric = index === values.length - 1 && value != null && value !== '' && Number.isFinite(Number(value))
+        const metric = index >= query.metricStart && value != null && value !== '' && Number.isFinite(Number(value))
         const decimal = metric && !Number.isInteger(Number(value))
         const cell = add(row, 'td', decimal ? number.format(value) : value)
         if (metric) cell.style.textAlign = 'right'

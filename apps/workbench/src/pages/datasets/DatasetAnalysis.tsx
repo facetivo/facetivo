@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { workbenchApi as api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import { Button, Combobox, Field, IconButton, Input, Modal, Select, Spinner } from '@console/components/ui'
-import { CloseIcon, CodeIcon, CopyIcon, DashboardIcon, FunnelIcon, NotePenIcon, PlayIcon, RefreshIcon } from '@console/components/icons'
+import { CloseIcon, CodeIcon, CopyIcon, DashboardIcon, FunnelIcon, NotePenIcon, PlayIcon, PlusIcon, RefreshIcon } from '@console/components/icons'
 import { aggregationLabel } from '@console/components/dataset/fields/aggregations'
 import { ComparisonValue } from '@console/components/dataset/editor/ComparisonValue'
 import { comparisons, comparisonsFor, type Comparison } from '@console/components/dataset/fields/conditions'
@@ -13,7 +13,7 @@ import { DayPicker, WeekStart } from '../dashboards/CalendarInputs'
 import { GRAINS } from '../../chart-spec/model/field'
 import { copyText } from '../../clipboard'
 import { useSpace } from '../../state/space'
-import { analysisConditions, analysisFields, analysisLimit, analysisSource, buildAnalysis, defaultChoice, defaultOrder, validLimit,
+import { analysisConditions, analysisFields, analysisLimit, analysisMetrics, analysisSource, buildAnalysis, defaultChoice, defaultOrder, removeAnalysisMetric, validLimit,
   type Analysis, type AnalysisChoice, type AnalysisCondition } from './analysis'
 import { AnalysisDashboard } from './AnalysisDashboard'
 import './dataset-analysis.css'
@@ -66,7 +66,21 @@ function AnalysisEditor({ shape, functions, onSql, onDashboard, insert, choice: 
   }
   const [dialog, setDialog] = useState<'document' | 'dashboard'>()
   const analysis = buildAnalysis(shape, fields, choice, locale)
-  const metric = fields.metrics.find((one) => one.value === choice.metric)
+  const measures = analysisMetrics(choice)
+  const slots = measures.map((item) => {
+    const field = fields.metrics.find((one) => one.value === item.metric)
+    return { field, fn: item.fn || field?.functions[0] || '' }
+  })
+  const available = (item: typeof fields.metrics[number], index: number) => {
+    const variants = item.functions.length ? item.functions : ['']
+    return variants.filter((fn) => !slots.some((one, at) => at !== index && one.field === item && one.fn === fn))
+  }
+  const updateMetric = (index: number, metric: string, fn: string) => {
+    const [primary, ...additional] = measures.map((item, at) => at === index ? { metric, fn } : item)
+    setChoice({ ...choice, ...primary, additional })
+  }
+  const incomplete = measures.some((item) => !item.metric)
+  const canAdd = !incomplete && fields.metrics.some((item) => available(item, -1).length)
   const sql = analysis?.chart.sql
   const showing = preview && preview.sql === sql
   const group = fields.dimensions.find((one) => one.value === choice.dimension)
@@ -90,15 +104,6 @@ function AnalysisEditor({ shape, functions, onSql, onDashboard, insert, choice: 
       {group?.weekStart && choice.grain === 'week' ? <Field label={t('dashboards.weekStart')}>
         <WeekStart value={choice.weekStart} onChange={(day) => setChoice({ ...choice, weekStart: day === '1' ? undefined : day })} />
       </Field> : null}
-      <Field label={t('datasets.analysisMetric')}>
-        <Combobox options={fields.metrics} value={choice.metric}
-          onChange={(metric) => setChoice({ ...choice, metric, fn: '' })} />
-      </Field>
-      {metric?.functions.length ? <Field label={t('dashboards.aggregate')}>
-        <Select value={choice.fn || metric.functions[0]} onChange={(event) => setChoice({ ...choice, fn: event.target.value })}>
-          {metric.functions.map((fn) => <option key={fn} value={fn}>{aggregationLabel(fn, t)}</option>)}
-        </Select>
-      </Field> : null}
       {fields.filters.length ? <Field label={t('datasets.analysisFilter')}>
         <Combobox options={[{ value: '', label: t('datasets.analysisNoFilter') }, ...fields.filters]}
           value={choice.filter} onChange={(filter) => setChoice({ ...choice, filter })} />
@@ -107,10 +112,14 @@ function AnalysisEditor({ shape, functions, onSql, onDashboard, insert, choice: 
         onChange={(weekdays) => setChoice({ ...choice, weekdays })} /> : null}
       {group ? <>
         <Field label={t('dashboards.order')}>
-          <Select value={order.by} onChange={(event) => setChoice({ ...choice,
-            order: { ...order, by: event.target.value === 'dimension' ? 'dimension' : 'metric' } })}>
+          <Select value={order.by === 'dimension' ? 'dimension' : String(order.metricIndex ?? 0)}
+            onChange={({ target }) => setChoice({ ...choice, order: target.value === 'dimension'
+              ? { by: 'dimension', desc: order.desc }
+              : { by: 'metric', metricIndex: Number(target.value), desc: order.desc } })}>
             <option value="dimension">{group.label}</option>
-            <option value="metric">{metric?.label ?? t('datasets.analysisMetric')}</option>
+            {slots.map(({ field, fn }, index) => field ? <option key={index} value={index}>
+              {fn ? `${aggregationLabel(fn, t)} · ${field.label}` : field.label}
+            </option> : null)}
           </Select>
         </Field>
         <div className="wb-analysis-order">
@@ -128,6 +137,30 @@ function AnalysisEditor({ shape, functions, onSql, onDashboard, insert, choice: 
         </div>
       </> : null}
     </div>
+    {slots.map(({ field, fn }, index) => {
+      const label = index === 0 ? t('datasets.analysisMetric') : t('datasets.analysisMetricN', { n: index + 1 })
+      return <div key={index} className="wb-analysis-measure">
+        <Field label={label}>
+          <Combobox value={measures[index].metric} placeholder={t('datasets.analysisPickMeasure')}
+            options={fields.metrics.map((one) => ({ ...one, disabled: !available(one, index).length }))}
+            onChange={(metric) => {
+              const selected = fields.metrics.find((one) => one.value === metric)
+              if (selected && selected !== field) updateMetric(index, metric, available(selected, index)[0])
+            }} />
+        </Field>
+        {field?.functions.length ? <Field label={t('dashboards.aggregate')}>
+          <Select value={fn} onChange={(event) => updateMetric(index, field.value, event.target.value)}>
+            {available(field, index).map((item) => <option key={item} value={item}>{aggregationLabel(item, t)}</option>)}
+          </Select>
+        </Field> : null}
+        {slots.length > 1 ? <IconButton label={t('datasets.analysisRemoveMeasure', { name: label })}
+          onClick={() => setChoice(removeAnalysisMetric(choice, index))}><CloseIcon size={15} /></IconButton> : null}
+        {index === slots.length - 1 && canAdd ? <IconButton label={t('datasets.addMeasure')}
+          onClick={() => setChoice({ ...choice, additional: [...(choice.additional ?? []), { metric: '', fn: '' }] })}>
+          <PlusIcon size={16} />
+        </IconButton> : null}
+      </div>
+    })}
     {conditions.map((item, index) => {
       const field = fields.filterable.find((one) => one.value === item.field)
       const update = (next: Partial<AnalysisCondition>) => changeConditions(conditions.map((one, i) => i === index ? { ...one, ...next } : one))
@@ -177,7 +210,8 @@ function AnalysisEditor({ shape, functions, onSql, onDashboard, insert, choice: 
         {t(insert.format === 'markdown' ? 'datasets.analysisInsertChart' : 'datasets.analysisInsertTable')}
       </Button>}
     </div>
-    {invalidLimit ? null : !valid ? <p className="wb-analysis-hint" role="status">{t('datasets.analysisFillConditions')}</p>
+    {invalidLimit ? null : incomplete ? <p className="wb-analysis-hint" role="status">{t('datasets.analysisPickMeasure')}</p>
+      : !valid ? <p className="wb-analysis-hint" role="status">{t('datasets.analysisFillConditions')}</p>
       : !analysis ? <div role="alert"><p className="field-error">{t('datasets.analysisInvalid')}</p>
         <Button size="sm" onClick={() => setChoice(defaultChoice)}>{t('datasets.analysisReset')}</Button></div>
       : showing ? <ChartCard panel={insert ? { ...analysis.chart, viz: analysis.panel.viz } : analysis.panel}

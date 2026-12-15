@@ -268,7 +268,10 @@ function DatasetInspector({ dataset, domainName, openSql, openDashboard, initial
   const [kind, setKind] = useState<FieldCatalogKind>('all')
   const [selection, setSelection] = useState<{ node?: DatasetFieldNode; measure?: DatasetMeasure }>()
   const analyze = (changes: Partial<AnalysisChoice>) => {
-    setChoice({ ...choice, ...changes })
+    // Opening an existing measure from the catalog keeps its aggregation and sort position.
+    if (!changes.metric || ![choice, ...choice.additional ?? []].some((one) => one.metric === changes.metric)) {
+      setChoice({ ...choice, ...changes })
+    }
     setSelection(undefined)
     setPane('analysis')
     requestAnimationFrame(() => document.getElementById(`${tabsId}-tab-analysis`)?.focus())

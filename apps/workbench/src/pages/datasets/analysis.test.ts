@@ -6,7 +6,7 @@ import { fieldAggregations } from '@console/components/dataset/fields/aggregatio
 import { comparisonValue } from '@console/components/dataset/fields/conditions'
 import { parseChartSpec } from '../../chart-spec/model/spec'
 import { buildQuestion, readPanelForm } from '../dashboards/model/dashboard'
-import { analysisFields, analysisSource, buildAnalysis, defaultChoice } from './analysis'
+import { analysisFields, analysisSource, buildAnalysis, defaultChoice, removeAnalysisMetric } from './analysis'
 
 const t: I18n['t'] = (key) => catalogs.en.messages[key]
 const i18n = { locale: 'en' as const, t }
@@ -45,21 +45,21 @@ describe('dataset analysis', () => {
     expect(analysisFields(shape, local, i18n).dimensions[0].value).toBe('region')
   })
 
-it('uses the same Saturday boundary and weekday mask for dataset SQL, embedded charts and the editable question', () => {
-  const options = [...functions, ...['date_sub', 'date_add', 'date_diff'].map((name) => ({ name, signature: name }))]
-  const available = analysisFields(shape, options, i18n)
-  const choice = { ...defaultChoice, dimension: 'ordered', grain: 'week', weekStart: '6', weekdays: ['1', '2', '3', '4', '5'] }
-  const a = buildAnalysis(shape, available, choice, 'en')!
-  expect(a.chart.sql).toContain(`DATE_SUB('day', 2, DATE_TRUNC('week', DATE_ADD('day', 2, DATE_TRUNC('day', "ordered"))))`)
-  expect(a.chart.sql).toContain(`DATE_DIFF('day', DATE_TRUNC('week', "ordered"), DATE_TRUNC('day', "ordered")) IN (0, 1, 2, 3, 4)`)
-  expect(a.panel.filters).toEqual([{ field: 'ordered', op: 'weekday', values: choice.weekdays }])
-  expect(readPanelForm({ ...a.panel, x: 0, y: 0, w: 4, h: 4, id: 'preview' })).toMatchObject({ weekStarts: { ordered: '6' } })
-  expect(analysisSource(a, 'markdown', t)).toContain('DATE_SUB')
-  expect(analysisSource(a, 'html', t)).toContain('DATE_DIFF')
-  expect(buildAnalysis(shape, fields, choice, 'en')).toBeUndefined()
-  expect(buildAnalysis(shape, available, { ...choice, weekdays: ['0'] }, 'en')).toBeUndefined()
-  expect(buildAnalysis(shape, available, { ...choice, weekStart: '9' }, 'en')).toBeUndefined()
-})
+  it('uses the same Saturday boundary and weekday mask for dataset SQL, embedded charts and the editable question', () => {
+    const options = [...functions, ...['date_sub', 'date_add', 'date_diff'].map((name) => ({ name, signature: name }))]
+    const available = analysisFields(shape, options, i18n)
+    const choice = { ...defaultChoice, dimension: 'ordered', grain: 'week', weekStart: '6', weekdays: ['1', '2', '3', '4', '5'] }
+    const a = buildAnalysis(shape, available, choice, 'en')!
+    expect(a.chart.sql).toContain(`DATE_SUB('day', 2, DATE_TRUNC('week', DATE_ADD('day', 2, DATE_TRUNC('day', "ordered"))))`)
+    expect(a.chart.sql).toContain(`DATE_DIFF('day', DATE_TRUNC('week', "ordered"), DATE_TRUNC('day', "ordered")) IN (0, 1, 2, 3, 4)`)
+    expect(a.panel.filters).toEqual([{ field: 'ordered', op: 'weekday', values: choice.weekdays }])
+    expect(readPanelForm({ ...a.panel, x: 0, y: 0, w: 4, h: 4, id: 'preview' })).toMatchObject({ weekStarts: { ordered: '6' } })
+    expect(analysisSource(a, 'markdown', t)).toContain('DATE_SUB')
+    expect(analysisSource(a, 'html', t)).toContain('DATE_DIFF')
+    expect(buildAnalysis(shape, fields, choice, 'en')).toBeUndefined()
+    expect(buildAnalysis(shape, available, { ...choice, weekdays: ['0'] }, 'en')).toBeUndefined()
+    expect(buildAnalysis(shape, available, { ...choice, weekStart: '9' }, 'en')).toBeUndefined()
+  })
 
   it.each([
     { metric: 'field:private' }, { metric: 'field:amount', fn: 'avg' }, { dimension: 'amount' },
@@ -124,6 +124,35 @@ it('uses the same Saturday boundary and weekday mask for dataset SQL, embedded c
     expect(count.panel.question).not.toHaveProperty('limit')
     expect(parseChartSpec(JSON.stringify(count.chart)).ok).toBe(true)
     expect(analyze({ metric: 'measure:revenue' })?.chart.sql).toBe('SELECT "revenue" AS "revenue"\nFROM "orders"')
+  })
+
+  it('ranks by any measure and retains all series in a live document and an editable panel', () => {
+    const choice = { ...defaultChoice, dimension: 'ordered', grain: 'month', metric: 'measure:revenue',
+      additional: [{ metric: '$rows', fn: '' }, { metric: 'field:amount', fn: 'sum' }],
+      order: { by: 'metric' as const, metricIndex: 1, desc: true } }
+    const a = analyze(choice)!
+    expect(a.chart.sql).toContain('ORDER BY 3 DESC')
+    expect(a.panel.question.order).toEqual([{ expr: a.panel.question.select[2].expr, desc: true }])
+    expect(a.chart.viz.series?.map((one) => one.key)).toEqual(a.panel.question.select.slice(1).map((item) => item.key))
+    expect(parseChartSpec(JSON.stringify(a.chart)).ok).toBe(true)
+    const reopened = readPanelForm({ ...a.panel, x: 0, y: 0, w: 6, h: 7, id: 'preview' })
+    expect(buildQuestion(reopened)).toEqual(a.panel.question)
+    expect(analysisSource(a, 'html', t)).toContain('"metricStart":1')
+    expect(analyze(removeAnalysisMetric(choice, 0))?.chart.sql).toContain('ORDER BY 2 DESC')
+    expect(analyze(removeAnalysisMetric(choice, 1))?.chart.sql).toContain('ORDER BY 1 DESC')
+  })
+
+  it('keeps summary measures out of table dimensions and permits distinct aggregations on one field', () => {
+    const amount = { metric: 'field:amount', fn: 'sum' }
+    const a = analyze({ metric: 'measure:revenue', additional: [amount, { ...amount, fn: 'count' }] })!
+    expect(a.chart.viz).toEqual({ type: 'table' })
+    expect(parseChartSpec(JSON.stringify(a.chart)).ok).toBe(true)
+    expect(a.chart.sql).toContain('COUNT("amount")')
+    const reopened = readPanelForm({ ...a.panel, x: 0, y: 0, w: 6, h: 7, id: 'preview' })
+    expect(reopened.rows).toEqual([])
+    expect(buildQuestion(reopened)).toEqual(a.panel.question)
+    expect(analyze({ ...amount, additional: [amount] })).toBeUndefined()
+    expect(analyze({ ...amount, additional: [{ metric: 'field:private', fn: 'sum' }] })).toBeUndefined()
   })
 
   it('uses the same bounded, ordered aggregate for nested dimensions in SQL and the dashboard', () => {
