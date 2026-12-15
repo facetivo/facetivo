@@ -3149,7 +3149,6 @@ export const en = {
   'dashboards.filterPicked': '{count} picked',
   'dashboards.filterNoValues': 'This column has no values to list.',
   'dashboards.filterSearchValues': 'Find a value…',
-  'dashboards.filterSearchLoadedValues': 'Find a loaded value…',
   'dashboards.loadMoreValues': 'Load more suggestions',
   'dashboards.filterTrue': 'True',
   'dashboards.filterFalse': 'False',

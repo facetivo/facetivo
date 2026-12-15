@@ -535,6 +535,34 @@ it('keeps matching dashboards in their folder path through search and detail loa
   expect(within(screen.getByRole('list', { name: 'Regions' })).getByRole('link', { name: /^Original/ })).toHaveAttribute('aria-current', 'page')
 })
 
+it('searches text values before pagination and retains choices across searches', async () => {
+  const group = { id: 'sales', title: 'Sales', dataset: 'orders', filters: [
+    { id: 'region', name: 'Region', slot: { field: 'region' }, kind: 'enum' as const, default: ['east'] },
+  ] }
+  mocks.dashboard.mockResolvedValue({ dashboard: { ...board, body: { ...board.body, sections: [group], panels: [
+    { ...panel, id: 'grouped', dataset: undefined, section: group.id },
+  ] } } })
+  mocks.shape.mockResolvedValue({ dataset: { slug: 'orders', columns: [{ name: 'region', type: 'text', filter: true, show: true }] } })
+  mocks.values.mockImplementation(async (...args: unknown[]) => args[5] === 'south'
+    ? { rows: [['South'], ['Southeast'], ['Southwest']] } : { rows: [['east'], ['west']], nextOffset: 100 })
+  const user = userEvent.setup()
+  const router = mount()
+  await user.click(await screen.findByRole('button', { name: 'Region · east' }))
+  const popup = within(screen.getByRole('dialog', { name: 'Region' }))
+  const search = await popup.findByRole('textbox')
+  await user.type(search, 'south')
+  const southwest = await popup.findByRole('checkbox', { name: 'Southwest' })
+  await user.click(southwest)
+  expect(popup.getAllByRole('checkbox')[2]).toBe(southwest)
+  expect(southwest).toHaveFocus()
+  expect(mocks.values).toHaveBeenCalledWith('orders', 'region', '', '', undefined, 'south')
+  await user.clear(search)
+  expect(popup.getByRole('checkbox', { name: 'east' })).toBeChecked()
+  expect(popup.getByRole('checkbox', { name: 'Southwest' })).toBeChecked()
+  await user.click(popup.getByRole('button', { name: 'dashboards.apply' }))
+  expect(new URLSearchParams(router.state.location.search).getAll('f.region')).toEqual(['east', 'Southwest'])
+})
+
 it('undoes filter deletion with the original selection while preserving other reader inputs and navigation', async () => {
   const group = { id: 'sales', title: 'Sales', dataset: 'orders', filters: [
     { id: 'region', name: 'Region', slot: { field: 'region' }, kind: 'enum' as const, default: ['south'] },

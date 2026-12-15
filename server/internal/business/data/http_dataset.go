@@ -191,7 +191,7 @@ func (h *Handler) DatasetColumnValues(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, httpx.ValidationError(map[string]string{"offset": "Choose a nonnegative offset."}))
 		return
 	}
-	result, err := h.datasets.columnValues(r.Context(), actor, slug, group, domainID, field, offset)
+	result, err := h.datasets.columnValues(r.Context(), actor, slug, group, domainID, field, query.Get("q"), offset)
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return

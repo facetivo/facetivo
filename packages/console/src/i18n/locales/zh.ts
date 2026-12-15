@@ -3119,7 +3119,6 @@ export const zh: Record<MessageKey, string> = {
   'dashboards.filterPicked': '已选 {count} 项',
   'dashboards.filterNoValues': '这一列没有可列出的值。',
   'dashboards.filterSearchValues': '查找选项…',
-  'dashboards.filterSearchLoadedValues': '查找已加载的选项…',
   'dashboards.loadMoreValues': '加载更多候选值',
   'dashboards.filterTrue': '真',
   'dashboards.filterFalse': '假',

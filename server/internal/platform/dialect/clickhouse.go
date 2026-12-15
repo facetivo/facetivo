@@ -76,6 +76,8 @@ var clickHouse = Dialect{
 // clickHouseCall translates platform names, preserving bitmap states without HLL approximations.
 func clickHouseCall(name string, args, types []string) (string, bool) {
 	switch name {
+	case "text_contains":
+		return textContains("position", args)
 	case "length", "sum", "avg", "min", "max":
 		if len(args) != 1 {
 			return "", false

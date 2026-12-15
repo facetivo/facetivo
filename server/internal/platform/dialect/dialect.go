@@ -61,6 +61,15 @@ type Dialect struct {
 func quoteDouble(name string) string   { return `"` + strings.ReplaceAll(name, `"`, `""`) + `"` }
 func quoteBacktick(name string) string { return "`" + strings.ReplaceAll(name, "`", "``") + "`" }
 
+// Literal substring matching keeps percent, underscore and backslash ordinary
+// characters regardless of the database's LIKE escape convention.
+func textContains(position string, args []string) (string, bool) {
+	if len(args) != 2 {
+		return "", false
+	}
+	return "(" + position + "(" + args[0] + ", " + args[1] + ") > 0)", true
+}
+
 // standardCall translates shared platform names, never arbitrary native functions.
 func standardCall(name string, args []string) (string, bool) {
 	function, ok := querylang.Function(name)

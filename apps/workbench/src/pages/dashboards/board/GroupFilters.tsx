@@ -13,7 +13,6 @@ import { groupWeekStart, type FilterValues } from '../model/dashboard'
 import { dayNames, matchingWeekRule, parseSpan, presets, units, weekdays, weekend } from '../model/calendar'
 import { FilterPopover } from './FilterPopover'
 import { DateDefault, DateFilter, validDateDefault } from './DateFilter'
-import { useColumnValues } from '../model/useColumnValues'
 import { DashboardFilterValues } from './DashboardFilterValues'
 import { ConfigurationDrawer } from '../../../components/ConfigurationDrawer'
 
@@ -104,7 +103,6 @@ export function GroupFilters({ section, panels, weekStarts, home, editing, colla
   const baseline = editor?.original ?? starter
   const defined = editor?.draft ?? baseline
   const definitionDirty = defined !== baseline && JSON.stringify(defined) !== JSON.stringify(baseline)
-  const enumQuery = useColumnValues(home, section.dataset, selected?.slot.field ?? '', selected?.kind === 'enum')
   const label = (column: Column) => fieldDisplayName(column, shape?.defaultLocale ?? 'en', locale)
   const nameOf = (filter: DashboardFilter) => {
     const column = columns.find((one) => one.name === filter.slot.field)
@@ -192,12 +190,8 @@ export function GroupFilters({ section, panels, weekStarts, home, editing, colla
     {!collapsed && selected ? <FilterPopover key={selected.id} anchor={anchor} id={popupId} label={nameOf(selected)}
       calendar={selected.kind === 'date'} onClose={close}>
       {selected.kind === 'enum' ? <DashboardFilterValues selected={values[selected.id] ?? []}
-      values={enumQuery.values}
-      multiple={selected.op !== 'eq'} loading={enumQuery.isPending}
-      error={enumQuery.error?.message} onRetry={() => void (enumQuery.isFetchNextPageError ? enumQuery.fetchNextPage() : enumQuery.refetch())}
-      onMore={enumQuery.hasNextPage ? () => void enumQuery.fetchNextPage({ cancelRefetch: false }) : undefined}
-      fetchingMore={enumQuery.isFetchingNextPage}
-      onApply={apply} /> : selected.kind === 'date' ? <DateFilter name={nameOf(selected)} value={input} initialRule={activeRule(selected)}
+        home={home} dataset={section.dataset} field={selected.slot.field} searchable={selectedColumn?.type === 'text'}
+        multiple={selected.op !== 'eq'} onApply={apply} /> : selected.kind === 'date' ? <DateFilter name={nameOf(selected)} value={input} initialRule={activeRule(selected)}
         picker={momentInput(selectedColumn)} weekStart={weekStarts.get(selected.id)} showDays={canFilterDays(selectedColumn)} onApply={apply} /> :
         <form className="wb-dashboard-filter-form" onSubmit={(event) => {
           event.preventDefault()

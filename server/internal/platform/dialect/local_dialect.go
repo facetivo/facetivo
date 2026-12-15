@@ -15,6 +15,9 @@ var local = Dialect{
 	Compare: standardCompare,
 	Quote:   quoteDouble,
 	Call: func(name string, args, _ []string) (string, bool) {
+		if name == "text_contains" {
+			return textContains("instr", args)
+		}
 		return standardCall(name, args)
 	},
 }

@@ -431,10 +431,12 @@ func panelComparison(left domain.Expr, column domain.DatasetColumn, op string, v
 			}
 		}
 		return bounds
-	case "contains":
-		return []domain.Expr{binary(domain.OpLike, literal("%"+values[0]+"%"))}
-	case "not_contains":
-		return []domain.Expr{binary(domain.OpNotLike, literal("%"+values[0]+"%"))}
+	case "contains", "not_contains":
+		match := domain.Expr{Kind: domain.ExprCall, Fn: "text_contains", Args: []domain.Expr{left, literal(values[0])}}
+		if op == "not_contains" {
+			match = domain.Expr{Kind: domain.ExprUnary, Op: domain.OpNot, Args: []domain.Expr{match}}
+		}
+		return []domain.Expr{match}
 	case "", domain.OpEq, domain.OpIn:
 		if len(values) == 1 {
 			return []domain.Expr{binary(domain.OpEq, literal(values[0]))}

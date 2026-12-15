@@ -6,11 +6,12 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-
-	"github.com/facetivo/facetivo/server/internal/platform/querylang"
+	"unicode/utf8"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
+	"github.com/facetivo/facetivo/server/internal/platform/datasource"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
+	"github.com/facetivo/facetivo/server/internal/platform/querylang"
 )
 
 func effectiveResultMode(mode domain.DatasetResultMode) domain.DatasetResultMode {
@@ -31,7 +32,7 @@ type columnValuePage struct {
 
 // columnValues accepts one declared field and constructs the complete query on the server.
 func (s *DatasetService) columnValues(ctx context.Context, actor *domain.User,
-	slug, groupID, domainID, field string, offset int) (*columnValuePage, error) {
+	slug, groupID, domainID, field, search string, offset int) (*columnValuePage, error) {
 	const pageSize = 100
 	if err := s.RequireQueryGroup(ctx, actor, groupID); err != nil {
 		return nil, err
@@ -49,11 +50,22 @@ func (s *DatasetService) columnValues(ctx context.Context, actor *domain.User,
 	if strings.Contains(field, "[") {
 		key = "value"
 	}
-	result, err := s.readColumnChoices(ctx, actor, dataset, domainID, domain.Question{
+	question := domain.Question{
 		From: domain.Source{Dataset: dataset.Slug}, Distinct: true, Limit: pageSize + 1, Offset: offset,
 		Select: []domain.Select{{Expr: value, Key: key}},
 		Order:  []domain.Sort{{Expr: value}},
-	})
+	}
+	if term := strings.TrimSpace(search); term != "" {
+		if column.DataType != datasource.TypeText || !utf8.ValidString(term) || strings.ContainsRune(term, 0) {
+			return nil, httpx.ValidationError(map[string]string{"q": "Search values of a text field with plain text."})
+		}
+		lower := func(e domain.Expr) domain.Expr {
+			return domain.Expr{Kind: domain.ExprCall, Fn: "lower", Args: []domain.Expr{e}}
+		}
+		termExpr := domain.Expr{Kind: domain.ExprLiteral, Type: datasource.TypeText, Value: term}
+		question.Where = []domain.Expr{{Kind: domain.ExprCall, Fn: "text_contains", Args: []domain.Expr{lower(value), lower(termExpr)}}}
+	}
+	result, err := s.readColumnChoices(ctx, actor, dataset, domainID, question)
 	if err != nil {
 		return nil, err
 	}

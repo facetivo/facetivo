@@ -125,8 +125,7 @@ function ConditionEditor({
   weekStart,
   allowDays,
   columns,
-  choices,
-  moreChoices,
+  enumeration,
   saved,
   onUse,
   label,
@@ -140,10 +139,9 @@ function ConditionEditor({
   weekStart?: string
   allowDays: boolean
   columns: DatasetShape['columns']
-  choices: string[]
+  enumeration?: { home: string; dataset: string }
   saved: { name: string; label: string; description: string }[]
   onUse: (name: string) => void
-  moreChoices?: { loading: boolean; load: () => void; error?: string }
   label: (name: string) => string
   t: ReturnType<typeof useI18n>['t']
   onChange: (next: Partial<PanelFilter>) => void
@@ -166,6 +164,10 @@ function ConditionEditor({
   const range = one.op === 'range'
   const relative = one.op === 'last'
   const multiple = one.op === 'in' || one.op === 'not_in'
+  const { errorText } = useI18n()
+  const query = useColumnValues(enumeration?.home ?? '', enumeration?.dataset ?? '', one.field,
+    Boolean(enumeration && !definition), field?.type === 'text' ? (multiple ? entry : one.values[0] ?? '') : '')
+  const choices = enumeration ? query.values : []
   const changeBound = (index: number, value: string) => {
     const next = range ? [one.values[0] ?? '', one.values[1] ?? ''] : [one.values[0] ?? '']
     next[index] = value
@@ -302,10 +304,11 @@ function ConditionEditor({
       </> : valueField?.time || ['date', 'datetime', 'instant', 'time'].includes(valueField?.type ?? '')
         ? temporalInput(0, t('dashboards.conditionValue'))
         : <Field label={t('dashboards.conditionValue')}>{value}</Field>}
-      {moreChoices && !range && !relative ? <div>
-        {moreChoices.error ? <p className="field-error" role="alert">{moreChoices.error}</p> : null}
-        <Button size="sm" type="button" loading={moreChoices.loading} onClick={moreChoices.load}>
-          {t(moreChoices.error ? 'common.retry' : 'dashboards.loadMoreValues')}
+      {enumeration && !query.settling && (query.error || query.hasNextPage) ? <div>
+        {query.error ? <p className="field-error" role="alert">{errorText(query.error)}</p> : null}
+        <Button size="sm" type="button" loading={query.isFetchingNextPage}
+          onClick={() => void (query.hasNextPage ? query.fetchNextPage({ cancelRefetch: false }) : query.refetch())}>
+          {t(query.error ? 'common.retry' : 'dashboards.loadMoreValues')}
         </Button>
       </div> : null}
       {choices.length > 0 ? (
@@ -396,7 +399,7 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
   const route = useParams()
   const id = workspaceRouteID(embedded?.id ?? route.id ?? '')
   const panelId = embedded ? embedded.panelId : route.panelId
-  const { t, locale, errorText } = useI18n()
+  const { t, locale } = useI18n()
   const space = useSpace()
   const navigate = useNavigate()
 
@@ -609,10 +612,6 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
   )
 
   const conditionField = filterableColumns.find((one) => one.name === editingCondition?.filter.field)
-  const conditionValues = useColumnValues(homeKey, form?.dataset ?? '', conditionField?.name ?? '',
-    Boolean(form?.dataset && conditionField?.show && ['text', 'boolean'].includes(conditionField.type) &&
-      !conditionField.time && !arrayParents(conditionField.name).length))
-
   const addCondition = (field?: string, trigger = addConditionButton.current) => {
     const chosen = field ? filterableColumns.find((one) => one.name === field) : filterableColumns[0]
     if (!form || !chosen && !availableConditions.length) return
@@ -1961,12 +1960,8 @@ export function ExplorePage({ source: embedded }: { source?: EmbeddedPanelSource
           if (item) addDefinition(item)
           setEditingCondition(null)
         }}
-        choices={conditionValues.values}
-        moreChoices={conditionValues.hasNextPage ? {
-          loading: conditionValues.isFetchingNextPage,
-          load: () => void conditionValues.fetchNextPage({ cancelRefetch: false }),
-          error: conditionValues.isFetchNextPageError ? errorText(conditionValues.error) : undefined,
-        } : undefined}
+        enumeration={conditionField?.show && ['text', 'boolean'].includes(conditionField.type) && !conditionField.time &&
+          !arrayParents(conditionField.name).length ? { home: homeKey, dataset: form.dataset } : undefined}
         label={fieldLabel}
         t={t}
         onChange={(next) => setEditingCondition((current) =>

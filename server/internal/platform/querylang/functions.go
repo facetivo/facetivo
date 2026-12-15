@@ -98,6 +98,7 @@ var functions = []FunctionSpec{
 	{Name: "upper", Local: textLocal(strings.ToUpper), Signature: "upper(text)", Min: 1, Max: 1, Parameters: []string{text}, Result: text, Standard: true},
 	{Name: "lower", Local: textLocal(strings.ToLower), Signature: "lower(text)", Min: 1, Max: 1, Parameters: []string{text}, Result: text, Standard: true},
 	{Name: "trim", Local: textLocal(strings.TrimSpace), Signature: "trim(text)", Min: 1, Max: 1, Parameters: []string{text}, Result: text, Standard: true},
+	{Name: "text_contains", Local: textContainsLocal, Signature: "text_contains(text, substring)", Min: 2, Max: 2, Parameters: []string{text}, Result: boolean},
 	{Name: "length", Local: lengthLocal, Signature: "length(text)", Min: 1, Max: 1, Parameters: []string{text}, Standard: true},
 	{Name: "substr", Local: substrLocal, Signature: "substr(text, start, length)", Min: 3, Max: 3, Parameters: []string{text, number}, Result: text, Standard: true},
 	{Name: "concat", Local: concatLocal, Signature: "concat(text, ...)", Min: 1, Max: -1, Parameters: []string{text}, Result: text, Standard: true},

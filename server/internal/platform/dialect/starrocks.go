@@ -30,6 +30,8 @@ var starRocks = Dialect{
 // starRocksCall translates platform percentile, bitmap/HLL and array membership functions.
 func starRocksCall(name string, args, types []string) (string, bool) {
 	switch name {
+	case "text_contains":
+		return textContains("instr", args)
 	case "length":
 		if len(args) != 1 {
 			return "", false

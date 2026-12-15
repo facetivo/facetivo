@@ -905,3 +905,17 @@ func TestEveryEngineWritesNullif(t *testing.T) {
 		}
 	}
 }
+
+func TestLiteralTextContains(t *testing.T) {
+	for engine, d := range engines(t) {
+		fn := map[datasource.Engine]string{datasource.PostgreSQL: "strpos", datasource.ClickHouse: "position",
+			datasource.StarRocks: "instr", datasource.MySQL: "instr"}[engine]
+		sql, ok := d.Call("text_contains", []string{"sku", "'10%_off'"}, nil)
+		if !ok || sql != "("+fn+"(sku, '10%_off') > 0)" {
+			t.Errorf("%s: unexpected literal substring expression %s", engine, sql)
+		}
+		if _, ok := d.Call("text_contains", []string{"sku"}, nil); ok {
+			t.Errorf("%s: accepted missing substring", engine)
+		}
+	}
+}

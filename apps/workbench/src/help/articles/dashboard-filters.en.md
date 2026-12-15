@@ -20,6 +20,8 @@ For example, a received amount metric may require a paid order condition provide
 4. Use **Add filter** again and choose `channel`. Choose **Select values** to give readers a picker, then select the comparison. Click the new control, choose a channel, and select **Apply**. Both panels should now show shipments within that channel and date selection.
 5. To fix one chart to a product family, [edit that panel](./dashboards) and select **Add condition** under **Fixed conditions**. Preview it while the group filters are set. It should count only rows that meet both the group choices and the panel condition.
 
+Search text values across the entire column. Selected values stay checked when you search again. Apply the selection once you have all the values you want.
+
 ## Choose the range and days of the week
 
 1. Open the group's date control. Select **Absolute** for a date, time or date and time range, depending on the field. A date range includes its final day.

@@ -67,6 +67,8 @@ var mysql = Dialect{
 // type (a set of members is rows, and rows are `exists`). Everything else is the standard spelling.
 func mysqlCall(name string, args, types []string) (string, bool) {
 	switch name {
+	case "text_contains":
+		return textContains("instr", args)
 	case "length":
 		if len(args) != 1 {
 			return "", false

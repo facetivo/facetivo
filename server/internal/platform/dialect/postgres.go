@@ -35,6 +35,8 @@ var postgres = Dialect{
 // inside `WITHIN GROUP`, which is why this cannot be templated into a name and a comma.
 func pgCall(name string, args, types []string) (string, bool) {
 	switch name {
+	case "text_contains":
+		return textContains("strpos", args)
 	case "round":
 		if len(args) != 2 {
 			return "", false

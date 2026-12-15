@@ -1128,9 +1128,9 @@ export const workbenchApi = {
     return workbenchRequest<{ items: StoredObject[]; more: boolean }>(`/objects${query ? `?${query}` : ''}`)
   },
 
-  listColumnValues: (slug: string, field: string, groupId = '', domainId = '', offset?: number) =>
+  listColumnValues: (slug: string, field: string, groupId = '', domainId = '', offset?: number, search?: string) =>
     workbenchRequest<DatasetAnswer & { nextOffset?: number }>(`/datasets/${encodeURIComponent(slug)}/values${toQuery({
-      field, group: groupId || undefined, domainId: domainId || undefined, offset,
+      field, group: groupId || undefined, domainId: domainId || undefined, offset, q: search || undefined,
     })}`),
 
   listMapKeys: (slug: string, field: string, groupId = '') =>

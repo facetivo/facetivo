@@ -89,6 +89,15 @@ func textLocal(convert func(string) string) func([]any) (any, error) {
 	}
 }
 
+func textContainsLocal(args []any) (any, error) {
+	haystack, ok := args[0].(string)
+	needle, text := args[1].(string)
+	if !ok || !text {
+		return nil, fmt.Errorf("expected two text arguments")
+	}
+	return strings.Contains(haystack, needle), nil
+}
+
 func lengthLocal(args []any) (any, error) {
 	text, ok := args[0].(string)
 	if !ok {

@@ -461,7 +461,10 @@ the same field permissions. A union of summaries carries an aggregate in a commo
 column. Legacy native Measures with unverifiable expressions must be republished to qualify.
 
 Dashboard filter controls use a dedicated value-list endpoint. It returns distinct values of one
-showable and filterable column, with no measures or counts. The endpoint does not accept a query.
+showable and filterable column, with no measures or counts. An optional `q` matches a literal
+substring of a text value before pagination. SQL and custom expressions are not accepted. Dataset SQL
+also supports `text_contains(text, substring)`. The dashboard contains operator uses this function
+so `%` and `_` match literal characters. Use SQL `LIKE` for wildcard patterns.
 
 ### Dataset SQL
 
