@@ -4,10 +4,10 @@ import { aggregateSQL, countStarOnly, DISTINCT_COUNT, fieldAggregations, fieldCh
 import { comparisons, comparisonsFor, comparisonType, comparisonValue, type Comparison } from '@console/components/dataset/fields/conditions'
 import { columnFromShape, definitionReference, fieldDisplayName, quoteFieldName as quote } from '@console/components/dataset/fields/fieldMetadata'
 import { GRAIN_CHOICES, ROW_COUNT, weekShift } from '../../chart-spec/model/field'
-import { validDays } from '../dashboards/model/calendar'
+import { dateValues, isCalendarWeek, matchingWeekRule, resolveRange, validDays } from '../dashboards/model/calendar'
 import { metricRequirements } from './metricRequirements'
 import { fieldLabelsOf, pickText, structuredChartTitle } from '../../chart-spec/model/text'
-import { buildQuestion, distinctSlotKeys, emptyForm, figure, measureKey, newDefinitionMeasure } from '../dashboards/model/dashboard'
+import { buildQuestion, dayAfter, distinctSlotKeys, emptyForm, figure, measureKey, newDefinitionMeasure } from '../dashboards/model/dashboard'
 
 export type AnalysisMetric = { metric: string; fn: string; type?: 'bar' | 'line'; axis?: 'left' | 'right' }
 
@@ -15,7 +15,7 @@ export type AnalysisChoice = AnalysisMetric & {
   dimension: string
   grain: string
   weekStart?: string
-  weekdays?: string[]
+  periods?: AnalysisPeriod[]
   additional?: AnalysisMetric[]
   filters?: string[]
   conditions?: AnalysisCondition[]
@@ -63,6 +63,23 @@ export function validLimit(value: number) {
   return Number.isInteger(value) && value >= 1 && value <= analysisLimit
 }
 
+/** The two bounds and selected weekdays belong to the field, independently of grouping.
+ * A preset records the selection made in the picker. SQL and panel filters use the same bounds. */
+export type AnalysisPeriod = { field: string; values: string[]; rule?: string }
+
+// An explicit change of calendar moves only this dimension's live weekly
+// preset. Fixed bounds, other dates and the weekday mask are independent.
+export function changeAnalysisWeekStart(choice: AnalysisChoice, day: string, now = new Date()): AnalysisChoice {
+  const weekStart = day === '1' ? undefined : day
+  const periods = choice.periods?.map((period) => {
+    if (period.field !== choice.dimension || !isCalendarWeek(period.rule)) return period
+    const rule = matchingWeekRule(period.rule, period.values, choice.weekStart, now)
+    if (!rule) return { ...period, rule: undefined }
+    return { ...period, values: dateValues(resolveRange(rule, now, weekStart), period.values.slice(2)) }
+  })
+  return { ...choice, weekStart, periods }
+}
+
 export type AnalysisCondition = { field: string; op: Comparison; value: string }
 
 export const defaultChoice: AnalysisChoice = { dimension: '', grain: '', metric: ROW_COUNT, fn: '', limit: 10 }
@@ -73,14 +90,14 @@ export function analysisFields(shape: DatasetShape, functions: DatasetSQLCapabil
   // The catalog's SQL paths quote each segment, while the panel editor uses the field names.
   const supports = (name: string) => functions?.some((one) => one.name === name)
   const dateTrunc = supports('date_trunc')
-  const weekStart = dateTrunc && supports('date_add') && supports('date_sub')
+  const weekStart = Boolean(dateTrunc && supports('date_add') && supports('date_sub'))
   const fields = (use: 'dimension' | 'aggregatable' | 'filterable') => formulaFields(columns, use).map((node) => ({
     ...fieldChoice(node, shape.defaultLocale, locale), sql: node.sql,
     path: node.names.join('.'), type: comparisonType(node.column),
     grains: node.column.temporal && dateTrunc ? GRAIN_CHOICES[node.column.dataType] ?? [] : [],
     weekStart,
-    weekdays: dateTrunc && supports('date_diff') && node.column.filterable && node.column.temporal &&
-      !['time', 'text'].includes(node.column.dataType),
+    weekdays: Boolean(dateTrunc && supports('date_diff') && node.column.filterable && node.column.temporal &&
+      !['time', 'text'].includes(node.column.dataType)),
     numeric: node.column.dataType === 'number', temporal: node.column.temporal,
   }))
   const definitions = shape.dataDefinitions ?? []
@@ -105,7 +122,9 @@ export function analysisFields(shape: DatasetShape, functions: DatasetSQLCapabil
   }))
   // The local executor groups only COUNT(*) on aggregate-only tables.
   const canGroup = !countStarOnly(functions) || shape.resultMode === 'aggregate'
-  return { dimensions: canGroup ? fields('dimension') : [], metrics, filters, filterable: fields('filterable') }
+  const filterable = fields('filterable')
+  const calendars = filterable.filter((one) => ['date', 'time', 'datetime', 'instant'].includes(one.type))
+  return { dimensions: canGroup ? fields('dimension') : [], metrics, filters, filterable, calendars }
 }
 
 // A grouped, original shard key (or the sole argument of an ungrouped distinct count)
@@ -124,13 +143,38 @@ export function analysisConditions(shape: DatasetShape, fields: ReturnType<typeo
     fixed.push({ field: column.path, op, values: [literal.value] })
     predicates.push(`${column.sql} ${comparisons[op].sql} ${literal.sql}`)
   }
-  if (choice.weekdays?.length) {
-    const column = fields.dimensions.find((item) => item.value === choice.dimension && item.weekdays)
-    if (!column || !validDays(choice.weekdays)) valid = false
-    else {
-      const days = choice.weekdays.map((day) => Number(day) - 1)
-      fixed.push({ field: column.path, op: 'weekday', values: choice.weekdays })
-      predicates.push(`DATE_DIFF('day', DATE_TRUNC('week', ${column.sql}), DATE_TRUNC('day', ${column.sql})) IN (${days.join(', ')})`)
+  const applied = new Set<string>()
+  for (const { field, values } of choice.periods ?? []) {
+    const column = fields.calendars.find((one) => one.value === field)
+    const [from = '', to = '', ...days] = values
+    if (!column || applied.has(field) || (!from && !to && !days.length) ||
+      (from && to && (to.length === 10 ? from.slice(0, 10) : from) > to)) {
+      valid = false
+      continue
+    }
+    applied.add(field)
+    if (from || to) {
+      const timestamp = column.type === 'datetime' || column.type === 'instant'
+      const bound = (value: string) => comparisonValue(column.type, timestamp && value.length === 10 ? value + 'T00:00:00' : value)
+      const after = column.type === 'time' ? to : dayAfter(to)
+      const lower = from && bound(from)
+      const upper = to && bound(after)
+      if ((from && !lower) || (to && (!upper || !bound(to)))) {
+        valid = false
+        continue
+      }
+      if (lower) predicates.push(`${column.sql} >= ${lower.sql}`)
+      if (upper) predicates.push(`${column.sql} ${after === to ? '<=' : '<'} ${upper.sql}`)
+      fixed.push({ field: column.path, op: 'range', values: [from, to] })
+    }
+    if (days.length) {
+      if (!column.weekdays || !validDays(days)) {
+        valid = false
+        continue
+      }
+      fixed.push({ field: column.path, op: 'weekday', values: days })
+      const offsets = days.map((day) => Number(day) - 1)
+      predicates.push(`DATE_DIFF('day', DATE_TRUNC('week', ${column.sql}), DATE_TRUNC('day', ${column.sql})) IN (${offsets.join(', ')})`)
     }
   }
   const missing = (shape.shardKeys ?? []).filter((key) => {

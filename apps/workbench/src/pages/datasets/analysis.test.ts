@@ -6,7 +6,7 @@ import { fieldAggregations } from '@console/components/dataset/fields/aggregatio
 import { comparisonValue } from '@console/components/dataset/fields/conditions'
 import { parseChartSpec } from '../../chart-spec/model/spec'
 import { buildQuestion, readPanelForm } from '../dashboards/model/dashboard'
-import { analysisFields, analysisSource, buildAnalysis, changeAnalysisMetric, defaultChoice, removeAnalysisMetric } from './analysis'
+import { analysisFields, analysisSource, buildAnalysis, changeAnalysisMetric, changeAnalysisWeekStart, defaultChoice, removeAnalysisMetric } from './analysis'
 
 const t: I18n['t'] = (key) => catalogs.en.messages[key]
 const i18n = { locale: 'en' as const, t }
@@ -45,19 +45,54 @@ describe('dataset analysis', () => {
     expect(analysisFields(shape, local, i18n).dimensions[0].value).toBe('region')
   })
 
+  it.each([
+    ['previousWeek', '2026-12-05', '2026-12-11', '2026-12-07', '2026-12-13', '2026-12-14'],
+    ['wtd', '2026-12-12', '2026-12-15', '2026-12-14', '2026-12-15', '2026-12-16'],
+  ])('applies a changed week start to %s in analysis, SQL, documents and dashboard conditions', (rule, start, end, from, to, after) => {
+    const now = new Date(2026, 11, 15, 9)
+    const choice = { ...defaultChoice, dimension: 'ordered', grain: 'week', weekStart: '6',
+      periods: [{ field: 'ordered', rule, values: [start, end, '1', '3', '5'] }] }
+    const selected = changeAnalysisWeekStart(choice, '1', now)
+    expect(selected.periods?.[0]).toEqual({ field: 'ordered', rule, values: [from, to, '1', '3', '5'] })
+    const available = analysisFields(shape, [...functions, { name: 'date_diff', signature: '' }], i18n)
+    const a = buildAnalysis(shape, available, selected, 'en')!
+    expect(a.chart.sql).toContain(`"ordered" >= DATE '${from}' AND "ordered" < DATE '${after}'`)
+    expect(a.panel.filters).toEqual([
+      { field: 'ordered', op: 'range', values: [from, to] }, { field: 'ordered', op: 'weekday', values: ['1', '3', '5'] },
+    ])
+    expect(analysisSource(a, 'markdown', t)).toContain(from)
+    expect(changeAnalysisWeekStart(selected, '6', now)).toEqual(choice)
+  })
+
+  it('keeps fixed dates, rolling weeks, other fields and historical dates when changing the week start', () => {
+    const periods = [
+      { field: 'ordered', values: ['2026-12-05', '2026-12-11'] },
+      { field: 'another', values: ['2026-12-05', '2026-12-11'], rule: 'previousWeek' },
+      { field: 'ordered', values: ['2026-12-09', '2026-12-15'], rule: 'last1w' },
+    ]
+    const choice = { ...defaultChoice, dimension: 'ordered', grain: 'week', weekStart: '6' }
+    const now = new Date(2026, 11, 15, 9)
+    for (const period of periods) {
+      expect(changeAnalysisWeekStart({ ...choice, periods: [period] }, '1', now).periods).toEqual([period])
+    }
+    const old = { field: 'ordered', rule: 'previousWeek', values: ['2026-11-21', '2026-11-27', '4'] }
+    expect(changeAnalysisWeekStart({ ...choice, periods: [old] }, '1', now).periods).toEqual([{ ...old, rule: undefined }])
+  })
+
   it('uses the same Saturday boundary and weekday mask for dataset SQL, embedded charts and the editable question', () => {
     const options = [...functions, ...['date_sub', 'date_add', 'date_diff'].map((name) => ({ name, signature: name }))]
     const available = analysisFields(shape, options, i18n)
-    const choice = { ...defaultChoice, dimension: 'ordered', grain: 'week', weekStart: '6', weekdays: ['1', '2', '3', '4', '5'] }
+    const choice = { ...defaultChoice, dimension: 'ordered', grain: 'week', weekStart: '6',
+      periods: [{ field: 'ordered', values: ['', '', '1', '2', '3', '4', '5'] }] }
     const a = buildAnalysis(shape, available, choice, 'en')!
     expect(a.chart.sql).toContain(`DATE_SUB('day', 2, DATE_TRUNC('week', DATE_ADD('day', 2, DATE_TRUNC('day', "ordered"))))`)
     expect(a.chart.sql).toContain(`DATE_DIFF('day', DATE_TRUNC('week', "ordered"), DATE_TRUNC('day', "ordered")) IN (0, 1, 2, 3, 4)`)
-    expect(a.panel.filters).toEqual([{ field: 'ordered', op: 'weekday', values: choice.weekdays }])
+    expect(a.panel.filters).toEqual([{ field: 'ordered', op: 'weekday', values: choice.periods[0].values.slice(2) }])
     expect(readPanelForm({ ...a.panel, x: 0, y: 0, w: 4, h: 4, id: 'preview' })).toMatchObject({ weekStarts: { ordered: '6' } })
     expect(analysisSource(a, 'markdown', t)).toContain('DATE_SUB')
     expect(analysisSource(a, 'html', t)).toContain('DATE_DIFF')
     expect(buildAnalysis(shape, fields, choice, 'en')).toBeUndefined()
-    expect(buildAnalysis(shape, available, { ...choice, weekdays: ['0'] }, 'en')).toBeUndefined()
+    expect(buildAnalysis(shape, available, { ...choice, periods: [{ field: 'ordered', values: ['', '', '0'] }] }, 'en')).toBeUndefined()
     expect(buildAnalysis(shape, available, { ...choice, weekStart: '9' }, 'en')).toBeUndefined()
   })
 
@@ -67,6 +102,31 @@ describe('dataset analysis', () => {
     { dimension: 'ordered', grain: 'minute' }, { dimension: 'region', grain: 'week' },
   ])('stops when a selection cannot be resolved against current permissions and functions %j', (selection) => {
     expect(analyze(selection)).toBeUndefined()
+  })
+
+  it('keeps time and weekday filters bound to the selected field when grouping changes', () => {
+    const source = { ...shape, columns: [...shape.columns,
+      { ...base, name: 'created', type: 'datetime' as const, time: true, show: false },
+      { ...base, name: 'clock', type: 'time' as const, time: true, show: false }] }
+    const columns = analysisFields(source, [...functions, { name: 'date_diff', signature: '' }], i18n)
+    const periods = [
+      { field: 'ordered', values: ['2026-11-01', '2026-11-30', '1', '2', '3', '4', '5'] },
+      { field: 'created', values: ['2026-11-10T16:45', '2026-11-30'] },
+      { field: 'clock', values: ['08:00', '17:20:03'] },
+    ]
+    const run = (dimension: string, dates = periods) => buildAnalysis(source, columns, { ...defaultChoice, dimension, periods: dates }, 'en')
+    const grouped = run('region')!
+    expect(grouped.chart.sql).toContain(`"ordered" >= DATE '2026-11-01' AND "ordered" < DATE '2026-12-01' AND DATE_DIFF`)
+    expect(grouped.chart.sql).toContain(`"created" >= TIMESTAMP '2026-11-10 16:45:00' AND "created" < TIMESTAMP '2026-12-01 00:00:00'`)
+    expect(grouped.chart.sql).toContain(`"clock" >= TIME '08:00:00' AND "clock" <= TIME '17:20:03'`)
+    expect(grouped.panel.filters).toHaveLength(4)
+    expect(grouped.panel.filters).toEqual(run('')!.panel.filters)
+    expect(grouped.panel.filters).toEqual(run('ordered')!.panel.filters)
+    expect(run('region', [{ field: 'region', values: ['2026-11-01', ''] }])).toBeUndefined()
+    expect(run('region', [{ field: 'ordered', values: ['2026-11-01', '2026-10-31'] }])).toBeUndefined()
+    expect(run('region', [{ field: 'ordered', values: ['', '2026-02-30'] }])).toBeUndefined()
+    expect(run('region', [{ field: 'clock', values: ['', '', '1'] }])).toBeUndefined()
+    expect(run('region', [...periods, periods[0]])).toBeUndefined()
   })
 
   it('resolves fixed conditions once for SQL, document code and editable panel filters', () => {

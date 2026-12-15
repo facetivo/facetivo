@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { useLayer } from '@console/components/ui'
+import './filter-popover.css'
 
 export function FilterPopover({ id, anchor, label, onClose, children, calendar }: {
   id: string

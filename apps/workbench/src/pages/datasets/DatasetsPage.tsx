@@ -334,7 +334,7 @@ function DatasetInspector({ dataset, domainName, openSql, openDashboard, initial
         {field?.column.filterable ? <Button size="sm" onClick={() => analyze({
           conditions: [...(choice.conditions ?? []), { field: field.path, op: 'eq', value: '' }],
         })}>{t('datasets.analysisByFilter')}</Button> : null}
-        {groupable ? <Button size="sm" onClick={() => analyze({ dimension: field.path, grain: '', order: undefined, weekStart: undefined, weekdays: undefined })}>{t('datasets.groupByField')}</Button> : null}
+        {groupable ? <Button size="sm" onClick={() => analyze({ dimension: field.path, grain: '', order: undefined, weekStart: undefined })}>{t('datasets.groupByField')}</Button> : null}
         {metric ? <Button size="sm" variant="primary" onClick={() => analyze({ metric, fn: '' })}>{t('datasets.useMetric')}</Button> : null}
       </> : undefined} /> : null}
   </>

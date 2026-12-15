@@ -2358,6 +2358,7 @@ export const zh: Record<MessageKey, string> = {
   'datasets.conditionsOr': ' 或 ',
   'datasets.savedConditionPicker': '选择筛选条件',
   'datasets.dataDefinitionMetric': '指标',
+  'datasets.analysisDateHint': '分析、看板和文档将使用上方的具体日期。',
   'datasets.analysisAddCondition': '添加筛选条件',
   'datasets.analysisConditionScope': '筛选值会写入查询，随看板或文档一起保存。',
   'datasets.analysisFixShard': '指定 {name} 的值',

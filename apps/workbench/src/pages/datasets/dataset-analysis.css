@@ -168,7 +168,7 @@
   min-width: 0;
 }
 
-.wb-analysis-filters > :not(.wb-analysis-saved-condition) {
+.wb-analysis-filters > :not(.wb-analysis-saved-condition, .wb-analysis-calendar) {
   flex: 1 1 12rem;
   min-width: 0;
 }
@@ -185,6 +185,47 @@
   font-size: 0.8125rem;
 }
 
+.wb-analysis-calendar {
+  min-width: 0;
+  max-width: min(100%, 24rem);
+}
+
+button.wb-analysis-calendar,
+.wb-analysis-calendar > button:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 0;
+  color: rgb(var(--text-secondary));
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+button.wb-analysis-calendar {
+  min-height: var(--wb-control-height);
+  padding-inline: 0.5rem;
+  border-radius: var(--theme-control-radius);
+  background: rgb(var(--surface-primary));
+  border: 1px solid rgb(var(--border-medium));
+}
+
+.wb-analysis-calendar > button:first-child {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  min-height: calc(var(--wb-control-height) - 2px);
+}
+
+.wb-analysis-calendar svg {
+  flex: none;
+}
+
+button.wb-analysis-calendar:is(:hover, [aria-expanded="true"]),
+.wb-analysis-calendar > button:first-child:hover {
+  color: rgb(var(--link));
+}
+
+.wb-analysis-calendar span,
 .wb-analysis-saved-condition > span {
   overflow: hidden;
   text-overflow: ellipsis;

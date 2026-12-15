@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { Button, Field, Input, Select } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import type { DashboardFilter } from '@console/types'
@@ -93,8 +93,10 @@ function RangeFields({ picker, selection, weekStart, name, onChange, showDays }:
   </>
 }
 
-export function DateFilter({ name, value, initialRule, showDays, onApply, weekStart, picker = 'date' }: {
-  name: string
+export function DateFilter({ name, value, initialRule, showDays, onApply, weekStart, picker = 'date', header, relativeHint }: {
+  name?: string
+  header?: ReactNode
+  relativeHint?: string
   value: string[]
   initialRule?: string
   weekStart?: string
@@ -107,10 +109,13 @@ export function DateFilter({ name, value, initialRule, showDays, onApply, weekSt
   const disabled = invalidRange(selection)
   return <form className="wb-dashboard-filter-form" onSubmit={(event) => {
     event.preventDefault()
+    event.stopPropagation()
     if (!disabled) onApply(selection.values, selection.rule || undefined)
   }}>
     <div className="wb-dashboard-dimension-content">
+      {header}
       <RangeFields picker={picker} name={name} selection={selection} showDays={showDays} weekStart={weekStart} onChange={setSelection} />
+      {relativeHint && selection.rule ? <span className="field-hint">{relativeHint}</span> : null}
     </div>
     <div className="wb-dashboard-dimension-actions">
       <Button type="button" size="sm" variant="ghost" disabled={!selection.values.length && !selection.rule} onClick={() => onApply([])}>{t('common.clear')}</Button>

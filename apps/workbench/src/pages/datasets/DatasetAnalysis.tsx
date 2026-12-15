@@ -10,11 +10,12 @@ import { comparisons, comparisonsFor, type Comparison } from '@console/component
 import type { DatasetShape, DatasetSQLCapability, DocumentFormat } from '@console/types'
 import ChartCard from '../../chart-spec/render/ChartCard'
 import { SeriesControls } from '../dashboards/SeriesControls'
-import { DayPicker, WeekStart } from '../dashboards/CalendarInputs'
+import { WeekStart } from '../dashboards/CalendarInputs'
+import { AnalysisCalendar } from './AnalysisCalendar'
 import { GRAINS } from '../../chart-spec/model/field'
 import { copyText } from '../../clipboard'
 import { useSpace } from '../../state/space'
-import { analysisConditions, analysisFields, analysisLimit, analysisMetrics, analysisRequirements, analysisSource, buildAnalysis, changeAnalysisMetric, defaultChoice, defaultOrder, removeAnalysisMetric, validLimit,
+import { analysisConditions, analysisFields, analysisLimit, analysisMetrics, analysisRequirements, analysisSource, buildAnalysis, changeAnalysisMetric, changeAnalysisWeekStart, defaultChoice, defaultOrder, removeAnalysisMetric, validLimit,
   type Analysis, type AnalysisChoice, type AnalysisCondition } from './analysis'
 import { AnalysisDashboard } from './AnalysisDashboard'
 import { MetricConditions } from './MetricConditions'
@@ -98,7 +99,7 @@ function AnalysisEditor({ shape, functions, onSql, onDashboard, insert, choice: 
     <div className="wb-analysis-controls">
       {fields.dimensions.length || choice.dimension ? <Field label={t('datasets.analysisDimension')}>
         <Combobox options={[{ value: '', label: t('datasets.analysisAll') }, ...fields.dimensions]}
-          value={choice.dimension} onChange={(dimension) => setChoice({ ...choice, dimension, grain: '', order: undefined, weekStart: undefined, weekdays: undefined })} />
+          value={choice.dimension} onChange={(dimension) => setChoice({ ...choice, dimension, grain: '', order: undefined, weekStart: undefined })} />
       </Field> : null}
       {group?.grains.length ? <Field label={t('dashboards.grain')}>
         <Select value={choice.grain} onChange={(event) => setChoice({ ...choice, grain: event.target.value, weekStart: undefined })}>
@@ -106,10 +107,8 @@ function AnalysisEditor({ shape, functions, onSql, onDashboard, insert, choice: 
         </Select>
       </Field> : null}
       {group?.weekStart && choice.grain === 'week' ? <Field label={t('dashboards.weekStart')}>
-        <WeekStart value={choice.weekStart} onChange={(day) => setChoice({ ...choice, weekStart: day === '1' ? undefined : day })} />
+        <WeekStart value={choice.weekStart} onChange={(day) => setChoice(changeAnalysisWeekStart(choice, day))} />
       </Field> : null}
-      {group?.weekdays ? <DayPicker value={choice.weekdays ?? []} weekStart={choice.weekStart}
-        onChange={(weekdays) => setChoice({ ...choice, weekdays })} /> : null}
       {group ? <>
         <Field label={t('dashboards.order')}>
           <Select value={order.by === 'dimension' ? 'dimension' : String(order.metricIndex ?? 0)}
@@ -171,7 +170,8 @@ function AnalysisEditor({ shape, functions, onSql, onDashboard, insert, choice: 
     })}
     <MetricConditions required={required} definitions={shape.dataDefinitions ?? []}
       defaultLocale={shape.defaultLocale} add={(item) => addFilter(item.name)} />
-    {fields.filters.length || filters.length ? <div className="wb-analysis-filters">
+    {fields.calendars.length || choice.periods?.length || fields.filters.length || filters.length ? <div className="wb-analysis-filters">
+      <AnalysisCalendar calendars={fields.calendars} choice={choice} onChange={setChoice} />
       {filters.map((name) => {
         const field = fields.filters.find((one) => one.value === name)
         return <span key={name} className="wb-analysis-saved-condition">

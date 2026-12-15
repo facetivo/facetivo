@@ -2381,6 +2381,7 @@ export const en = {
   'datasets.conditionsOr': ' or ',
   'datasets.savedConditionPicker': 'Choose a saved condition',
   'datasets.dataDefinitionMetric': 'Metric',
+  'datasets.analysisDateHint': 'Analysis and exports use the dates shown above.',
   'datasets.analysisAddCondition': 'Add condition',
   'datasets.analysisConditionScope': 'Filter values are saved in the query with the dashboard or document.',
   'datasets.analysisFixShard': 'Set a value for {name}',
