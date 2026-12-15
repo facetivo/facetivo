@@ -9,7 +9,8 @@ import (
 
 const (
 	askDefaultLimit = 1000
-	askMaxLimit     = 20000
+	// MaxRows caps the outer result of a governed question.
+	MaxRows = 20000
 )
 
 // Grains depend on the declared temporal representation. Text can be sliced by calendar prefix.
@@ -64,8 +65,8 @@ func clampLimit(asked int) int {
 	if asked <= 0 {
 		return askDefaultLimit
 	}
-	if asked > askMaxLimit {
-		return askMaxLimit
+	if asked > MaxRows {
+		return MaxRows
 	}
 	return asked
 }

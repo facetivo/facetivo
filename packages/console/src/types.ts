@@ -2097,7 +2097,7 @@ export interface PanelCompareAnswer {
   periods?: Record<string, { from: string; to: string; fromExclusive?: boolean; toInclusive?: boolean }>
   /** Per kind, the earlier period's row lined up with each current row, or null. */
   previous?: Record<string, (unknown[] | null)[]>
-  unavailable?: 'time' | 'range' | 'kind' | 'offset'
+  unavailable?: 'time' | 'range' | 'kind' | 'offset' | 'limit'
 }
 
 export interface DashboardPrometheusQuery {

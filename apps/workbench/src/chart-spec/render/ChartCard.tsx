@@ -407,6 +407,7 @@ export default function ChartCard({
       </Modal>
       {comparison && issue ? <p className="wb-compare-message" role="status">
         {issue === 'range' ? t('dashboards.compareRange', { field: pickText(fieldLabels[comparison.timeField], locale) ?? comparison.timeField })
+          : issue === 'limit' ? t('dashboards.compareLimit')
           : t(issue === 'offset' ? 'dashboards.compareInvalid' : issue === 'time' ? 'dashboards.compareNoTime' : 'dashboards.compareUnavailableServer')}
       </p> : null}
       {comparison && compared?.periods && inspectable ? <div className="wb-compare-periods" aria-label={t('dashboards.comparePeriods')} role="group">

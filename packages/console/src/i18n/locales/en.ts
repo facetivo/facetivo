@@ -3000,6 +3000,7 @@ export const en = {
   'dashboards.compareLinesHint': 'Dashed lines align prior values with the current buckets.',
   'dashboards.comparePrior': 'Prior',
   'dashboards.compareCurrent': 'Current',
+  'dashboards.compareLimit': 'Some earlier groups exceeded the result limit. Narrow the filters to compare them.',
   'dashboards.compareRange': 'Set a date range for {field} to compare periods.',
   'dashboards.compareNoRange': 'Set a range for the time field or use the dashboard group’s date filter.',
   'dashboards.compareAddRange': 'Set date range',

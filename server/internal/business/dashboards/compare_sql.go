@@ -22,7 +22,7 @@ func (s *Service) compareSQLPanel(ctx context.Context, actor *domain.User, group
 	ctx = data.WithDataDefinitionSnapshot(ctx)
 	field := strings.TrimSpace(spec.TimeField)
 	return comparePeriods(spec, panel.TimeZone, panelConditions(panel.Filters, bounds), now, queryplan.Moment{},
-		func(period *span, _ bool) (*domain.QueryResult, error) {
+		func(period *span, _ *comparisonRows) (*domain.QueryResult, error) {
 			sql := panel.SQL
 			if period != nil {
 				sql = wrapStatement(sql, field, *period)

@@ -19,9 +19,8 @@ import (
 //
 // A reader asks "how does this compare with last week" and should not have to have built a column
 // for it first. The answer is the same question asked twice: once over the period the board is
-// showing, once over the period before it. Nothing about the question changes but the span of
-// time it reads — the select, the grouping, the conditions and the permission checks are the
-// panel's own. Each mode supplies its own way of running a period.
+// showing, once over the period before it. The select, grouping, conditions and permission
+// checks are the panel's own. A ranking chooses the rows to display in the current period.
 
 // Compare kinds a panel may ask for.
 const (
@@ -96,7 +95,7 @@ type compareResult struct {
 	Periods  map[string]comparePeriod `json:"periods,omitempty"`
 	Previous map[string][][]any       `json:"previous,omitempty"`
 	// Unavailable says why there is nothing to compare: `time` when the panel names no time
-	// column, `range` when nothing on the board or the panel bounds the period.
+	// column, `range` when nothing bounds the period, `limit` if an earlier read was incomplete.
 	Unavailable string `json:"unavailable,omitempty"`
 }
 
@@ -469,7 +468,12 @@ func align(current, previous *domain.QueryResult, keys []string, timeKey string,
 			if at < 0 || at >= len(row) {
 				return "", false
 			}
-			parts = append(parts, fmt.Sprint(row[at]))
+			if row[at] == nil {
+				parts = append(parts, "-")
+			} else {
+				value := fmt.Sprint(row[at])
+				parts = append(parts, strconv.Itoa(len(value))+":"+value)
+			}
 		}
 		if timeKey != "" {
 			at := index(result, timeKey)
@@ -546,14 +550,15 @@ func (s *Service) compareStructuredPanel(ctx context.Context, actor *domain.User
 			}
 		}
 	}
-	return comparePeriods(spec, zone, bounds, now, storage, func(period *span, earlier bool) (*domain.QueryResult, error) {
-		if !earlier {
+	return comparePeriods(spec, zone, bounds, now, storage, func(period *span, earlier *comparisonRows) (*domain.QueryResult, error) {
+		if earlier == nil {
 			// The primary answer is the panel as saved, including open ends and native SQL clocks.
 			return s.queryStructuredPanel(ctx, actor, groupID, panel, conditions)
 		}
 		window := append(withoutTime(bounds, field), spanConditions(field, *period)...)
 		periodPanel := panel
 		periodPanel.Filters = nil
+		periodPanel.baseline = earlier
 		return s.queryStructuredPanel(ctx, actor, groupID, periodPanel, window)
 	})
 }
@@ -561,7 +566,7 @@ func (s *Service) compareStructuredPanel(ctx context.Context, actor *domain.User
 // comparePeriods calculates and aligns the periods. Its reader receives nil for an unbounded read
 // and can choose how to execute the current period separately from shifted periods.
 func comparePeriods(spec compareSpec, timezone string, bounds []panelCondition, now time.Time, storage queryplan.Moment,
-	query func(period *span, earlier bool) (*domain.QueryResult, error)) (*compareResult, error) {
+	query func(period *span, earlier *comparisonRows) (*domain.QueryResult, error)) (*compareResult, error) {
 	loc := time.UTC
 	if zone := strings.TrimSpace(timezone); zone != "" {
 		if found, err := time.LoadLocation(zone); err == nil {
@@ -570,7 +575,7 @@ func comparePeriods(spec compareSpec, timezone string, bounds []panelCondition, 
 	}
 	now = now.In(loc)
 	plain := func(reason string) (*compareResult, error) {
-		result, err := query(nil, false)
+		result, err := query(nil, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -605,7 +610,7 @@ func comparePeriods(spec compareSpec, timezone string, bounds []panelCondition, 
 		return plain("offset")
 	}
 
-	answer, err := query(&current, false)
+	answer, err := query(&current, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -624,12 +629,21 @@ func comparePeriods(spec compareSpec, timezone string, bounds []panelCondition, 
 			back = func(at time.Time) time.Time { return shiftGrain(at, offset.Unit, -offset.Count) }
 			earlier = current.shifted(offset.Unit, back)
 		}
-		before, err := query(&earlier, true)
+		result.Periods[kind] = earlier.period()
+		if answer == nil || len(answer.Rows) == 0 {
+			result.Previous[kind] = [][]any{}
+			continue
+		}
+		match := &comparisonRows{current: answer, keys: keys, timeKey: timeKey, back: back, loc: loc, storage: storage}
+		before, err := query(&earlier, match)
 		if err != nil {
 			return nil, err
 		}
-		result.Periods[kind] = earlier.period()
-		result.Previous[kind] = align(answer, before, keys, timeKey, back, loc, storage)
+		rows := align(answer, before, keys, timeKey, back, loc, storage)
+		if match.incomplete(before, rows) {
+			return &compareResult{Current: answer, Unavailable: "limit"}, nil
+		}
+		result.Previous[kind] = rows
 	}
 	return result, nil
 }

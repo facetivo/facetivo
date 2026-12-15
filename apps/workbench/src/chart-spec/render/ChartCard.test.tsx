@@ -209,6 +209,16 @@ it('keeps each visible result aligned with its own previous-period values', asyn
   expect(mocks.compare.mock.calls[0][2]).toBeUndefined()
 })
 
+it('distinguishes an incomplete comparison from a missing match and keeps the current values', async () => {
+  mocks.home = { homeKey: 'team' }
+  mocks.compare.mockResolvedValue({ current: data, unavailable: 'limit' })
+  const panel: ChartPanel = { ...query, viz: { kind: 'table', compare: { timeField: 'day', kinds: ['yoy'], metrics: [{ key: 'amount', good: 'up' }] } } }
+  render(wrap(<ChartCard panel={panel} />))
+  expect(await screen.findByText('dashboards.compareLimit')).toBeVisible()
+  expect(screen.getByRole('cell', { name: '5' })).toBeVisible()
+  expect(screen.queryByText('dashboards.compareNoMatch')).toBeNull()
+})
+
 it('keeps live chart data and declarations separate for conversations in the same group', async () => {
   mocks.home = { homeKey: 'team' }
   const cache = client()

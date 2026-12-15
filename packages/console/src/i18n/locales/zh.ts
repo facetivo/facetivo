@@ -2970,6 +2970,7 @@ export const zh: Record<MessageKey, string> = {
   'dashboards.compareLinesHint': '基期值按当前时间分组对齐，用虚线标出。',
   'dashboards.comparePrior': '基期',
   'dashboards.compareCurrent': '本期',
+  'dashboards.compareLimit': '基期分组超出查询上限，部分数据无法确认。请缩小筛选范围后再对比。',
   'dashboards.compareRange': '选择「{field}」的日期范围后可查看对比。',
   'dashboards.compareNoRange': '先为时间字段设置范围，或使用看板分组的日期筛选。',
   'dashboards.compareAddRange': '设置时间范围',

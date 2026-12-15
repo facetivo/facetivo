@@ -148,7 +148,7 @@ func TestComparisonUsesTheLastIncludedCalendarDay(t *testing.T) {
 	} {
 		bounds := []panelCondition{{Field: "d", Op: "range", Values: []string{tt.start, tt.end}}}
 		spec := compareSpec{TimeField: "d", TimeKey: "bucket", Grain: tt.grain, Kinds: []string{tt.kind}, Offset: tt.offset}
-		result, err := comparePeriods(spec, "Asia/Shanghai", bounds, day("2026-12-02"), queryplan.Moment{}, func(period *span, earlier bool) (*domain.QueryResult, error) {
+		result, err := comparePeriods(spec, "Asia/Shanghai", bounds, day("2026-12-02"), queryplan.Moment{}, func(period *span, earlier *comparisonRows) (*domain.QueryResult, error) {
 			return &domain.QueryResult{Columns: []string{"bucket"}, Rows: [][]any{{period.from}}}, nil
 		})
 		if err != nil || result.Periods[tt.kind] != (comparePeriod{From: tt.wantFrom, To: tt.wantTo}) {
@@ -282,7 +282,7 @@ func TestComparisonOffsetsRespectGrainsAndKeepTheCurrentPeriod(t *testing.T) {
 	spec := compareSpec{TimeField: "d", TimeKey: "bucket", Grain: "month", Keys: []string{"region"},
 		Kinds: []string{comparePrevious, comparePrevious, compareYoY}, Offset: &compareOffset{Unit: "quarter", Count: 2}}
 	calls := 0
-	query := func(period *span, earlier bool) (*domain.QueryResult, error) {
+	query := func(period *span, earlier *comparisonRows) (*domain.QueryResult, error) {
 		calls++
 		when := period.period().From
 		return &domain.QueryResult{Columns: []string{"bucket", "region", "amount"}, Rows: [][]any{
@@ -297,9 +297,9 @@ func TestComparisonOffsetsRespectGrainsAndKeepTheCurrentPeriod(t *testing.T) {
 	for _, offset := range []compareOffset{{Unit: "week", Count: 1}, {Unit: "minute", Count: 1}, {Unit: "month", Count: 0}, {Unit: "year", Count: 101}} {
 		spec.Offset = &offset
 		calls = 0
-		answer, err := comparePeriods(spec, "", bounds, day("2026-11-02"), queryplan.Moment{}, func(period *span, earlier bool) (*domain.QueryResult, error) {
+		answer, err := comparePeriods(spec, "", bounds, day("2026-11-02"), queryplan.Moment{}, func(period *span, earlier *comparisonRows) (*domain.QueryResult, error) {
 			calls++
-			if earlier || period != nil {
+			if earlier != nil || period != nil {
 				t.Fatal("ran an invalid shifted request")
 			}
 			return &domain.QueryResult{}, nil

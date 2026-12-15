@@ -19,6 +19,8 @@ import (
 )
 
 type structuredPanelQuery struct {
+	// Only an earlier-period read is narrowed to the groups visible now.
+	baseline *comparisonRows
 	// Inherited is set only for a panel read from a saved board.
 	Inherited []domain.DataDefinitionRef    `json:"-"`
 	Dataset   string                        `json:"dataset"`
@@ -226,6 +228,9 @@ func panelQuestion(panel structuredPanelQuery, conditions []panelCondition, decl
 		return question, err
 	}
 	question.Where = append(question.Where, where...)
+	if panel.baseline != nil {
+		panel.baseline.matchGroups(&question, decl)
+	}
 	return question, nil
 }
 
