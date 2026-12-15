@@ -1,10 +1,27 @@
 import { expect, it } from 'vitest'
 import type { DashboardPanel } from '@console/types'
-import { compactPanels, overlaps, panelPosition, settle } from './dashboard'
+import { addGroupMembers, compactPanels, overlaps, panelPosition, settle } from './dashboard'
 
 function card(id: string, x: number, y: number, w: number, h: number, section = 'orders'): DashboardPanel {
   return { id, x, y, w, h, section, viz: { kind: 'number' } }
 }
+
+it('groups matching panels in one move and compacts only the affected grids', () => {
+  const group = { id: 'orders', title: 'Orders', dataset: 'orders' }
+  const existing = card('existing', 0, 2, 6, 4)
+  const a = { ...card('a', 0, 3, 6, 3, ''), dataset: 'orders' }
+  const b = { ...card('b', 6, 3, 6, 3, ''), dataset: 'orders' }
+  const other = { ...card('c', 0, 6, 12, 3, ''), dataset: 'products' }
+  const regional = { ...card('d', 0, 9, 6, 3, ''), dataset: 'orders', timezone: 'Europe/Paris' }
+  const untouched = card('e', 0, 8, 6, 3, 'payments')
+  const before = [existing, a, b, other, regional, untouched]
+  const after = addGroupMembers(before, group, before.map((one) => one.id))
+  expect(after).toEqual([existing, { ...a, section: group.id, dataset: undefined, y: 6 },
+    { ...b, section: group.id, dataset: undefined, y: 2 }, { ...other, y: 3 }, { ...regional, y: 6 }, untouched])
+  expect(after[5]).toBe(untouched)
+  expect(a.dataset).toBe('orders')
+  expect(addGroupMembers(after, group, ['a', 'b'])).toBe(after)
+})
 
 it('closes independent gaps until a spanning panel meets its first occupied column', () => {
   const right = card('right', 6, 0, 6, 3)

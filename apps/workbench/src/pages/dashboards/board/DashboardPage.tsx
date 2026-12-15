@@ -27,7 +27,7 @@ import type { ChartChrome } from '../../../chart-spec/render/ChartCard'
 import { BoardPalette } from '../../../chart-spec/render/palette'
 import { AlertIcon, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, DashboardIcon, DownloadIcon, EyeIcon, GlobeIcon,
   MinimizeIcon, MoreIcon, PencilIcon, PlusIcon, SaveIcon, SettingsIcon, ShareIcon, TrashIcon } from '@console/components/icons'
-import { pickText } from '../../../chart-spec/model/text'
+import { fieldLabelsOf, pickText, structuredChartTitle } from '../../../chart-spec/model/text'
 import { press } from '@console/lib/analytics'
 import { useSpace } from '../../../state/space'
 import { workspaceRouteID } from '../../../routing/workspaceUrl'
@@ -69,6 +69,8 @@ import {
   groupConditions,
   groupCalendars,
   compactPanels,
+  addGroupMembers,
+  canJoinGroup,
   firstRow,
   nextRow,
   panelPosition,
@@ -433,8 +435,10 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
   }
 
   const openSection = (section?: DashboardSection) => {
+    setSectionPanelIds([])
     setSectionTitle(section?.title ?? '')
-    setSectionDataset(section?.dataset ?? '')
+    const datasets = [...new Set(ungrouped.flatMap((one) => one.dataset && canJoinGroup(one, one.dataset) ? [one.dataset] : []))]
+    setSectionDataset(section?.dataset ?? (datasets.length === 1 ? datasets[0] : ''))
     setSectionConditions(section?.definitionFilters?.map((one) => one.name) ?? [])
     setSectionEditing(section ?? 'new')
   }
@@ -446,11 +450,11 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
     const sections = draft.sections ?? []
     if (sectionEditing === 'new' && sections.length >= 20) return
     const definitionFilters = sectionConditions.length ? sectionConditions.map((name) => ({ name })) : undefined
-    const next =
-      sectionEditing === 'new'
-        ? [...sections, { id: `sec-${newID()}`, title, dataset: sectionDataset, definitionFilters, y: nextRow(panels) }]
-        : sections.map((one) => (one.id === sectionEditing.id ? { ...one, title, definitionFilters } : one))
-    commit({ ...draft, sections: next })
+    const group = sectionEditing === 'new'
+      ? { id: `sec-${newID()}`, title, dataset: sectionDataset, definitionFilters, y: nextRow(panels) }
+      : { ...sectionEditing, title, definitionFilters }
+    const next = sectionEditing === 'new' ? [...sections, group] : sections.map((one) => one.id === group.id ? group : one)
+    commit({ ...draft, sections: next, panels: addGroupMembers(draft.panels, group, sectionPanelIds) })
     setSectionEditing(null)
   }
 
@@ -978,6 +982,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
   const [textSizeText, setTextSizeText] = useState('16')
   const [sectionTitle, setSectionTitle] = useState('')
   const [sectionDataset, setSectionDataset] = useState('')
+  const [sectionPanelIds, setSectionPanelIds] = useState<string[]>([])
   const [sectionConditions, setSectionConditions] = useState<string[]>([])
   const datasetsQuery = useDashboardDatasets(space.homeKey, sectionEditing === 'new')
   const boundDataset = sectionEditing ? sectionDataset : ''
@@ -988,14 +993,17 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
     staleTime: 60_000,
   })
   const groupShape = groupDatasetQuery.data?.dataset
+  const candidates = boundDataset ? ungrouped.filter((one) => canJoinGroup(one, boundDataset))
+    .sort((a, b) => a.y - b.y || a.x - b.x) : []
   const definitions = groupShape?.dataDefinitions ?? []
   const conditionOptions = effectiveConditions(definitions.filter((one) => one.kind === 'filter'), sectionConditions.map((name) => ({ name })))
   const definitionLabel = (name: string) => {
     const item = definitions.find((one) => one.name === name)
     return item ? fieldDisplayName(item, groupShape?.defaultLocale ?? 'en', locale) : '@' + name
   }
-  const groupNeeds = sectionEditing && sectionEditing !== 'new'
-    ? panels.filter((one) => one.section === sectionEditing.id && one.question).flatMap((one) =>
+  const groupNeeds = sectionEditing
+    ? panels.filter((one) => one.question && (sectionPanelIds.includes(one.id) ||
+      (sectionEditing !== 'new' && one.section === sectionEditing.id))).flatMap((one) =>
       metricRequirements(definitions, panelMetrics(one), [...sectionConditions, ...effectiveConditions(one.question?.definitionFilters)])) : []
   const addButton = useRef<HTMLButtonElement>(null)
   // The body as text, for editing somewhere else and pasting back. Held here rather than derived so
@@ -1390,7 +1398,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
         open={sectionEditing !== null}
         onClose={() => setSectionEditing(null)}
         title={t(sectionEditing === 'new' ? 'dashboards.newSection' : 'dashboards.sectionSettings')}
-        size="sm"
+        size="md"
         footer={
           <>
             <Button onClick={() => setSectionEditing(null)}>{t('common.cancel')}</Button>
@@ -1406,7 +1414,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
             {datasetsQuery.isPending ? <Spinner /> : datasetsQuery.isError ? <>
               <p className="field-error" role="alert">{datasetsQuery.error.message}</p>
               <Button size="sm" onClick={() => void datasetsQuery.refetch()}>{t('common.retry')}</Button>
-            </> : <Combobox aria-label={t('dashboards.dataset')} value={sectionDataset} onChange={(value) => { setSectionDataset(value); setSectionConditions([]) }}
+            </> : <Combobox aria-label={t('dashboards.dataset')} value={sectionDataset} onChange={(value) => { setSectionDataset(value); setSectionConditions([]); setSectionPanelIds([]) }}
               placeholder={t('dashboards.dataset')} options={(datasetsQuery.data ?? []).map((one) => ({
                 value: one.slug, label: one.name, keywords: one.slug,
               }))} />}
@@ -1416,6 +1424,22 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
               {groupDatasetQuery.data?.dataset.name || (groupDatasetQuery.isPending ? <Spinner /> : t('datasets.detailLoadError'))}
             </dd>
           </dl> : null}
+          {candidates.length > 0 ? <div className="field" role="group" aria-label={t('dashboards.addGroupMembers')}>
+            <span className="field-label">{t('dashboards.addGroupMembers')}</span>
+            <div className="wb-group-choice-list">
+              {candidates.map((panel) => {
+                const labels = fieldLabelsOf(groupShape, panel.question, { semantic: true })
+                const title = pickText(panel.title, locale, panel.defaultLocale) ||
+                  structuredChartTitle(panel, labels, locale, groupShape?.defaultLocale) || panel.id
+                return <label key={panel.id}>
+                  <input type="checkbox" checked={sectionPanelIds.includes(panel.id)}
+                    onChange={(event) => setSectionPanelIds(event.target.checked
+                      ? [...sectionPanelIds, panel.id] : sectionPanelIds.filter((one) => one !== panel.id))} />
+                  <span>{title}</span>
+                </label>
+              })}
+            </div>
+          </div> : null}
           {boundDataset && groupDatasetQuery.isError ? <div className="field-error" role="alert">
             {errorText(groupDatasetQuery.error)}
             <Button size="sm" onClick={() => void groupDatasetQuery.refetch()}>{t('common.retry')}</Button>

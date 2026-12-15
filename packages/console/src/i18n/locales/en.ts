@@ -2812,6 +2812,7 @@ export const en = {
   'dashboards.newSection': 'New panel group',
   'dashboards.emptySection': 'No panels yet.',
   'dashboards.addFirstPanel': 'Add a data panel',
+  'dashboards.addGroupMembers': 'Add standalone panels',
   'dashboards.blockedConditions': 'Missing conditions · {count}',
   'dashboards.reviewConditions': 'Review conditions for {name}',
   'dashboards.groupConditions': 'Fixed group conditions',

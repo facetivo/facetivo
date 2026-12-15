@@ -8,7 +8,7 @@ Use the controls below the group title to filter its data panels together. To hi
 - **Fixed group conditions** apply to every chart in the group. Choose saved conditions in group settings. A chart can also have its own fixed conditions. Clearing reader filters keeps both. If a metric requires a condition, select it by name. Entering the same comparison as a field filter cannot satisfy the requirement.
 - The **legend** shows or hides values and series on one chart. On a bar chart of sales by category, click **Coffee** to hide that category. Click again to restore it. Group filters and other cards stay unchanged, and no query runs.
 
-Each group uses one published dataset. Create separate groups for different datasets. Move an independent panel into a group using its dataset to include it in that group's filters.
+Each group uses one published dataset. Create separate groups for different datasets. Add standalone panels from the same dataset in group settings, or select several when creating a group. They inherit the group filters and fixed conditions.
 
 For example, a received amount metric may require a paid order condition provided by its group. Moving the panel out of that group triggers a warning in the toolbar. Select the warning to open the panel and add the condition, or undo the move. Preview pauses for affected panels until their requirements are met. Resolve all warnings before saving or publishing the dashboard.
 

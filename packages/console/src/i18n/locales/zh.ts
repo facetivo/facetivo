@@ -2786,6 +2786,7 @@ export const zh: Record<MessageKey, string> = {
   'dashboards.newSection': '新建面板组',
   'dashboards.emptySection': '还没有面板。',
   'dashboards.addFirstPanel': '添加数据面板',
+  'dashboards.addGroupMembers': '移入独立面板',
   'dashboards.blockedConditions': '{count} 个面板缺少条件',
   'dashboards.reviewConditions': '检查「{name}」的适用条件',
   'dashboards.groupConditions': '面板组固定条件',

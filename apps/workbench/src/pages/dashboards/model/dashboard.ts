@@ -560,12 +560,12 @@ export function firstRow(panels: DashboardPanel[]): number {
  *  panel occupying it. A spanning panel stops as soon as any of its columns is blocked.
  *  The first row can determine a group's order on an existing board. Capture it before
  *  removing or moving a panel, even when the top panel is the one being removed. */
-export function compactPanels(panels: DashboardPanel[], section?: string, change?: { moved?: DashboardPanel; removed?: string }): DashboardPanel[] {
+export function compactPanels(panels: DashboardPanel[], section?: string, change?: { moved?: DashboardPanel; removed?: string; start?: number }): DashboardPanel[] {
   const { moved, removed } = change ?? {}
   const original = moved && panels.find((panel) => panel.id === moved.id)
   const movingDown = original && moved && moved.y > original.y
   const members = panels.filter((panel) => (panel.section ?? '') === (section ?? ''))
-  const start = firstRow(members)
+  const start = change?.start ?? firstRow(members)
   if (removed) {
     const at = members.findIndex((panel) => panel.id === removed)
     if (at < 0) return panels
@@ -597,6 +597,23 @@ export function compactPanels(panels: DashboardPanel[], section?: string, change
 
 export function settle(panels: DashboardPanel[], moved: DashboardPanel, columns = GRID.columns) {
   return compactPanels(panels, moved.section, { moved: clampPlacement(moved, columns) })
+}
+
+export function canJoinGroup(panel: DashboardPanel, dataset: string) {
+  return Boolean(dataset && !panel.section && !panel.prometheus && !panel.timezone &&
+    (panel.viz.kind === 'text' || panel.dataset === dataset))
+}
+
+/** A single undoable move. Preserve horizontal placement and compact just the two grids. */
+export function addGroupMembers(panels: DashboardPanel[], section: DashboardSection, ids: string[]) {
+  const incoming = panels.filter((panel) => ids.includes(panel.id) && canJoinGroup(panel, section.dataset))
+  if (incoming.length === 0) return panels
+  const start = firstRow(panels.filter((one) => !one.section))
+  const existing = panels.filter((one) => one.section === section.id)
+  const offset = nextRow(existing) - firstRow(incoming)
+  const moved = panels.map((one) => incoming.includes(one) ?
+    { ...one, section: section.id, dataset: undefined, y: one.y + offset } : one)
+  return compactPanels(compactPanels(moved, undefined, { start }), section.id)
 }
 
 /** Place a new panel in the first available space in its grid. */
