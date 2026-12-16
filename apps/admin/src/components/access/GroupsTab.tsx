@@ -8,13 +8,13 @@ import {
   Pagination,
   TableSkeleton,
 } from '@console/components/ui'
-import { PlusIcon, SearchIcon, TrashIcon } from '@console/components/icons'
+import { PlusIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { adminApi as api } from '@console/lib/api'
 import { useToast } from '@console/state/toast'
 import type { Group } from '@console/types'
 import { GroupDialog } from './GroupDialog'
-import '../resource-list.css'
+import { ResourceIdentity, ResourceSearch } from '../ResourceList'
 
 const PAGE_SIZE = 20
 
@@ -68,16 +68,7 @@ export function GroupsTab({ onCreate }: { onCreate: () => void }) {
   return (
     <div className="access-tab">
       <div className="access-toolbar">
-        <div className="search-box">
-          <SearchIcon size={15} className="search-icon" />
-          <input
-            className="search-input"
-            placeholder={t('access.searchGroups')}
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            aria-label={t('access.searchGroups')}
-          />
-        </div>
+        <ResourceSearch label={t('access.searchGroups')} value={search} onChange={setSearch} />
         <Button
           variant="secondary"
           icon={<PlusIcon size={13} />}
@@ -112,9 +103,7 @@ export function GroupsTab({ onCreate }: { onCreate: () => void }) {
                   setEditTarget(group)
                 }}
               >
-                <span className="admin-resource-identity">
-                  <span className="access-row-name admin-resource-name" title={group.name}>{group.name}</span>
-                </span>
+                <ResourceIdentity name={group.name} />
                 {group.everyone ? <span className="access-chip">{t('access.everyoneBadge')}</span> : null}
                 {group.description ? <span className="access-row-meta admin-resource-description" title={group.description}>{group.description}</span> : null}
               </button>

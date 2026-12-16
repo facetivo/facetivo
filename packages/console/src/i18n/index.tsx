@@ -131,12 +131,10 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 
   const statusLabel = useCallback((status: UserStatus) => t(`status.${status}` as MessageKey), [t])
 
-  // Capability keys are `resource:action`; the catalog spells them
-  // `perm.resource.action`. Deriving the id here means a new capability only
-  // needs its two catalog entries, not a registration in a third place.
+  // Catalog entries use dots for every segment, including keys like data:datasets:update.
   const permLabel = useCallback(
     (key: string, fallback: string) => {
-      const id = `perm.${key.replace(':', '.')}` as MessageKey
+      const id = `perm.${key.replaceAll(':', '.')}` as MessageKey
       return catalogs[locale].messages[id] ?? fallback
     },
     [locale],
@@ -144,7 +142,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 
   const permDescription = useCallback(
     (key: string, fallback: string) => {
-      const id = `perm.${key.replace(':', '.')}.desc` as MessageKey
+      const id = `perm.${key.replaceAll(':', '.')}.desc` as MessageKey
       return catalogs[locale].messages[id] ?? fallback
     },
     [locale],

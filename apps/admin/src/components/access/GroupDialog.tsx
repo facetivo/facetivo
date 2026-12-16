@@ -7,6 +7,7 @@ import { ApiError, adminApi as api } from '@console/lib/api'
 import { useToast } from '@console/state/toast'
 import type { Group, UpdateGroupPayload, User } from '@console/types'
 import { AdminLoadError, AdminLoading } from '../AdminQueryFeedback'
+import { ResourceSearch } from '../ResourceList'
 import { useDraftDismissal } from '../useDraftDismissal'
 
 type Tab = 'members' | 'details'
@@ -156,7 +157,7 @@ export function GroupDialog({
         </>
       }
     >
-      <div className="dialog-stack">
+      <div className="dialog-stack admin-access-editor">
         {group ? (
           <Tabs
             value={tab}
@@ -219,15 +220,7 @@ export function GroupDialog({
 
         {tab === 'members' && group ? (
           <>
-            <div className="search-box">
-              <input
-                className="search-input"
-                placeholder={t('access.addMember')}
-                value={addSearch}
-                onChange={(event) => setAddSearch(event.target.value)}
-                aria-label={t('access.addMember')}
-              />
-            </div>
+            <ResourceSearch label={t('access.addMember')} value={addSearch} onChange={setAddSearch} />
 
             {debounced && addSearch.trim() === debounced ? (
               <div className="access-list">

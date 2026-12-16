@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Button, EmptyState, IconButton, Modal, Spinner } from '@console/components/ui'
-import { PlusIcon, SearchIcon, TrashIcon } from '@console/components/icons'
+import { PlusIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { adminApi as api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
@@ -9,7 +9,7 @@ import { useRoles } from '../../state/roles'
 import { useToast } from '@console/state/toast'
 import type { RoleInfo } from '@console/types'
 import { RoleDialog } from './RoleDialog'
-import '../resource-list.css'
+import { ResourceIdentity, ResourceSearch } from '../ResourceList'
 
 export function RolesTab() {
   const { t, errorText } = useI18n()
@@ -53,16 +53,7 @@ export function RolesTab() {
   return (
     <div className="access-tab">
       <div className="access-toolbar">
-        <div className="search-box">
-          <SearchIcon size={15} className="search-icon" />
-          <input
-            className="search-input"
-            placeholder={t('access.searchRoles')}
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            aria-label={t('access.searchRoles')}
-          />
-        </div>
+        <ResourceSearch label={t('access.searchRoles')} value={search} onChange={setSearch} />
         <Button
           variant="secondary"
           icon={<PlusIcon size={13} />}
@@ -103,9 +94,7 @@ export function RolesTab() {
                   setEditTarget(role)
                 }}
               >
-                <span className="admin-resource-identity">
-                  <span className="access-row-name admin-resource-name" title={name(role.key)}>{name(role.key)}</span>
-                </span>
+                <ResourceIdentity name={name(role.key)} />
                 <span className="admin-resource-states">
                   {role.isDefault ? (
                     <span className="access-chip access-chip-accent">

@@ -12,6 +12,7 @@ import { useToast } from '@console/state/toast'
 import { useAuth } from '@console/state/auth'
 import type { RoleInfo, RoleTranslation, User } from '@console/types'
 import { AdminLoadError, AdminLoading } from '../AdminQueryFeedback'
+import { ResourceSearch } from '../ResourceList'
 import { useDraftDismissal } from '../useDraftDismissal'
 
 type Tab = 'members' | 'details' | 'permissions'
@@ -234,7 +235,7 @@ export function RoleDialog({
       onClose={dismissal.requestClose}
       size="lg"
       title={role ? t('access.editRole') : t('access.createRole')}
-      description={role ? role.description || role.key : undefined}
+      description={role ? roleText(role, 'name', locale) || role.key : undefined}
       footer={
         <>
           <Button variant="ghost" onClick={dismissal.requestClose} disabled={saving}>
@@ -253,7 +254,7 @@ export function RoleDialog({
         </>
       }
     >
-      <div className="dialog-stack">
+      <div className="dialog-stack admin-access-editor">
         {role ? (
           <Tabs
             value={tab}
@@ -273,21 +274,13 @@ export function RoleDialog({
                 means changing their role — the same write the user drawer does,
                 from the side an operator is already looking at. */}
             {canAssign ? (
-              <div className="search-box">
-                <input
-                  ref={memberInput}
-                  className="search-input"
-                  placeholder={t('access.addMember')}
-                  value={memberSearch}
-                  onChange={(event) => setMemberSearch(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key !== 'Escape' || !memberSearch) return
-                    event.preventDefault()
-                    setMemberSearch('')
-                    setDebouncedMemberSearch('')
-                  }}
-                  aria-label={t('access.addMember')}
-                />
+              <div className="admin-member-search">
+                <ResourceSearch inputRef={memberInput} label={t('access.addMember')} value={memberSearch}
+                  onChange={(value) => {
+                    setMemberSearch(value)
+                    if (!value) setDebouncedMemberSearch('')
+                  }} />
+                <p className="field-hint">{t('access.addMemberHint')}</p>
               </div>
             ) : null}
 
@@ -322,9 +315,7 @@ export function RoleDialog({
               <AdminLoadError error={membersQuery.error} retrying={membersQuery.isFetching}
                 retry={() => void membersQuery.refetch()} />
             ) : (membersQuery.data?.items ?? []).length === 0 ? (
-              <p className="field-hint">
-                {canAssign ? t('access.addMemberHint') : t('access.noMembers')}
-              </p>
+              <p className="field-hint">{t('access.noMembers')}</p>
             ) : (
               <>
                 <div className="member-list-box">
@@ -431,7 +422,7 @@ export function RoleDialog({
               retry={() => void permissionFailure.refetch()} /> : !permissionsReady ? <AdminLoading /> : permissionGroups.map((group) => (
               <div className="permission-group" key={group.category}>
                 <p className="permission-group-title">
-                  {t(`perm.category.${group.category}` as MessageKey)}
+                  {t(`perm.category.${group.category}` as MessageKey) || group.category}
                 </p>
                 <div className="permission-list">
                   {group.items.map((permission) => {
