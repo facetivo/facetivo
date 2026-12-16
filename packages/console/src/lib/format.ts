@@ -67,6 +67,11 @@ export function relativeTime(value: string, locale: Locale): string | null {
   return null
 }
 
+export function resourceLabel({ name, slug }: { name: string; slug?: string }) {
+  if (!name && slug) return slug
+  return slug && slug !== name ? name + ' · ' + slug : name
+}
+
 export function initials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean)
   if (parts.length === 0) return '?'

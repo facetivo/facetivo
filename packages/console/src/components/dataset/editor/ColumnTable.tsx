@@ -1,6 +1,6 @@
 import { useId, useState } from 'react'
-import { PlusIcon, TrashIcon } from '@console/components/icons'
-import { Button, Drawer, Field, IconButton, Input, Select } from '@console/components/ui'
+import { PlusIcon, RefreshIcon, TrashIcon } from '@console/components/icons'
+import { Drawer, Field, IconButton, Input, Select, Spinner } from '@console/components/ui'
 import { CodeField } from '@console/components/editor/CodeField'
 import { useI18n } from '@console/i18n'
 import type { Locale } from '@console/i18n/locales'
@@ -214,18 +214,18 @@ export function ColumnTable({
           <FieldCatalogKindMenu columnsOnly kind={kind} onKind={(next) => { setKind(next); setSearchBranches({}) }} />
         </div> : <span className="muted">{hint ?? t('datasets.readHint')}</span>}
         <span className="dataset-toolbar-actions">
-          {/* Nothing to read from: a hint of its own means the columns come from somewhere else. */}
-          {hint === undefined ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              loading={reading}
-              disabled={disabled || !canReadSource}
-              onClick={onRead}
-            >
-              {reading ? t('datasets.readingColumns') : t('datasets.readColumns')}
-            </Button>
-          ) : null}
+          {hint === undefined ? <IconButton type="button" label={t(reading ? 'datasets.readingColumns' : 'datasets.readColumns')}
+            aria-busy={reading || undefined} disabled={disabled || reading || !canReadSource} onClick={onRead}>
+            {reading ? <Spinner size={15} /> : <RefreshIcon size={15} />}
+          </IconButton> : null}
+          <IconButton type="button" label={t('datasets.addCalculated')} disabled={disabled} onClick={() => {
+            setSearch('')
+            setKind('all')
+            setSelection({ id: String(columns.length), focus: true })
+            onAdd()
+          }}>
+            <PlusIcon size={16} />
+          </IconButton>
         </span>
       </div>
 
@@ -266,14 +266,6 @@ export function ColumnTable({
             })}
           </tbody>
         </table>
-        <button type="button" className="table-add" disabled={disabled} onClick={() => {
-          setSearch('')
-          setKind('all')
-          setSelection({ id: String(columns.length), focus: true })
-          onAdd()
-        }}>
-          <PlusIcon size={13} />{t('datasets.addCalculated')}
-        </button>
       </div>
       {selected ? <ColumnProperties key={selected.id} row={selected} columns={columns} disabled={disabled}
         defaultLocale={defaultLocale}

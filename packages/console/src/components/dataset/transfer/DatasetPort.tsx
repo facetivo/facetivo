@@ -368,6 +368,7 @@ export function mergeColumns(
 }
 
 interface SectionProps {
+  open: boolean
   /** The dataset this import fills; null while the editor is creating one. */
   target: { name: string; slug: string } | null
   onApply: (file: DatasetFile, mode: MergeMode) => void
@@ -376,10 +377,9 @@ interface SectionProps {
 
 // Inside the dataset's own dialog, above the fields it fills: an import is a way of writing this
 // form, not a place of its own. Nothing here is written until the dialog is saved.
-export function DatasetImportSection({ target, onApply, disabled = false }: SectionProps) {
+export function DatasetImportSection({ open, target, onApply, disabled = false }: SectionProps) {
   const { t } = useI18n()
   const problemId = useId()
-  const [open, setOpen] = useState(false)
   const [text, setText] = useState('')
   const [file, setFile] = useState<DatasetFile | null>(null)
   const [mode, setMode] = useState<MergeMode>('merge')
@@ -412,110 +412,96 @@ export function DatasetImportSection({ target, onApply, disabled = false }: Sect
     return () => window.clearTimeout(timer)
   }, [text, read])
 
+  if (!open) return null
   return (
-    <section className="dataset-import">
-      <button
-        type="button"
-        className="dataset-import-toggle"
-        disabled={disabled}
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-      >
-        {t('datasets.importFromFile')}
-      </button>
+    <section className="dataset-import-body" aria-label={t('datasets.importFromFile')}>
+      <label className="dataset-port-file">
+        <input
+          type="file"
+          accept="application/json,.json"
+          disabled={disabled}
+          onChange={(event) => {
+            const chosen = event.target.files?.[0]
+            if (!chosen || disabled) return
+            const request = ++fileReadRef.current
+            event.target.value = ''
+            setFile(null)
+            void chosen.text().then((content) => {
+              if (request !== fileReadRef.current) return
+              setText(content)
+              read(content)
+            }).catch(() => {
+              if (request === fileReadRef.current) setProblem(t('error.validationFailed'))
+            })
+          }}
+        />
+        <span>{t('datasets.importChoose')}</span>
+      </label>
 
-      {open ? (
-        <div className="dataset-import-body">
-          <label className="dataset-port-file">
-            <input
-              type="file"
-              accept="application/json,.json"
+      <p className="field-hint">{t('datasets.saveNotice')}</p>
+      <CodeField height="150px" language="json" label={t('datasets.importPasteHint')} placeholder={t('datasets.importPasteHint')}
+        value={text} readOnly={disabled} invalid={Boolean(problem)} descriptionId={problem ? problemId : undefined}
+        onChange={(next) => {
+          if (disabled) return
+          fileReadRef.current += 1
+          setText(next)
+          setFile(null)
+          setProblem('')
+        }} />
+
+      {file ? (
+        <>
+          <p className="field-hint">
+            {t('datasets.importFileSummary', {
+              columns: file.dataset.columns.length,
+              measures: file.dataset.measures.length,
+            })}
+            {target && file.dataset.slug && file.dataset.slug !== target.slug
+              ? ` ${t('datasets.importSlugIgnored', { slug: file.dataset.slug, here: target.slug })}`
+              : ''}
+          </p>
+          <div className="dataset-import-modes">
+            <label className="dataset-port-overwrite">
+              <input
+                type="radio"
+                disabled={disabled}
+                checked={mode === 'merge'}
+                onChange={() => setMode('merge')}
+              />
+              <span>{t('datasets.importMerge')}</span>
+            </label>
+            <label className="dataset-port-overwrite">
+              <input
+                type="radio"
+                disabled={disabled}
+                checked={mode === 'replace'}
+                onChange={() => setMode('replace')}
+              />
+              <span>{t('datasets.importReplace')}</span>
+            </label>
+          </div>
+          <div className="dataset-import-actions">
+            <Button
+              variant="secondary"
+              size="sm"
               disabled={disabled}
-              onChange={(event) => {
-                const chosen = event.target.files?.[0]
-                if (!chosen || disabled) return
-                const request = ++fileReadRef.current
-                event.target.value = ''
+              onClick={() => {
+                if (disabled) return
+                const chosen = file
+                onApply(chosen, mode)
+                setText('')
                 setFile(null)
-                void chosen.text().then((content) => {
-                  if (request !== fileReadRef.current) return
-                  setText(content)
-                  read(content)
-                }).catch(() => {
-                  if (request === fileReadRef.current) setProblem(t('error.validationFailed'))
-                })
               }}
-            />
-            <span>{t('datasets.importChoose')}</span>
-          </label>
-
-          <p className="field-hint">{t('datasets.saveNotice')}</p>
-          <CodeField height="150px" language="json" label={t('datasets.importPasteHint')} placeholder={t('datasets.importPasteHint')}
-            value={text} readOnly={disabled} invalid={Boolean(problem)} descriptionId={problem ? problemId : undefined}
-            onChange={(next) => {
-              if (disabled) return
-              fileReadRef.current += 1
-              setText(next)
-              setFile(null)
-              setProblem('')
-            }} />
-
-          {file ? (
-            <>
-              <p className="field-hint">
-                {t('datasets.importFileSummary', {
-                  columns: file.dataset.columns.length,
-                  measures: file.dataset.measures.length,
-                })}
-                {target && file.dataset.slug && file.dataset.slug !== target.slug
-                  ? ` ${t('datasets.importSlugIgnored', { slug: file.dataset.slug, here: target.slug })}`
-                  : ''}
-              </p>
-              <div className="dataset-import-modes">
-                <label className="dataset-port-overwrite">
-                  <input
-                    type="radio"
-                    disabled={disabled}
-                    checked={mode === 'merge'}
-                    onChange={() => setMode('merge')}
-                  />
-                  <span>{t('datasets.importMerge')}</span>
-                </label>
-                <label className="dataset-port-overwrite">
-                  <input
-                    type="radio"
-                    disabled={disabled}
-                    checked={mode === 'replace'}
-                    onChange={() => setMode('replace')}
-                  />
-                  <span>{t('datasets.importReplace')}</span>
-                </label>
-              </div>
-              <div className="dataset-import-actions">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={disabled}
-                  onClick={() => {
-                    if (disabled) return
-                    const chosen = file
-                    onApply(chosen, mode)
-                    setOpen(false)
-                    setText('')
-                    setFile(null)
-                  }}
-                >
-                  {t('datasets.importApply')}
-                </Button>
-              </div>
-            </>
-          ) : null}
-          {file && file.dataset.measures.length === 0 ? (
-            <p className="field-hint">{t('datasets.importNoMeasures')}</p>
-          ) : null}
-          {problem ? <p id={problemId} className="field-error" role="alert">{problem}</p> : null}
-        </div>
+            >
+              {t('datasets.importApply')}
+            </Button>
+          </div>
+        </>
       ) : null}
+      {file && file.dataset.measures.length === 0 ? (
+        <p className="field-hint">{t('datasets.importNoMeasures')}</p>
+      ) : null}
+      {problem ? <p id={problemId} className="field-error" role="alert">{problem}</p> : null}
     </section>
   )
 }

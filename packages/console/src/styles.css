@@ -4375,17 +4375,14 @@ select:focus-visible {
   text-align: center;
 }
 
-/* A measure is a name and a long expression. The columns grid fixes its second column at 7rem
-   because that one holds a type picker; inheriting it truncates `bitmap_count(bitmap_union(...))`
-   to its first word. Here the expression takes what is left, and the name is as wide as the
-   columns grid's own name column, so the two tabs line up when a reader switches between them. */
+/* Reserve room for the expression even in a narrow editor. */
 .table.table-measures {
-  min-width: 30rem;
+  min-width: 26rem;
 }
 
 .table.table-measures th:first-child,
 .table.table-measures td:first-child {
-  width: 22rem;
+  width: 36%;
 }
 
 .table.table-measures th:nth-child(2),
@@ -5185,28 +5182,32 @@ select:focus-visible {
 
 /* The file picker as a button rather than the browser's own control. */
 .dataset-port-file {
+  position: relative;
+  align-self: flex-start;
   display: inline-flex;
   align-items: center;
-  gap: 0.375rem;
   padding: 0.35rem 0.7rem;
-  border: 1px solid rgb(0 0 0 / 0.16);
-  border-radius: 8px;
-  color: rgb(0 0 0 / 0.72);
+  border: 1px solid var(--cui-color-stroke-default);
+  border-radius: var(--cui-radii-sm);
+  color: var(--cui-color-text-default);
   font-size: 0.8125rem;
   cursor: pointer;
 }
 
 .dataset-port-file:hover {
-  background: rgb(0 0 0 / 0.04);
+  background: var(--cui-color-background-hover);
 }
 
-[data-theme='dark'] .dataset-port-file {
-  border-color: rgb(255 255 255 / 0.2);
-  color: rgb(255 255 255 / 0.78);
+.dataset-port-file:has(:focus-visible) {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: 2px;
 }
 
 .dataset-port-file input {
-  display: none;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
 }
 
 .dataset-port-overwrite {
@@ -5222,33 +5223,12 @@ select:focus-visible {
   gap: 0.6rem;
 }
 
-/* Importing into a dataset: a section of its form, not a dialog of its own — it writes these
-   fields, so it sits above them and folded away until somebody reaches for it. */
-.dataset-import {
-  margin-bottom: 0.9rem;
-  padding: 0.6rem 0.75rem;
-  border: 1px dashed rgb(0 0 0 / 0.18);
-  border-radius: 8px;
-}
-
-.dataset-import-toggle {
-  border: 0;
-  background: none;
-  padding: 0;
-  color: rgb(0 0 0 / 0.6);
-  font-size: 0.8125rem;
-  cursor: pointer;
-}
-
-.dataset-import-toggle:hover {
-  color: rgb(0 0 0 / 0.86);
-}
-
 .dataset-import-body {
   display: flex;
   flex-direction: column;
-  gap: 0.6rem;
-  margin-top: 0.6rem;
+  gap: 0.75rem;
+  padding-block-end: 1rem;
+  border-bottom: 1px solid var(--cui-color-stroke-default);
 }
 
 .dataset-import-modes {
@@ -5261,14 +5241,6 @@ select:focus-visible {
 .dataset-import-actions {
   display: flex;
   justify-content: flex-end;
-}
-
-[data-theme='dark'] .dataset-import {
-  border-color: rgb(255 255 255 / 0.22);
-}
-
-[data-theme='dark'] .dataset-import-toggle {
-  color: rgb(255 255 255 / 0.66);
 }
 
 /* Which datasets may be joined with this one: a chip each, and one control that adds another. A row

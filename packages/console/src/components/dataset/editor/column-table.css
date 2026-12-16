@@ -1,3 +1,137 @@
+/* Keep the tab bar and save actions in place while switching between the form and long tables. */
+.modal:has(> .modal-body > .dataset-editor-nav) {
+  height: 48rem;
+}
+
+.modal-body:has(> .dataset-editor-nav) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0 calc(var(--modal-inset) - 0.25rem) 1rem;
+  gap: 0.75rem;
+}
+
+.dataset-editor-nav,
+.dataset-editor-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--layout-column-gap);
+  flex: none;
+}
+
+.dataset-editor-nav {
+  margin-inline: 0.25rem;
+  border-bottom: 1px solid var(--cui-color-stroke-default);
+}
+
+.dataset-editor-nav > .tabs {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+}
+
+.dataset-editor-nav .tab {
+  padding: 0.5rem;
+}
+
+.dataset-editor-tools .icon-btn[aria-expanded='true'] {
+  color: var(--cui-color-accent);
+  background: var(--cui-color-background-active);
+}
+
+.dataset-editor-view {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 0.75rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0.25rem;
+}
+
+.dataset-editor-view > * {
+  flex-shrink: 0;
+}
+
+.dataset-editor-view > .dataset-grid {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 7rem;
+  overflow: hidden;
+}
+
+.dataset-preview {
+  max-height: 60vh;
+}
+
+.dataset-preview .table :is(th, td) {
+  padding-inline: 0.625rem;
+}
+
+.dataset-preview .table td {
+  max-width: 20rem;
+  padding-block: 0.5rem;
+  white-space: pre-wrap;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+  vertical-align: top;
+}
+
+.dataset-preview .table th,
+.dataset-editor-view .table-measures th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--cui-color-background-muted);
+}
+
+.dataset-editor-view .dataset-field-label,
+.dataset-editor-view .column-tree-type {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.dataset-editor-view .dataset-toolbar {
+  min-width: 0;
+  gap: var(--layout-column-gap);
+}
+
+.dataset-editor-view .dataset-toolbar-actions:only-child {
+  margin-inline-start: auto;
+}
+
+.dataset-editor-view .column-filters {
+  flex: 1;
+}
+
+.dataset-editor-view .dataset-toolbar .field-hint {
+  flex: none;
+}
+
+.dataset-editor-view .column-tree-table tbody tr:is(:hover, :focus-within) td,
+.dataset-editor-view .table-measures tbody tr:is(:hover, :focus-within) td {
+  background: var(--cui-color-background-hover);
+}
+
+.dataset-editor-view .column-tree-table:where(:not(:has(.dataset-field-toggle))) .dataset-field-spacer {
+  display: none;
+}
+
+@container modal (min-width: 42rem) {
+  .dataset-editor-view .dataset-query-options {
+    grid-template-columns: repeat(2, minmax(0, calc(round(nearest, 100% / 3, var(--layout-column)) - var(--layout-column-gap)))) minmax(0, 1fr);
+  }
+}
+
+@container modal (max-width: 31rem) {
+  .dataset-editor-nav .tab {
+    padding-inline: 0.125rem;
+    font-size: 0.8125rem;
+  }
+}
+
 .dataset-toolbar .column-filters {
   min-width: 0;
   display: flex;
@@ -6,23 +140,23 @@
 }
 
 .dataset-toolbar .column-search {
-  width: min(18rem, 100%);
+  flex: 0 1 18rem;
+  width: 100%;
   min-width: 0;
 }
 
 .table-measures .measure-label {
   display: block;
   padding: 0.25rem 0.5rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
   color: var(--cui-color-text-default);
   font-weight: 500;
 }
 
 .column-browser {
-  height: min(58vh, 38rem);
-  min-height: 18rem;
+  flex: 1;
+  min-height: 10rem;
   min-width: 0;
   overflow: auto;
   border: 1px solid var(--cui-color-stroke-default);
@@ -103,7 +237,13 @@
   overflow-wrap: anywhere;
 }
 
-@media (max-width: 850px) {
+@container modal (min-width: 48rem) {
+  .column-tree-table:lang(en) .column-tree-flag {
+    width: 5.75rem;
+  }
+}
+
+@container modal (width < 48rem) {
   .column-tree-table .column-tree-flag {
     width: 2.75rem;
   }
@@ -117,7 +257,7 @@
   }
 }
 
-@media (max-width: 480px) {
+@container modal (max-width: 30rem) {
   .column-tree-table {
     min-width: 29rem;
   }

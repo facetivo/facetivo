@@ -48,7 +48,8 @@ export function ExpressionBuilder({ columns, defaultLocale, percentiles, functio
     ? ['IS NOT NULL', 'IS NULL', ...(type === 'boolean' ? ['= TRUE', '= FALSE'] : inputType === 'number' ? ['> 0'] : inputType === 'text' ? ["<> ''"] : []),
       ...(inputType && type !== 'boolean' ? comparisonsFor(inputType) : [])]
     : functions ? fieldAggregations(type === 'number', functions) : aggregations(type === 'number', Boolean(percentiles))
-  const fn = operations.includes(operation) ? operation : operations[0]
+  const chooseAggregation = kind === 'measure' && Boolean(source)
+  const fn = operations.includes(operation) ? operation : chooseAggregation ? '' : operations[0]
   const conditionLabel = (one: string) => comparisons[one as Comparison]?.label ?? predicates[one]
   const operationLabel = (one: string) => filter ? t(conditionLabel(one)) : aggregationLabel(one, t)
   const comparison = filter && comparisons[fn as Comparison]
@@ -61,7 +62,7 @@ export function ExpressionBuilder({ columns, defaultLocale, percentiles, functio
   ]
   const sql = metric ? quoteFieldName(metric.name) : !source ? 'COUNT(*)'
     : comparison ? (literal ? `${source.sql} ${comparison.sql} ${literal.sql}` : '')
-    : filter ? `${source.sql} ${fn}` : aggregateSQL(fn, source.sql)
+    : filter ? `${source.sql} ${fn}` : fn ? aggregateSQL(fn, source.sql) : ''
   const apply = () => {
     const share = measurePercentile(fn)
     const prefix = share ? percentileName(share) : filter ? 'filter' : fn
@@ -88,12 +89,13 @@ export function ExpressionBuilder({ columns, defaultLocale, percentiles, functio
       </Field>
       {source ? <Field label={t(filter ? 'datasets.formulaCondition' : 'dashboards.aggregate')}>
         <Select value={fn} disabled={disabled} onChange={(event) => setOperation(event.target.value)}>
+          {chooseAggregation && !fn ? <option value="" disabled>{t('datasets.chooseAggregation')}</option> : null}
           {operations.map((one) => <option key={one} value={one}>{operationLabel(one)}</option>)}
         </Select>
       </Field> : null}
       {comparison && inputType ? <ComparisonValue type={inputType} value={value} disabled={disabled} onChange={setValue} /> : null}
       <div className="dataset-expression-result">
-        <code aria-label={t('datasets.formulaPreview')}>{sql}</code>
+        {sql ? <code aria-label={t('datasets.formulaPreview')}>{sql}</code> : null}
         <Button type="button" size="sm" disabled={disabled || !sql || sql === expression} onClick={apply}>
           {t(kind === 'measure' ? 'datasets.formulaGenerate' : expression?.trim() ? 'datasets.formulaSwap' : 'datasets.formulaApply')}
         </Button>

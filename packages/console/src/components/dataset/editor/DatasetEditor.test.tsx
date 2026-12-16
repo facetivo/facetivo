@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
     dataSourceCatalogs: vi.fn(),
     dataSourceSchemas: vi.fn(),
     dataSourceTables: vi.fn(),
+    previewDataset: vi.fn(),
     createDataset: vi.fn(),
     updateDataset: vi.fn(),
     setDatasetGrants: vi.fn(),
@@ -89,6 +90,32 @@ function mount(props: Partial<Parameters<typeof DatasetEditor>[0]> = {}, load?: 
 }
 
 describe('dataset editing permissions and saving', () => {
+  it('shows arrays, maps and structs in the preview without flattening, stringifying twice or losing empty values', async () => {
+    const user = userEvent.setup()
+    const source = { id: 'warehouse', slug: 'warehouse', name: 'Warehouse', engine: 'clickhouse' } as DataSource
+    const fixture = { ...dataset, kind: 'physical' as const, dataSourceId: source.id, schema: 'sales', table: 'orders' }
+    mocks.api.dataset.mockResolvedValue({ dataset: fixture })
+    mocks.api.dataSourceSchemas.mockResolvedValue({ items: [{ name: 'sales' }] })
+    mocks.api.dataSourceTables.mockResolvedValue({ items: [{ schema: 'sales', name: 'orders' }] })
+    mocks.api.previewDataset.mockResolvedValue({
+      columns: ['tags', 'scores', 'customer', 'items'],
+      rows: [
+        [['new, guest', 'store'], { service: 92 }, { city: '上海' }, [{ sku: 'A-18', quantity: 2 }]],
+        [[], {}, null, '[{"price":36.50}]'],
+      ],
+      rowCount: 2, elapsedMs: 1, truncated: false,
+    })
+    mount({ dataset: fixture, sources: [source] })
+    const preview = await screen.findByRole('button', { name: 'datasets.previewRun' })
+    await waitFor(() => expect(preview).toBeEnabled())
+    await user.click(preview)
+    const dialog = within(await screen.findByRole('dialog', { name: 'datasets.previewTitle' }))
+    expect(dialog.getAllByRole('cell').map(cell => cell.textContent)).toEqual([
+      '["new, guest","store"]', '{"service":92}', '{"city":"上海"}', '[{"sku":"A-18","quantity":2}]',
+      '[]', '{}', '—', '[{"price":36.50}]',
+    ])
+  })
+
   it('loads physical source choices and replaces columns from the previous table', async () => {
     const user = userEvent.setup()
     const source = { id: 'lake', slug: 'lake', name: 'Lake', engine: 'starrocks' } as DataSource
@@ -175,6 +202,7 @@ describe('dataset editing permissions and saving', () => {
     await user.click(screen.getByRole('button', { name: 'datasets.addMeasure' }))
     expect(search).toHaveValue('')
     expect(screen.getByDisplayValue('revenue')).toBeVisible()
+    expect(screen.getByText('datasets.enterExpression')).toBeVisible()
   })
 
   it('prepares a bilingual percentile measure from the current schema and only writes it on save', async () => {
@@ -193,6 +221,9 @@ describe('dataset editing permissions and saving', () => {
     await user.click(screen.getByRole('combobox', { name: 'datasets.formulaField' }))
     expect(screen.queryByRole('option', { name: 'denied' })).toBeNull()
     await user.click(screen.getByRole('option', { name: 'Price' }))
+    expect(screen.getByLabelText('dashboards.aggregate')).toHaveValue('')
+    expect(screen.getByRole('button', { name: 'datasets.formulaGenerate' })).toBeDisabled()
+    expect(screen.queryByLabelText('datasets.formulaPreview')).toBeNull()
     await user.selectOptions(screen.getByLabelText('dashboards.aggregate'), 'percentile(0.95)')
     await user.click(screen.getByRole('button', { name: 'datasets.formulaGenerate' }))
     const drawer = within(screen.getByRole('dialog', { name: 'datasets.measureProperties' }))
@@ -227,6 +258,40 @@ describe('dataset editing permissions and saving', () => {
     await user.click(screen.getByRole('button', { name: 'datasets.addCalculated' }))
     expect(await screen.findByRole('dialog', { name: 'datasets.addCalculated' })).toBeVisible()
     expect(screen.queryByText('datasets.removeFieldFilter')).toBeNull()
+  })
+
+  it('keeps identically named fields under array and map branches independent after a search and refresh', async () => {
+    const user = userEvent.setup()
+    const source = { id: 'lake', slug: 'lake', name: 'Lake', engine: 'starrocks' } as DataSource
+    const node = { ...column, name: '', dimension: false, filterable: false, aggregatable: false }
+    const cost = { ...node, name: 'cost' }
+    const item = { ...node, dataType: 'struct', fields: [cost] }
+    const columns = [
+      { ...node, name: 'events', dataType: 'array', element: {
+        ...node, dataType: 'map', key: { ...node, dataType: 'text' }, value: item,
+      } },
+      { ...node, name: 'bundles', dataType: 'array', element: item },
+    ]
+    const fixture = { ...dataset, kind: 'physical' as const, dataSourceId: source.id, schema: 'sales', table: 'orders', columns }
+    mocks.api.dataset.mockResolvedValue({ dataset: fixture })
+    mocks.api.dataSourceCatalogs.mockResolvedValue({ items: [] })
+    mocks.api.dataSourceSchemas.mockResolvedValue({ items: [{ name: 'sales' }] })
+    mocks.api.dataSourceTables.mockResolvedValue({ items: [{ schema: 'sales', name: 'orders' }] })
+    mocks.api.suggestDatasetColumns.mockResolvedValue({ columns })
+    mount({ dataset: fixture, sources: [source] })
+    await user.click(await screen.findByRole('tab', { name: /datasets.tabColumns/ }))
+    await user.type(screen.getByLabelText('datasets.content.searchFields'), 'cost')
+    const flags = () => screen.getAllByRole('checkbox', { name: 'datasets.flagAggregatable' })
+    expect(flags()).toHaveLength(2)
+    await user.click(flags()[1])
+    await user.click(screen.getByRole('button', { name: 'datasets.readColumns' }))
+    await waitFor(() => expect(mocks.api.suggestDatasetColumns).toHaveBeenCalledOnce())
+    expect(flags()[0]).not.toBeChecked()
+    expect(flags()[1]).toBeChecked()
+    await user.click(screen.getByRole('button', { name: 'common.saveChanges' }))
+    const [events, bundles] = mocks.api.updateDataset.mock.calls[0][1].columns as DatasetColumn[]
+    expect(events.element?.value?.fields?.[0]).toMatchObject({ name: 'cost', aggregatable: false })
+    expect(bundles.element?.fields?.[0]).toMatchObject({ name: 'cost', aggregatable: true })
   })
 
   it('publishes Aggregate only from Access', async () => {
@@ -600,8 +665,7 @@ describe('dataset JSON import boundaries', () => {
   it('associates localized import errors with the editor and blocks applying when disabled', async () => {
     const user = userEvent.setup()
     const onApply = vi.fn()
-    const view = render(<DatasetImportSection target={null} onApply={onApply} />)
-    await user.click(screen.getByRole('button', { name: 'datasets.importFromFile' }))
+    const view = render(<DatasetImportSection open target={null} onApply={onApply} />)
     const editor = screen.getByLabelText('datasets.importPasteHint')
     fireEvent.change(editor, { target: { value: '{' } })
     await screen.findByText('JSON: error.validationFailed')
@@ -609,7 +673,7 @@ describe('dataset JSON import boundaries', () => {
     fireEvent.change(editor, { target: { value: JSON.stringify(datasetFileOf(dataset)) } })
     await screen.findByRole('button', { name: 'datasets.importApply' })
     expect(editor).not.toHaveAttribute('aria-invalid')
-    view.rerender(<DatasetImportSection target={null} onApply={onApply} disabled />)
+    view.rerender(<DatasetImportSection open target={null} onApply={onApply} disabled />)
     expect(editor).toHaveAttribute('readonly')
     expect(screen.getByRole('button', { name: 'datasets.importApply' })).toBeDisabled()
     await user.click(screen.getByRole('button', { name: 'datasets.importApply' }))

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { EyeIcon, PencilIcon, PlusIcon, TrashIcon } from '@console/components/icons'
+import { PencilIcon, PlusIcon, TrashIcon } from '@console/components/icons'
 import { Drawer, Field, IconButton, InfoTip, Input, cn } from '@console/components/ui'
 import { CodeField } from '@console/components/editor/CodeField'
 import { useI18n } from '@console/i18n'
@@ -41,11 +41,16 @@ export function MeasureTable({
   const measureIssue = measure?.expression.trim() ? expressionProblem(measure.expression) : ''
 
   return <>
-    {measures.length ? <div className="dataset-toolbar">
-      <Input className="column-search" aria-label={t('datasets.searchMeasures')} placeholder={t('datasets.searchMeasures')}
-        value={search} onChange={(event) => { setSearch(event.target.value); setFocused(undefined) }} />
-      <span className="field-hint" role="status">{visible.length} / {measures.length}</span>
-    </div> : null}
+    <div className="dataset-toolbar">
+      {measures.length ? <Input className="column-search" aria-label={t('datasets.searchMeasures')} placeholder={t('datasets.searchMeasures')}
+        value={search} onChange={(event) => { setSearch(event.target.value); setFocused(undefined) }} /> : null}
+      <span className="dataset-toolbar-actions">
+        {measures.length ? <span className="field-hint" role="status">{visible.length} / {measures.length}</span> : null}
+        <IconButton type="button" label={t('datasets.addMeasure')} onClick={() => { setSearch(''); onAdd() }} disabled={disabled}>
+          <PlusIcon size={16} />
+        </IconButton>
+      </span>
+    </div>
     <div className="table-card dataset-grid">
       <div className="table-scroll">
         <table className="table table-columns table-measures">
@@ -84,7 +89,7 @@ export function MeasureTable({
                       autoFocus={!measure.name && index === measures.length - 1}
                       value={measure.name} aria-label={t('datasets.measureName')}
                       onFocus={() => setFocused(index)} onBlur={() => setFocused(undefined)}
-                      placeholder="revenue"
+                      placeholder={t('datasets.measureName')}
                       title={nameIssue ? t(nameIssue) : measure.name}
                       onChange={(event) => onChange(index, { name: event.target.value })}
                       spellCheck={false}
@@ -97,8 +102,8 @@ export function MeasureTable({
                     aria-haspopup="dialog" aria-label={t('datasets.measureProperties')}
                     title={expressionIssue ? t(expressionIssue) : measure.expression}
                     onClick={() => onExpand(index)}>
-                    {disabled ? <EyeIcon size={13} /> : <PencilIcon size={13} />}
-                    <span className="mono" data-empty={!measure.expression || undefined}>{measure.expression || 'SUM(amount)'}</span>
+                    {disabled ? null : <PencilIcon size={13} />}
+                    <span className="mono" data-empty={!measure.expression || undefined}>{measure.expression || t('datasets.enterExpression')}</span>
                   </button>
                   {expressionIssue ? <p className="cell-error">{t(expressionIssue)}</p> : null}
                 </td>
@@ -109,14 +114,6 @@ export function MeasureTable({
                 </td>
               </tr>
             })}
-            <tr>
-              <td colSpan={3} className="table-add-cell">
-                <button type="button" className="table-add" onClick={() => { setSearch(''); onAdd() }} disabled={disabled}>
-                  <PlusIcon size={13} />
-                  {t('datasets.addMeasure')}
-                </button>
-              </td>
-            </tr>
           </tbody>
         </table>
       </div>
@@ -127,7 +124,7 @@ export function MeasureTable({
             <Field label={t('datasets.measureExpression')} htmlFor={`measure-expression-${expanded}`}
               error={measureIssue ? t(measureIssue) : undefined}>
               <CodeField id={`measure-expression-${expanded}`} label={t('datasets.measureExpression')} language="sql"
-                value={measure.expression} readOnly={disabled} placeholder="SUM(amount)"
+                value={measure.expression} readOnly={disabled} placeholder={t('datasets.enterExpression')}
                 onChange={(expression) => onChange(expanded, { expression })} />
             </Field>
           </div>

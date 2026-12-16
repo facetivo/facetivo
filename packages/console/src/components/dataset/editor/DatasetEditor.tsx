@@ -1,6 +1,7 @@
-import { PlusIcon } from '@console/components/icons'
+import { PlayIcon, PlusIcon, UploadIcon } from '@console/components/icons'
 import { Button, Combobox, Field, IconButton, Input, Modal, Select, Tabs, Toggle } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
+import { resourceLabel } from '@console/lib/format'
 import { press } from '@console/lib/analytics'
 import { DatasetImportSection, mergeColumns } from '../transfer/DatasetPort'
 import { expressionProblem, nameProblem, slugProblem, timeProblem } from '../../../lib/validation'
@@ -23,7 +24,7 @@ import type {
 } from '@console/types'
 import Editor from '@monaco-editor/react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ColumnTable } from './ColumnTable'
 import { timeFormat } from '../fields/fieldMetadata'
 import { TableGrid } from './TableGrid'
@@ -92,6 +93,18 @@ function columnForSave({ derived, ...column }: DatasetColumn & { derived?: boole
   }
 }
 
+// Drivers return nested values either as JSON text or as decoded arrays and objects.
+function previewCell(value: unknown) {
+  if (value === null || value === undefined) return '—'
+  const text = typeof value === 'object' ? JSON.stringify(value) : String(value)
+  if (!text.startsWith('[') && !text.startsWith('{')) return text
+  // Prefer breaks between entries. Keep large payloads as a single text node.
+  if (text.length > 2048) return text
+  return text.split(',').map((part, index) => (
+    <Fragment key={index}>{index > 0 && <>,<wbr /></>}{part}</Fragment>
+  ))
+}
+
 export function DatasetEditor({
   open,
   dataset,
@@ -128,6 +141,12 @@ export function DatasetEditor({
   const { push } = useToast()
   const queryClient = useQueryClient()
   const [tab, setTab] = useState<Tab>('source')
+  const tabsId = useId()
+  const view = useRef<HTMLDivElement>(null)
+  const [importOpen, setImportOpen] = useState(false)
+  useLayoutEffect(() => {
+    if (view.current) view.current.scrollTop = 0
+  }, [open, tab, importOpen])
   const identity = dataset?.id ?? 'new'
   const [editorIdentity, setEditorIdentity] = useState<string | null>(null)
   const [name, setName] = useState('')
@@ -385,6 +404,7 @@ export function DatasetEditor({
     setGrants([])
     setGrantsTouched(false)
     setTab('source')
+    setImportOpen(false)
     setMeasureExpanded(null)
     setFields({})
     setError('')
@@ -634,11 +654,12 @@ export function DatasetEditor({
           </>
         }
       >
-      <div className="dialog-stack">
-          <Tabs
+        <div className="dataset-editor-nav">
+          <Tabs id={tabsId}
             value={tab}
             onChange={(next) => {
               setEditingStatement(false)
+              setImportOpen(false)
               setTab(next)
             }}
             label={t('datasets.tabs')}
@@ -649,12 +670,27 @@ export function DatasetEditor({
               { value: 'access', label: t('datasets.tabAccess') },
             ]}
           />
-
+          {tab === 'source' ? <div className="dataset-editor-tools">
+            <IconButton type="button" label={t('datasets.importFromFile')} aria-expanded={importOpen}
+              disabled={formDisabled} onClick={() => setImportOpen(!importOpen)}>
+              <UploadIcon size={16} />
+            </IconButton>
+            {kind !== 'table' && !routed ? (
+              <Button type="button" size="sm" icon={<PlayIcon size={14} />} loading={previewing}
+                disabled={!canDescribe || saving || Boolean(dataset && !detailQuery.data)} onClick={runPreview}>
+                {previewing ? t('datasets.previewing') : t('datasets.previewRun')}
+              </Button>
+            ) : null}
+          </div> : null}
+        </div>
+        <div className="dataset-editor-view" ref={view} role="tabpanel" id={`${tabsId}-panel-${tab}`}
+          aria-labelledby={`${tabsId}-tab-${tab}`}>
           {tab === 'source' ? (
             <div className="dataset-form">
               <DatasetImportSection
+                open={importOpen}
                 target={dataset ? { name: dataset.name, slug: dataset.slug } : null}
-                onApply={applyFile}
+                onApply={(file, mode) => { applyFile(file, mode); setImportOpen(false) }}
                 disabled={formDisabled}
               />
               <div className="form-row">
@@ -746,7 +782,7 @@ export function DatasetEditor({
                       {!dataSourceId ? <option value="">{t('datasets.shardSelectSource')}</option> : null}
                       {sources.map((source) => (
                         <option key={source.id} value={source.id}>
-                          {source.name}
+                          {resourceLabel(source)}
                         </option>
                       ))}
                     </Select>
@@ -881,11 +917,8 @@ export function DatasetEditor({
                 <code>{sharding.keys.join(', ')}</code>
               </Field> : null}
 
-              {/* The bounds sit by the preview rather than by the name: they are what running the
-                  query costs, and the preview is where that cost is discovered. A local table costs
-                  nothing to read — it issues no query — so it sets none of them. */}
               {kind === 'table' ? null : (
-              <div className="form-row">
+              <div className="form-row dataset-query-options">
                 <Field
                   label={t('datasets.queryTimeout')}
                   htmlFor="dataset-timeout"
@@ -937,24 +970,7 @@ export function DatasetEditor({
               {autoReading ? <span className="muted" role="status">{t('datasets.readingColumns')}</span> : null}
               {columnsError && !error ? <p className="field-error" role="alert">{columnsError}</p> : null}
 
-              {/* Preview runs the dataset on its connection. A local table has none, so there is
-                  nothing to run it on until it is saved and read back through a question. */}
-              {kind === 'table' ? null : routed ? (
-                <p className="field-hint">{t('datasets.shardKeysPreview')}</p>
-              ) : (
-                <div>
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    loading={previewing}
-                    disabled={!canDescribe || saving || Boolean(dataset && !detailQuery.data)}
-                    onClick={runPreview}
-                  >
-                    {previewing ? t('datasets.previewing') : t('datasets.previewRun')}
-                  </Button>
-                </div>
-              )}
-
+              {routed ? <p className="field-hint">{t('datasets.shardKeysPreview')}</p> : null}
             </div>
           ) : null}
 
@@ -1140,12 +1156,12 @@ export function DatasetEditor({
       >
         {preview ? (
           <div className="table-card">
-            <div className="table-scroll">
+            <div className="table-scroll dataset-preview">
               <table className="table">
                 <thead>
                   <tr>
                     {preview.columns.map((column) => (
-                      <th key={column}>{column}</th>
+                      <th key={column} scope="col">{column}</th>
                     ))}
                   </tr>
                 </thead>
@@ -1154,7 +1170,7 @@ export function DatasetEditor({
                     <tr key={index}>
                       {row.map((cell, at) => (
                         <td key={at} className="mono">
-                          {cell === null || cell === undefined ? '—' : String(cell)}
+                          {previewCell(cell)}
                         </td>
                       ))}
                     </tr>
