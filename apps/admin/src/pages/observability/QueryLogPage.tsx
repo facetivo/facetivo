@@ -1,5 +1,5 @@
 import { ChevronRightIcon, FunnelIcon } from '@console/components/icons'
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import {
   Button,
@@ -13,10 +13,12 @@ import {
   Spinner,
 } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
+import { resourceLabel } from '@console/lib/format'
 import { adminApi as api } from '@console/lib/api'
 import { collectPages } from '@console/lib/pages'
 import { useToast } from '@console/state/toast'
 import type { QueryRecord } from '@console/types'
+import { ResourceSearch } from '../../components/ResourceList'
 import './query-log.css'
 
 const PAGE_SIZE = 20
@@ -64,11 +66,14 @@ const COLUMNS = [
   { key: 'actor', label: 'audit.colActor', numeric: false },
   { key: 'elapsed', label: 'audit.colElapsed', numeric: true },
   { key: 'rows', label: 'audit.colRows', numeric: true },
-  { key: 'statement', label: 'audit.colStatement', numeric: false },
 ] as const
 
+function queryDatasets(record: QueryRecord) {
+  return record.datasetSlugs?.join(', ') || record.datasetSlug
+}
+
 function querySource(record: QueryRecord) {
-  return record.datasetSlugs?.join(', ') || record.datasetSlug || record.dataSourceSlug || '—'
+  return queryDatasets(record) || record.dataSourceSlug || '—'
 }
 
 function since(span: Span): string | undefined {
@@ -82,7 +87,10 @@ function since(span: Span): string | undefined {
 // an audit answers "who changed the definition", this answers "what touched the table". Same
 // evidence, different question, different retention.
 export function QueryLogPage() {
-  const { t, dateTime, relative, errorText } = useI18n()
+  const { t, locale, dateTime, relative, errorText } = useI18n()
+  const logTime = useMemo(() => new Intl.DateTimeFormat(locale, {
+    month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  }), [locale])
   const { push } = useToast()
   const [filters, setFilters] = useState(emptyFilters)
   const [filtersOpen, setFiltersOpen] = useState(false)
@@ -158,13 +166,7 @@ export function QueryLogPage() {
   return (
     <div className="section query-log">
       <div className="audit-search-row">
-        <Input
-          className="audit-search"
-          value={keyword}
-          placeholder={t('audit.searchStatement')}
-          aria-label={t('audit.searchStatement')}
-          onChange={(event) => setKeyword(event.target.value)}
-        />
+        <ResourceSearch label={t('audit.searchStatement')} value={keyword} onChange={setKeyword} />
         <Button type="button" aria-haspopup="dialog" icon={<FunnelIcon size={14} />} onClick={() => setFiltersOpen(true)}>
           {t('audit.filters')}{activeFilterCount ? ` (${activeFilterCount})` : ''}
         </Button>
@@ -188,7 +190,7 @@ export function QueryLogPage() {
         <div className="query-log-compact">
           <div className="query-log-order">
             <Select aria-label={t('audit.sortQueries')} value={sort} onChange={(event) => sortBy(event.currentTarget.value)}>
-              {COLUMNS.filter(({ key }) => key !== 'statement').map(({ key, label }) => <option key={key} value={key}>{t(label)}</option>)}
+              {COLUMNS.map(({ key, label }) => <option key={key} value={key}>{t(label)}</option>)}
             </Select>
             <Button size="sm" onClick={() => sortBy(sort)}>{t(desc ? 'audit.sortDescending' : 'audit.sortAscending')}</Button>
           </div>
@@ -203,23 +205,13 @@ export function QueryLogPage() {
             </li>)}
           </ul>
         </div>
-        <div className="table-scroll audit-table-scroll query-log-wide" role="region" aria-label={t('nav.queryLog')} tabIndex={0}>
+        <div className="table-scroll query-log-wide" role="region" aria-label={t('nav.queryLog')}>
           <table className="audit-table">
-            <colgroup>
-              <col style={{ width: '11rem' }} />
-              <col style={{ width: '11rem' }} />
-              <col style={{ width: '10rem' }} />
-              <col style={{ width: '8rem' }} />
-              <col style={{ width: '7rem' }} />
-              <col style={{ width: '7rem' }} />
-              <col style={{ width: '4rem' }} />
-              <col />
-            </colgroup>
+            <colgroup>{COLUMNS.map(({ key }) => <col key={key} className={`query-col-${key}`} />)}</colgroup>
             <thead>
               <tr>
                 {COLUMNS.map((column) => {
                   const active = sort === column.key
-                  const sortable = column.key !== 'statement'
                   return (
                     <th
                       key={column.key}
@@ -228,14 +220,10 @@ export function QueryLogPage() {
                       aria-sort={active ? (desc ? 'descending' : 'ascending') : undefined}
                     >
                       <span className="audit-th-inner">
-                        {sortable ? (
-                          <button type="button" className="audit-sort" onClick={() => sortBy(column.key)}>
-                            {t(column.label)}
-                            <span className="audit-sort-mark">{active ? (desc ? '↓' : '↑') : ''}</span>
-                          </button>
-                        ) : (
-                          <span className="audit-th-label">{t(column.label)}</span>
-                        )}
+                        <button type="button" className="audit-sort" onClick={() => sortBy(column.key)}>
+                          {t(column.label)}
+                          <span className="audit-sort-mark">{active ? (desc ? '↓' : '↑') : ''}</span>
+                        </button>
                       </span>
                     </th>
                   )
@@ -243,25 +231,34 @@ export function QueryLogPage() {
               </tr>
             </thead>
             <tbody>
-              {items.map((record: QueryRecord) => (
-                <tr key={record.id} className="audit-tr">
-                  <td className="audit-td-when"><button type="button" className="audit-query-open" aria-haspopup="dialog"
-                    aria-label={`${t('audit.showStatement')} · ${dateTime(record.createdAt)}`}
-                    onClick={() => setOpen(record.id)}>
-                    <time dateTime={record.createdAt}>{dateTime(record.createdAt)}</time>
-                    <ChevronRightIcon size={13} aria-hidden="true" />
-                  </button></td>
-                  <td className="audit-td-name">{record.datasetSlugs?.join(', ') || record.datasetSlug || '—'}</td>
-                  <td className="audit-td-name">{record.dataSourceSlug || '—'}</td>
+              {items.map((record) => {
+                const timestamp = logTime.format(new Date(record.createdAt))
+                const datasets = queryDatasets(record)
+                return <tr key={record.id} className="audit-tr" onClick={(event) => {
+                  event.currentTarget.querySelector('button')?.focus({ preventScroll: true })
+                  setOpen(record.id)
+                }}>
+                  <td className="audit-td-when">
+                    <button type="button" className="audit-query-open" aria-haspopup="dialog"
+                      aria-label={[t('audit.showStatement'), querySource(record), timestamp].join(' · ')}>
+                      <time dateTime={record.createdAt} title={dateTime(record.createdAt)}>
+                        {timestamp}
+                      </time>
+                      <ChevronRightIcon size={14} aria-hidden="true" />
+                    </button>
+                  </td>
+                  <td className="audit-td-name" title={datasets}>
+                    {datasets || '—'}
+                  </td>
+                  <td className="audit-td-name" title={record.dataSourceSlug}>{record.dataSourceSlug || '—'}</td>
                   <td>
                     <span className="query-log-status" data-status={record.status}>{t(queryStatuses[record.status])}</span>
                   </td>
-                  <td className="audit-td-name">{record.actorName || '—'}</td>
-                  <td className="audit-td-num">{record.elapsedMs}ms</td>
-                  <td className="audit-td-num">{record.rowCount}</td>
-                  <td className="audit-td-sql">{record.statement}</td>
+                  <td className="audit-td-name" title={record.actorName}>{record.actorName || '—'}</td>
+                  <td className="audit-td-num" title={record.elapsedMs + 'ms'}>{record.elapsedMs}ms</td>
+                  <td className="audit-td-num" title={String(record.rowCount)}>{record.rowCount}</td>
                 </tr>
-              ))}
+              })}
             </tbody>
           </table>
         </div>
@@ -371,7 +368,7 @@ function QueryFilterDialog({ value, onApply, onClose }: {
             onChange={(next) => update('datasetId', next)}
             options={[
               { value: '', label: t('audit.anyDataset') },
-              ...(datasets.data ?? []).map((item) => ({ value: item.id, label: item.name || item.slug, keywords: item.slug })),
+              ...(datasets.data ?? []).map((item) => ({ value: item.id, label: resourceLabel(item), keywords: item.slug })),
             ]} />
         </Field>
         <Field label={t('audit.colSource')}>
@@ -379,7 +376,7 @@ function QueryFilterDialog({ value, onApply, onClose }: {
             onChange={(next) => update('dataSourceId', next)}
             options={[
               { value: '', label: t('audit.anySource') },
-              ...(sources.data ?? []).map((item) => ({ value: item.id, label: item.name || item.slug, keywords: item.slug })),
+              ...(sources.data ?? []).map((item) => ({ value: item.id, label: resourceLabel(item), keywords: item.slug })),
             ]} />
         </Field>
         <Field label={t('audit.colActor')}>

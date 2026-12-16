@@ -225,7 +225,6 @@ export const en = {
   'audit.colStatus': "Status",
   'audit.colElapsed': "Took",
   'audit.colRows': "Rows",
-  'audit.colStatement': "Statement",
   'audit.slowPlaceholder': "Min ms",
   'audit.rowsFloor': "Min rows",
   'audit.anySpeed': "Any speed",

@@ -114,12 +114,12 @@ export function UserDrawer({
   return (<>
     <Drawer
       open
+      size="md"
+      className="admin-user-editor"
       busy={saving}
       onClose={dismissal.requestClose}
       title={mode === 'create' ? t('drawer.newTitle') : t('drawer.editTitle')}
-      description={
-        mode === 'create' ? t('drawer.newDescription') : `@${user?.username}`
-      }
+      description={mode === 'create' ? t('drawer.newDescription') : undefined}
       footer={
         <>
           {mode === 'edit' && user ? (
@@ -153,9 +153,7 @@ export function UserDrawer({
             <p className="drawer-identity-name">{user.name}</p>
             <div className="drawer-identity-meta">
               <StatusBadge status={user.status} />
-              <span className="dot-sep" aria-hidden="true" />
               <span className="cell-muted">@{user.username}</span>
-              <span className="dot-sep" aria-hidden="true" />
               <span className="cell-muted">{t('drawer.joined', { date: date(user.createdAt) })}</span>
             </div>
           </div>

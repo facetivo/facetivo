@@ -221,7 +221,6 @@ export const zh: Record<MessageKey, string> = {
   'audit.colStatus': "状态",
   'audit.colElapsed': "耗时",
   'audit.colRows': "行数",
-  'audit.colStatement': "语句",
   'audit.slowPlaceholder': "≥ 毫秒",
   'audit.rowsFloor': "至少行数",
   'audit.anySpeed': "任意耗时",

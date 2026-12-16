@@ -23,23 +23,66 @@
   width: 100%;
 }
 
-.table-users {
-  table-layout: fixed;
-  min-width: 65rem;
+.users-table {
+  container-type: inline-size;
 }
 
-.table-users col:nth-child(1) { width: 14rem; }
-.table-users col:nth-child(2) { width: 9rem; }
-.table-users col:nth-child(4) { width: 7rem; }
-.table-users col:nth-child(5) { width: 7rem; }
-.table-users col:nth-child(6) { width: 8rem; }
-.table-users col:nth-child(7) { width: 8rem; }
+.table.table-users {
+  table-layout: fixed;
+  min-width: 40rem;
+}
+
+.table-users col:first-child { width: 21%; }
+.table-users col:nth-child(3) { width: 5.5rem; }
+.table-users col:nth-child(4) { width: 5.5rem; }
+.table-users col:nth-child(5) { width: 6.75rem; }
+.table-users col:nth-child(6) { width: 7.75rem; }
 .table-users col:last-child { width: 3rem; }
 
-.table-users td:not(.table-state),
-.table-users .cell-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
+.table-users.table :is(th, td) {
+  padding-inline: 0.5rem;
+}
+
+.table-users.table td,
+.table-users .badge,
+.table-users .cell-handle {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.table-users .badge {
+  max-width: 100%;
+}
+
+.table-users .users-account > span {
+  display: block;
+  line-height: 1.5;
+}
+
+.table-users .status,
+.table-users .avatar,
+.table-users .self-chip {
+  flex: none;
+  white-space: nowrap;
+}
+
+.table-users:lang(en) col:nth-child(4) { width: 6.5rem; }
+
+@container (max-width: 50rem) {
+  .table-users.table :is(th, td) {
+    padding-inline: 0.375rem;
+  }
+
+  .table-users .users-user-link .avatar {
+    display: none;
+  }
+
+  .table-users col:first-child { width: 17%; }
+  .table-users col:nth-child(3) { width: 5rem; }
+  .table-users col:nth-child(4) { width: 4.25rem; }
+  .table-users:lang(en) col:nth-child(4) { width: 6rem; }
+  .table-users col:nth-child(5) { width: 6.25rem; }
+  .table-users col:nth-child(6) { width: 7rem; }
 }
 
 .table-users .users-actions-column {
@@ -78,4 +121,22 @@
     width: auto;
     flex: 1;
   }
+}
+
+.admin-user-editor .drawer-identity > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.admin-user-editor .drawer-identity-meta {
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+}
+
+.admin-user-editor .drawer-identity-meta .status {
+  flex: none;
+}
+
+.admin-user-editor .drawer-footer > .btn-danger-text {
+  margin-inline-end: auto;
 }

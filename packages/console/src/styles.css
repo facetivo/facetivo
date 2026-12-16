@@ -3309,7 +3309,6 @@ select:focus-visible {
    list pretending to be a table. */
 .audit-table {
   width: 100%;
-  min-width: 68rem;
   border-collapse: collapse;
   table-layout: fixed;
 }
@@ -3366,10 +3365,6 @@ select:focus-visible {
   justify-content: flex-end;
 }
 
-.audit-th-label {
-  color: var(--cui-color-text-muted);
-}
-
 .audit-tr {
   border-bottom: 1px solid var(--cui-color-stroke-muted);
   cursor: pointer;
@@ -3405,18 +3400,6 @@ select:focus-visible {
   max-width: 14rem;
   overflow: hidden;
   color: var(--cui-color-text-default);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* The statement takes what is left, cut at the edge: the header says what the column is. */
-.audit-td-sql {
-  width: 100%;
-  max-width: 0;
-  overflow: hidden;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.75rem;
-  color: var(--cui-color-text-muted);
   text-overflow: ellipsis;
   white-space: nowrap;
 }

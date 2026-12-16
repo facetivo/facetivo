@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { ResourceSearch } from '../../components/ResourceList'
 import { UserDrawer } from '../../components/UserDrawer'
 import {
   Avatar,
@@ -19,7 +20,7 @@ import {
 } from '@console/components/ui'
 import { RoleBadge } from '../../components/RoleBadge'
 import { roleText } from '../../state/roles'
-import { ChevronDownIcon, KeyIcon, PlusIcon, SearchIcon, TrashIcon } from '@console/components/icons'
+import { ChevronDownIcon, KeyIcon, PlusIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { ApiError, adminApi as api } from '@console/lib/api'
 import { passwordProblem } from '@console/lib/validation'
@@ -33,7 +34,7 @@ const PAGE_SIZE = 20
 export function UsersPage() {
   const { user: actor, applyUser, can, config } = useAuth()
   const { push } = useToast()
-  const { t, date, relative, errorText, locale } = useI18n()
+  const { t, date, dateTime, relative, errorText, locale } = useI18n()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const location = useLocation()
@@ -173,7 +174,8 @@ export function UsersPage() {
   const sortDirection = (column: string) =>
     sort === column ? (order === 'asc' ? 'ascending' : 'descending') : undefined
 
-  const filtersActive = roleFilter !== 'all' || statusFilter !== 'all' || search.trim() !== ''
+  const hasSelection = roleFilter !== 'all' || statusFilter !== 'all'
+  const filtersActive = hasSelection || search.trim() !== ''
   const clearFilters = () => {
     setSearch('')
     setDebouncedSearch('')
@@ -198,16 +200,8 @@ export function UsersPage() {
       <div className="section">
         <div className="toolbar users-toolbar">
           <div className="toolbar-filters">
-            <div className="search-box">
-              <SearchIcon size={15} className="search-icon" />
-              <input
-                className="search-input"
-                placeholder={t('users.searchPlaceholder')}
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                aria-label={t('users.searchLabel')}
-              />
-            </div>
+            <ResourceSearch label={t('users.searchLabel')} placeholder={t('users.searchPlaceholder')}
+              value={search} onChange={setSearch} />
 
             <Select aria-label={t('users.filterByRole')} value={roleFilter}
               onChange={(event) => { setRoleFilter(event.target.value); setPage(1) }}>
@@ -231,7 +225,7 @@ export function UsersPage() {
               <option value="suspended">{t('status.suspended')}</option>
             </Select>
 
-            {filtersActive ? (
+            {hasSelection ? (
               <button type="button" className="link-quiet" onClick={clearFilters}>
                 {t('common.clearFilters')}
               </button>
@@ -257,7 +251,7 @@ export function UsersPage() {
             <Button size="sm" variant="ghost" onClick={closeDrawer}>{t('common.back')}</Button>
           </> : <Spinner />}
         </div> : null}
-        <div className="table-card">
+        <div className="table-card users-table">
           {usersQuery.isPending ? (
             <div className="users-table-state"><TableSkeleton rows={6} columns={5} /></div>
           ) : usersQuery.isError ? (
@@ -273,7 +267,7 @@ export function UsersPage() {
           ) : (
             <div className="table-scroll" role="region" aria-label={t('nav.users')} tabIndex={0}>
               <table className="table table-users">
-                <colgroup><col /><col /><col /><col /><col /><col /><col /><col /></colgroup>
+                <colgroup><col /><col /><col /><col /><col /><col /><col /></colgroup>
                 <thead>
                   <tr>
                     <th scope="col" aria-sort={sortDirection('name')}>
@@ -294,7 +288,6 @@ export function UsersPage() {
                         onSort={toggleSort}
                       />
                     </th>
-                    <th scope="col">{t('users.colEmail')}</th>
                     <th scope="col">{t('users.colRole')}</th>
                     <th scope="col">{t('users.colStatus')}</th>
                     <th scope="col" aria-sort={sortDirection('last_login_at')}>
@@ -334,15 +327,17 @@ export function UsersPage() {
                             {isSelf ? <span className="self-chip">{t('users.you')}</span> : null}
                           </Link>
                         </td>
-                        <td className="cell-handle" title={row.username}>@{row.username}</td>
-                        <td className="cell-muted" title={row.email}>{row.email || '—'}</td>
+                        <td className="users-account">
+                          <span className="cell-handle">@{row.username}</span>
+                          {row.email ? <span className="cell-email" title={t('users.colEmail')}>{row.email}</span> : null}
+                        </td>
                         <td>
                           <RoleBadge role={row.role} />
                         </td>
                         <td>
                           <StatusBadge status={row.status} />
                         </td>
-                        <td className="cell-muted">{relative(row.lastLoginAt)}</td>
+                        <td className="cell-muted" title={row.lastLoginAt ? dateTime(row.lastLoginAt) : undefined}>{relative(row.lastLoginAt)}</td>
                         <td className="cell-muted">{date(row.createdAt)}</td>
                         <td className="cell-actions users-actions-column" onClick={(event) => event.stopPropagation()}>
                           <Menu
