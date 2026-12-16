@@ -8,15 +8,16 @@ import {
   Pagination,
   Spinner,
 } from '@console/components/ui'
-import { PlusIcon, SearchIcon, SettingsIcon, TrashIcon } from '@console/components/icons'
+import { PlusIcon, SettingsIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
+import { resourceLabel } from '@console/lib/format'
 import { adminApi as api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
 import type { Provider } from '@console/types'
 import { ProviderDialog } from '../components/provider/ProviderDialog'
 import { TitleModelSettings } from '../components/provider/TitleModelSettings'
-import '../components/resource-list.css'
+import { ResourceIdentity, ResourceSearch } from '../components/ResourceList'
 
 const PAGE_SIZE = 20
 
@@ -71,16 +72,8 @@ export function ProvidersPage() {
       <div className="section">
         <div className="toolbar">
           <div className="toolbar-filters">
-            <div className="search-box">
-              <SearchIcon size={15} className="search-icon" />
-              <input
-                className="search-input"
-                placeholder={t('providers.searchPlaceholder')}
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                aria-label={t('providers.searchLabel')}
-              />
-            </div>
+            <ResourceSearch label={t('providers.searchLabel')} placeholder={t('providers.searchPlaceholder')}
+              value={search} onChange={setSearch} />
           </div>
           <div className="toolbar-actions">
             <Button icon={<SettingsIcon size={15} />} aria-haspopup="dialog" onClick={() => setTitleSettingsOpen(true)}>
@@ -130,13 +123,13 @@ export function ProvidersPage() {
                     setEditTarget(provider)
                   }}
                 >
-                  <span className="admin-resource-identity"><span className="access-row-name admin-resource-name" title={provider.name}>{provider.name}</span></span>
+                  <ResourceIdentity name={provider.name} slug={provider.slug} />
                   {!provider.enabled ? <span className="access-chip">{t('providers.disabled')}</span> : null}
                   <span className="access-row-meta admin-resource-kind">{t(provider.kind === 'bedrock' ? 'provider.kindBedrock' : 'provider.kindOpenAI')}</span>
                 </button>
                 {can('ai:providers:delete') ? (
                   <IconButton
-                    label={`${t('common.delete')} ${provider.name}`}
+                    label={`${t('common.delete')} ${resourceLabel(provider)}`}
                     onClick={(event) => {
                       event.stopPropagation()
                       setDeleteTarget(provider)
@@ -172,7 +165,7 @@ export function ProvidersPage() {
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
         title={t('providers.deleteTitle')}
-        description={deleteTarget?.name}
+        description={deleteTarget ? resourceLabel(deleteTarget) : undefined}
         footer={
           <>
             <Button variant="ghost" onClick={() => setDeleteTarget(null)}>

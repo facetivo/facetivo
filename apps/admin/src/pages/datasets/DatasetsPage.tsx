@@ -9,8 +9,9 @@ import {
   Pagination,
   Spinner,
 } from '@console/components/ui'
-import { ArrowUpRightIcon, PlusIcon, SearchIcon, TrashIcon } from '@console/components/icons'
+import { DownloadIcon, PlusIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
+import { resourceLabel } from '@console/lib/format'
 import { datasetFileOf, download } from '@console/components/dataset/transfer/DatasetPort'
 import { adminApi as api } from '@console/lib/api'
 import { collectPages } from '@console/lib/pages'
@@ -19,6 +20,7 @@ import { useToast } from '@console/state/toast'
 import type { Dataset, DatasetDomain } from '@console/types'
 import { DatasetEditor } from '@console/components/dataset/editor/DatasetEditor'
 import { DatasetDomainPicker } from '@console/components/dataset/domains/DatasetDomainPicker'
+import { ResourceIdentity, ResourceSearch } from '../../components/ResourceList'
 import { DatasetDomainDialog } from './DatasetDomainDialog'
 import { DatasetDomainAccessDialog } from './DatasetDomainAccessDialog'
 import { AdminLoadError, AdminLoading } from '../../components/AdminQueryFeedback'
@@ -109,21 +111,15 @@ export function DatasetsPage() {
     staleTime: 30_000,
   })
 
+  const domainSource = sourceQuery.data?.find((source) => source.id === domain?.dataSourceId)
+
   return (
     <>
       <div className="section">
         <div className="toolbar">
           <div className="toolbar-filters">
-            <div className="search-box">
-              <SearchIcon size={15} className="search-icon" />
-              <input
-                className="search-input"
-                placeholder={t('datasets.searchPlaceholder')}
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                aria-label={t('datasets.searchLabel')}
-              />
-            </div>
+            <ResourceSearch label={t('datasets.searchLabel')} placeholder={t('datasets.searchPlaceholder')}
+              value={search} onChange={setSearch} />
           </div>
           <div className="toolbar-actions">
             {canCreate ? <Button onClick={() => setDomainDialog('new')}>{t('datasets.domainNew')}</Button> : null}
@@ -138,7 +134,7 @@ export function DatasetsPage() {
           </div>
         </div>
 
-        <div className="dataset-domain-layout">
+        <div className="dataset-domain-layout admin-datasets">
           <DatasetDomainPicker catalog={domainQuery.data} selected={domainId} onSelect={selectDomain} />
           <div className="dataset-domain-results">
             {domainQuery.isError ? <AdminLoadError error={domainQuery.error} retrying={domainQuery.isFetching}
@@ -150,7 +146,7 @@ export function DatasetsPage() {
                   {domain.description ? <p>{domain.description}</p> : null}
                   {domain.kind === 'sharded'
                     ? <p className="muted">{t('datasets.domainKindSharded')} · {t('datasets.shardDomainQueryHint')}</p>
-                    : <p className="muted">{sourceQuery.data?.find((item) => item.id === domain.dataSourceId)?.name}</p>}
+                    : domainSource ? <p className="muted">{resourceLabel(domainSource)}</p> : null}
                 </div>
                 {canUpdate ? <div className="dataset-domain-actions">
                   <Button onClick={() => setAccessDomain(domain)}>{t('datasets.domainAccess')}</Button>
@@ -170,41 +166,39 @@ export function DatasetsPage() {
                 {sections.map((section) => (
                   <section key={section.domainId}>
                     {domainId === undefined ? <h2 title={section.domainName}>{section.domainId ? section.domainName : t('datasets.standaloneDatasets')}</h2> : null}
-                    <div className="dataset-admin-rows">
+                    <div className="access-list admin-resource-list dataset-admin-rows">
                       {section.items.map((dataset) => (
-                        <div className="access-row access-row-clickable" key={dataset.id}>
+                        <div className="access-row access-row-clickable admin-resource-row" key={dataset.id}>
                           <button
                             type="button"
                             className="access-row-main"
                             disabled={!canUpdate}
                             onClick={() => setEditTarget(dataset)}
                           >
-                            <span className="dataset-row-identity">
-                              <span className="dataset-row-name" title={dataset.name}>{dataset.name}</span>
-                            </span>
-                            <span className="dataset-admin-state">
+                            <ResourceIdentity name={dataset.name} slug={dataset.slug} />
+                            <span className="admin-resource-states">
                               {dataset.enabled ? null : (
                                 <span className="access-chip">{t('datasets.disabled')}</span>
                               )}
                               {dataset.restricted ? (
-                                <span className="access-chip">{t('datasets.tabAccess')}</span>
+                                <span className="access-chip">{t('datasources.restricted')}</span>
                               ) : null}
                             </span>
-                            <span className="access-row-meta dataset-admin-kind">
+                            <span className="access-row-meta admin-resource-kind">
                               {t(dataset.routed ? 'datasets.kindRouted' : dataset.kind === 'virtual' ? 'datasets.kindVirtual' : dataset.kind === 'table' ? 'datasets.kindTable' : 'datasets.kindPhysical')}
                             </span>
                           </button>
                           <IconButton
-                            label={`${t('datasets.export')} ${dataset.name}`}
+                            label={`${t('datasets.export')} ${resourceLabel(dataset)}`}
                             aria-busy={exportMutation.isPending && exportMutation.variables === dataset.id || undefined}
                             disabled={exportMutation.isPending}
                             onClick={() => exportMutation.mutate(dataset.id)}
                           >
-                            {exportMutation.isPending && exportMutation.variables === dataset.id ? <Spinner size={14} /> : <ArrowUpRightIcon size={14} />}
+                            {exportMutation.isPending && exportMutation.variables === dataset.id ? <Spinner size={14} /> : <DownloadIcon size={14} />}
                           </IconButton>
                           {can('data:datasets:delete') ? (
                             <IconButton
-                              label={`${t('common.delete')} ${dataset.name}`}
+                              label={`${t('common.delete')} ${resourceLabel(dataset)}`}
                               onClick={() => setDeleteTarget(dataset)}
                             >
                               <TrashIcon size={14} />
@@ -266,14 +260,15 @@ export function DatasetsPage() {
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
         size="sm"
-        title={deleteTarget?.name ?? ''}
+        title={t('datasets.deleteTitle')}
+        description={deleteTarget ? resourceLabel(deleteTarget) : undefined}
         footer={
           <>
             <Button variant="ghost" onClick={() => setDeleteTarget(null)}>
               {t('common.cancel')}
             </Button>
             <Button
-              variant="primary"
+              variant="danger"
               loading={deleteMutation.isPending}
               onClick={() => deleteTarget && deleteMutation.mutate(deleteTarget)}
             >
@@ -282,7 +277,8 @@ export function DatasetsPage() {
           </>
         }
       >
-        <p className="muted">{deleteTarget?.dataSourceName}</p>
+        <p className="modal-copy">{t('datasets.deleteWarning')}</p>
+        {deleteTarget?.dataSourceName ? <p className="muted">{t('datasets.dataSource')} · {deleteTarget.dataSourceName}</p> : null}
       </Modal>
     </>
   )

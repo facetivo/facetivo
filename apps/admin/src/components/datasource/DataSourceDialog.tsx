@@ -219,7 +219,7 @@ export function DataSourceDialog({
         </>
       }
     >
-      <div className="dialog-stack">
+      <div className="dialog-stack admin-connection-fields">
         <Tabs
           value={tab}
           onChange={setTab}

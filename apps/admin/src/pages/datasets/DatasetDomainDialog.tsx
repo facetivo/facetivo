@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { DatasetDomainShardRouting } from '@console/components/dataset/domains/DatasetDomainShardRouting'
 import { Button, Field, Input, Modal, Select, Tabs, Textarea } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
+import { resourceLabel } from '@console/lib/format'
 import { adminApi as api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
 import type { DataSource, DatasetDomain, DatasetDomainKind, DatasetDomainSharding } from '@console/types'
@@ -166,7 +167,7 @@ export function DatasetDomainDialog({ domain, sources, onClose, onSaved }: {
           <Select id="dataset-domain-source" name="dataSourceId" required value={source} disabled={busy}
             onChange={(event) => { setSource(event.target.value); clearField('dataSourceId') }}>
             <option value="">{t('datasets.dataSource')}</option>
-            {sources.map((one) => <option value={one.id} key={one.id}>{one.name}</option>)}
+            {sources.map((one) => <option value={one.id} key={one.id}>{resourceLabel(one)}</option>)}
           </Select>
         </Field> : fields.dataSourceId ? <p className="field-error" role="alert">{fields.dataSourceId}</p> : null}
         {sharded ? <Field label={t('datasets.shardKeys')} htmlFor="dataset-domain-shard-keys" error={fields.shardKeys} help={t('datasets.shardKeysHelp')}>

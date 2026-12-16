@@ -1,14 +1,14 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, EmptyState, IconButton, Menu, Modal, Spinner } from '@console/components/ui'
-import { PlayIcon, PlusIcon, SearchIcon, TrashIcon } from '@console/components/icons'
+import { Button, EmptyState, IconButton, Modal, Spinner } from '@console/components/ui'
+import { PlayIcon, PlusIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { adminApi } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
 import type { PrometheusConnection } from '@console/types'
 import { ConnectionDialog } from './ConnectionDialog'
 import { QueryDialog } from './QueryDialog'
-import '../../components/resource-list.css'
+import { ResourceIdentity, ResourceSearch } from '../../components/ResourceList'
 import './prometheus.css'
 
 type Dialog = { kind: 'connection'; source: PrometheusConnection | null; tab?: 'access' } |
@@ -47,11 +47,7 @@ export function PrometheusPage() {
     <div className="section" role="region" aria-label={t('nav.prometheus')}>
       <div className="toolbar">
         <div className="toolbar-filters">
-          <div className="search-box">
-            <SearchIcon size={15} className="search-icon" />
-            <input className="search-input" aria-label={t('prometheus.search.connections')}
-              placeholder={t('prometheus.search.connections')} value={search} onChange={(e) => setSearch(e.target.value)} />
-          </div>
+          <ResourceSearch label={t('prometheus.search.connections')} value={search} onChange={setSearch} />
         </div>
         <div className="toolbar-actions">
           {can('data:datasources:create') ? <Button variant="primary" icon={<PlusIcon size={15} />}
@@ -66,9 +62,7 @@ export function PrometheusPage() {
           <div className="access-list admin-resource-list">
             {items.map((item) => {
               const content = <>
-                <span className="admin-resource-identity">
-                  <span className="access-row-name admin-resource-name" title={item.name}>{item.name}</span>
-                </span>
+                <ResourceIdentity name={item.name} />
                 <span className="access-row-meta admin-resource-kind">{t(`prometheus.auth.${item.auth.mode}`)}</span>
               </>
               const access = t(!item.restricted ? 'prometheus.openBadge' :
@@ -83,12 +77,10 @@ export function PrometheusPage() {
                   : <span className="access-chip">{access}</span>}
                 {mayRun ? <IconButton label={t('prometheus.debugFor', { name: item.name })}
                   onClick={() => setDialog({ kind: 'debug', source: item })}><PlayIcon size={14} /></IconButton> : null}
-                {mayDelete ? <Menu label={t('datasources.actionsFor', { name: item.name })} items={[
-                  { label: t('common.delete'), tone: 'danger', icon: <TrashIcon size={14} />, onSelect: () => {
-                    remove.reset()
-                    setDeletion(item)
-                  } },
-                ]} /> : null}
+                {mayDelete ? <IconButton label={t('common.delete') + ' · ' + item.name} onClick={() => {
+                  remove.reset()
+                  setDeletion(item)
+                }}><TrashIcon size={14} /></IconButton> : null}
               </div>
             })}
           </div>}

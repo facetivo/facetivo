@@ -5,13 +5,13 @@ import {
   Button,
   EmptyState,
   IconButton,
-  Menu,
   Modal,
   Pagination,
   Spinner,
 } from '@console/components/ui'
-import { PlayIcon, PlusIcon, SearchIcon, TrashIcon } from '@console/components/icons'
+import { CodeIcon, PlusIcon, PulseIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
+import { resourceLabel } from '@console/lib/format'
 import type { MessageKey } from '@console/i18n/locales'
 import { adminApi as api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
@@ -19,7 +19,7 @@ import { useToast } from '@console/state/toast'
 import type { DataSource } from '@console/types'
 import { DataSourceDialog } from '../../components/datasource/DataSourceDialog'
 import { DataSourceProbeResult } from '../../components/datasource/DataSourceProbeResult'
-import '../../components/resource-list.css'
+import { ResourceIdentity, ResourceSearch } from '../../components/ResourceList'
 
 const PAGE_SIZE = 20
 
@@ -100,16 +100,8 @@ export function DataSourcesPage() {
       <div className="section">
         <div className="toolbar">
           <div className="toolbar-filters">
-            <div className="search-box">
-              <SearchIcon size={15} className="search-icon" />
-              <input
-                className="search-input"
-                placeholder={t('datasources.searchPlaceholder')}
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                aria-label={t('datasources.searchLabel')}
-              />
-            </div>
+            <ResourceSearch label={t('datasources.searchLabel')} placeholder={t('datasources.searchPlaceholder')}
+              value={search} onChange={setSearch} />
           </div>
           <div className="toolbar-actions">
             <Button
@@ -156,9 +148,7 @@ export function DataSourcesPage() {
                     setEditTarget(source)
                   }}
                 >
-                  <span className="admin-resource-identity">
-                    <span className="access-row-name admin-resource-name" title={source.name}>{source.name}</span>
-                  </span>
+                  <ResourceIdentity name={source.name} slug={source.slug} />
                   <span className="admin-resource-states">
                     {!source.enabled ? <span className="access-chip">{t('datasources.disabled')}</span> : null}
                     {source.restricted ? <span className="access-chip admin-resource-restricted">{t('datasources.restricted')}</span> : null}
@@ -169,24 +159,24 @@ export function DataSourcesPage() {
                 </button>
                 {can('data:datasources:query') ? (
                   <IconButton
-                    label={`${t('datasources.sqlAction')} · ${source.name}`}
+                    label={`${t('datasources.sqlAction')} · ${resourceLabel(source)}`}
                     onClick={() => navigate(`/datasources/${encodeURIComponent(source.id)}/sql`, {
                       state: { dataSourceListSearch: params.toString() },
                     })}
                   >
-                    <PlayIcon size={14} />
+                    <CodeIcon size={14} />
                   </IconButton>
                 ) : null}
-                {can('data:datasources:test') || can('data:datasources:delete') ? <Menu
-                  label={t('datasources.actionsFor', { name: source.name })}
-                  items={[
-                    ...(can('data:datasources:test') ? [{ label: t('datasource.test'), onSelect: () => testSource(source) }] : []),
-                    ...(can('data:datasources:delete') ? [{
-                      label: t('common.delete'), icon: <TrashIcon size={14} />, tone: 'danger' as const,
-                      onSelect: () => setDeleteTarget(source),
-                    }] : []),
-                  ]}
-                /> : null}
+                {can('data:datasources:test') ? (
+                  <IconButton label={t('datasource.test') + ' · ' + resourceLabel(source)} onClick={() => testSource(source)}>
+                    <PulseIcon size={14} />
+                  </IconButton>
+                ) : null}
+                {can('data:datasources:delete') ? (
+                  <IconButton label={t('common.delete') + ' · ' + resourceLabel(source)} onClick={() => setDeleteTarget(source)}>
+                    <TrashIcon size={14} />
+                  </IconButton>
+                ) : null}
               </div>
             ))}
           </div>
@@ -211,7 +201,7 @@ export function DataSourcesPage() {
       /> : null}
 
       <Modal open={Boolean(testTarget)} onClose={() => setTestTarget(null)} title={t('datasource.test')}
-        description={testTarget?.name} size="sm"
+        description={testTarget ? resourceLabel(testTarget) : undefined} size="sm"
         footer={testTarget && !testMutation.isPending && (testMutation.isError || testMutation.data?.ok === false)
           ? <Button onClick={() => testSource(testTarget)}>{t('common.retry')}</Button> : undefined}>
         <DataSourceProbeResult pending={testMutation.isPending} probe={testMutation.data}
@@ -222,7 +212,7 @@ export function DataSourcesPage() {
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
         title={t('datasources.deleteTitle')}
-        description={deleteTarget?.name}
+        description={deleteTarget ? resourceLabel(deleteTarget) : undefined}
         footer={
           <>
             <Button variant="ghost" onClick={() => setDeleteTarget(null)}>

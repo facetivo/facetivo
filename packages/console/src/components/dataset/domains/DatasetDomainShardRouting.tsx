@@ -4,6 +4,7 @@ import { CodeField } from '@console/components/editor/CodeField'
 import { CheckIcon, ChevronDownIcon, DatabaseIcon, PlusIcon, SchemaIcon, SearchIcon, TrashIcon } from '@console/components/icons'
 import { Button, Combobox, Drawer, Field, IconButton, Input, Modal, Select, Toggle } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
+import { resourceLabel } from '@console/lib/format'
 import { ApiError, adminApi as api } from '@console/lib/api'
 import type { DataSource, DatasetDomainSharding, DatasetShardCoordinate, DatasetShardRoute, DatasetShardTable } from '@console/types'
 import './dataset-shard-routing.css'
@@ -46,7 +47,7 @@ export function DatasetDomainShardRouting({ tab, panelId, sources, sourceIds, sh
   const pickerSource = sources.find(source => source.id === pickerSourceId)
   const tableName = newTable.trim()
   const canAddTable = /^[\p{L}_][\p{L}\p{Nd}_ -]{0,63}$/u.test(tableName) && !Object.hasOwn(groups, tableName)
-  const sourceOptions = remainingSources.map(source => ({ value: source.id, label: source.name, keywords: source.slug }))
+  const sourceOptions = remainingSources.map(source => ({ value: source.id, label: resourceLabel(source), keywords: source.slug }))
   const sourceChoiceId = `${id}-source`
 
   useEffect(() => {
