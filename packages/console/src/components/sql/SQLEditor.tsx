@@ -42,8 +42,18 @@ export default function SQLEditor({ value, onChange, onRun, onReady, dark, workb
     const model = instance.getModel()
     if (!model) return
     let focusedValue: string | undefined
+    // Monaco tracks its own scrolling. A surrounding pane can also move the caret under a fixed popup.
+    const root = instance.getDomNode()
+    const onScroll = (event: Event) => {
+      const target = event.target
+      if (root && target instanceof Node && target !== root && target.contains(root) && instance.hasWidgetFocus()) {
+        instance.trigger('scroll', 'hideSuggestWidget', undefined)
+      }
+    }
+    document.addEventListener('scroll', onScroll, true)
     instance.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => run.current())
     subscriptions.current = [
+      { dispose: () => document.removeEventListener('scroll', onScroll, true) },
       instance.onDidFocusEditorText(() => { focusedValue = model.getValue() }),
       monaco.languages.registerCompletionItemProvider('sql', {
         triggerCharacters: ['@'],
@@ -89,6 +99,7 @@ export default function SQLEditor({ value, onChange, onRun, onReady, dark, workb
   const options: editor.IStandaloneEditorConstructionOptions = {
     ariaLabel: label, minimap: { enabled: false }, scrollBeyondLastLine: false,
     fontSize: 13, tabSize: 2, automaticLayout: true, padding: { top: 10, bottom: 10 }, wordWrap: 'on',
+    fixedOverflowWidgets: true,
     wordBasedSuggestions: 'off', quickSuggestions: { other: true, comments: false, strings: false },
   }
   return <Editor language="sql" height="100%" theme={workbenchTheme ? workbenchEditorTheme : dark ? 'vs-dark' : 'light'}

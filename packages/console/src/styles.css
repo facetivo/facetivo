@@ -476,7 +476,7 @@ select:focus-visible {
   }
 }
 
-.main {
+.app-shell > .main {
   display: flex;
   min-width: 0;
   flex: 1;

@@ -101,6 +101,33 @@ async function checkGrid(label) {
   const result = await page.evaluate(measureContentGrid)
   check(`${label} keeps rows within their own viewport columns`, result.checked > 0 && result.errors.length === 0, result)
 }
+async function checkSQLSuggestions(label) {
+  const editor = page.locator('.sql-workbench-editor .monaco-editor').first()
+  const lines = editor.locator('.view-lines')
+  await lines.filter({ hasText: /SELECT/i }).waitFor()
+  await lines.click({ position: { x: 12, y: 10 } })
+  await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.insertText('SELECT COUNT(*), ')
+  await page.keyboard.type('Flo')
+  const row = editor.locator('.suggest-widget .monaco-list-row.focused')
+  await row.locator('.label-name').filter({ hasText: /^floor$/i }).waitFor()
+  await row.locator('.details-label').filter({ hasText: /floor\(/i }).waitFor()
+  // Clipped text still has a DOM box and can pass a plain visibility check.
+  const readable = await row.evaluate(option => {
+    const bounds = option.getBoundingClientRect()
+    return ['.label-name', '.details-label'].every(selector => {
+      const text = option.querySelector(selector)
+      const rect = text.getBoundingClientRect()
+      return rect.width > 0 && rect.height > 0 &&
+        rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1 &&
+        rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1 &&
+        document.elementFromPoint(rect.right - 2, rect.y + rect.height / 2)?.closest('[role="option"]') === option
+    })
+  })
+  check(`SQL suggestion name and signature are visible at ${label}`, readable)
+  await page.keyboard.press('Tab')
+  await lines.filter({ hasText: /floor\(/i }).waitFor()
+}
 async function geometry(label, rows, pageVariant = 'workspace') {
   const value = await page.evaluate(({ label, rows }) => {
     const box = node => {
@@ -666,6 +693,10 @@ try {
     })
     for (const width of [1440, 1024, 390]) {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 })
+      await test(`SQL completions are readable and insertable at ${width} in ${theme} mode`, async () => {
+        await go(`/datasets/sql?dataset=${encodeURIComponent(fixture.dataset.slug)}`)
+        await checkSQLSuggestions(`${width} ${theme}`)
+      })
       for (const [name, route, selector, rows] of [
         ['datasets', '/datasets', '.wb-dataset-entry', '.wb-dataset-entry'],
         ['docs', `/doc/${fixture.document.id}`, '.wb-doc-reading-text h2', '.doc-tree .wb-row'],

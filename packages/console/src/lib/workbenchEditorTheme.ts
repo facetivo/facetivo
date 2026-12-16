@@ -32,6 +32,7 @@ export function syncEditorTheme(fallback: 'light' | 'dark' = 'light') {
     'editorSuggestWidget.background': paper, 'editorSuggestWidget.foreground': ink,
     'editorSuggestWidget.border': border, 'editorSuggestWidget.selectedBackground': selected,
     'editorSuggestWidget.selectedForeground': ink, 'editorSuggestWidget.highlightForeground': link,
+    'editorSuggestWidget.focusHighlightForeground': link,
     'editorWidget.background': paper, 'editorWidget.foreground': ink, 'editorWidget.border': border,
   }
   const base = dark ? 'vs-dark' : 'vs'
