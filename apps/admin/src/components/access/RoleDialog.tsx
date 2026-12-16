@@ -248,7 +248,7 @@ export function RoleDialog({
               disabled={!canSave}
               onClick={tab === 'permissions' ? savePermissions : saveDetails}
             >
-              {role ? t('common.saveChanges') : t('access.createRole')}
+              {t(role ? 'common.save' : 'common.create')}
             </Button>
           )}
         </>

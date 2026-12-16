@@ -2,13 +2,14 @@ import { useEffect, useState } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Button,
+  DeleteTrigger,
   EmptyState,
   IconButton,
   Modal,
   Pagination,
   Spinner,
 } from '@console/components/ui'
-import { PlusIcon, SettingsIcon, TrashIcon } from '@console/components/icons'
+import { SettingsIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { resourceLabel } from '@console/lib/format'
 import { adminApi as api } from '@console/lib/api'
@@ -17,7 +18,7 @@ import { useToast } from '@console/state/toast'
 import type { Provider } from '@console/types'
 import { ProviderDialog } from '../components/provider/ProviderDialog'
 import { TitleModelSettings } from '../components/provider/TitleModelSettings'
-import { ResourceIdentity, ResourceSearch } from '../components/ResourceList'
+import { ResourceCreate, ResourceIdentity, ResourceSearch } from '../components/ResourceList'
 
 const PAGE_SIZE = 20
 
@@ -54,6 +55,7 @@ export function ProvidersPage() {
     onSuccess: (_data, target) => {
       push('success', t('providers.deleted'), target.name)
       setDeleteTarget(null)
+      setEditTarget(null)
       queryClient.invalidateQueries({ queryKey: ['providers'] })
     },
     onError: (err) => push('error', t('providers.saveFailed'), errorText(err)),
@@ -76,17 +78,12 @@ export function ProvidersPage() {
               value={search} onChange={setSearch} />
           </div>
           <div className="toolbar-actions">
-            <Button icon={<SettingsIcon size={15} />} aria-haspopup="dialog" onClick={() => setTitleSettingsOpen(true)}>
-              {t('admin.titleModel.title')}
-            </Button>
-            <Button
-              variant="primary"
-              icon={<PlusIcon size={15} />}
+            <IconButton label={t('admin.titleModel.title')} aria-haspopup="dialog" onClick={() => setTitleSettingsOpen(true)}>
+              <SettingsIcon size={16} />
+            </IconButton>
+            <ResourceCreate label={t('providers.new')}
               disabled={!can('ai:providers:create')}
-              onClick={() => setCreating(true)}
-            >
-              {t('providers.new')}
-            </Button>
+              onClick={() => setCreating(true)} />
           </div>
         </div>
 
@@ -128,15 +125,9 @@ export function ProvidersPage() {
                   <span className="access-row-meta admin-resource-kind">{t(provider.kind === 'bedrock' ? 'provider.kindBedrock' : 'provider.kindOpenAI')}</span>
                 </button>
                 {can('ai:providers:delete') ? (
-                  <IconButton
+                  <DeleteTrigger
                     label={`${t('common.delete')} ${resourceLabel(provider)}`}
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      setDeleteTarget(provider)
-                    }}
-                  >
-                    <TrashIcon size={14} />
-                  </IconButton>
+                    onClick={() => setDeleteTarget(provider)} />
                 ) : null}
               </div>
             ))}
@@ -155,20 +146,18 @@ export function ProvidersPage() {
           queryClient.invalidateQueries({ queryKey: ['providers'] })
           closeDialog()
         }}
-        onDelete={(target) => {
-          closeDialog()
-          setDeleteTarget(target)
-        }}
+        onDelete={setDeleteTarget}
       /> : null}
 
       <Modal
         open={Boolean(deleteTarget)}
+        busy={deleteMutation.isPending}
         onClose={() => setDeleteTarget(null)}
         title={t('providers.deleteTitle')}
         description={deleteTarget ? resourceLabel(deleteTarget) : undefined}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setDeleteTarget(null)}>
+            <Button variant="ghost" disabled={deleteMutation.isPending} onClick={() => setDeleteTarget(null)}>
               {t('common.cancel')}
             </Button>
             <Button

@@ -1,17 +1,12 @@
 .provider-model-toolbar {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 0.5rem;
+  gap: 0.25rem;
 }
 
 .provider-model-toolbar > .input {
   min-width: 0;
-  flex: 1 1 12rem;
-}
-
-.provider-model-toolbar > .btn {
-  flex: none;
+  flex: 1;
 }
 
 .model-card .model-field > .chip-row {
@@ -25,10 +20,6 @@
 }
 
 @media (max-width: 480px) {
-  .provider-model-toolbar > .input {
-    flex-basis: 100%;
-  }
-
   .model-card .model-card-head {
     flex-wrap: wrap;
   }

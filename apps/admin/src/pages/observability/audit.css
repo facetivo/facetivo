@@ -4,9 +4,10 @@
 
 .audit-entities-toolbar {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 10rem)) minmax(0, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 10rem)) auto minmax(max-content, 1fr);
   align-items: center;
   gap: 0.5rem;
+  margin-bottom: 0.75rem;
 }
 
 .audit-entities-toolbar > .btn {
@@ -145,6 +146,7 @@
   }
 
   .audit-entities-toolbar .btn {
+    grid-column: 1 / -1;
     padding-inline: 0.5rem;
   }
 

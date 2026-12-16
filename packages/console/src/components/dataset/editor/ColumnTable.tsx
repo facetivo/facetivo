@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import { PlusIcon, RefreshIcon, TrashIcon } from '@console/components/icons'
 import { Drawer, Field, IconButton, Input, Select, Spinner } from '@console/components/ui'
+import { ResourceSearch } from '@console/components/ResourceSearch'
 import { CodeField } from '@console/components/editor/CodeField'
 import { useI18n } from '@console/i18n'
 import type { Locale } from '@console/i18n/locales'
@@ -206,9 +207,9 @@ export function ColumnTable({
 
   return <>
       <div className="dataset-toolbar">
-        {columns.length ? <div className="column-filters"><Input className="column-search" aria-label={t('datasets.content.searchFields')}
-          placeholder={t('datasets.content.searchFields')} value={search} onChange={event => {
-            setSearch(event.target.value)
+        {columns.length ? <div className="column-filters">
+          <ResourceSearch label={t('datasets.content.searchFields')} value={search} onChange={value => {
+            setSearch(value)
             setSearchBranches({})
           }} />
           <FieldCatalogKindMenu columnsOnly kind={kind} onKind={(next) => { setKind(next); setSearchBranches({}) }} />
@@ -216,7 +217,7 @@ export function ColumnTable({
         <span className="dataset-toolbar-actions">
           {hint === undefined ? <IconButton type="button" label={t(reading ? 'datasets.readingColumns' : 'datasets.readColumns')}
             aria-busy={reading || undefined} disabled={disabled || reading || !canReadSource} onClick={onRead}>
-            {reading ? <Spinner size={15} /> : <RefreshIcon size={15} />}
+            {reading ? <Spinner size={15} /> : <RefreshIcon size={16} />}
           </IconButton> : null}
           <IconButton type="button" label={t('datasets.addCalculated')} disabled={disabled} onClick={() => {
             setSearch('')
@@ -258,9 +259,10 @@ export function ColumnTable({
                 <td><span className="column-tree-type" title={type}>{fieldTypeLabel(column, t)}</span></td>
                 <ColumnFlags row={row} disabled={disabled} change={(patch) => changeField(row, patch)}
                   openProperties={() => selectField(id)} />
-                <td>{!steps.length ? <IconButton type="button" label={t('datasets.remove')}
+                <td>{!steps.length ? <IconButton type="button" className="dataset-remove"
+                  label={`${t('datasets.remove')} · ${rowName}`} hint={t('datasets.remove')}
                   onClick={() => removeColumn(row.index)} disabled={disabled}>
-                  <TrashIcon size={13} />
+                  <TrashIcon size={16} />
                 </IconButton> : null}</td>
               </tr>
             })}
@@ -295,23 +297,26 @@ function ColumnFlags({ row, disabled, change, openProperties }: {
     const implied = !schema && !legacyMap && (isTime ? impliedTime
       : column.temporal || (flag.key === 'filterable' && column.dimension))
     return <td key={flag.key} className="column-tree-flag">
-      {unavailable ? null : <input type="checkbox" className="flag-box"
-        aria-label={t(flag.label)} checked={Boolean(column[flag.key]) || implied}
-        disabled={disabled || legacyMap || implied}
-        onChange={() => {
-          if (!isTime) {
-            change({ [flag.key]: !column[flag.key] })
-            return
-          }
-          const temporal = !column.temporal
-          const format = temporal && !impliedTime
-            ? timeFormat(column, timeEncoding(column))
-            : column.format
-          change(!schema && temporal
-            ? { temporal, format, filterable: true, dimension: true, aggregatable: true }
-            : { temporal, format })
-          if (temporal && timeProblem({ ...column, temporal, format })) openProperties()
-        }} />}
+      {unavailable ? null : <label className="column-flag-control">
+        <input type="checkbox" className="flag-box"
+          aria-label={row.path ? `${t(flag.label)} · ${row.path}` : t(flag.label)}
+          checked={Boolean(column[flag.key]) || implied}
+          disabled={disabled || legacyMap || implied}
+          onChange={() => {
+            if (!isTime) {
+              change({ [flag.key]: !column[flag.key] })
+              return
+            }
+            const temporal = !column.temporal
+            const format = temporal && !impliedTime
+              ? timeFormat(column, timeEncoding(column))
+              : column.format
+            change(!schema && temporal
+              ? { temporal, format, filterable: true, dimension: true, aggregatable: true }
+              : { temporal, format })
+            if (temporal && timeProblem({ ...column, temporal, format })) openProperties()
+          }} />
+      </label>}
     </td>
   })
 }

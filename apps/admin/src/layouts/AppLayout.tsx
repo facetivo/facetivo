@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { matchPath, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { cn, Avatar, IconButton, Menu } from '@console/components/ui'
+import { IconHints } from '@console/components/IconHints'
 import { UserGuideLink } from '@console/components/UserGuideLink'
 import { RoleBadge } from '../components/RoleBadge'
 import {
@@ -204,7 +205,7 @@ export function AppLayout() {
   }
 
   return (
-    <div className="app-shell">
+    <IconHints><div className="app-shell">
       <a className="btn btn-primary admin-skip-link" href="#admin-main" inert={mobileNavOpen}
         onClick={(event) => {
           event.preventDefault()
@@ -352,6 +353,6 @@ export function AppLayout() {
           <Outlet />
         </main>
       </div>
-    </div>
+    </div></IconHints>
   )
 }

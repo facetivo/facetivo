@@ -1,8 +1,8 @@
 import { httpURL, resourceSlug } from '@console/lib/validation'
 import { useRef, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
-import { Button, Field, InfoTip, Input, Modal, Select, Tabs, Toggle, cn } from '@console/components/ui'
-import { PlusIcon, TrashIcon } from '@console/components/icons'
+import { Button, DeleteTrigger, Field, IconButton, InfoTip, Input, Modal, Select, Tabs, Toggle, cn } from '@console/components/ui'
+import { PlusIcon, PulseIcon, RefreshIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import type { MessageKey } from '@console/i18n/locales'
 import { ApiError, adminApi as api } from '@console/lib/api'
@@ -225,31 +225,48 @@ export function ProviderDialog({
       footer={
         <>
           {provider && can('ai:providers:delete') ? (
-            <Button variant="ghost" className="btn-danger-text" disabled={saving} onClick={() => onDelete(provider)}>
-              {t('common.delete')}
-            </Button>
-          ) : (
-            <span />
-          )}
+            <DeleteTrigger disabled={saving} onClick={() => onDelete(provider)} />
+          ) : null}
           <Button variant="ghost" onClick={dismissal.requestClose} disabled={saving}>
             {t('common.cancel')}
           </Button>
           <Button variant="primary" loading={saving} disabled={!canWrite || (matchesDiscovery && discoverMutation.isPending)} onClick={save}>
-            {provider ? t('common.saveChanges') : t('provider.create')}
+            {t(provider ? 'common.save' : 'common.create')}
           </Button>
         </>
       }
     >
       <fieldset className="dialog-stack provider-dialog-fields" disabled={saving}>
-        <Tabs
-          value={tab}
-          onChange={(value) => setTab(value)}
-          label={provider?.name ?? t('providers.new')}
-          items={[
-            { value: 'connection', label: t('provider.tabConnection') },
-            { value: 'models', label: t('provider.tabModels') },
-          ]}
-        />
+        <div className="connection-nav">
+          <Tabs
+            value={tab}
+            onChange={(value) => setTab(value)}
+            label={provider?.name ?? t('providers.new')}
+            items={[
+              { value: 'connection', label: t('provider.tabConnection') },
+              { value: 'models', label: t('provider.tabModels') },
+            ]}
+          />
+          {tab === 'connection' && provider && can('ai:providers:update') ? (
+            <IconButton type="button" label={t(testMutation.isPending ? 'provider.testing' : 'provider.testSaved')}
+              loading={testMutation.isPending} onClick={() => testMutation.mutate(provider.id)}>
+              <PulseIcon size={16} />
+            </IconButton>
+          ) : null}
+        </div>
+        {tab === 'connection' && provider && can('ai:providers:update') ? <>
+          {!testMutation.isPending && probe ? (
+            probe.ok ? (
+              <span className="probe-ok" role="status">
+                ✓ {t('provider.testOk', { ms: probe.latencyMs })}
+                {probe.reply ? ` · ${probe.reply}` : ''}
+              </span>
+            ) : (
+              <span className="probe-fail" role="alert">{probe.error || t('provider.testFailed')}</span>
+            )
+          ) : null}
+          {testMutation.isError ? <span className="probe-fail" role="alert">{errorText(testMutation.error)}</span> : null}
+        </> : null}
 
         {tab === 'connection' ? (
           <>
@@ -396,30 +413,6 @@ export function ProviderDialog({
                 label={t('providers.enabled')}
               />
             </div>
-
-            {provider && can('ai:providers:update') ? (
-              <div className="probe-row">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  loading={testMutation.isPending}
-                  onClick={() => testMutation.mutate(provider.id)}
-                >
-                  {testMutation.isPending ? t('provider.testing') : t('provider.testSaved')}
-                </Button>
-                {!testMutation.isPending && probe ? (
-                  probe.ok ? (
-                    <span className="probe-ok" role="status">
-                      ✓ {t('provider.testOk', { ms: probe.latencyMs })}
-                      {probe.reply ? ` · ${probe.reply}` : ''}
-                    </span>
-                  ) : (
-                    <span className="probe-fail" role="alert">{probe.error || t('provider.testFailed')}</span>
-                  )
-                ) : null}
-                {testMutation.isError ? <span className="probe-fail" role="alert">{errorText(testMutation.error)}</span> : null}
-              </div>
-            ) : null}
           </>
         ) : null}
 
@@ -440,18 +433,15 @@ export function ProviderDialog({
                 autoComplete="off"
                 spellCheck={false}
               />
-              <Button size="sm" variant="secondary" icon={<PlusIcon size={13} />} onClick={addModel}
+              <IconButton type="button" className="resource-create" label={t('provider.addModel')} onClick={addModel}
                 disabled={!modelDraft.trim() || models.some((model) => model.id === modelDraft.trim())}>
-                {t('provider.addModel')}
-              </Button>
-              {can('ai:providers:update') ? <Button
-                size="sm"
-                variant="secondary"
-                loading={discoverMutation.isPending}
-                onClick={discover}
-              >
-                {discoverMutation.isPending ? t('provider.discovering') : t('provider.discover')}
-              </Button> : null}
+                <PlusIcon size={18} />
+              </IconButton>
+              {can('ai:providers:update') ? <IconButton type="button"
+                label={t(discoverMutation.isPending ? 'provider.discovering' : 'provider.discover')}
+                loading={discoverMutation.isPending} onClick={discover}>
+                <RefreshIcon size={16} />
+              </IconButton> : null}
             </div>
             {discoveryError ? <p className="field-error" role="alert">{discoveryError}</p> : null}
             {matchesDiscovery && discoveryCount !== undefined ? <p className="field-hint" role="status">
@@ -488,16 +478,14 @@ export function ProviderDialog({
                           onChange={(value) => updateModel(model.id, { enabled: value })}
                           label={model.id}
                         />
-                        <button
-                          type="button"
-                          className="icon-btn"
-                          aria-label={`${t('common.delete')} ${model.id}`}
+                        <IconButton type="button" className="resource-remove" hint={t('common.delete')}
+                          label={`${t('common.delete')} ${model.id}`}
                           onClick={() =>
                             setModels((current) => current.filter((item) => item.id !== model.id))
                           }
                         >
-                          <TrashIcon size={14} />
-                        </button>
+                          <TrashIcon size={16} />
+                        </IconButton>
                       </div>
 
                       <div className="model-field">

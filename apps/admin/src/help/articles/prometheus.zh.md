@@ -4,9 +4,9 @@
 
 ## 新建连接并选择认证方式
 
-1. 打开 **Prometheus → 新建连接**。填写名称和基础 URL。填写 `/api/v1` 之前的部分。Amazon Managed Service for Prometheus（AMP）要包含工作区路径。
+1. 在 **Prometheus** 右上角点 **＋**（新建连接）。填写名称和基础 URL。填写 `/api/v1` 之前的部分。Amazon Managed Service for Prometheus（AMP）要包含工作区路径。
 2. 根据服务选择 **无认证**、**Basic**、**Bearer Token** 或 **AWS SigV4**。带认证的连接需要 HTTPS。
-3. 点 **测试连接**。成功后到 **授权** 配置使用范围并保存。编辑已保存的密码、Token 或密钥时，按输入提示留空可继续使用已保存的值。
+3. 点 **连接** 页签栏右侧的脉冲图标（**测试连接**）。成功后到 **授权** 配置使用范围，再点 **创建**。编辑已保存的密码、Token 或密钥时，按输入提示留空可继续使用已保存的值。
 
 ### 配置 AWS SigV4
 

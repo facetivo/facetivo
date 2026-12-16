@@ -12,6 +12,7 @@ import {
   useState,
 } from 'react'
 import { createPortal } from 'react-dom'
+import { useIconHint } from './IconHints'
 import type {
   ButtonHTMLAttributes,
   CSSProperties,
@@ -27,7 +28,7 @@ import type {
 } from 'react'
 import { avatarTone, initials } from '../lib/format'
 import { useI18n } from '../i18n'
-import { AlertIcon, CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, InfoIcon } from './icons'
+import { AlertIcon, CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, InfoIcon, TrashIcon } from './icons'
 import type { UserStatus } from '../types'
 import { fieldControls, validationEvent } from '../lib/validation'
 
@@ -62,6 +63,7 @@ export function Button({
     <button
       className={cn('btn', `btn-${variant}`, size === 'sm' && 'btn-sm', iconLabel && 'btn-icon', className)}
       disabled={disabled || loading}
+      aria-busy={loading || undefined}
       aria-label={iconLabel}
       title={iconLabel}
       {...rest}
@@ -74,15 +76,31 @@ export function Button({
 
 export function IconButton({
   label,
+  hint,
+  loading,
+  disabled,
   className,
   children,
   ...rest
-}: ButtonHTMLAttributes<HTMLButtonElement> & { label: string; ref?: Ref<HTMLButtonElement> }) {
+}: ButtonHTMLAttributes<HTMLButtonElement> & { label: string; hint?: string; loading?: boolean; ref?: Ref<HTMLButtonElement> }) {
+  const tooltip = useIconHint(label, hint)
   return (
-    <button className={cn('icon-btn', className)} aria-label={label} title={label} {...rest}>
-      {children}
+    <button className={cn('icon-btn', className)} aria-label={label} disabled={disabled || loading}
+      aria-busy={loading || undefined} {...tooltip} {...rest}>
+      {loading ? <Spinner size={16} /> : children}
     </button>
   )
+}
+
+/* Opens a confirmation. The final destructive action keeps its explicit text label. */
+export function DeleteTrigger({ label, ...props }: Pick<ButtonHTMLAttributes<HTMLButtonElement>, 'disabled' | 'onClick'> & {
+  label?: string
+}) {
+  const { t } = useI18n()
+  return <IconButton type="button" className="delete-trigger" label={label ?? t('common.delete')}
+    hint={t('common.delete')} aria-haspopup="dialog" {...props}>
+    <TrashIcon size={16} />
+  </IconButton>
 }
 
 export function InfoTip({ label, children, descriptionId }: {
@@ -334,8 +352,10 @@ export interface ComboboxOption {
 }
 
 interface ComboboxProps {
-  value: string
+  value: string | undefined
   onChange: (value: string) => void
+  /** An empty string may be a real option. Only undefined means no selection. */
+  clear?: { label: string; onClick: () => void }
   options: ComboboxOption[]
   id?: string
   invalid?: boolean
@@ -375,6 +395,7 @@ export function comboboxPosition(box: DOMRect, minWidth = 180) {
 export function Combobox({
   value,
   onChange,
+  clear,
   options,
   id,
   invalid,
@@ -409,6 +430,18 @@ export function Combobox({
         `${option.label} ${option.keywords ?? ''} ${option.value}`.toLowerCase().includes(asked))
     : options
   const activeIndex = shown[cursor] && !shown[cursor].disabled ? cursor : shown.findIndex((option) => !option.disabled)
+  const activeOption = useRef<HTMLButtonElement>(null)
+
+  // Focus stays in the search field. Scroll only the list, leaving the panel anchor in place.
+  useLayoutEffect(() => {
+    const option = activeOption.current
+    const list = option?.parentElement
+    if (!option || !list || list.scrollHeight <= list.clientHeight) return
+    const row = option.getBoundingClientRect()
+    const bounds = list.getBoundingClientRect()
+    if (row.top < bounds.top) list.scrollTop += row.top - bounds.top
+    else if (row.bottom > bounds.bottom) list.scrollTop += row.bottom - bounds.bottom
+  }, [open, activeIndex, query])
 
   // Opening measures the button: the panel is fixed, so where it goes has to be decided at the
   // moment it is put there rather than by the layout it is leaving.
@@ -562,6 +595,15 @@ export function Combobox({
           <ChevronDownIcon size={14} className="select-caret" />
         </button>
       )}
+      {clear && value !== undefined ? (
+        <IconButton type="button" className="combo-clear" label={clear.label} disabled={disabled} onClick={() => {
+          close()
+          ;(editable ? typedRef.current : buttonRef.current)?.focus({ preventScroll: true })
+          clear.onClick()
+        }}>
+          <CloseIcon size={14} />
+        </IconButton>
+      ) : null}
       {open
         ? createPortal(
             <div
@@ -592,6 +634,7 @@ export function Combobox({
                   shown.map((option, index) => (
                     <button
                       key={option.value}
+                      ref={index === activeIndex ? activeOption : undefined}
                       id={`${listId}-${index}`}
                       type="button"
                       tabIndex={-1}
@@ -601,7 +644,7 @@ export function Combobox({
                       disabled={option.disabled}
                       className={cn('combo-option', index === activeIndex && 'combo-option-active',
                         option.value === value && 'combo-option-chosen')}
-                      onMouseEnter={() => setCursor(index)}
+                      onMouseMove={() => setCursor(index)}
                       onClick={() => pick(option)}
                     >
                       {option.label}
@@ -871,6 +914,7 @@ interface OverlayProps {
   help?: string
   children?: ReactNode
   footer?: ReactNode
+  headerActions?: ReactNode
   busy?: boolean
   closeDisabled?: boolean
   onBeforeClose?: () => boolean
@@ -884,7 +928,7 @@ interface OverlayProps {
 export type ModalSize = 'sm' | 'md' | 'lg' | 'xl'
 
 export type DrawerSize = 'md' | 'lg'
-type DrawerProps = OverlayProps & { insideDialog?: boolean; className?: string; headerActions?: ReactNode }
+type DrawerProps = OverlayProps & { insideDialog?: boolean; className?: string }
 
 function OverlaySurface({
   open, onClose, title, description, help, children, footer, wide, busy = false, closeDisabled = false,
@@ -1258,25 +1302,25 @@ export function Pagination({
       <p className="pagination-label">{t('pagination.label', { from, to, total })}</p>
       {note ? <span className="pagination-note">{note}</span> : null}
       {canPaginate ? <div className="pagination-controls">
-        <button
-          className="icon-btn"
-          aria-label={t('pagination.previous')}
+        <IconButton
+          type="button"
+          label={t('pagination.previous')}
           disabled={page <= 1}
           onClick={() => onPageChange(page - 1)}
         >
           <ChevronLeftIcon size={15} />
-        </button>
+        </IconButton>
         <span className="pagination-page">
           {page} / {pageCount}
         </span>
-        <button
-          className="icon-btn"
-          aria-label={t('pagination.next')}
+        <IconButton
+          type="button"
+          label={t('pagination.next')}
           disabled={page >= pageCount}
           onClick={() => onPageChange(page + 1)}
         >
           <ChevronRightIcon size={15} />
-        </button>
+        </IconButton>
       </div> : null}
     </div>
   )

@@ -1,14 +1,14 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, EmptyState, IconButton, Modal, Spinner } from '@console/components/ui'
-import { PlayIcon, PlusIcon, TrashIcon } from '@console/components/icons'
+import { Button, DeleteTrigger, EmptyState, IconButton, Modal, Spinner } from '@console/components/ui'
+import { PlayIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { adminApi } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
 import type { PrometheusConnection } from '@console/types'
 import { ConnectionDialog } from './ConnectionDialog'
 import { QueryDialog } from './QueryDialog'
-import { ResourceIdentity, ResourceSearch } from '../../components/ResourceList'
+import { ResourceCreate, ResourceIdentity, ResourceSearch } from '../../components/ResourceList'
 import './prometheus.css'
 
 type Dialog = { kind: 'connection'; source: PrometheusConnection | null; tab?: 'access' } |
@@ -50,8 +50,8 @@ export function PrometheusPage() {
           <ResourceSearch label={t('prometheus.search.connections')} value={search} onChange={setSearch} />
         </div>
         <div className="toolbar-actions">
-          {can('data:datasources:create') ? <Button variant="primary" icon={<PlusIcon size={15} />}
-            onClick={() => setDialog({ kind: 'connection', source: null })}>{t('prometheus.newConnection')}</Button> : null}
+          {can('data:datasources:create') ? <ResourceCreate label={t('prometheus.newConnection')}
+            onClick={() => setDialog({ kind: 'connection', source: null })} /> : null}
         </div>
       </div>
       {connections.isPending ? <div className="panel-loading"><Spinner /></div> :
@@ -75,22 +75,22 @@ export function PrometheusPage() {
                   aria-label={t('prometheus.accessFor', { name: item.name, access })}
                   onClick={() => setDialog({ kind: 'connection', source: item, tab: 'access' })}>{access}</button>
                   : <span className="access-chip">{access}</span>}
-                {mayRun ? <IconButton label={t('prometheus.debugFor', { name: item.name })}
-                  onClick={() => setDialog({ kind: 'debug', source: item })}><PlayIcon size={14} /></IconButton> : null}
-                {mayDelete ? <IconButton label={t('common.delete') + ' · ' + item.name} onClick={() => {
+                {mayRun ? <IconButton hint={t('prometheus.debug')} label={t('prometheus.debugFor', { name: item.name })}
+                  onClick={() => setDialog({ kind: 'debug', source: item })}><PlayIcon size={16} /></IconButton> : null}
+                {mayDelete ? <DeleteTrigger label={t('common.delete') + ' · ' + item.name} onClick={() => {
                   remove.reset()
                   setDeletion(item)
-                }}><TrashIcon size={14} /></IconButton> : null}
+                }} /> : null}
               </div>
             })}
           </div>}
       {dialog?.kind === 'connection' ? <ConnectionDialog source={dialog.source} initialTab={dialog.tab} close={close} saved={saved} /> : null}
       {dialog?.kind === 'debug' ? <QueryDialog source={dialog.source} close={close} /> : null}
-      {deletion ? <Modal open onClose={() => { if (!remove.isPending) setDeletion(null) }} size="sm"
+      {deletion ? <Modal open busy={remove.isPending} onClose={() => { if (!remove.isPending) setDeletion(null) }} size="sm"
         title={t('prometheus.deleteConnection')}
         footer={<>
-          <Button disabled={remove.isPending} onClick={() => setDeletion(null)}>{t('common.cancel')}</Button>
-          <Button variant="danger" disabled={remove.isPending} onClick={() => remove.mutate(deletion)}>{t('common.delete')}</Button>
+          <Button variant="ghost" disabled={remove.isPending} onClick={() => setDeletion(null)}>{t('common.cancel')}</Button>
+          <Button variant="danger" loading={remove.isPending} onClick={() => remove.mutate(deletion)}>{t('common.delete')}</Button>
         </>}>
         <p className="prometheus-delete-name">{deletion.name}</p>
         {remove.isError ? <p role="alert" className="field-error">{errorText(remove.error)}</p> : null}

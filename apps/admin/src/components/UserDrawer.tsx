@@ -4,8 +4,8 @@ import { useI18n } from '@console/i18n'
 import { ApiError } from '@console/lib/api'
 import { passwordProblem, validateFields } from '@console/lib/validation'
 import { useAuth } from '@console/state/auth'
-import { AlertIcon, TrashIcon } from '@console/components/icons'
-import { Avatar, Button, Drawer, Field, Input, Select, StatusBadge } from '@console/components/ui'
+import { AlertIcon } from '@console/components/icons'
+import { Avatar, Button, DeleteTrigger, Drawer, Field, Input, Select, StatusBadge } from '@console/components/ui'
 import { useDraftDismissal } from './useDraftDismissal'
 import type {
   CreateUserPayload,
@@ -46,7 +46,7 @@ export function UserDrawer({
   // Which way in this deployment uses decides which field this form has: a first
   // password here, a directory subject there. A drawer that showed both would be
   // asking the operator to guess.
-  const { config } = useAuth()
+  const { can, config } = useAuth()
   const standalone = config?.mode === 'standalone'
   const [user] = useState(currentUser)
   const [name, setName] = useState(user?.name ?? '')
@@ -122,25 +122,14 @@ export function UserDrawer({
       description={mode === 'create' ? t('drawer.newDescription') : undefined}
       footer={
         <>
-          {mode === 'edit' && user ? (
-            <Button
-              variant="ghost"
-              className="btn-danger-text"
-              icon={<TrashIcon size={15} />}
-              onClick={() => onDelete(user)}
-              disabled={saving || isSelf}
-            >
-              {t('common.delete')}
-            </Button>
-          ) : (
-            <span />
-          )}
+          {mode === 'edit' && user && can('platform:users:delete') ?
+            <DeleteTrigger disabled={saving || isSelf} onClick={() => onDelete(user)} /> : null}
           <div className="footer-actions">
             <Button variant="ghost" onClick={dismissal.requestClose} disabled={saving}>
               {t('common.cancel')}
             </Button>
             <Button variant="primary" type="submit" form="user-form" loading={saving}>
-              {mode === 'create' ? t('drawer.create') : t('common.saveChanges')}
+              {t(mode === 'create' ? 'common.create' : 'common.save')}
             </Button>
           </div>
         </>
@@ -236,7 +225,7 @@ export function UserDrawer({
                 <p className="field-hint">{t('users.firstPasswordNotice')}</p>
               </>
             ) : (
-              // Replacing somebody else's secret is a menu action on the row, so
+              // Passwords are reset from the account row, so
               // this form only says whether there is one to replace.
               <p className="field-hint">
                 {user?.hasPassword ? t('drawer.passwordSet') : t('drawer.passwordMissing')}

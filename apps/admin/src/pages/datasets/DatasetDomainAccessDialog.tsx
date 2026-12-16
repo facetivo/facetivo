@@ -39,7 +39,7 @@ export function DatasetDomainAccessDialog({ domain, onClose }: { domain: Dataset
     footer={<>
       <Button variant="ghost" disabled={save.isPending} onClick={onClose}>{t('common.cancel')}</Button>
       <Button variant="primary" loading={save.isPending} disabled={!different || conflict} onClick={() => { if (draft) save.mutate(draft) }}>
-        {t('common.saveChanges')}
+        {t('common.save')}
       </Button>
     </>}>
     <div className="form-stack domain-access-form">
@@ -48,24 +48,24 @@ export function DatasetDomainAccessDialog({ domain, onClose }: { domain: Dataset
       {access.isError ? <div><p role="alert" className="field-error">{errorText(access.error)}</p>
         <Button size="sm" onClick={() => void access.refetch()}>{t('common.retry')}</Button></div> : null}
       {access.data ? <>
-        {grants.length ? <section className="domain-access-selection" aria-labelledby={grantLabelId}>
-          <h3 id={grantLabelId}>{t('datasets.domainAccessSelected')} <span>{grants.length}</span></h3>
-          <ul className="grant-list domain-access-grants" aria-label={t('datasets.domainAccessSelected')}>
-            {grants.map((grant) => <li className="grant-chip" key={principalKey(grant)}>
-              <span className="grant-kind">{t(grant.principalType === 'group' ? 'datasource.grantsGroups' : 'datasource.grantsPeople')}</span>
-              <span className="grant-name" title={grant.name}>{grant.name || grant.principalId}</span>
-              <IconButton className="grant-remove" label={t('datasource.grantRemove', { name: grant.name || grant.principalId })}
-                disabled={save.isPending} onClick={() => change(grants.filter((item) => principalKey(item) !== principalKey(grant)))}>
-                <CloseIcon size={12} />
-              </IconButton>
-            </li>)}
-          </ul>
-        </section> : <p className="muted">{t('datasets.domainAccessEmpty')}</p>}
         <DatasetDomainPrincipalPicker
           chosen={chosen}
           disabled={save.isPending}
-          onSelect={(principal) => change([...grants, principal])}
-        />
+          onSelect={(principal) => change([...grants, principal])}>
+          {grants.length ? <section className="domain-access-selection" aria-labelledby={grantLabelId}>
+            <h3 id={grantLabelId}>{t('datasets.domainAccessSelected')} <span>{grants.length}</span></h3>
+            <ul className="grant-list domain-access-grants" aria-label={t('datasets.domainAccessSelected')}>
+              {grants.map((grant) => <li className="grant-chip" key={principalKey(grant)}>
+                <span className="grant-kind">{t(grant.principalType === 'group' ? 'datasource.grantsGroups' : 'datasource.grantsPeople')}</span>
+                <span className="grant-name" title={grant.name}>{grant.name || grant.principalId}</span>
+                <IconButton className="grant-remove" label={t('datasource.grantRemove', { name: grant.name || grant.principalId })}
+                  disabled={save.isPending} onClick={() => change(grants.filter((item) => principalKey(item) !== principalKey(grant)))}>
+                  <CloseIcon size={12} />
+                </IconButton>
+              </li>)}
+            </ul>
+          </section> : <p className="muted">{t('datasets.domainAccessEmpty')}</p>}
+        </DatasetDomainPrincipalPicker>
       </> : null}
       {save.error ? <div><p role="alert" className="field-error">
         {Object.values(fieldText(save.error)).join(' ') || errorText(save.error)}

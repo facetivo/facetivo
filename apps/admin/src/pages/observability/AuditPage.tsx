@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import { ChevronRightIcon } from '@console/components/icons'
 import { Button, EmptyState, Modal, Pagination, Select, Spinner } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { adminApi as api } from '@console/lib/api'
 import type { AuditEvent } from '@console/types'
+import { ClearFilters } from '../../components/ResourceList'
 import './audit.css'
 
 const PAGE_SIZE = 20
@@ -31,6 +32,7 @@ const actionLabels = {
 export function AuditPage() {
   const { t, dateTime, relative, errorText } = useI18n()
   const verify = useMutation({ mutationFn: () => api.verifyAudit() })
+  const entitySelect = useRef<HTMLSelectElement>(null)
   const [entityType, setEntityType] = useState('')
   const [action, setAction] = useState('')
   const [page, setPage] = useState(1)
@@ -57,7 +59,7 @@ export function AuditPage() {
       <div className="audit-entities-toolbar">
         <Select
           aria-label={t('audit.anyEntity')}
-          value={entityType}
+          ref={entitySelect} value={entityType} data-filtered={Boolean(entityType)}
           onChange={(event) => {
             setEntityType(event.target.value)
             setPage(1)
@@ -68,7 +70,7 @@ export function AuditPage() {
         </Select>
         <Select
           aria-label={t('audit.anyAction')}
-          value={action}
+          value={action} data-filtered={Boolean(action)}
           onChange={(event) => {
             setAction(event.target.value)
             setPage(1)
@@ -77,6 +79,12 @@ export function AuditPage() {
           <option value="">{t('audit.anyAction')}</option>
           {Object.entries(actionLabels).map(([option, label]) => <option key={option} value={option}>{t(label)}</option>)}
         </Select>
+        <ClearFilters active={filtered} onClear={() => {
+          entitySelect.current?.focus()
+          setEntityType('')
+          setAction('')
+          setPage(1)
+        }} />
         <Button type="button" loading={verify.isPending} onClick={() => verify.mutate()}>{t('audit.verify')}</Button>
       </div>
 
@@ -98,12 +106,8 @@ export function AuditPage() {
           <Button type="button" size="sm" onClick={() => void trail.refetch()}>{t('common.retry')}</Button>
         </div>
       ) : items.length === 0 ? (
-        <EmptyState title={t(filtered ? 'common.nothingMatches' : 'audit.empty')} description={filtered ? '' : t('audit.emptyHint')}
-          action={filtered ? <Button type="button" size="sm" onClick={() => {
-            setEntityType('')
-            setAction('')
-            setPage(1)
-          }}>{t('common.clearFilters')}</Button> : undefined} />
+        <EmptyState title={t(filtered ? 'common.nothingMatches' : 'audit.empty')}
+          description={filtered ? '' : t('audit.emptyHint')} />
       ) : (
         <ul className="audit-event-list">
           {items.map((event) => (

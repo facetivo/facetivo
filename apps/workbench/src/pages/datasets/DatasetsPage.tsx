@@ -104,6 +104,7 @@ export function DatasetsPage() {
   })
   const sections = catalogReady ? listQuery.data?.pages.flatMap((page) => page.sections) ?? [] : []
   const loaded = sections.flatMap((section) => section.items)
+  const showGroupNames = catalogDomain === undefined && (Boolean(domainsQuery.data?.items.length) || sections.some((section) => section.domainId))
   const selectedDomain = domainsQuery.data?.items.find((item) => item.id === domainId)
   const domainName = detail?.domainId ? detail.domainName || t('datasets.domain') : t('datasets.standalone')
   const siblingScope = detail?.domainId ? domainName : t('datasets.standaloneDatasets')
@@ -201,7 +202,7 @@ export function DatasetsPage() {
           <DirectoryToolbar inputRef={searchRef} value={filter} onChange={setFilter}
             label={t('datasets.searchLabel')} placeholder={t('datasets.searchPlaceholder')} />
           <div className="wb-dataset-domain-body">
-            {!id ? <DatasetDomainPicker catalog={domainsQuery.data} selected={domainId} onSelect={setDomainId} /> : null}
+            {!id ? <DatasetDomainPicker catalog={domainsQuery.data} loading={domainsQuery.isFetching} selected={domainId} onSelect={setDomainId} /> : null}
             <div className="wb-dataset-directory-scroll">
               {!id && domainsQuery.isError ? <div className="wb-dataset-notice" role="alert">
                 <p className="field-error">{errorText(domainsQuery.error)}</p>
@@ -217,7 +218,7 @@ export function DatasetsPage() {
                   else navigateDirectory({ search: '' }, '')
                 }}>{t('common.clearFilters')}</Button> : null}</div> : <>
                 {sections.map((section, index) => <section key={section.items[0].id} className="wb-dataset-directory-group">
-                  {catalogDomain === undefined && sections[index - 1]?.domainId !== section.domainId
+                  {showGroupNames && sections[index - 1]?.domainId !== section.domainId
                     ? <h2 title={section.domainName}>{section.domainId ? section.domainName : t('datasets.standaloneDatasets')}</h2> : null}
                   {rows(section.items)}
                 </section>)}

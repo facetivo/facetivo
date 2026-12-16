@@ -3,13 +3,14 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Button,
+  DeleteTrigger,
   EmptyState,
   IconButton,
   Modal,
   Pagination,
   Spinner,
 } from '@console/components/ui'
-import { CodeIcon, PlusIcon, PulseIcon, TrashIcon } from '@console/components/icons'
+import { CodeIcon, PulseIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { resourceLabel } from '@console/lib/format'
 import type { MessageKey } from '@console/i18n/locales'
@@ -19,7 +20,7 @@ import { useToast } from '@console/state/toast'
 import type { DataSource } from '@console/types'
 import { DataSourceDialog } from '../../components/datasource/DataSourceDialog'
 import { DataSourceProbeResult } from '../../components/datasource/DataSourceProbeResult'
-import { ResourceIdentity, ResourceSearch } from '../../components/ResourceList'
+import { ResourceCreate, ResourceIdentity, ResourceSearch } from '../../components/ResourceList'
 
 const PAGE_SIZE = 20
 
@@ -76,6 +77,7 @@ export function DataSourcesPage() {
     onSuccess: (_data, target) => {
       push('success', t('datasources.deleted'), target.name)
       setDeleteTarget(null)
+      setEditTarget(null)
       queryClient.invalidateQueries({ queryKey: ['datasources'] })
     },
     onError: (err) => push('error', t('datasources.saveFailed'), errorText(err)),
@@ -104,14 +106,9 @@ export function DataSourcesPage() {
               value={search} onChange={setSearch} />
           </div>
           <div className="toolbar-actions">
-            <Button
-              variant="primary"
-              icon={<PlusIcon size={15} />}
+            <ResourceCreate label={t('datasources.new')}
               disabled={!can('data:datasources:create')}
-              onClick={() => setCreating(true)}
-            >
-              {t('datasources.new')}
-            </Button>
+              onClick={() => setCreating(true)} />
           </div>
         </div>
 
@@ -159,23 +156,22 @@ export function DataSourcesPage() {
                 </button>
                 {can('data:datasources:query') ? (
                   <IconButton
+                    hint={t('datasources.sqlAction')}
                     label={`${t('datasources.sqlAction')} · ${resourceLabel(source)}`}
                     onClick={() => navigate(`/datasources/${encodeURIComponent(source.id)}/sql`, {
                       state: { dataSourceListSearch: params.toString() },
                     })}
                   >
-                    <CodeIcon size={14} />
+                    <CodeIcon size={16} />
                   </IconButton>
                 ) : null}
                 {can('data:datasources:test') ? (
-                  <IconButton label={t('datasource.test') + ' · ' + resourceLabel(source)} onClick={() => testSource(source)}>
-                    <PulseIcon size={14} />
+                  <IconButton hint={t('datasource.test')} label={t('datasource.test') + ' · ' + resourceLabel(source)} onClick={() => testSource(source)}>
+                    <PulseIcon size={16} />
                   </IconButton>
                 ) : null}
                 {can('data:datasources:delete') ? (
-                  <IconButton label={t('common.delete') + ' · ' + resourceLabel(source)} onClick={() => setDeleteTarget(source)}>
-                    <TrashIcon size={14} />
-                  </IconButton>
+                  <DeleteTrigger label={t('common.delete') + ' · ' + resourceLabel(source)} onClick={() => setDeleteTarget(source)} />
                 ) : null}
               </div>
             ))}
@@ -194,10 +190,7 @@ export function DataSourcesPage() {
           queryClient.invalidateQueries({ queryKey: ['datasources'] })
           closeDialog()
         }}
-        onDelete={(target) => {
-          closeDialog()
-          setDeleteTarget(target)
-        }}
+        onDelete={setDeleteTarget}
       /> : null}
 
       <Modal open={Boolean(testTarget)} onClose={() => setTestTarget(null)} title={t('datasource.test')}
@@ -210,12 +203,13 @@ export function DataSourcesPage() {
 
       <Modal
         open={Boolean(deleteTarget)}
+        busy={deleteMutation.isPending}
         onClose={() => setDeleteTarget(null)}
         title={t('datasources.deleteTitle')}
         description={deleteTarget ? resourceLabel(deleteTarget) : undefined}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setDeleteTarget(null)}>
+            <Button variant="ghost" disabled={deleteMutation.isPending} onClick={() => setDeleteTarget(null)}>
               {t('common.cancel')}
             </Button>
             <Button

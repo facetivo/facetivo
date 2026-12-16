@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { PencilIcon, PlusIcon, TrashIcon } from '@console/components/icons'
 import { Drawer, Field, IconButton, InfoTip, Input, cn } from '@console/components/ui'
+import { ResourceSearch } from '@console/components/ResourceSearch'
 import { CodeField } from '@console/components/editor/CodeField'
 import { useI18n } from '@console/i18n'
 import type { Locale } from '@console/i18n/locales'
@@ -42,8 +43,8 @@ export function MeasureTable({
 
   return <>
     <div className="dataset-toolbar">
-      {measures.length ? <Input className="column-search" aria-label={t('datasets.searchMeasures')} placeholder={t('datasets.searchMeasures')}
-        value={search} onChange={(event) => { setSearch(event.target.value); setFocused(undefined) }} /> : null}
+      {measures.length ? <ResourceSearch label={t('datasets.searchMeasures')} value={search}
+        onChange={value => { setSearch(value); setFocused(undefined) }} /> : null}
       <span className="dataset-toolbar-actions">
         {measures.length ? <span className="field-hint" role="status">{visible.length} / {measures.length}</span> : null}
         <IconButton type="button" label={t('datasets.addMeasure')} onClick={() => { setSearch(''); onAdd() }} disabled={disabled}>
@@ -99,7 +100,7 @@ export function MeasureTable({
                 </td>
                 <td>
                   <button type="button" className={cn('measure-expression-preview', expressionIssue && 'cell-input-invalid')}
-                    aria-haspopup="dialog" aria-label={t('datasets.measureProperties')}
+                    aria-haspopup="dialog" aria-label={measure.name ? `${t('datasets.measureProperties')} · ${measure.name}` : t('datasets.measureProperties')}
                     title={expressionIssue ? t(expressionIssue) : measure.expression}
                     onClick={() => onExpand(index)}>
                     {disabled ? null : <PencilIcon size={13} />}
@@ -108,8 +109,10 @@ export function MeasureTable({
                   {expressionIssue ? <p className="cell-error">{t(expressionIssue)}</p> : null}
                 </td>
                 <td className="col-action">
-                  <IconButton label={t('datasets.remove')} onClick={() => onRemove(index)} disabled={disabled}>
-                    <TrashIcon size={13} />
+                  <IconButton type="button" className="dataset-remove" hint={t('datasets.remove')}
+                    label={measure.name ? `${t('datasets.remove')} · ${measure.name}` : t('datasets.remove')}
+                    onClick={() => onRemove(index)} disabled={disabled}>
+                    <TrashIcon size={16} />
                   </IconButton>
                 </td>
               </tr>

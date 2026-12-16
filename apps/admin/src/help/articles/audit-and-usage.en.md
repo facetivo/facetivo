@@ -10,8 +10,8 @@ Use **Audit** for configuration changes, **Query log** for SQL execution records
 
 ## Investigate slow or failed SQL
 
-1. Open **Query log** and search for part of a statement. Open **Filters** to narrow by time, status, dataset, datasource, actor, minimum elapsed time, or minimum row count. Apply the filters.
-2. Open a record to review the statement, status, duration, row count, and any recorded error details. Use these to narrow down the query scope, datasource, or execution stage.
+1. Open **Query log** and search for part of a statement. Use the funnel icon (**Filters**) to narrow by time, status, dataset, datasource, actor, minimum elapsed time, or minimum row count. Apply the filters.
+2. Open a record to review the statement, status, duration, row count, and any recorded error details. Select the copy icon in the top right to copy the full SQL statement. Use these to narrow down the query scope, datasource, or execution stage.
 3. Compare nearby records to see whether the issue recurs. To reopen results for a SQL workbench run you submitted, use **My queries** on the relevant connection.
 
 ## Review product usage

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
-import { Avatar, Button, Field, Input, Modal, Tabs } from '@console/components/ui'
-import { PlusIcon, TrashIcon } from '@console/components/icons'
+import { Avatar, Button, Field, IconButton, Input, Modal, Tabs } from '@console/components/ui'
+import { CloseIcon, PlusIcon, TrashIcon, UndoIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { ApiError, adminApi as api } from '@console/lib/api'
 import { useToast } from '@console/state/toast'
@@ -152,7 +152,7 @@ export function GroupDialog({
             {t('common.cancel')}
           </Button>
           <Button variant="primary" loading={saving} disabled={!canSave || Boolean(nameIssue || descriptionIssue)} onClick={save}>
-            {group ? t('common.saveChanges') : t('groups.create')}
+            {t(group ? 'common.save' : 'common.create')}
           </Button>
         </>
       }
@@ -267,16 +267,13 @@ export function GroupDialog({
                           <span className="member-list-meta">@{user.username}</span>
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        aria-label={`${t('common.cancel')} ${user.name}`}
+                      <IconButton type="button" label={t('access.cancelMemberAdd', { name: user.name })}
                         onClick={() =>
                           setPendingAdds((current) => current.filter((item) => item.id !== user.id))
                         }
                       >
-                        <TrashIcon size={14} />
-                      </button>
+                        <CloseIcon size={16} />
+                      </IconButton>
                     </div>
                   ))}
                 </div>
@@ -308,20 +305,16 @@ export function GroupDialog({
                           </div>
                         </div>
                         {!staged ? (
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            aria-label={t('access.removeMember', { name: member.name })}
+                          <IconButton type="button" className="resource-remove"
+                            label={t('access.removeMember', { name: member.name })}
                             onClick={() =>
                               setPendingRemoves((current) => new Set(current).add(member.id))
                             }
                           >
-                            <TrashIcon size={14} />
-                          </button>
+                            <TrashIcon size={16} />
+                          </IconButton>
                         ) : (
-                          <button
-                            type="button"
-                            className="link-quiet"
+                          <IconButton type="button" label={t('access.undoMemberRemoval', { name: member.name })}
                             onClick={() =>
                               setPendingRemoves((current) => {
                                 const next = new Set(current)
@@ -330,8 +323,8 @@ export function GroupDialog({
                               })
                             }
                           >
-                            {t('common.cancel')}
-                          </button>
+                            <UndoIcon size={16} />
+                          </IconButton>
                         )}
                       </div>
                     )

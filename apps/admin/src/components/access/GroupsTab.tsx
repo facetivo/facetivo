@@ -2,19 +2,18 @@ import { useEffect, useState } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Button,
+  DeleteTrigger,
   EmptyState,
-  IconButton,
   Modal,
   Pagination,
   TableSkeleton,
 } from '@console/components/ui'
-import { PlusIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { adminApi as api } from '@console/lib/api'
 import { useToast } from '@console/state/toast'
 import type { Group } from '@console/types'
 import { GroupDialog } from './GroupDialog'
-import { ResourceIdentity, ResourceSearch } from '../ResourceList'
+import { ResourceCreate, ResourceIdentity, ResourceSearch } from '../ResourceList'
 
 const PAGE_SIZE = 20
 
@@ -59,23 +58,13 @@ export function GroupsTab({ onCreate }: { onCreate: () => void }) {
   const groups = listQuery.data?.items ?? []
   const total = listQuery.data?.total ?? 0
   const updating = Boolean(listQuery.data) && (search.trim() !== debounced || listQuery.isPlaceholderData)
-  const clearFilters = () => {
-    setSearch('')
-    setDebounced('')
-    setPage(1)
-  }
 
   return (
     <div className="access-tab">
       <div className="access-toolbar">
         <ResourceSearch label={t('access.searchGroups')} value={search} onChange={setSearch} />
-        <Button
-          variant="secondary"
-          icon={<PlusIcon size={13} />}
-          onClick={onCreate}
-        >
-          {t('access.createGroup')}
-        </Button>
+        <ResourceCreate label={t('access.createGroup')}
+          onClick={onCreate} />
       </div>
       {updating ? <p className="field-hint" role="status">{t('access.groupResultsUpdating')}</p> : null}
 
@@ -89,7 +78,6 @@ export function GroupsTab({ onCreate }: { onCreate: () => void }) {
         updating ? null : <EmptyState
           title={debounced ? t('access.noResults') : t('access.groupsEmpty')}
           description={debounced ? '' : t('groups.emptyDescription')}
-          action={debounced ? <Button size="sm" onClick={clearFilters}>{t('common.clearFilters')}</Button> : undefined}
         />
       ) : (
         <div className="access-list admin-resource-list" aria-busy={updating}>
@@ -107,15 +95,9 @@ export function GroupsTab({ onCreate }: { onCreate: () => void }) {
                 {group.everyone ? <span className="access-chip">{t('access.everyoneBadge')}</span> : null}
                 {group.description ? <span className="access-row-meta admin-resource-description" title={group.description}>{group.description}</span> : null}
               </button>
-              <IconButton
+              <DeleteTrigger
                 label={`${t('common.delete')} ${group.name}`}
-                onClick={(event) => {
-                  event.stopPropagation()
-                  setDeleteTarget(group)
-                }}
-              >
-                <TrashIcon size={14} />
-              </IconButton>
+                onClick={() => setDeleteTarget(group)} />
             </div>
           ))}
         </div>
@@ -133,12 +115,13 @@ export function GroupsTab({ onCreate }: { onCreate: () => void }) {
 
       <Modal
         open={Boolean(deleteTarget)}
+        busy={deleteMutation.isPending}
         onClose={() => setDeleteTarget(null)}
         title={t('access.deleteGroupTitle')}
         description={deleteTarget?.name}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setDeleteTarget(null)}>
+            <Button variant="ghost" disabled={deleteMutation.isPending} onClick={() => setDeleteTarget(null)}>
               {t('common.cancel')}
             </Button>
             <Button

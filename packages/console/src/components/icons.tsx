@@ -53,6 +53,20 @@ export const StarIcon = (props: IconProps) => (
   </Svg>
 )
 
+export const FolderPlusIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M12 19H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v3" />
+    <path d="M18 14v8m-4-4h8" />
+  </Svg>
+)
+
+export const TablePlusIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M12 20H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v6M3 9h18M9 9v11" />
+    <path d="M18 14v8m-4-4h8" />
+  </Svg>
+)
+
 export const FolderIcon = (props: IconProps) => (
   <Svg {...props}>
     <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h3.6a1.5 1.5 0 0 1 1.2.6l1 1.4h8.2A1.5 1.5 0 0 1 20 9.5v8A1.5 1.5 0 0 1 18.5 19h-14A1.5 1.5 0 0 1 3 17.5z" />
@@ -166,6 +180,13 @@ export const SearchIcon = (props: IconProps) => (
 export const PlusIcon = (props: IconProps) => (
   <Svg {...props}>
     <path d="M12 5v14M5 12h14" />
+  </Svg>
+)
+
+export const SortDirectionIcon = ({ descending, ...props }: IconProps & { descending: boolean }) => (
+  <Svg {...props}>
+    <path d={descending ? 'M5 4v16M2 17l3 3 3-3' : 'M5 20V4M2 7l3-3 3 3'} />
+    <path d={descending ? 'M11 6h10M11 12h7M11 18h4' : 'M11 6h4M11 12h7M11 18h10'} />
   </Svg>
 )
 
@@ -573,6 +594,13 @@ export const ClockIcon = (props: IconProps) => (
 export const FunnelIcon = (props: IconProps) => (
   <Svg {...props}>
     <path d="M4 5h16l-6 7v6l-4 2v-8z" />
+  </Svg>
+)
+
+export const ClearFiltersIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M17 8.5 20 5H4l6 7v8l4-2v-6" />
+    <path d="m16.5 12.5 5 5m0-5-5 5" />
   </Svg>
 )
 

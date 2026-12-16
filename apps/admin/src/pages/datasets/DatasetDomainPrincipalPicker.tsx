@@ -1,7 +1,7 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { Button, IconButton, Input, Spinner } from '@console/components/ui'
-import { CheckIcon, ChevronDownIcon, CloseIcon, PlusIcon, SearchIcon, UserIcon, UsersIcon } from '@console/components/icons'
+import { CheckIcon, ChevronUpIcon, CloseIcon, PlusIcon, SearchIcon, UserIcon, UserPlusIcon, UsersIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { adminApi as api } from '@console/lib/api'
 import type { DatasourceGrant, Paginated } from '@console/types'
@@ -18,7 +18,8 @@ function nextPage(page: Pick<Paginated<unknown>, 'page' | 'pageSize' | 'total'>)
   return page.page * page.pageSize < page.total ? page.page + 1 : undefined
 }
 
-export function DatasetDomainPrincipalPicker({ chosen, disabled, onSelect }: {
+export function DatasetDomainPrincipalPicker({ chosen, disabled, onSelect, children }: {
+  children: ReactNode
   chosen: ReadonlySet<string>
   disabled: boolean
   onSelect: (grant: DatasourceGrant) => void
@@ -91,26 +92,27 @@ export function DatasetDomainPrincipalPicker({ chosen, disabled, onSelect }: {
     }
   }
 
-  return <div className="domain-principal-picker" role="group" aria-labelledby={`${panelId}-trigger`}
+  return <div className="domain-principal-picker" role="group" aria-label={t('datasets.domainAccessAdd')}
     onKeyDown={(event) => {
       if (!open || event.key !== 'Escape' || event.nativeEvent.isComposing) return
       event.preventDefault()
       event.stopPropagation()
       close()
     }}>
-    <button ref={trigger} type="button" className="domain-principal-trigger"
-      aria-expanded={open} aria-controls={open ? panelId : undefined} disabled={disabled}
-      onClick={() => { if (open) close(); else setOpen(true) }}
-      onKeyDown={(event) => {
-        if (!open && event.key === 'ArrowDown') {
-          event.preventDefault()
-          setOpen(true)
-        }
-      }}>
-      <PlusIcon size={16} />
-      <span id={`${panelId}-trigger`}>{t('datasets.domainAccessAdd')}</span>
-      <ChevronDownIcon size={15} className="domain-principal-caret" />
-    </button>
+    <div className="domain-grant-row">
+      {children}
+      <IconButton ref={trigger} label={t(open ? 'datasets.domainAccessCollapse' : 'datasets.domainAccessAdd')} type="button" className="domain-principal-trigger"
+        aria-expanded={open} aria-controls={open ? panelId : undefined} disabled={disabled}
+        onClick={() => { if (open) close(); else setOpen(true) }}
+        onKeyDown={(event) => {
+          if (!open && event.key === 'ArrowDown') {
+            event.preventDefault()
+            setOpen(true)
+          }
+        }}>
+        {open ? <ChevronUpIcon size={16} /> : <UserPlusIcon size={18} />}
+      </IconButton>
+    </div>
     {open ? <div id={panelId} className="domain-principal-panel">
       <div className="domain-principal-tools">
         <div className="domain-principal-filters" role="group" aria-label={t('datasets.domainAccessPrincipalType')}>

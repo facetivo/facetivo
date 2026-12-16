@@ -1,5 +1,5 @@
-import { PlayIcon, PlusIcon, UploadIcon } from '@console/components/icons'
-import { Button, Combobox, Field, IconButton, Input, Modal, Select, Tabs, Toggle } from '@console/components/ui'
+import { CloseIcon, PlayIcon, PlusIcon, UploadIcon } from '@console/components/icons'
+import { Button, DeleteTrigger, Combobox, Field, IconButton, Input, Modal, Select, Tabs, Toggle } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { resourceLabel } from '@console/lib/format'
 import { press } from '@console/lib/analytics'
@@ -639,17 +639,15 @@ export function DatasetEditor({
         description={dataset?.dataSourceName}
         footer={
           <>
-            <span className="modal-note">{t('datasets.saveNotice')}</span>
             {dataset && canDelete ? (
-              <Button variant="ghost" className="btn-danger-text" disabled={saving} onClick={() => onDelete(dataset)}>
-                {t('common.delete')}
-              </Button>
+              <DeleteTrigger disabled={saving} onClick={() => onDelete(dataset)} />
             ) : null}
+            <span className="modal-note">{t('datasets.saveNotice')}</span>
             <Button variant="ghost" onClick={onClose} disabled={saving}>
               {t('common.cancel')}
             </Button>
             <Button variant="primary" loading={saving} disabled={!canSave || blocking} onClick={() => save()}>
-              {dataset ? t('common.saveChanges') : t('datasets.new')}
+              {t(dataset ? 'common.save' : 'common.create')}
             </Button>
           </>
         }
@@ -676,10 +674,11 @@ export function DatasetEditor({
               <UploadIcon size={16} />
             </IconButton>
             {kind !== 'table' && !routed ? (
-              <Button type="button" size="sm" icon={<PlayIcon size={14} />} loading={previewing}
-                disabled={!canDescribe || saving || Boolean(dataset && !detailQuery.data)} onClick={runPreview}>
-                {previewing ? t('datasets.previewing') : t('datasets.previewRun')}
-              </Button>
+              <IconButton type="button" label={t(previewing ? 'datasets.previewing' : 'datasets.previewRun')}
+                loading={previewing} aria-haspopup="dialog" onClick={runPreview}
+                disabled={!canDescribe || saving || Boolean(dataset && !detailQuery.data)}>
+                <PlayIcon size={16} />
+              </IconButton>
             ) : null}
           </div> : null}
         </div>
@@ -1099,18 +1098,15 @@ export function DatasetEditor({
                           options={principals.map((item) => ({ value: item.key, label: item.label }))}
                         />
                       )}
-                      <button
-                        type="button"
-                        className="chip-remove"
-                        disabled={accessDisabled}
-                        aria-label={t('datasets.remove')}
+                      <IconButton type="button" className="grant-remove" disabled={accessDisabled}
+                        label={grant.principalId ? t('datasource.grantRemove', { name: grant.name || grant.principalId }) : t('datasets.remove')}
                         onClick={() => {
                           setGrants((current) => current.filter((_, at) => at !== index))
                           setGrantsTouched(true)
                         }}
                       >
-                        ×
-                      </button>
+                        <CloseIcon size={12} />
+                      </IconButton>
                     </span>
                   ))}
                   <IconButton label={t('datasets.addPerson')} onClick={addGrant} disabled={accessDisabled}>
@@ -1147,11 +1143,6 @@ export function DatasetEditor({
         title={t('datasets.previewTitle')}
         description={
           preview ? `${preview.rowCount} ${t('datasets.previewRows')} · ${preview.elapsedMs}ms` : undefined
-        }
-        footer={
-          <Button variant="ghost" onClick={() => setPreviewOpen(false)}>
-            {t('common.close')}
-          </Button>
         }
       >
         {preview ? (

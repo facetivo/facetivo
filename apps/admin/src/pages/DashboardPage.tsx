@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom'
 import { Avatar, Card, EmptyState, StatusBadge } from '@console/components/ui'
 import { AdminLoadError, AdminLoading } from '../components/AdminQueryFeedback'
 import { RoleBadge } from '../components/RoleBadge'
-import { ArrowUpRightIcon, PlusIcon } from '@console/components/icons'
+import { useIconHint } from '@console/components/IconHints'
+import { ArrowUpRightIcon, UserPlusIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { adminApi as api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
@@ -12,6 +13,8 @@ import type { MessageKey } from '@console/i18n/locales'
 export function DashboardPage() {
   const { t, locale, date, relative } = useI18n()
   const { can } = useAuth()
+  const addUser = t('users.add')
+  const hint = useIconHint(addUser)
   const overview = useQuery({ queryKey: ['overview'], queryFn: api.overview })
   const health = useQuery({ queryKey: ['health'], queryFn: api.health, refetchInterval: 30_000 })
 
@@ -139,9 +142,8 @@ export function DashboardPage() {
             <Link className="link-quiet" to="/users">
               {t('dashboard.allAccounts')} <ArrowUpRightIcon size={12} />
             </Link>
-            {can('platform:users:create') ? <Link className="btn btn-primary btn-sm" to="/users?new=1">
-              <PlusIcon size={13} aria-hidden="true" />
-              {t('users.add')}
+            {can('platform:users:create') ? <Link className="icon-btn resource-create" to="/users?new=1" aria-label={addUser} {...hint}>
+              <UserPlusIcon size={18} />
             </Link> : null}
           </div>
         </div>

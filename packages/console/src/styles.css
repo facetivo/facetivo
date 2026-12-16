@@ -1121,6 +1121,17 @@ select:focus-visible {
   right: 0.5rem;
 }
 
+.combo-btn:has(+ .combo-clear) {
+  padding-inline-end: 3.5rem;
+}
+
+.combo-clear {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 1.625rem;
+  margin-block: auto;
+}
+
 .combo-panel {
   position: fixed;
   /* Above the dialog it hangs in, below a toast: the panel belongs to the form, and a notification
@@ -1544,6 +1555,17 @@ select:focus-visible {
   font-size: 0.875rem;
 }
 
+.resource-search .search-input {
+  padding-inline-end: 2rem;
+}
+
+.resource-search .icon-btn {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0.125rem;
+  margin-block: auto;
+}
+
 .search-input::placeholder {
   color: var(--cui-color-text-muted);
   opacity: 1;
@@ -1821,39 +1843,6 @@ select:focus-visible {
   color: var(--cui-color-text-muted);
   font-size: 0.625rem;
   font-weight: 500;
-}
-
-.sort-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-
-.sort-button:hover {
-  color: var(--cui-color-text-default);
-}
-
-.sort-active {
-  color: var(--cui-color-text-default);
-}
-
-.sort-caret {
-  opacity: 0.45;
-  transition: transform 120ms ease, opacity 120ms ease;
-}
-
-.sort-active .sort-caret {
-  opacity: 1;
-}
-
-.sort-caret-asc {
-  transform: rotate(180deg);
 }
 
 .table-foot {
@@ -2201,8 +2190,7 @@ select:focus-visible {
   padding-inline: var(--modal-inset);
 }
 
-/* A dialog is one centred panel with its actions trailing; only the side
-   drawer splits destructive from confirm. */
+/* Keep the primary action at the trailing edge. */
 .modal-footer {
   justify-content: flex-end;
 }
@@ -3319,7 +3307,7 @@ select:focus-visible {
 }
 
 .audit-th {
-  padding: 0 0.5rem 0.375rem 0.25rem;
+  padding: 0;
   border-bottom: 1px solid var(--cui-color-stroke-default);
   font-size: 0.75rem;
   font-weight: 500;
@@ -3330,39 +3318,6 @@ select:focus-visible {
 
 .audit-th-num {
   text-align: right;
-}
-
-.audit-sort {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 0.25rem;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-
-.audit-sort:hover {
-  color: var(--cui-color-text-default);
-}
-
-/* A fixed slot for the arrow: the header must not move when a column becomes the one sorted by. */
-.audit-sort-mark {
-  display: inline-block;
-  width: 0.75rem;
-  font-size: 0.6875rem;
-}
-
-.audit-th-inner {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-}
-
-.audit-th-num .audit-th-inner {
-  justify-content: flex-end;
 }
 
 .audit-tr {
@@ -3524,8 +3479,8 @@ select:focus-visible {
 
 .grant-remove {
   display: flex;
-  width: 1.05rem;
-  height: 1.05rem;
+  width: 1.5rem;
+  height: 1.5rem;
   flex: none;
   align-items: center;
   justify-content: center;
@@ -3540,30 +3495,6 @@ select:focus-visible {
 .grant-remove:hover:not(:disabled) {
   background: var(--cui-color-background-hover);
   color: var(--cui-color-accent-danger);
-}
-
-/* The picker reads as the next chip rather than as a form control: it adds one name to a list,
-   it is not a field of the form. */
-.grant-add .select-wrap,
-.grant-add .select {
-  width: auto;
-}
-
-.grant-add .select-wrap {
-  display: inline-flex;
-}
-
-.grant-add .select {
-  height: 1.65rem;
-  padding: 0 1.4rem 0 0.6rem;
-  border-radius: 9999px;
-  background: transparent;
-  color: var(--cui-color-text-muted);
-  font-size: 0.8125rem;
-}
-
-.grant-add .select-caret {
-  right: 0.45rem;
 }
 
 .grant-note {
@@ -3650,13 +3581,6 @@ select:focus-visible {
 .table-models th:last-child,
 .table-models td:last-child {
   width: 2.25rem;
-}
-
-.probe-row {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  flex-wrap: wrap;
 }
 
 .probe-ok {
@@ -5359,4 +5283,18 @@ select:focus-visible {
     transition: none !important;
     scroll-behavior: auto !important;
   }
+}
+
+.icon-hint {
+  position: fixed;
+  z-index: calc(var(--z-overlay) + 6);
+  max-width: min(20rem, calc(100vw - 1rem));
+  padding: 0.25rem 0.5rem;
+  border-radius: var(--cui-radii-sm);
+  background: var(--cui-color-text-default);
+  color: var(--cui-color-background-panel);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  pointer-events: none;
 }

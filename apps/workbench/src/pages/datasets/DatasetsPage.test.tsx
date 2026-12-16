@@ -279,12 +279,39 @@ it('uses the shared directory row and keeps a track for dataset identity at narr
   }
 })
 
+it('omits redundant domain filters when the directory only has standalone datasets', async () => {
+  mount()
+  await screen.findByRole('link', { name: /^Orders/ })
+  expect(screen.queryByRole('navigation', { name: 'Dataset filters' })).toBeNull()
+  expect(screen.queryByRole('combobox', { name: 'Dataset filters' })).toBeNull()
+  expect(screen.queryByRole('heading', { name: 'Standalone datasets' })).toBeNull()
+})
+
+it.each([['Commerce', 'commerce'], ['Standalone datasets', '']])('toggles the %s filter off without clearing the search', async (name, domainId) => {
+  mockMixedCatalog()
+  mount()
+  const filters = within(await screen.findByRole('navigation', { name: 'Dataset filters' }))
+  const search = screen.getByRole('textbox', { name: 'Search datasets' })
+  fireEvent.change(search, { target: { value: 'table' } })
+  await waitFor(() => expect(api.listDatasetCatalog).toHaveBeenLastCalledWith(expect.objectContaining({ q: 'table' })))
+  const toggle = filters.getByRole('button', { name })
+  fireEvent.click(toggle)
+  await waitFor(() => expect(api.listDatasetCatalog).toHaveBeenLastCalledWith(expect.objectContaining({ q: 'table', domainId })))
+  expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  fireEvent.click(toggle)
+  expect(filters.queryByRole('button', { pressed: true })).toBeNull()
+  expect(await screen.findAllByRole('link', { name: /^Wide table/ })).toHaveLength(5)
+  expect(screen.getAllByRole('link', { name: /^Commerce table/ })).toHaveLength(10)
+  expect(search).toHaveValue('table')
+})
+
 it('keeps domain filters in the full directory and scopes details to sibling datasets', async () => {
   mockMixedCatalog()
   mount()
   const filters = await screen.findByRole('navigation', { name: 'Dataset filters' })
   const directory = screen.getByRole('region', { name: 'Dataset directory' })
-  expect(within(filters).getByRole('button', { name: 'All datasets' })).toHaveAttribute('aria-pressed', 'true')
+  expect(within(filters).queryByRole('button', { name: 'All datasets' })).toBeNull()
+  expect(within(filters).queryByRole('button', { pressed: true })).toBeNull()
   const standaloneGroup = (await within(directory).findByRole('heading', { name: 'Standalone datasets' })).closest('section')!
   expect(within(standaloneGroup).getAllByRole('link', { name: /^Wide table/ })).toHaveLength(5)
   expect(within(standaloneGroup).queryAllByRole('link', { name: /^Commerce table/ })).toHaveLength(0)

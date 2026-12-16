@@ -33,6 +33,7 @@ export function measureContentGrid() {
     ['#admin-main', [
       ':scope > .section, :scope > .access-page, :scope > .admin-overview, :scope > .user-guide-context, :scope > .card.panel',
       ':scope > .section > :is(.toolbar, .access-list, .table-card, .table-scroll, .pagination, .dataset-domain-layout, .insight-bar)',
+      '.admin-datasets .dataset-domain-groups > section, .dataset-admin-rows > .admin-resource-row',
       '.access-page > .tabs, .access-tab > .access-toolbar, .audit-entities-toolbar, .audit-event-list, .audit-search-row',
       ':scope > .sql-workbench, .sql-workbench-head, .sql-workbench-body',
     ].join(', ')],

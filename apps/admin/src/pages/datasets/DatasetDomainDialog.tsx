@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { DatasetDomainShardRouting } from '@console/components/dataset/domains/DatasetDomainShardRouting'
-import { Button, Field, Input, Modal, Select, Tabs, Textarea } from '@console/components/ui'
+import { Button, DeleteTrigger, Field, Input, Modal, Select, Tabs, Textarea } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { resourceLabel } from '@console/lib/format'
 import { adminApi as api } from '@console/lib/api'
@@ -36,6 +36,7 @@ export function DatasetDomainDialog({ domain, sources, onClose, onSaved }: {
   const used = new Set(Object.values(sharding.tables ?? {}).flatMap(tables => tables.map(table => table.dataSourceId)))
   const [busy, setBusy] = useState(false)
   const [confirming, setConfirming] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
   const [fields, setFields] = useState<Record<string, string>>({})
   const [error, setError] = useState('')
   const dirty = name !== (domain?.name ?? '') || description !== (domain?.description ?? '') ||
@@ -79,33 +80,26 @@ export function DatasetDomainDialog({ domain, sources, onClose, onSaved }: {
 
   const save = async () => {
     if (busy) return
-    if (!confirming) {
-      const invalid: Record<string, string> = {}
-      if (!name.trim()) invalid.name = t('validation.required')
-      if (!sharded && !source) invalid.dataSourceId = t('validation.required')
-      if (sharded && !sharding.keys.length) invalid.shardKeys = t('datasets.shardKeysMissing')
-      if (sharded && !sourceIds.length) invalid['shardRoute.tables'] = t('datasets.shardSourcesMissing')
-      else if (sharded && sourceIds.some(id => !used.has(id))) invalid['shardRoute.tables'] = t('datasets.shardSourceTablesMissing')
-      if (Object.keys(invalid).length) {
-        showErrors(invalid)
-        setError('')
-        return
-      }
+    const invalid: Record<string, string> = {}
+    if (!name.trim()) invalid.name = t('validation.required')
+    if (!sharded && !source) invalid.dataSourceId = t('validation.required')
+    if (sharded && !sharding.keys.length) invalid.shardKeys = t('datasets.shardKeysMissing')
+    if (sharded && !sourceIds.length) invalid['shardRoute.tables'] = t('datasets.shardSourcesMissing')
+    else if (sharded && sourceIds.some(id => !used.has(id))) invalid['shardRoute.tables'] = t('datasets.shardSourceTablesMissing')
+    if (Object.keys(invalid).length) {
+      showErrors(invalid)
+      setError('')
+      return
     }
     setBusy(true)
     setError('')
     setFields({})
     try {
-      if (domain && confirming) {
-        await api.deleteDatasetDomain(domain.id, domain.version!)
-        onSaved(undefined)
-      } else {
-        const input = { name, description, kind, dataSourceId: sharded ? undefined : source, sharding: sharded ? sharding : null }
-        const result = domain
-          ? await api.updateDatasetDomain(domain.id, { ...input, expectedVersion: domain.version! })
-          : await api.createDatasetDomain(input)
-        onSaved(result.domain.id)
-      }
+      const input = { name, description, kind, dataSourceId: sharded ? undefined : source, sharding: sharded ? sharding : null }
+      const result = domain
+        ? await api.updateDatasetDomain(domain.id, { ...input, expectedVersion: domain.version! })
+        : await api.createDatasetDomain(input)
+      onSaved(result.domain.id)
     } catch (err) {
       const problems = fieldText(err)
       if (['name', 'description', 'kind', 'sharding', 'dataSourceId', 'shardKeys', 'shardRoute.tables', 'shardRoute.script'].some(key => problems[key])) {
@@ -118,21 +112,34 @@ export function DatasetDomainDialog({ domain, sources, onClose, onSaved }: {
     }
   }
 
-  const close = () => {
-    if (busy) return
-    if (confirming) setConfirming(false)
-    else dismissal.requestClose()
+  const remove = async () => {
+    if (!domain || busy) return
+    setBusy(true)
+    setDeleteError('')
+    try {
+      await api.deleteDatasetDomain(domain.id, domain.version!)
+      onSaved(undefined)
+    } catch (err) {
+      setDeleteError(errorText(err))
+    } finally {
+      setBusy(false)
+    }
   }
 
-  return <><Modal open busy={busy} size="lg" title={t(domain ? 'datasets.domainEdit' : 'datasets.domainNew')} onClose={close}
+  const cancelDelete = () => {
+    setConfirming(false)
+    setDeleteError('')
+  }
+
+  return <><Modal open busy={busy} size="lg" title={t(domain ? 'datasets.domainEdit' : 'datasets.domainNew')} onClose={dismissal.requestClose}
     footer={<>
-      {domain?.datasetCount === 0 && can('data:datasets:delete') && !confirming ? <Button variant="ghost" disabled={busy} onClick={() => setConfirming(true)}>{t('common.delete')}</Button> : null}
-      <Button variant="ghost" disabled={busy} onClick={close}>{t('common.cancel')}</Button>
-      <Button variant={confirming ? 'danger' : 'primary'} loading={busy} onClick={() => void save()}>
-        {t(confirming ? 'common.delete' : 'common.save')}
+      {domain?.datasetCount === 0 && can('data:datasets:delete') ? <DeleteTrigger disabled={busy} onClick={() => setConfirming(true)} /> : null}
+      <Button variant="ghost" disabled={busy} onClick={dismissal.requestClose}>{t('common.cancel')}</Button>
+      <Button variant="primary" loading={busy && !confirming} onClick={() => void save()}>
+        {t(domain ? 'common.save' : 'common.create')}
       </Button>
     </>}>
-    {confirming ? <p>{domain?.name}</p> : <div ref={form} className="dataset-domain-form" data-sharded={sharded || undefined}>
+    <div ref={form} className="dataset-domain-form" data-sharded={sharded || undefined}>
       {sharded ? <Tabs id={id} className="dataset-domain-form__tabs" label={t('datasets.domainEdit')} value={tab} onChange={setTab} items={[
         { value: 'general', label: t('datasets.domainTabGeneral') },
         { value: 'tables', label: t('datasets.domainTabTables') },
@@ -185,7 +192,14 @@ export function DatasetDomainDialog({ domain, sources, onClose, onSaved }: {
           setDraft(next)
         }}
         onSourceIdsChange={next => { clearField('shardRoute.tables'); setSourceIds(next) }} /> : null}
-    </div>}
+    </div>
     {error ? <p className="field-error" role="alert">{error}</p> : null}
+  </Modal>
+  <Modal open={confirming} busy={busy} size="sm" title={t('datasets.domainDelete')} description={domain?.name}
+    onClose={cancelDelete} footer={<>
+      <Button variant="ghost" disabled={busy} onClick={cancelDelete}>{t('common.cancel')}</Button>
+      <Button variant="danger" loading={busy} onClick={() => void remove()}>{t('common.delete')}</Button>
+    </>}>
+    {deleteError ? <p className="field-error" role="alert">{deleteError}</p> : null}
   </Modal>{dismissal.confirmation}</>
 }

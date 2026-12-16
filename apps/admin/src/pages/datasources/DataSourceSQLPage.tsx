@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
-import { Button, Field, Input, Modal, Select, Spinner } from '@console/components/ui'
-import { ChevronLeftIcon } from '@console/components/icons'
+import { Button, Field, IconButton, Input, Modal, Select, Spinner } from '@console/components/ui'
+import { useIconHint } from '@console/components/IconHints'
+import { ChevronLeftIcon, SettingsIcon } from '@console/components/icons'
 import { SQLWorkbench } from '@console/components/sql/SQLWorkbench'
 import type { SQLDialect } from '@console/components/sql/statement'
 import { useI18n, type MessageKey } from '@console/i18n'
@@ -42,6 +43,8 @@ function DataSourceSQL({ source, runID, list, onRun }: {
 }) {
   const { t, errorText } = useI18n()
   const { can } = useAuth()
+  const backLabel = t('datasources.backToList')
+  const backHint = useIconHint(backLabel)
   const [schema, setSchema] = useState('')
   const [filter, setFilter] = useState('')
   const [table, setTable] = useState<DataSourceTable>()
@@ -66,10 +69,11 @@ function DataSourceSQL({ source, runID, list, onRun }: {
   ]
   return <>
     <SQLWorkbench title={t('sql.adminTitle')} showTitle={false} scopeKey={`admin:${source.id}`} runID={runID} openRun={onRun}
-      target={<><Link to={list} className="icon-btn" title={t('datasources.backToList')} aria-label={t('datasources.backToList')}><ChevronLeftIcon size={16} /></Link>
+      target={<><Link to={list} className="icon-btn" aria-label={backLabel} {...backHint}><ChevronLeftIcon size={16} /></Link>
         <strong className="sql-workbench-source" title={source.name}>{source.name}</strong>
         <span className="muted sql-workbench-source" title={source.catalog || undefined}>{t(`dialect.${source.engine}` as MessageKey)}{source.catalog ? ` · ${source.catalog}` : ''}</span>
-        {can('data:datasources:update') ? <Button size="sm" onClick={() => setPolicyOpen(true)}>{t('sql.policy')}</Button> : null}
+        {can('data:datasources:update') ? <IconButton type="button" label={t('sql.policy')} aria-haspopup="dialog"
+          onClick={() => setPolicyOpen(true)}><SettingsIcon size={16} /></IconButton> : null}
       </>}
       dialect={source.engine as SQLDialect} canRun={source.enabled} script={source.engine === 'postgresql'} completions={completions}
       actions={can('data:datasets:create') ? (statement, empty) => <Button size="sm" disabled={empty} onClick={() => setPublish(statement())}>{t('datasources.sqlSaveDataset')}</Button> : undefined}

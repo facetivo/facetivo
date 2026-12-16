@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
-import { Button, Field, Input, Select } from '@console/components/ui'
+import { Field, IconButton, Input, Select } from '@console/components/ui'
 import { PlayIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { adminApi } from '@console/lib/api'
@@ -60,13 +60,14 @@ export function RunPreview({ expression, connectionId }: { expression: string; c
         </Field>
       </> : null}
       <div className="prometheus-run-actions">
-        <Button type="button" variant="primary" disabled={!ready || run.isPending} icon={<PlayIcon size={14} />} onClick={() => run.mutate({
+        <IconButton type="button" label={t(run.isPending ? 'prometheus.running' : 'prometheus.run')}
+          disabled={!ready} loading={run.isPending} onClick={() => run.mutate({
           id: connectionId,
           input: {
             expression,
             ...(mode === 'instant' ? { at: iso(at) } : { start: iso(start), end: iso(end), stepSeconds: Number(step) }),
           },
-        })}>{t(run.isPending ? 'prometheus.running' : 'prometheus.run')}</Button>
+        })}><PlayIcon size={16} /></IconButton>
       </div>
       {run.isError ? <p className="field-error" role="alert">{errors.expression ?? errors.range ?? errors.at ?? errorText(run.error)}</p> : null}
       {result ? <PrometheusSamples key={run.submittedAt} result={result} /> : null}

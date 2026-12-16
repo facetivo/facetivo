@@ -378,6 +378,26 @@ describe('shared Field and associated controls', () => {
     expect(screen.queryByRole('listbox')).toBeNull()
   })
 
+  it('keeps keyboard navigation inside a scrolling Combobox list without moving focus', async () => {
+    const user = userEvent.setup()
+    render(<Combobox value="a" onChange={() => {}} aria-label="Domain"
+      options={[{ value: 'a', label: 'Alpha' }, { value: 'b', label: 'Beta' }]} />)
+    await user.click(screen.getByRole('combobox', { name: 'Domain' }))
+    const search = screen.getByRole('combobox', { name: 'common.filterOptions' })
+    const list = screen.getByRole('listbox')
+    Object.defineProperties(list, { clientHeight: { value: 32 }, scrollHeight: { value: 64 } })
+    vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 100, 200, 32))
+    vi.spyOn(screen.getByRole('option', { name: 'Beta' }), 'getBoundingClientRect')
+      .mockReturnValue(new DOMRect(20, 132, 200, 32))
+    vi.spyOn(screen.getByRole('option', { name: 'Alpha' }), 'getBoundingClientRect')
+      .mockReturnValue(new DOMRect(20, 68, 200, 32))
+    await user.keyboard('{End}')
+    expect(list.scrollTop).toBe(32)
+    await user.keyboard('{Home}')
+    expect(list.scrollTop).toBe(0)
+    expect(search).toHaveFocus()
+  })
+
   it('Combobox Tab preserves normal keyboard navigation', async () => {
     const user = userEvent.setup()
     render(<><Combobox value="" onChange={() => {}} options={[{ value: 'a', label: 'Alpha' }]} aria-label="Dataset" />

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Field, Input, Modal, Select, Tabs, Toggle } from '@console/components/ui'
-import { CloseIcon } from '@console/components/icons'
+import { Button, DeleteTrigger, Field, IconButton, Input, Modal, Select, Tabs, Toggle } from '@console/components/ui'
+import { CloseIcon, PulseIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import type { MessageKey } from '@console/i18n/locales'
 import { ApiError, adminApi as api } from '@console/lib/api'
@@ -204,31 +204,38 @@ export function DataSourceDialog({
       footer={
         <>
           {source && can('data:datasources:delete') ? (
-            <Button variant="ghost" className="btn-danger-text" disabled={saving} onClick={() => onDelete(source)}>
-              {t('common.delete')}
-            </Button>
-          ) : (
-            <span />
-          )}
+            <DeleteTrigger disabled={saving} onClick={() => onDelete(source)} />
+          ) : null}
           <Button variant="ghost" onClick={dismissal.requestClose} disabled={saving}>
             {t('common.cancel')}
           </Button>
           <Button variant="primary" loading={saving} disabled={!canWrite} onClick={save}>
-            {source ? t('common.saveChanges') : t('datasource.create')}
+            {t(source ? 'common.save' : 'common.create')}
           </Button>
         </>
       }
     >
       <div className="dialog-stack admin-connection-fields">
-        <Tabs
-          value={tab}
-          onChange={setTab}
-          label={t('datasource.tabs')}
-          items={[
-            { value: 'connection', label: t('datasource.tabConnection') },
-            { value: 'access', label: t('datasource.tabAccess') },
-          ]}
-        />
+        <div className="connection-nav">
+          <Tabs
+            value={tab}
+            onChange={setTab}
+            label={t('datasource.tabs')}
+            items={[
+              { value: 'connection', label: t('datasource.tabConnection') },
+              { value: 'access', label: t('datasource.tabAccess') },
+            ]}
+          />
+          {tab === 'connection' ? (
+            <IconButton type="button" label={t(testMutation.isPending ? 'datasource.testing' : 'datasource.test')}
+              loading={testMutation.isPending} disabled={saving || !can('data:datasources:test')}
+              onClick={() => testMutation.mutate(testInput)}>
+              <PulseIcon size={16} />
+            </IconButton>
+          ) : null}
+        </div>
+        {tab === 'connection' && matchesProbe && !testMutation.isPending ? <DataSourceProbeResult probe={testMutation.data}
+          error={testMutation.isError ? errorText(testMutation.error) : undefined} /> : null}
 
         {tab === 'connection' ? (
           <>
@@ -383,20 +390,6 @@ export function DataSourceDialog({
             </div>
           </Field>
         </div>
-
-        <div className="probe-row">
-          <Button
-            size="sm"
-            variant="secondary"
-            loading={testMutation.isPending}
-            disabled={!can('data:datasources:test')}
-            onClick={() => testMutation.mutate(testInput)}
-          >
-            {testMutation.isPending ? t('datasource.testing') : t('datasource.test')}
-          </Button>
-          {matchesProbe && !testMutation.isPending ? <DataSourceProbeResult probe={testMutation.data}
-            error={testMutation.isError ? errorText(testMutation.error) : undefined} /> : null}
-        </div>
           </>
         ) : (
           <>
@@ -422,39 +415,35 @@ export function DataSourceDialog({
 
         {restricted ? (
           <div className="detail-body">
-            <p className="grant-note">{t('datasource.restrictedHint')}</p>
             {source && grantQuery.isPending ? <AdminLoading /> : source && grantQuery.isError && !grantQuery.data ? (
               <AdminLoadError error={grantQuery.error} retrying={grantQuery.isFetching} retry={() => void grantQuery.refetch()} />
             ) : source ? (
-              <ul className="grant-list">
-                {grants.map((grant) => (
-                  <li key={`${grant.principalType}:${grant.principalId}`} className="grant-chip">
-                    <span className="grant-kind">
-                      {grant.principalType === 'group'
-                        ? t('datasource.grantsGroups')
-                        : t('datasource.grantsPeople')}
-                    </span>
-                    <span className="grant-name">{grant.name || grant.principalId}</span>
-                    <button
-                      type="button"
-                      className="grant-remove"
-                      aria-label={t('datasource.grantRemove', {
-                        name: grant.name || grant.principalId,
-                      })}
-                      disabled={!can('data:datasources:update')}
-                      onClick={() => removeGrant(grant)}
-                    >
-                      <CloseIcon size={11} />
-                    </button>
-                  </li>
-                ))}
-                <li className="grant-add">
-                  <DatasetDomainPrincipalPicker chosen={granted}
-                    disabled={!can('data:datasources:update')} onSelect={addGrant} />
-                </li>
-              </ul>
+              <DatasetDomainPrincipalPicker chosen={granted}
+                disabled={!can('data:datasources:update')} onSelect={addGrant}>
+                {grants.length ? <ul className="grant-list domain-access-grants">
+                  {grants.map((grant) => (
+                    <li key={`${grant.principalType}:${grant.principalId}`} className="grant-chip">
+                      <span className="grant-kind">
+                        {grant.principalType === 'group'
+                          ? t('datasource.grantsGroups')
+                          : t('datasource.grantsPeople')}
+                      </span>
+                      <span className="grant-name">{grant.name || grant.principalId}</span>
+                      <IconButton type="button" className="grant-remove"
+                        label={t('datasource.grantRemove', {
+                          name: grant.name || grant.principalId,
+                        })}
+                        disabled={!can('data:datasources:update')}
+                        onClick={() => removeGrant(grant)}
+                      >
+                        <CloseIcon size={12} />
+                      </IconButton>
+                    </li>
+                  ))}
+                </ul> : <p className="grant-note">{t('datasource.restrictedHint')}</p>}
+              </DatasetDomainPrincipalPicker>
             ) : (
-              <p className="grant-note">{t('datasource.grantsAfterSave')}</p>
+              <p className="grant-note">{t('datasource.restrictedHint')} {t('datasource.grantsAfterSave')}</p>
             )}
           </div>
         ) : null}

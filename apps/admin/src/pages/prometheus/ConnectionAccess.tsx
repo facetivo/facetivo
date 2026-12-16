@@ -26,26 +26,27 @@ export function ConnectionAccess({ restricted, setRestricted, personal, removePe
       </Select>
     </Field>
     {restricted ? <>
-      {grants.length || personal ? <ul className="prometheus-access-list" aria-label={t('prometheus.allowedPrincipals')}>
-        {personal ? <li>
-          <UserIcon size={15} />
-          <span>{t('prometheus.allPersonal')}</span>
-          <IconButton type="button" disabled={disabled} label={t('datasource.grantRemove', { name: t('prometheus.allPersonal') })}
-            onClick={removePersonal}><CloseIcon size={14} /></IconButton>
-        </li> : null}
-        {grants.map((grant) => {
-          const name = grant.name ?? t(grant.principalType === 'group' ? 'datasource.grantsGroups' : 'datasource.grantsPeople')
-          const Kind = grant.principalType === 'group' ? UsersIcon : UserIcon
-          return <li key={principalKey(grant)}>
-            <Kind size={15} />
-            <span title={name}>{name}</span>
-            <IconButton type="button" disabled={disabled} label={t('datasource.grantRemove', { name })}
-              onClick={() => setGrants(grants.filter((item) => principalKey(item) !== principalKey(grant)))}><CloseIcon size={14} /></IconButton>
-          </li>
-        })}
-      </ul> : <p className="field-hint prometheus-access-empty">{t('prometheus.adminOnlyHelp')}</p>}
       <DatasetDomainPrincipalPicker chosen={chosen} disabled={disabled}
-        onSelect={(grant) => setGrants([...grants, grant])} />
+        onSelect={(grant) => setGrants([...grants, grant])}>
+        {grants.length || personal ? <ul className="prometheus-access-list" aria-label={t('prometheus.allowedPrincipals')}>
+          {personal ? <li>
+            <UserIcon size={15} />
+            <span>{t('prometheus.allPersonal')}</span>
+            <IconButton type="button" disabled={disabled} label={t('datasource.grantRemove', { name: t('prometheus.allPersonal') })}
+              onClick={removePersonal}><CloseIcon size={14} /></IconButton>
+          </li> : null}
+          {grants.map((grant) => {
+            const name = grant.name ?? t(grant.principalType === 'group' ? 'datasource.grantsGroups' : 'datasource.grantsPeople')
+            const Kind = grant.principalType === 'group' ? UsersIcon : UserIcon
+            return <li key={principalKey(grant)}>
+              <Kind size={15} />
+              <span title={name}>{name}</span>
+              <IconButton type="button" disabled={disabled} label={t('datasource.grantRemove', { name })}
+                onClick={() => setGrants(grants.filter((item) => principalKey(item) !== principalKey(grant)))}><CloseIcon size={14} /></IconButton>
+            </li>
+          })}
+        </ul> : <p className="field-hint prometheus-access-empty">{t('prometheus.adminOnlyHelp')}</p>}
+      </DatasetDomainPrincipalPicker>
     </> : null}
   </>
 }

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
-import { Button, Field, Input, Modal, Select, Tabs } from '@console/components/ui'
+import { PulseIcon } from '@console/components/icons'
+import { Button, Field, IconButton, Input, Modal, Select, Tabs } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { adminApi } from '@console/lib/api'
 import { httpURL, utf8Length } from '@console/lib/validation'
@@ -123,14 +124,9 @@ export function ConnectionDialog({ source, close, saved, initialTab = 'connectio
     <><Modal open busy={busy} onClose={dismissal.requestClose}
       title={source?.name ?? t('prometheus.newConnection')} size="md"
       footer={<>
-        {mayTest && tab === 'connection' ? <Button disabled={busy} onClick={() => {
-          if (!check('test')) return
-          save.reset()
-          test.mutate({ ...payload(), name: name.trim() || t('prometheus.connection') })
-        }}>{test.isPending ? t('prometheus.testing') : t('datasource.test')}</Button> : null}
-        <Button onClick={dismissal.requestClose} disabled={busy}>{t('common.cancel')}</Button>
-        {maySave ? <Button variant="primary" type="submit" form="prometheus-connection-form" disabled={busy}>
-          {save.isPending ? t('prometheus.saving') : t('common.save')}
+        <Button variant="ghost" onClick={dismissal.requestClose} disabled={busy}>{t('common.cancel')}</Button>
+        {maySave ? <Button variant="primary" type="submit" form="prometheus-connection-form" disabled={busy} loading={save.isPending}>
+          {t(source ? 'common.save' : 'common.create')}
         </Button> : null}
       </>}>
       <form className={tab === 'access' ? 'prometheus-form domain-access-form' : 'prometheus-form'} id="prometheus-connection-form" noValidate onSubmit={(event) => {
@@ -140,10 +136,23 @@ export function ConnectionDialog({ source, close, saved, initialTab = 'connectio
           save.mutate(payload())
         }
       }}>
-        <Tabs value={tab} onChange={setTab} label={t('prometheus.connection')} items={[
-          { value: 'connection', label: t('prometheus.connection') },
-          { value: 'access', label: t('prometheus.access') },
-        ]} />
+        <div className="connection-nav">
+          <Tabs value={tab} onChange={setTab} label={t('prometheus.connection')} items={[
+            { value: 'connection', label: t('prometheus.connection') },
+            { value: 'access', label: t('prometheus.access') },
+          ]} />
+          {mayTest && tab === 'connection' ? (
+            <IconButton type="button" disabled={busy}
+              label={t(test.isPending ? 'prometheus.testing' : 'datasource.test')} loading={test.isPending}
+              onClick={() => {
+                if (!check('test')) return
+                save.reset()
+                test.mutate({ ...payload(), name: name.trim() || t('prometheus.connection') })
+              }}>
+              <PulseIcon size={16} />
+            </IconButton>
+          ) : null}
+        </div>
         {tab === 'access' ? <ConnectionAccess restricted={restricted} setRestricted={(value) => edit(setRestricted, value)}
           personal={allowPersonal} removePersonal={() => edit(setAllowPersonal, false)}
           grants={grants} setGrants={(value) => edit(setGrants, value)} disabled={busy || !maySave} error={errors.grants} /> : <>

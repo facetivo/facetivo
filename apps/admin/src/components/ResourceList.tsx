@@ -1,41 +1,43 @@
-import { useRef, type RefObject } from 'react'
-import { CloseIcon, SearchIcon } from '@console/components/icons'
+import type { ComponentProps } from 'react'
+import { ChevronDownIcon, ClearFiltersIcon, PlusIcon } from '@console/components/icons'
 import { IconButton } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import './resource-list.css'
 
-interface ResourceSearchProps {
-  inputRef?: RefObject<HTMLInputElement | null>
-  label: string
-  placeholder?: string
-  value: string
-  onChange: (value: string) => void
+export { ResourceSearch } from '@console/components/ResourceSearch'
+
+type CreateProps = Pick<ComponentProps<typeof IconButton>, 'label' | 'disabled' | 'onClick' | 'title' | 'children'>
+
+export function ResourceCreate({ children, ...props }: CreateProps) {
+  return <IconButton type="button" className="resource-create" aria-haspopup="dialog" {...props}>
+    {children ?? <PlusIcon size={18} />}
+  </IconButton>
 }
 
-export function ResourceSearch({ inputRef, label, placeholder = label, value, onChange }: ResourceSearchProps) {
+export function ClearFilters({ active, onClear }: { active: boolean; onClear: () => void }) {
   const { t } = useI18n()
-  const localRef = useRef<HTMLInputElement>(null)
-  const input = inputRef ?? localRef
-  return (
-    <div className="search-box admin-resource-search">
-      <SearchIcon size={15} className="search-icon" />
-      <input ref={input} className="search-input" aria-label={label} placeholder={placeholder}
-        value={value} onChange={(event) => onChange(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key !== 'Escape' || !value || event.nativeEvent.isComposing) return
-          event.preventDefault()
-          onChange('')
-        }} />
-      {value ? (
-        <IconButton type="button" label={t('common.clear')} onClick={() => {
-          onChange('')
-          input.current?.focus()
-        }}>
-          <CloseIcon size={14} />
-        </IconButton>
-      ) : null}
-    </div>
-  )
+  return <IconButton type="button" className="filter-clear" label={t('common.clearFilters')}
+    disabled={!active} onClick={onClear}>
+    <ClearFiltersIcon size={16} />
+  </IconButton>
+}
+
+interface SortHeaderProps {
+  label: string
+  column: string
+  sort: string
+  order: 'asc' | 'desc'
+  onSort: (column: string) => void
+  className?: string
+}
+
+export function SortHeader({ label, column, sort, order, onSort, className }: SortHeaderProps) {
+  return <th scope="col" className={className} aria-sort={sort === column
+    ? (order === 'asc' ? 'ascending' : 'descending') : undefined}>
+    <button type="button" className="sort-button" onClick={() => onSort(column)}>
+      {label}<ChevronDownIcon size={12} />
+    </button>
+  </th>
 }
 
 interface Resource {

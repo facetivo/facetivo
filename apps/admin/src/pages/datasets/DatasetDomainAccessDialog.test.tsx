@@ -58,7 +58,7 @@ it('searches beyond the first page, marks draft additions, and saves only from t
   expect(trigger).toHaveAttribute('aria-expanded', 'false')
   expect(close).not.toHaveBeenCalled()
 
-  await user.click(dialog.getByRole('button', { name: 'Save changes' }))
+  await user.click(dialog.getByRole('button', { name: 'Save' }))
   expect(save).toHaveBeenCalledWith('retail', [
     { principalType: 'user', principalId: account.id, name: account.name },
     { principalType: 'group', principalId: group.id, name: group.name },

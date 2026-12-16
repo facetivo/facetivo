@@ -1,11 +1,12 @@
-import { ChevronRightIcon, FunnelIcon } from '@console/components/icons'
-import { useEffect, useId, useMemo, useState } from 'react'
+import { ChevronRightIcon, CopyIcon, FunnelIcon, SortDirectionIcon } from '@console/components/icons'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import {
   Button,
   Combobox,
   EmptyState,
   Field,
+  IconButton,
   Input,
   Modal,
   Pagination,
@@ -18,7 +19,7 @@ import { adminApi as api } from '@console/lib/api'
 import { collectPages } from '@console/lib/pages'
 import { useToast } from '@console/state/toast'
 import type { QueryRecord } from '@console/types'
-import { ResourceSearch } from '../../components/ResourceList'
+import { ClearFilters, ResourceSearch, SortHeader } from '../../components/ResourceList'
 import './query-log.css'
 
 const PAGE_SIZE = 20
@@ -92,6 +93,7 @@ export function QueryLogPage() {
     month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
   }), [locale])
   const { push } = useToast()
+  const filterButton = useRef<HTMLButtonElement>(null)
   const [filters, setFilters] = useState(emptyFilters)
   const [filtersOpen, setFiltersOpen] = useState(false)
   // Which column the list is read down, and which way. The log is a table, so its header says so.
@@ -138,11 +140,11 @@ export function QueryLogPage() {
   const chosen = items.find((one: QueryRecord) => one.id === open)
   const total = trail.data?.total ?? 0
   const activeFilterCount = Object.values(filters).filter(Boolean).length
+  const filterLabel = t('audit.filters') + (activeFilterCount ? ` (${activeFilterCount})` : '')
   const narrowed = Boolean(asked || activeFilterCount)
   const clearFilters = () => {
     setFilters(emptyFilters)
-    setKeyword('')
-    setAsked('')
+    filterButton.current?.focus()
     setPage(1)
   }
 
@@ -167,9 +169,14 @@ export function QueryLogPage() {
     <div className="section query-log">
       <div className="audit-search-row">
         <ResourceSearch label={t('audit.searchStatement')} value={keyword} onChange={setKeyword} />
-        <Button type="button" aria-haspopup="dialog" icon={<FunnelIcon size={14} />} onClick={() => setFiltersOpen(true)}>
-          {t('audit.filters')}{activeFilterCount ? ` (${activeFilterCount})` : ''}
-        </Button>
+        <div className="query-filter-actions">
+          <IconButton ref={filterButton} type="button" label={filterLabel} aria-haspopup="dialog"
+            className="query-filter" data-filtered={activeFilterCount > 0} onClick={() => setFiltersOpen(true)}>
+            <FunnelIcon size={18} />
+            {activeFilterCount > 0 ? <span aria-hidden="true">{activeFilterCount}</span> : null}
+          </IconButton>
+          {activeFilterCount > 0 ? <ClearFilters active onClear={clearFilters} /> : null}
+        </div>
       </div>
       {trail.isPending ? (
         <div className="panel-loading">
@@ -184,7 +191,6 @@ export function QueryLogPage() {
         <EmptyState
           title={narrowed ? t('audit.noMatchingQueries') : t('audit.noQueries')}
           description={narrowed ? '' : t('audit.noQueriesHint')}
-          action={narrowed ? <Button type="button" size="sm" onClick={clearFilters}>{t('common.clearFilters')}</Button> : undefined}
         />
       ) : (<>
         <div className="query-log-compact">
@@ -192,7 +198,10 @@ export function QueryLogPage() {
             <Select aria-label={t('audit.sortQueries')} value={sort} onChange={(event) => sortBy(event.currentTarget.value)}>
               {COLUMNS.map(({ key, label }) => <option key={key} value={key}>{t(label)}</option>)}
             </Select>
-            <Button size="sm" onClick={() => sortBy(sort)}>{t(desc ? 'audit.sortDescending' : 'audit.sortAscending')}</Button>
+            <IconButton type="button" label={t(desc ? 'audit.sortAscending' : 'audit.sortDescending')}
+              onClick={() => sortBy(sort)}>
+              <SortDirectionIcon descending={desc} />
+            </IconButton>
           </div>
           <ul className="query-log-records">
             {items.map((record) => <li key={record.id}>
@@ -210,24 +219,11 @@ export function QueryLogPage() {
             <colgroup>{COLUMNS.map(({ key }) => <col key={key} className={`query-col-${key}`} />)}</colgroup>
             <thead>
               <tr>
-                {COLUMNS.map((column) => {
-                  const active = sort === column.key
-                  return (
-                    <th
-                      key={column.key}
-                      scope="col"
-                      className={column.numeric ? 'audit-th audit-th-num' : 'audit-th'}
-                      aria-sort={active ? (desc ? 'descending' : 'ascending') : undefined}
-                    >
-                      <span className="audit-th-inner">
-                        <button type="button" className="audit-sort" onClick={() => sortBy(column.key)}>
-                          {t(column.label)}
-                          <span className="audit-sort-mark">{active ? (desc ? '↓' : '↑') : ''}</span>
-                        </button>
-                      </span>
-                    </th>
-                  )
-                })}
+                {COLUMNS.map((column) => (
+                  <SortHeader key={column.key} column={column.key} label={t(column.label)}
+                    className={column.numeric ? 'audit-th audit-th-num' : 'audit-th'}
+                    sort={sort} order={desc ? 'desc' : 'asc'} onSort={sortBy} />
+                ))}
               </tr>
             </thead>
             <tbody>
@@ -274,11 +270,10 @@ export function QueryLogPage() {
         onClose={() => setOpen('')}
         title={chosen ? `${querySource(chosen)} · ${t(queryStatuses[chosen.status])}` : ''}
         size="lg"
-        footer={
-          <Button variant="secondary" size="sm" onClick={() => chosen && copy(chosen)}>
-            {t('audit.copyStatement')}
-          </Button>
-        }
+        headerActions={chosen && <IconButton type="button" label={t('audit.copyStatement')}
+          onClick={() => copy(chosen)}>
+          <CopyIcon size={16} />
+        </IconButton>}
       >
         {chosen ? (
           <div className="audit-detail">
@@ -340,8 +335,8 @@ function QueryFilterDialog({ value, onApply, onClose }: {
     <Modal open title={t('audit.filters')} onClose={onClose} footer={
       <>
         <Button type="button" variant="ghost" disabled={!Object.values(draft).some(Boolean)}
-          onClick={() => setDraft(emptyFilters)}>{t('common.clearFilters')}</Button>
-        <Button type="submit" variant="primary" form={formId}>{t('audit.applyFilters')}</Button>
+          onClick={() => setDraft(emptyFilters)}>{t('common.clear')}</Button>
+        <Button type="submit" variant="primary" form={formId} aria-label={t('audit.applyFilters')}>{t('common.apply')}</Button>
       </>
     }>
       <form id={formId} className="audit-filter-form" onSubmit={(event) => {

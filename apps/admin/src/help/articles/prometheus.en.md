@@ -4,9 +4,9 @@ Make a Prometheus or compatible service available to Workbench. Verify it with t
 
 ## Create a connection and choose authentication
 
-1. Open **Prometheus → New connection**. Enter a name and the base URL before `/api/v1`. For Amazon Managed Service for Prometheus (AMP), include the workspace path.
+1. In **Prometheus**, select **+** (New connection). Enter a name and the base URL before `/api/v1`. For Amazon Managed Service for Prometheus (AMP), include the workspace path.
 2. Choose **None**, **Basic**, **Bearer token**, or **AWS SigV4** according to the service. Authenticated connections require HTTPS.
-3. Choose **Test connection**. Once it succeeds, configure access and save. When editing saved authentication credentials, follow the field hint to leave a stored password, token, or secret unchanged.
+3. On the **Connection** tab, select the pulse icon (**Test connection**). Once the test succeeds, configure access and select **Create**. When editing saved authentication credentials, follow the field hint to leave a stored password, token, or secret unchanged.
 
 ### Set up AWS SigV4
 

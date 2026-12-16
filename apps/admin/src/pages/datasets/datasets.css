@@ -1,0 +1,117 @@
+.admin-datasets {
+  container: admin-datasets / inline-size;
+}
+
+.admin-datasets .search-input:placeholder-shown {
+  padding-inline-end: 0.75rem;
+  text-overflow: ellipsis;
+}
+
+.dataset-domain-filter,
+.dataset-domain-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.dataset-domain-filter > .combo {
+  width: clamp(12rem, 29cqi, 18rem);
+}
+
+.dataset-domain-filter[data-filtered='true'] .combo-btn {
+  border-color: var(--cui-color-accent);
+}
+
+.dataset-domain-filter .combo-btn {
+  min-height: 2rem;
+  height: auto;
+  padding-block: 0.25rem;
+}
+
+.dataset-domain-filter .combo-value {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.dataset-domain-actions {
+  flex: none;
+}
+
+.dataset-domain-actions > .icon-btn {
+  width: 2rem;
+  height: 2rem;
+}
+
+.dataset-domain-summary {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  margin-block-end: 0.75rem;
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+
+.dataset-domain-description {
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+  gap: 0.25rem;
+}
+
+.dataset-domain-description > span {
+  white-space: pre-line;
+}
+
+.dataset-domain-description > span[data-expanded='false'] {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.dataset-domain-groups {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+
+.dataset-domain-groups h2 {
+  margin: 0 0 0.375rem;
+  font-size: 0.9375rem;
+  overflow-wrap: anywhere;
+}
+
+@container admin-datasets (max-width: 40rem) {
+  .admin-datasets .toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.5rem 0.75rem;
+  }
+
+  .admin-datasets .toolbar-filters {
+    display: contents;
+  }
+
+  .admin-datasets .toolbar-actions {
+    grid-area: 1 / 2;
+  }
+
+  .admin-datasets .resource-search {
+    max-width: none;
+  }
+
+  .dataset-domain-filter {
+    grid-column: 1 / -1;
+  }
+
+  .dataset-domain-filter > .combo {
+    flex: 1;
+    min-width: 0;
+  }
+}

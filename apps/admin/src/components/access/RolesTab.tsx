@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Button, EmptyState, IconButton, Modal, Spinner } from '@console/components/ui'
-import { PlusIcon, TrashIcon } from '@console/components/icons'
+import { Button, DeleteTrigger, EmptyState, Modal, Spinner } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { adminApi as api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
@@ -9,7 +8,7 @@ import { useRoles } from '../../state/roles'
 import { useToast } from '@console/state/toast'
 import type { RoleInfo } from '@console/types'
 import { RoleDialog } from './RoleDialog'
-import { ResourceIdentity, ResourceSearch } from '../ResourceList'
+import { ResourceCreate, ResourceIdentity, ResourceSearch } from '../ResourceList'
 
 export function RolesTab() {
   const { t, errorText } = useI18n()
@@ -54,15 +53,10 @@ export function RolesTab() {
     <div className="access-tab">
       <div className="access-toolbar">
         <ResourceSearch label={t('access.searchRoles')} value={search} onChange={setSearch} />
-        <Button
-          variant="secondary"
-          icon={<PlusIcon size={13} />}
+        <ResourceCreate label={t('access.createRole')}
           disabled={!canManage}
           title={canManage ? undefined : t('access.ownersOnly')}
-          onClick={() => setCreating(true)}
-        >
-          {t('access.createRole')}
-        </Button>
+          onClick={() => setCreating(true)} />
       </div>
 
       {isPending ? (
@@ -108,15 +102,9 @@ export function RolesTab() {
                 </span>
               </button>
               {canManage && !role.builtin ? (
-                <IconButton
+                <DeleteTrigger
                   label={`${t('common.delete')} ${name(role.key)}`}
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    setDeleteTarget(role)
-                  }}
-                >
-                  <TrashIcon size={14} />
-                </IconButton>
+                  onClick={() => setDeleteTarget(role)} />
               ) : null}
             </div>
           ))}
@@ -128,12 +116,13 @@ export function RolesTab() {
 
       <Modal
         open={Boolean(deleteTarget)}
+        busy={deleteMutation.isPending}
         onClose={() => setDeleteTarget(null)}
         title={t('access.deleteRoleTitle')}
         description={deleteTarget?.name}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setDeleteTarget(null)}>
+            <Button variant="ghost" disabled={deleteMutation.isPending} onClick={() => setDeleteTarget(null)}>
               {t('common.cancel')}
             </Button>
             <Button
