@@ -3,6 +3,7 @@ import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-r
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Drawer, Field, IconButton, InfoTip, Input, Menu, Modal, Spinner, Tabs } from '@console/components/ui'
 import { CheckIcon, ChevronRightIcon, ClockIcon, ConnectorIcon, CopyIcon, FunnelIcon, PlusIcon, TrashIcon, WebhookIcon, WeComIcon, WorkbenchIcon } from '@console/components/icons'
+import { press } from '@console/lib/analytics'
 import { useI18n } from '@console/i18n'
 import { workbenchApi as api } from '@console/lib/api'
 import { localizedText } from '@console/lib/text'
@@ -198,12 +199,14 @@ function Triggers({ id, bindings, endpoints, occupiedInboundConnections, section
         trigger={{ footer: drawerFooter.node, onDirtyChange: setDirty, onSavingChange: setSaving }}
         manageConnections={integrationPath(group, 'connections')}
         onClose={closeEditor} onSave={async (input) => {
+          press(creating ? 'trigger.create' : 'trigger.update')
           const result = await api.saveChannel(group, input, creating ? undefined : selected?.id)
           await refresh()
           navigation.afterSave(triggerHref(result.binding.id), { replace: true })
         }} /> : selected && target ? <TriggerReader key={selected.id} owner={target} binding={selected} connectors={connectorItems} endpoints={endpoints}
           actions={drawerActions.node} onEdit={() => navigate(triggerHref(id, true), { replace: true })} onTest={() => setTestId(selected.id)}
           ownerHref={selected.ownerName || selected.ownerNames ? ownerPath(group, selected) : undefined} onDelete={async () => {
+            press('trigger.delete')
             await api.deleteChannel(group, selected.id)
             await refresh()
             closeDetail()

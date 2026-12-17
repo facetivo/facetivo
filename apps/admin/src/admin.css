@@ -229,15 +229,6 @@
   overflow-wrap: anywhere;
 }
 
-.insight-range button {
-  min-height: 2rem;
-}
-
-.insight-range button[aria-pressed="true"] {
-  border-color: var(--cui-color-text-primary);
-  color: var(--cui-color-text-primary);
-}
-
 @container overview (max-width: 42rem) {
   .admin-overview-grid {
     grid-template-columns: minmax(0, 1fr);

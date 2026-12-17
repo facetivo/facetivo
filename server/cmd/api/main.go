@@ -65,8 +65,7 @@ import (
 // table" over the last weeks; older than that it is volume, not evidence.
 const queryLogRetentionDays = 30
 
-// Ninety days of page events: long enough to read a quarter against itself, short enough that the
-// stream is not the biggest table in the database. Anything older is a count per day, not a visit.
+// Activity summaries and visit details use the same retained events.
 const eventRetentionDays = 90
 
 // How long an object survives the call that produced it. Long enough that tidying a conversation is
@@ -334,8 +333,6 @@ func main() {
 				} else if pruned > 0 {
 					logger.Info("pruned the query log", "rows", pruned, "days", queryLogRetentionDays)
 				}
-				// Ninety days of page events. What outlives them is the daily rollup, which is a
-				// count per route rather than a record per visit.
 				if pruned, err := analyticsRepo.PruneEvents(ctx, time.Now().UTC().AddDate(0, 0, -eventRetentionDays)); err != nil {
 					logger.Warn("could not prune events", "error", err)
 				} else if pruned > 0 {

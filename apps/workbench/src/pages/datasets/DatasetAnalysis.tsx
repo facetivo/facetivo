@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { workbenchApi as api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
+import { press } from '@console/lib/analytics'
 import { Button, Combobox, Field, IconButton, Input, Modal, Select, Spinner } from '@console/components/ui'
 import { CloseIcon, CodeIcon, CopyIcon, DashboardIcon, FunnelIcon, NotePenIcon, PlayIcon, PlusIcon, RefreshIcon } from '@console/components/icons'
 import { aggregationLabel } from '@console/components/dataset/fields/aggregations'
@@ -79,6 +80,7 @@ function AnalysisEditor({ shape, functions, onSql, onDashboard, insert, choice: 
     return variants.filter((fn) => !slots.some((one, at) => at !== index && one.field === item && one.fn === fn))
   }
   const updateMetric = (index: number, metric: string, fn: string) => {
+    press('analysis.measure')
     setChoice(changeAnalysisMetric(choice, index, { metric, fn }))
   }
   const incomplete = measures.some((item) => !item.metric)
@@ -91,15 +93,24 @@ function AnalysisEditor({ shape, functions, onSql, onDashboard, insert, choice: 
   const { valid, missing } = analysisConditions(shape, fields, choice)
   const required = analysisRequirements(shape, choice)
   const filters = choice.filters ?? []
-  const addFilter = (name: string) => setChoice({ ...choice, filters: [...new Set([...filters, name])] })
+  const addFilter = (name: string) => {
+    press('analysis.condition')
+    setChoice({ ...choice, filters: [...new Set([...filters, name])] })
+  }
   const conditions = choice.conditions ?? []
   const changeConditions = (next: AnalysisCondition[]) => setChoice({ ...choice, conditions: next })
-  const add = (field: string) => changeConditions([...conditions, { field, op: 'eq', value: '' }])
+  const add = (field: string) => {
+    press('analysis.condition')
+    changeConditions([...conditions, { field, op: 'eq', value: '' }])
+  }
   return <section className="wb-dataset-analysis" aria-label={t('datasets.analyze')}>
     <div className="wb-analysis-controls">
       {fields.dimensions.length || choice.dimension ? <Field label={t('datasets.analysisDimension')}>
         <Combobox options={[{ value: '', label: t('datasets.analysisAll') }, ...fields.dimensions]}
-          value={choice.dimension} onChange={(dimension) => setChoice({ ...choice, dimension, grain: '', order: undefined, weekStart: undefined })} />
+          value={choice.dimension} onChange={(dimension) => {
+            if (dimension !== choice.dimension) press('analysis.dimension')
+            setChoice({ ...choice, dimension, grain: '', order: undefined, weekStart: undefined })
+          }} />
       </Field> : null}
       {group?.grains.length ? <Field label={t('dashboards.grain')}>
         <Select value={choice.grain} onChange={(event) => setChoice({ ...choice, grain: event.target.value, weekStart: undefined })}>
@@ -219,19 +230,27 @@ function AnalysisEditor({ shape, functions, onSql, onDashboard, insert, choice: 
       <Button type="button" size="sm" variant="primary" icon={showing ? <RefreshIcon /> : <PlayIcon />}
         iconLabel={t(showing ? 'dashboards.refreshPreview' : 'datasets.analysisPreview')}
         loading={Boolean(showing && running)} disabled={!analysis}
-        onClick={() => { if (sql) setPreview({ sql, revision: (preview?.revision ?? 0) + 1 }) }} />
+        onClick={() => {
+          if (!sql) return
+          press('analysis.preview')
+          setPreview({ sql, revision: (preview?.revision ?? 0) + 1 })
+        }} />
       {fields.filterable.length ? <Button type="button" size="sm" variant="ghost" icon={<FunnelIcon />}
         iconLabel={t('datasets.analysisAddCondition')}
         onClick={() => add(fields.filterable.find((one) => missing.includes(one.path))?.value ?? fields.filterable[0].value)} /> : null}
       {onSql ? <>
         <Button type="button" size="sm" className="wb-analysis-destination" variant="ghost" icon={<CodeIcon />}
-          iconLabel={t('datasets.analysisSql')} disabled={!analysis} onClick={() => { if (sql) onSql(sql) }} />
+          iconLabel={t('datasets.analysisSql')} disabled={!analysis} onClick={() => { if (sql) { press('analysis.sql'); onSql(sql) } }} />
         {space.canEdit ? <Button type="button" size="sm" className="wb-analysis-dashboard" variant="ghost" icon={<DashboardIcon />}
           iconLabel={t('datasets.analysisDashboard')} aria-haspopup="dialog" disabled={!analysis} onClick={() => setDialog('dashboard')} /> : null}
         <Button type="button" size="sm" variant="ghost" icon={<NotePenIcon />} iconLabel={t('datasets.analysisDocument')}
-          aria-haspopup="dialog" disabled={!analysis} onClick={() => setDialog('document')} />
+          aria-haspopup="dialog" disabled={!analysis} onClick={() => { press('analysis.document'); setDialog('document') }} />
       </> : <Button type="button" size="sm" className="wb-analysis-destination" variant="secondary" icon={<NotePenIcon size={14} />} disabled={!analysis}
-        onClick={() => { if (analysis) insert.apply(analysisSource(analysis, insert.format, t)) }}>
+        onClick={() => {
+          if (!analysis) return
+          press('analysis.insert')
+          insert.apply(analysisSource(analysis, insert.format, t))
+        }}>
         {t(insert.format === 'markdown' ? 'datasets.analysisInsertChart' : 'datasets.analysisInsertTable')}
       </Button>}
     </div>
@@ -248,7 +267,10 @@ function AnalysisEditor({ shape, functions, onSql, onDashboard, insert, choice: 
       <pre>{sql}</pre>
     </details> : null}
     {analysis && dialog === 'document' ? <DocumentSource analysis={analysis} close={() => setDialog(undefined)} /> : null}
-    {analysis && dialog === 'dashboard' && space.canEdit && onDashboard ? <AnalysisDashboard onOpen={onDashboard} analysis={analysis} datasetName={shape.name}
+    {analysis && dialog === 'dashboard' && space.canEdit && onDashboard ? <AnalysisDashboard onOpen={(path) => {
+      press('analysis.dashboard')
+      onDashboard(path)
+    }} analysis={analysis} datasetName={shape.name}
       close={() => setDialog(undefined)} /> : null}
   </section>
 }

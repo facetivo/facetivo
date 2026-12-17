@@ -79,7 +79,7 @@ const navigation: { label: MessageKey | null; items: NavEntry[] }[] = [
       { to: '/prometheus', key: 'nav.prometheus', icon: <PulseIcon size={16} />,
         needs: ['query', 'create', 'update', 'delete', 'test'].map((action) => `data:datasources:${action}`) },
       { to: '/datasets', key: 'nav.datasets', icon: <SchemaIcon size={16} /> },
-      { to: '/query-log', key: 'nav.queryLog', icon: <CodeIcon size={16} /> },
+      { to: '/query-log', key: 'nav.queryLog', icon: <CodeIcon size={16} />, needs: ['data:datasets:update', 'data:datasources:update'] },
     ],
   },
 ]

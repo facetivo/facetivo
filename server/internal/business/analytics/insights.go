@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/facetivo/facetivo/server/internal/business/audit"
 	"github.com/facetivo/facetivo/server/internal/domain"
-	"github.com/facetivo/facetivo/server/internal/platform/authorization"
 )
 
 // How much of a page is worth sending: enough to see the shape, few enough to read.
@@ -17,6 +17,10 @@ const insightRows = 20
 // The conversation numbers come from the tables that already keep them; a second copy of a fact is a
 // second number that can disagree.
 type Insights struct {
+	Totals  Totals  `json:"totals"`
+	Days    []Day   `json:"days"`
+	Journey Journey `json:"journey"`
+
 	Entities      []EntitySummary   `json:"entities"`
 	Actions       []ActionSummary   `json:"actions"`
 	Conversations ConversationFacts `json:"conversations"`
@@ -25,6 +29,7 @@ type Insights struct {
 
 // ActionSummary is one affordance over the window: how often it was used, and by how many people.
 type ActionSummary struct {
+	Visits int    `json:"visits"`
 	Target string `json:"target"`
 	Count  int    `json:"count"`
 	People int    `json:"people"`
@@ -32,15 +37,12 @@ type ActionSummary struct {
 
 // ConversationFacts is what a conversation is worth over the window.
 type ConversationFacts struct {
-	Conversations int `json:"conversations"`
-	WithQueries   int `json:"withQueries"`
-	Queries       int `json:"queries"`
-	Failed        int `json:"failed"`
-	// Per conversation, not per conversation that ran one: the ones that asked and ran nothing are
-	// exactly what this number is for.
-	SQLPerConversation float64 `json:"sqlPerConversation"`
-	// The busy end: the conversations somebody leaned on.
-	P90SQLPerConversation int `json:"p90SqlPerConversation"`
+	Conversations         int     `json:"conversations"`
+	WithQueries           int     `json:"withQueries"`
+	Queries               int     `json:"queries"`
+	Failed                int     `json:"failed"`
+	SQLPerConversation    float64 `json:"sqlPerConversation"`
+	P90SQLPerConversation int     `json:"p90SqlPerConversation"`
 }
 
 // DatasetFailure is one dataset's statements over the window, and how many of them failed.
@@ -51,41 +53,25 @@ type DatasetFailure struct {
 }
 
 func (r *Repo) ConversationFacts(ctx context.Context, from, to time.Time) (ConversationFacts, error) {
-	facts := ConversationFacts{}
+	// Count queries from the same cohort as the denominator. A standalone
+	// statement or an older conversation only contributes to the log totals.
+	var facts ConversationFacts
 	err := r.db.QueryRowContext(ctx, `
-		SELECT count(*) FROM conversations WHERE created_at >= $1 AND created_at < $2`,
-		from, to).Scan(&facts.Conversations)
+  WITH statements AS (
+   SELECT conversation_id,status FROM queries WHERE created_at >= $1 AND created_at < $2
+  ), cohort AS (
+   SELECT c.id,count(q.conversation_id) AS n FROM conversations c
+   LEFT JOIN statements q ON q.conversation_id=c.id
+   WHERE c.created_at >= $1 AND c.created_at < $2 GROUP BY c.id
+  )
+  SELECT count(*),count(*) FILTER (WHERE n>0),coalesce(avg(n),0),
+         coalesce(percentile_disc(0.9) WITHIN GROUP(ORDER BY n),0),
+         (SELECT count(*) FROM statements),
+         (SELECT count(*) FROM statements WHERE status='failed')
+  FROM cohort`, from, to).Scan(&facts.Conversations, &facts.WithQueries, &facts.SQLPerConversation,
+		&facts.P90SQLPerConversation, &facts.Queries, &facts.Failed)
 	if err != nil {
-		return facts, fmt.Errorf("count conversations: %w", err)
-	}
-
-	// One pass over the window's statements: how many, how many failed, and how they are spread over
-	// the conversations that asked them.
-	var p90 float64
-	err = r.db.QueryRowContext(ctx, `
-		WITH per_conversation AS (
-			SELECT conversation_id, count(*) AS statements
-			FROM queries
-			WHERE created_at >= $1 AND created_at < $2 AND conversation_id IS NOT NULL
-			GROUP BY conversation_id
-		),
-		all_statements AS (
-			SELECT count(*) AS total,
-			       count(*) FILTER (WHERE status = 'failed') AS failed
-			FROM queries WHERE created_at >= $1 AND created_at < $2
-		)
-		SELECT a.total, a.failed,
-		       (SELECT count(*) FROM per_conversation),
-		       coalesce((SELECT percentile_cont(0.9) WITHIN GROUP (ORDER BY statements)
-		                 FROM per_conversation), 0)
-		FROM all_statements a`, from, to).
-		Scan(&facts.Queries, &facts.Failed, &facts.WithQueries, &p90)
-	if err != nil {
-		return facts, fmt.Errorf("summarise statements: %w", err)
-	}
-	facts.P90SQLPerConversation = int(p90)
-	if facts.Conversations > 0 {
-		facts.SQLPerConversation = float64(facts.Queries) / float64(facts.Conversations)
+		return facts, fmt.Errorf("read conversations: %w", err)
 	}
 	return facts, nil
 }
@@ -93,16 +79,14 @@ func (r *Repo) ConversationFacts(ctx context.Context, from, to time.Time) (Conve
 // DatasetFailures is where statements break, worst first.
 func (r *Repo) DatasetFailures(ctx context.Context, from, to time.Time) ([]DatasetFailure, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT coalesce(NULLIF(dataset_slug, ''),
-		       (SELECT string_agg(slug, ', ' ORDER BY slug) FROM jsonb_array_elements_text(dataset_slugs) AS slug),
-		       NULLIF(datasource_slug, ''), '—') AS name,
+		SELECT `+audit.QueryTargetSQL+` AS name,
 		       count(*) FILTER (WHERE status = 'failed') AS failed,
 		       count(*) AS total
 		FROM queries
 		WHERE created_at >= $1 AND created_at < $2
 		GROUP BY 1
 		HAVING count(*) FILTER (WHERE status = 'failed') > 0
-		ORDER BY failed DESC, total DESC
+		ORDER BY failed DESC, total DESC, name
 		LIMIT 5`, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("summarise failures: %w", err)
@@ -120,34 +104,24 @@ func (r *Repo) DatasetFailures(ctx context.Context, from, to time.Time) ([]Datas
 	return out, rows.Err()
 }
 
-// Insights reads every half over one window, in one call.
-func (s *Service) Insights(ctx context.Context, actor *domain.User, from, to time.Time) (Insights, error) {
+// The behaviour report never returns individual accounts or visits.
+func (s *Service) Insights(ctx context.Context, actor *domain.User, w Window) (Insights, error) {
 	var out Insights
-	// The aggregate is its own grant: seeing the product's own numbers is not a data-engineering
-	// power, and a person who runs the product for its users holds it without holding those.
-	if err := authorization.Require(ctx, s.authz, actor, domain.PermAnalyticsRead); err != nil {
+	if err := s.authorize(ctx, actor, w, domain.PermAnalyticsRead); err != nil {
 		return out, err
 	}
-	if to.Before(from) {
-		from, to = to, from
+	read := s.repo.usage
+	if w.Summary {
+		read = s.repo.overview
 	}
-	entities, err := s.repo.EntitySummary(ctx, from, to, insightRows)
+	if err := read(ctx, w, &out); err != nil {
+		return out, err
+	}
+	facts, err := s.repo.ConversationFacts(ctx, w.From, w.To)
 	if err != nil {
 		return out, err
 	}
-	facts, err := s.repo.ConversationFacts(ctx, from, to)
-	if err != nil {
-		return out, err
-	}
-	failures, err := s.repo.DatasetFailures(ctx, from, to)
-	if err != nil {
-		return out, err
-	}
-	actions, err := s.repo.Actions(ctx, from, to, insightRows)
-	if err != nil {
-		return out, err
-	}
-	out.Entities, out.Conversations, out.Failures = entities, facts, failures
-	out.Actions = actions
-	return out, nil
+	out.Conversations = facts
+	out.Failures, err = s.repo.DatasetFailures(ctx, w.From, w.To)
+	return out, err
 }

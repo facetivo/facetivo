@@ -11,7 +11,13 @@ import type {
   DatasetDomainSharding,
   DatasetCatalogPage,
   WorkbenchDataset,
+  ActivityOverview,
+  ActivityPage,
+  ActivityPaging,
   Insights,
+  PersonUsage,
+  UsageScope,
+  UsageWindow,
   PersonDetail,
   SessionStep,
   SessionUsage,
@@ -734,25 +740,21 @@ export const adminApi = {
       '/audit/verify',
     ),
 
-  // The other trail: what the platform ran, how long it took and whether it worked. Separate door,
-  // separate permission, and a much larger population than the changes above.
-  // What people do in the product, and what their conversations did. One window, two sources.
-  insights: (params: { from?: string; to?: string }) =>
+  activityOverview: (params: UsageWindow) =>
+    adminRequest<ActivityOverview>(`/analytics/insights${toQuery({ ...params, summary: true })}`),
+  insights: (params: UsageScope) =>
     adminRequest<Insights>(`/analytics/insights${toQuery(params)}`),
-
-  // Who used it, for the filter; then one person's visits, then one visit's trail.
-  people: (params: { from?: string; to?: string }) =>
-    adminRequest<{ items: { actorId: string; name: string; views: number }[] }>(
-      `/analytics/people${toQuery(params)}`,
-    ),
-  personDetail: (actorId: string, params: { from?: string; to?: string }) =>
+  people: (params: UsageScope & ActivityPaging & { q?: string }) =>
+    adminRequest<ActivityPage<PersonUsage>>(`/analytics/people${toQuery(params)}`),
+  personDetail: (actorId: string, params: UsageScope) =>
     adminRequest<PersonDetail>(`/analytics/person/${encodeURIComponent(actorId)}${toQuery(params)}`),
-  sessions: (params: { entity?: string; actor?: string; from?: string; to?: string }) =>
-    adminRequest<{ items: SessionUsage[] }>(`/analytics/sessions${toQuery(params)}`),
-  sessionSequence: (sessionId: string) =>
-    adminRequest<{ items: SessionStep[] }>(`/analytics/sessions/${encodeURIComponent(sessionId)}`),
+  sessions: (params: UsageScope & ActivityPaging & { actor?: string }) =>
+    adminRequest<ActivityPage<SessionUsage>>(`/analytics/sessions${toQuery(params)}`),
+  sessionSequence: (sessionId: string, params: UsageScope & ActivityPaging & { visit: string; actor?: string }) =>
+    adminRequest<ActivityPage<SessionStep>>(`/analytics/sessions/${encodeURIComponent(sessionId)}${toQuery(params)}`),
 
   listAuditQueries: (params: {
+    target?: string
     datasetId?: string
     dataSourceId?: string
     actorId?: string

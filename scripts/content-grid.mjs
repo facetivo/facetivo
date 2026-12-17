@@ -32,7 +32,9 @@ export function measureContentGrid() {
     ['.wb-main:is([data-directory-index], [data-list-view])', '.resource-directory-tools, .resource-directory-list, .resource-directory-head, .wb-dataset-directory-group, .resource-directory-tabs, .wb-member-list'],
     ['#admin-main', [
       ':scope > .section, :scope > .access-page, :scope > .admin-overview, :scope > .user-guide-context, :scope > .card.panel',
-      ':scope > .section > :is(.toolbar, .access-list, .table-card, .table-scroll, .pagination, .dataset-domain-layout, .insight-bar)',
+      ':scope > .section > :is(.toolbar, .access-list, .table-card, .table-scroll, .pagination, .dataset-domain-layout, .query-log-scope)',
+      ':scope > .activity-page, .activity-page > .activity-heading, .activity-page > .activity-totals, .activity-page > .tabs, .activity-panel, .activity-list > .activity-row',
+      '.activity-home, .activity-home > .activity-heading, .activity-home > .activity-totals, .activity-home-grid',
       '.admin-datasets .dataset-domain-groups > section, .dataset-admin-rows > .admin-resource-row',
       '.access-page > .tabs, .access-tab > .access-toolbar, .audit-entities-toolbar, .audit-event-list, .audit-search-row',
       ':scope > .sql-workbench, .sql-workbench-head, .sql-workbench-body',

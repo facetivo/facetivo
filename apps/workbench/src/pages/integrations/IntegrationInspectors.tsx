@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { press } from '@console/lib/analytics'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -182,6 +183,7 @@ export function TestChannelDialog({ binding, onClose, onRun }: { binding: Channe
       event.preventDefault()
       setBusy(true)
       setError('')
+      press('trigger.test')
       try {
         if (binding.kind === 'schedule') { onRun((await api.testChannel(group, binding.id)).run); return }
         if (binding.kind === 'wecom') { onRun((await api.testChannel(group, binding.id, { text, chatType })).run); return }
@@ -274,6 +276,7 @@ export function RunInspector({ id, onClose }: { id: string; onClose: () => void 
     {canRetryRun && <Button size="sm" loading={retrying} onClick={async () => {
       setRetrying(true)
       setRetryError('')
+      press('run.retry')
       try { await api.retryChannelRun(group, id); await refresh() }
       catch (err) { setRetryError(errorText(err)) }
       finally { setRetrying(false) }
@@ -347,6 +350,7 @@ export function RunInspector({ id, onClose }: { id: string; onClose: () => void 
         if (!delivery) return
         setRetrying(true)
         setRetryError('')
+        press('delivery.retry')
         try { await api.retryChannelDelivery(group, id, delivery); await refresh(); setDelivery(undefined) }
         catch (err) { setRetryError(errorText(err)) }
         finally { setRetrying(false) }

@@ -1,4 +1,5 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { press } from '@console/lib/analytics'
 import * as echarts from 'echarts/core'
 import {
   BarChart,
@@ -75,11 +76,14 @@ export default function Chart({
   const measures = useMemo(() => legendMeasures(drawn), [drawn])
   const allHidden = (entries.length > 0 && entries.every((value) => hidden.has(value))) ||
     (measures.length > 1 && measures.every(({ key }) => hiddenMeasures.has(key)))
-  const toggle = (value: string, update = setHidden) => update((current) => {
-    const next = new Set(current)
-    if (!next.delete(value)) next.add(value)
-    return next
-  })
+  const toggle = (value: string, update = setHidden) => {
+    press('chart.legend')
+    update((current) => {
+      const next = new Set(current)
+      if (!next.delete(value)) next.add(value)
+      return next
+    })
+  }
   // The handler is read at click time rather than bound once: the card around this chart re-renders
   // whenever the dashboard's address changes, and a stale closure would filter on an old value.
   const pick = useRef(onPick)

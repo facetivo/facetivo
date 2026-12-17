@@ -1256,57 +1256,107 @@ export interface DatasetFailure {
   total: number
 }
 
-/** One visit that touched a kind of thing — the drill-down's row. */
+/** A half-open interval of instants. tz controls the day boundaries in the trend. */
+export interface UsageWindow {
+  from: string
+  to: string
+  tz: string
+}
+
+export interface UsageScope extends UsageWindow {
+  path?: string
+  start?: boolean
+  end?: boolean
+}
+
+export interface ActivityPaging {
+  offset: number
+  pageSize: number
+}
+
+export type ActivityPage<T> = Pick<Paginated<T>, 'items' | 'total'>
+
+export interface UsageTotals {
+  people: number
+  visits: number
+  views: number
+  clicks: number
+  visibleMs: number | null
+}
+
+export interface DailyUsage extends Omit<UsageTotals, 'visibleMs'> {
+  date: string
+}
+
 export interface SessionUsage {
+  actorId?: string
+  name?: string
   sessionId: string
+  visitId: string
   events: number
   views: number
-  /** The kinds of thing the visit went through, on one line. */
-  touched: string
+  matches: number
+  firstMatch: number
+  preview: string[]
   startedAt: string
   endedAt: string
   visibleMs: number | null
 }
 
-/** One step of a visit, in order. */
 export interface SessionStep {
   occurredAt: string
-  name: string
+  name: 'page.view' | 'ui.click'
   entity: string
-  entityId: string
-  props: Record<string, unknown>
+  entityId?: string
+  props: { target?: string; visibleMs?: number }
+  matched: boolean
+  inPath: boolean
 }
 
-/** One affordance over the window: how often it was used, and by how many people. */
-export interface ActionUsage {
-  target: string
-  count: number
-  people: number
-}
-
-/** One affordance over the window: how often it was used, and by how many people. */
-export interface ActionUsage {
-  target: string
-  count: number
-  people: number
-}
-
-/** One person's own numbers: how much, and on which kinds of thing. */
-export interface PersonDetail {
+export interface PersonUsage {
   actorId: string
   name: string
-  sessions: number
   views: number
-  readMs: number
-  entities: EntityUsage[]
+  visits: number
+  clicks: number
+  matches: number
+  lastSeen: string
 }
 
-export interface Insights {
+export interface Reach {
+  count: number
+  visits: number
+  people: number
+}
+
+export interface ActionUsage extends Reach {
+  target: string
+}
+
+export interface JourneyBranch extends Reach {
+  step: string
+  next: string
+}
+
+export interface ActivityReport {
+  totals: UsageTotals
+  days: DailyUsage[]
+  journey: Reach & { branches: JourneyBranch[]; previous: JourneyBranch[] }
   entities: EntityUsage[]
   actions: ActionUsage[]
+}
+
+export interface PersonDetail extends ActivityReport {
+  actorId: string
+  name: string
+}
+
+export interface Insights extends ActivityReport {
   conversations: ConversationFacts
   failures: DatasetFailure[]
 }
+
+export type ActivityOverview = Pick<Insights, 'totals' | 'days' | 'conversations' | 'failures'>
 
 export type DatasetDomainKind = 'single' | 'sharded'
 

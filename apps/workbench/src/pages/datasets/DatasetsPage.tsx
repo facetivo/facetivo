@@ -4,6 +4,7 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { workbenchApi as api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
+import { press } from '@console/lib/analytics'
 import { Button, EmptyState, IconButton, Spinner, Tabs } from '@console/components/ui'
 import type { WorkbenchDataset, DatasetMeasure } from '@console/types'
 import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, CodeIcon, PanelLeftIcon, RefreshIcon, SchemaIcon, SearchIcon } from '@console/components/icons'
@@ -269,6 +270,7 @@ function DatasetInspector({ dataset, domainName, openSql, openDashboard, initial
   const [kind, setKind] = useState<FieldCatalogKind>('all')
   const [selection, setSelection] = useState<{ node?: DatasetFieldNode; measure?: DatasetMeasure }>()
   const analyze = (changes: Partial<AnalysisChoice>) => {
+    press('dataset.analyzeField')
     // Opening an existing measure from the catalog keeps its aggregation and sort position.
     if (!changes.metric || ![choice, ...choice.additional ?? []].some((one) => one.metric === changes.metric)) {
       setChoice({ ...choice, ...changes, ...(changes.filters
@@ -295,7 +297,13 @@ function DatasetInspector({ dataset, domainName, openSql, openDashboard, initial
   ]
 
   return <>
-    <Tabs id={tabsId} value={pane} onChange={(next) => { setPane(next); setFilter(''); setKind('all'); setSelection(undefined) }} label={t('datasets.tabs')} items={panes} />
+    <Tabs id={tabsId} value={pane} onChange={(next) => {
+      if (next !== pane) press(`dataset.${next}`)
+      setPane(next)
+      setFilter('')
+      setKind('all')
+      setSelection(undefined)
+    }} label={t('datasets.tabs')} items={panes} />
     {panes.filter((item) => item.value !== pane).map((item) => <div key={item.value} hidden role="tabpanel"
       id={`${tabsId}-panel-${item.value}`} aria-labelledby={`${tabsId}-tab-${item.value}`} />)}
     <div className="wb-dataset-tab-panel" role="tabpanel" id={`${tabsId}-panel-${pane}`}
@@ -320,11 +328,11 @@ function DatasetInspector({ dataset, domainName, openSql, openDashboard, initial
           <details><summary>{t('datasets.content.queryLimits')}</summary><dl><dt>{t('datasets.queryTimeout')}</dt><dd>{bound(dataset.queryTimeoutSeconds)}</dd><dt>{t('datasets.answerTtl')}</dt><dd>{bound(dataset.answerTtlSeconds)}</dd><dt>{t('datasets.refresh')}</dt><dd>{bound(dataset.refreshSeconds)}</dd></dl></details>
         </div> : pane === 'columns' ? <DatasetFieldTree nodes={nodes} defaultLocale={dataset.defaultLocale} search={filter}
           accept={(node) => acceptsCatalogColumn(node, kind)} filterKey={kind === 'all' ? '' : kind}
-          onSelect={node => setSelection({ node })} actions={node => <FieldPathCopy node={node} />} />
+          onSelect={node => { press('dataset.field'); setSelection({ node }) }} actions={node => <FieldPathCopy node={node} />} />
           : measures.length ? <ul className="dataset-field-tree">{measures.map(measure => {
             const label = fieldDisplayName(measure, dataset.defaultLocale, locale)
             return <DatasetFieldEntry key={measure.name} name={label} title={label === measure.name ? label : `${label} · ${measure.name}`}
-              type={t('datasets.fieldMeasure')} onSelect={() => setSelection({ measure })}>
+              type={t('datasets.fieldMeasure')} onSelect={() => { press('dataset.field'); setSelection({ measure }) }}>
               <DatasetFieldReference value={measure.name} label={t('datasets.content.copyField', { name: measure.name })} />
             </DatasetFieldEntry>
           })}</ul> : <DatasetFieldEmpty>{t(term ? 'common.nothingMatches' : 'datasets.content.noMeasures')}</DatasetFieldEmpty>}

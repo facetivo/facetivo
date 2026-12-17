@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { CodeIcon, CopyIcon, DashboardIcon, DownloadIcon, RefreshIcon, TableIcon } from '@console/components/icons'
+import { press } from '@console/lib/analytics'
 import { downloadCsv } from '../../components/tools/csv'
 import { useQuery } from '@tanstack/react-query'
 import { useSpaceOrNull } from '../../state/space'
@@ -108,6 +109,7 @@ export default function ChartCard({
   const copyPicture = useCallback(async () => {
     const figure = figureRef.current
     if (!figure) return
+    press('chart.image')
     const card = figure.closest('.wb-dashboard-card') ?? figure
     const title = card.querySelector('.wb-dashboard-card-title, .wb-chart-title')?.textContent?.trim()
     try {
@@ -231,7 +233,14 @@ export default function ChartCard({
     lastRefresh.current = refreshKey
     refresh()
   }, [refreshKey, refresh])
-  const toggleSql = useCallback(() => setSqlOpen((open) => !open), [])
+  const toggleSql = useCallback(() => {
+    if (!sqlOpen) press('chart.sql')
+    setSqlOpen(!sqlOpen)
+  }, [sqlOpen])
+  const manualRefresh = useCallback(() => {
+    press('chart.refresh')
+    refresh()
+  }, [refresh])
   // Rows a fence carried are an answer in the shape the rest of this file already reads: nothing was
   // timed and nothing was cut, so the two numbers nothing asked for are the two true ones — a copy
   // of what is on screen, not a claim about a warehouse.
@@ -283,12 +292,12 @@ export default function ChartCard({
             sqlOpen,
             refreshing: chromeRefreshing,
             canRefresh: askLive,
-            refresh,
+            refresh: manualRefresh,
             toggleSql,
             copyPicture: drawn || panel.viz.kind === 'text' ? copyPicture : undefined,
           }
         : null,
-    [fallbackTitle, drawn, chromeRefreshing, sqlOpen, askLive, refresh, toggleSql, panel.sql, panel.viz.kind, copyPicture],
+    [fallbackTitle, drawn, chromeRefreshing, sqlOpen, askLive, manualRefresh, toggleSql, panel.sql, panel.viz.kind, copyPicture],
   )
   // The callback is read at report time: a header that re-renders must not re-report.
   const report = useRef(onChrome)
@@ -329,7 +338,7 @@ export default function ChartCard({
           {canInspect && drawn ? <button className="wb-chart-icon-button" type="button"
             aria-label={t(inspecting ? 'dashboards.returnChart' : 'dashboards.resultRows')}
             title={t(inspecting ? 'dashboards.returnChart' : 'dashboards.resultRows')}
-            onClick={() => setShowRows(!showRows)}>
+            onClick={() => { if (!showRows) press('chart.rows'); setShowRows(!showRows) }}>
             {inspecting ? <DashboardIcon size={14} /> : <TableIcon size={14} />}
           </button> : null}
           {/* What the answer cost, where a reader has to go looking for it: a row count and a
@@ -358,7 +367,10 @@ export default function ChartCard({
             <button
               type="button"
               className="wb-chart-icon-button"
-              onClick={() => downloadCsv(panel.dataset ?? title ?? 'result', drawn.columns, drawn.rows)}
+              onClick={() => {
+                press('chart.csv')
+                downloadCsv(panel.dataset ?? title ?? 'result', drawn.columns, drawn.rows)
+              }}
               aria-label={t('workbench.chartCsvTitle')}
               title={t('workbench.chartCsvTitle')}
             >
@@ -371,7 +383,7 @@ export default function ChartCard({
               className="wb-chart-icon-button"
               aria-label={t('workbench.chartSql')}
               aria-expanded={sqlOpen}
-              onClick={() => setSqlOpen(!sqlOpen)}
+              onClick={toggleSql}
               title={t('workbench.chartSql')}
             >
               <CodeIcon size={15} />
@@ -382,7 +394,7 @@ export default function ChartCard({
               type="button"
               className="wb-chart-icon-button"
               aria-busy={live.isFetching}
-              onClick={refresh}
+              onClick={manualRefresh}
               disabled={live.isFetching}
               aria-label={t('workbench.chartRefresh')}
               title={t('workbench.chartRefresh')}

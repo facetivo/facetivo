@@ -695,7 +695,7 @@ function ConversationPage({ scope, activeId, store, state }: {
       </> : <h1 className={activeId ? 'wb-resource-title' : 'wb-page-title'}>{t(activeId ? 'workbench.contextConversation' : 'nav.conversations')}</h1>}
       action={artifactOnly ? null : activeId ? <>
         <IconButton label={t('workbench.new')} onClick={() => navigate(space.href())}><PlusIcon size={16} /></IconButton>
-        <IconButton label={t('shared.title')} onClick={() => setShareOpen(true)}><ShareIcon size={16} /></IconButton>
+        <IconButton label={t('shared.title')} onClick={() => { press('chat.share'); setShareOpen(true) }}><ShareIcon size={16} /></IconButton>
         <IconButton ref={artifactTrigger} label={narrow ? t('workbench.openAttachments') : artifacts.open ? t('workbench.collapseArtifacts') : t('workbench.expandArtifacts')}
           aria-pressed={narrow ? undefined : artifacts.open}
           onClick={() => {

@@ -1,5 +1,6 @@
 import '@testing-library/jest-dom/vitest'
-import { render, screen, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { expect, it, vi } from 'vitest'
@@ -23,7 +24,7 @@ it('keeps filters available when the minimum row count leaves an empty query log
   vi.spyOn(api, 'listUsers').mockResolvedValue(options)
   const user = userEvent.setup()
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(<QueryClientProvider client={client}><I18nProvider><ToastProvider><QueryLogPage /></ToastProvider></I18nProvider></QueryClientProvider>)
+  render(<QueryClientProvider client={client}><I18nProvider><ToastProvider><MemoryRouter><QueryLogPage /></MemoryRouter></ToastProvider></I18nProvider></QueryClientProvider>)
 
   const table = within(await screen.findByRole('table'))
   const time = table.getByRole('columnheader', { name: 'Took' })
@@ -57,4 +58,28 @@ it('keeps filters available when the minimum row count leaves an empty query log
   expect(screen.getByRole('button', { name: 'Filters' })).toHaveFocus()
   expect(within(await screen.findByRole('table')).getByText('5ms')).toBeVisible()
   expect(screen.queryByText('SELECT 1')).not.toBeInTheDocument()
+})
+
+it('keeps failed queries and the exact period when the drill-down target is cleared', async () => {
+  localStorage.setItem('facetivo.locale', 'en')
+  const list = vi.spyOn(api, 'listAuditQueries').mockResolvedValue({ items: [], total: 0 })
+  const user = userEvent.setup()
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const scope = {
+    from: '2026-03-27T16:00:00.000Z', to: '2026-03-28T15:11:54.213Z',
+    target: 'accounts, orders', status: 'failed',
+  }
+  render(<QueryClientProvider client={client}><I18nProvider><ToastProvider>
+    <MemoryRouter initialEntries={['/query-log?' + new URLSearchParams(scope)]}><QueryLogPage /></MemoryRouter>
+  </ToastProvider></I18nProvider></QueryClientProvider>)
+  expect(await screen.findByText(scope.target)).toBeVisible()
+  expect(list).toHaveBeenCalledWith(expect.objectContaining(scope))
+  await user.type(screen.getByRole('textbox', { name: 'Search the statement' }), 'sum')
+  await waitFor(() => expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ ...scope, q: 'sum' })))
+  await user.click(screen.getByRole('button', { name: 'Clear query target' }))
+  expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ ...scope, target: undefined, q: 'sum' }))
+  await user.click(screen.getByRole('button', { name: 'Clear analysis period' }))
+  expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ from: undefined, to: undefined, status: 'failed', q: 'sum' }))
+  await user.click(screen.getByRole('button', { name: 'Clear status' }))
+  expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ target: undefined, status: undefined, q: 'sum' }))
 })

@@ -5,6 +5,7 @@ import { Button, Field, Select, Spinner } from '@console/components/ui'
 import { ChevronLeftIcon, SchemaIcon, SearchIcon } from '@console/components/icons'
 import { SQLWorkbench } from '@console/components/sql/SQLWorkbench'
 import { useI18n } from '@console/i18n'
+import { press } from '@console/lib/analytics'
 import { workbenchApi as api } from '@console/lib/api'
 import type { DatasetShape } from '@console/types'
 import { allFieldNodes, columnFromShape, datasetFieldNodes, definitionReference, fieldDisplayName, quoteFieldName as quote } from '@console/components/dataset/fields/fieldMetadata'
@@ -129,7 +130,7 @@ function DatasetSQL({ home, directory }: { home: string; directory: string }) {
         className="icon-btn" aria-label={t('sql.backToDatasets')} title={t('sql.backToDatasets')}><ChevronLeftIcon size={16} /></Link>}
       target={<Field label={t('sql.scope')} hint={selectedDomain?.kind === 'sharded' ? t('datasets.shardDomainQueryHint') : undefined}>
         <Select ref={scopeSelect} value={scopeValue} aria-invalid={missingDomain || seedUnavailable || undefined}
-        onChange={(event) => chooseDomain(event.target.value)}>
+        onChange={(event) => { press('sql.scope'); chooseDomain(event.target.value) }}>
           <option value="">{t('datasets.standaloneDatasets')}</option>
           {!resolved || unlistedDomain ? <option value={scopeValue} disabled>
             {t(missingDomain || seedUnavailable || scopeFailed ? 'sql.scopeUnavailable' : 'sql.scopeLoading')}
@@ -139,10 +140,14 @@ function DatasetSQL({ home, directory }: { home: string; directory: string }) {
           </optgroup> : null}
       </Select></Field>}
       dialect="dataset" domainId={domainId || undefined} initialSQL={starter.sql} canRun={scopeAvailable} scopeNotice={scopeNotice}
-      onLoadRun={(run) => chooseDomain(run.domainId ?? '')}
+      onLoadRun={(run) => { press('sql.history'); chooseDomain(run.domainId ?? '') }}
       completions={completions}
-      api={{ submit: (input) => api.submitSQLRun({ ...input, groupId: home }), list: (cursor) => api.listSQLRuns({ groupId: home, cursor }),
-        run: api.sqlRun, result: api.sqlResult, cancel: api.cancelSQLRun }}
+      api={{
+        submit: (input) => { press('sql.run'); return api.submitSQLRun({ ...input, groupId: home }) },
+        list: (cursor) => api.listSQLRuns({ groupId: home, cursor }),
+        run: api.sqlRun, result: api.sqlResult,
+        cancel: (run) => { press('sql.cancel'); return api.cancelSQLRun(run) },
+      }}
       catalog={(insert) => <>
         <h2>{t('sql.catalog')}</h2>
         {scopeAvailable ? <>
@@ -167,6 +172,7 @@ function DatasetSQL({ home, directory }: { home: string; directory: string }) {
           </div> : shape.isFetching ? <p className="field-hint" role="status">{t('workbench.resourcesWait')}</p> : null}
           {inspected && selected ? <DatasetSQLFields key={selected} dataset={inspected}
             insertName={(name, literal, reference) => {
+              press('sql.insert')
               const text = literal ? name : quote(name)
               insert(text, starter.insert?.(text, reference))
             }} /> : null}

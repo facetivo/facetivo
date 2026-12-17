@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ClearFilters, ResourceCreate, ResourceSearch, SortHeader } from '../../components/ResourceList'
@@ -20,7 +20,8 @@ import {
 } from '@console/components/ui'
 import { RoleBadge } from '../../components/RoleBadge'
 import { roleText } from '../../state/roles'
-import { KeyIcon } from '@console/components/icons'
+import { KeyIcon, PulseIcon } from '@console/components/icons'
+import { useIconHint } from '@console/components/IconHints'
 import { useI18n } from '@console/i18n'
 import { ApiError, adminApi as api } from '@console/lib/api'
 import { passwordProblem } from '@console/lib/validation'
@@ -30,6 +31,19 @@ import type { CreateUserPayload, UpdateUserPayload, User } from '@console/types'
 import './users.css'
 
 const PAGE_SIZE = 20
+
+interface AccountFilters {
+  search: string
+  roleFilter: string
+  statusFilter: string
+  page: number
+  sort: string
+  order: 'asc' | 'desc'
+}
+
+const defaultFilters: AccountFilters = {
+  search: '', roleFilter: 'all', statusFilter: 'all', page: 1, sort: 'created_at', order: 'desc',
+}
 
 export function UsersPage() {
   const { user: actor, applyUser, can, config } = useAuth()
@@ -43,16 +57,20 @@ export function UsersPage() {
   // A password can only be handed out where a password is how people get in.
   const mayReset = config?.mode === 'standalone' && can('platform:users:update')
   const mayDelete = can('platform:users:delete')
-  const hasActions = mayReset || mayDelete
-
-  const [search, setSearch] = useState('')
-  const [debouncedSearch, setDebouncedSearch] = useState('')
+  const mayInspect = can('analytics:people')
+  const insightHint = useIconHint(t('nav.insights'))
+  const actions = Number(mayInspect) + Number(mayReset) + Number(mayDelete)
+  // Keep applied filters on this history entry. Browser Back and the report's
+  // return link can both restore the list without adding a username to the URL.
+  const accounts: AccountFilters = location.state?.accounts ?? defaultFilters
+  const { search: debouncedSearch, roleFilter, statusFilter, page, sort, order } = accounts
+  const [search, setSearch] = useState(debouncedSearch)
   const roleSelect = useRef<HTMLSelectElement>(null)
-  const [roleFilter, setRoleFilter] = useState('all')
-  const [statusFilter, setStatusFilter] = useState('all')
-  const [page, setPage] = useState(1)
-  const [sort, setSort] = useState<string>('created_at')
-  const [order, setOrder] = useState<'asc' | 'desc'>('desc')
+  const update = useCallback((patch: Partial<AccountFilters>) => {
+    navigate({ search: location.search, hash: location.hash }, {
+      replace: true, state: { ...location.state, accounts: { ...accounts, page: 1, ...patch } },
+    })
+  }, [accounts, location.search, location.hash, location.state, navigate])
 
   const creating = !routeUserId && searchParams.get('new') === '1'
   const [deleteTarget, setDeleteTarget] = useState<User | null>(null)
@@ -61,12 +79,12 @@ export function UsersPage() {
   const passwordIssue = newPassword ? passwordProblem(newPassword) : undefined
 
   useEffect(() => {
+    if (search.trim() === debouncedSearch) return
     const timer = window.setTimeout(() => {
-      setDebouncedSearch(search.trim())
-      setPage(1)
+      update({ search: search.trim() })
     }, 280)
     return () => window.clearTimeout(timer)
-  }, [search])
+  }, [search, debouncedSearch, update])
 
   const usersQuery = useQuery({
     queryKey: ['users', { debouncedSearch, roleFilter, statusFilter, page, sort, order }],
@@ -97,12 +115,12 @@ export function UsersPage() {
   const openCreate = () => {
     const params = new URLSearchParams(searchParams)
     params.set('new', '1')
-    navigate({ pathname: '/users', search: params.toString(), hash: location.hash })
+    navigate({ pathname: '/users', search: params.toString(), hash: location.hash }, { state: { accounts } })
   }
   const closeDrawer = () => {
     const params = new URLSearchParams(searchParams)
     params.delete('new')
-    navigate({ pathname: '/users', search: params.toString(), hash: location.hash }, { replace: true })
+    navigate({ pathname: '/users', search: params.toString(), hash: location.hash }, { replace: true, state: { accounts } })
   }
 
   const invalidate = () => {
@@ -166,22 +184,14 @@ export function UsersPage() {
   })
 
   const toggleSort = (column: string) => {
-    if (sort === column) {
-      setOrder((value) => (value === 'asc' ? 'desc' : 'asc'))
-    } else {
-      setSort(column)
-      setOrder('asc')
-    }
-    setPage(1)
+    update({ sort: column, order: sort === column && order === 'asc' ? 'desc' : 'asc' })
   }
 
   const hasSelection = roleFilter !== 'all' || statusFilter !== 'all'
   const filtersActive = hasSelection || search.trim() !== ''
   const clearFilters = () => {
     roleSelect.current?.focus()
-    setRoleFilter('all')
-    setStatusFilter('all')
-    setPage(1)
+    update({ roleFilter: 'all', statusFilter: 'all' })
   }
 
   const rows = usersQuery.data?.items ?? []
@@ -204,7 +214,7 @@ export function UsersPage() {
               value={search} onChange={setSearch} />
 
             <Select ref={roleSelect} aria-label={t('users.filterByRole')} value={roleFilter} data-filtered={roleFilter !== 'all'}
-              onChange={(event) => { setRoleFilter(event.target.value); setPage(1) }}>
+              onChange={(event) => update({ roleFilter: event.target.value })}>
               <option value="all">{t('users.allRoles')}</option>
               {(rolesQuery.data?.items ?? []).map((role) => <option key={role.key} value={role.key}>
                 {roleText(role, 'name', locale)}
@@ -214,10 +224,7 @@ export function UsersPage() {
             <Select
               aria-label={t('users.filterByStatus')}
               value={statusFilter} data-filtered={statusFilter !== 'all'}
-              onChange={(event) => {
-                setStatusFilter(event.target.value)
-                setPage(1)
-              }}
+              onChange={(event) => update({ statusFilter: event.target.value })}
             >
               <option value="all">{t('users.allStatuses')}</option>
               <option value="active">{t('status.active')}</option>
@@ -257,8 +264,8 @@ export function UsersPage() {
             />
           ) : (
             <div className="table-scroll" role="region" aria-label={t('nav.users')} tabIndex={0}>
-              <table className="table table-users" data-actions={Number(mayReset) + Number(mayDelete)}>
-                <colgroup><col /><col /><col /><col /><col /><col />{hasActions && <col />}</colgroup>
+              <table className="table table-users" data-actions={actions}>
+                <colgroup><col /><col /><col /><col /><col /><col />{actions > 0 && <col />}</colgroup>
                 <thead>
                   <tr>
                     <SortHeader label={t('users.colUser')} column="name"
@@ -271,7 +278,7 @@ export function UsersPage() {
                       sort={sort} order={order} onSort={toggleSort} />
                     <SortHeader label={t('users.colCreated')} column="created_at"
                       sort={sort} order={order} onSort={toggleSort} />
-                    {hasActions && <th scope="col" className="users-actions-column" aria-label={t('common.actions')} />}
+                    {actions > 0 && <th scope="col" className="users-actions-column" aria-label={t('common.actions')} />}
                   </tr>
                 </thead>
                 <tbody>
@@ -281,10 +288,10 @@ export function UsersPage() {
                       <tr
                         key={row.id}
                         className="row-clickable"
-                        onClick={() => navigate(userPath(row.id))}
+                        onClick={() => navigate(userPath(row.id), { state: { accounts } })}
                       >
                         <td>
-                          <Link className="cell-user users-user-link" to={userPath(row.id)} onClick={(event) => event.stopPropagation()}>
+                          <Link className="cell-user users-user-link" to={userPath(row.id)} state={{ accounts }} onClick={(event) => event.stopPropagation()}>
                             <Avatar name={row.name} size={26} />
                             <span className="cell-name" title={row.name}>{row.name}</span>
                             {isSelf ? <span className="self-chip">{t('users.you')}</span> : null}
@@ -306,8 +313,12 @@ export function UsersPage() {
                         <td className="cell-muted">
                           <span className="users-date-label">{t('users.colCreated')}</span>{date(row.createdAt)}
                         </td>
-                        {hasActions && <td className="users-actions-column" onClick={event => event.stopPropagation()}>
+                        {actions > 0 && <td className="users-actions-column" onClick={event => event.stopPropagation()}>
                           <div className="user-actions">
+                            {mayInspect && <Link className="icon-btn" {...insightHint}
+                              aria-label={`${t('nav.insights')} · @${row.username}`}
+                              to={`/insights/person/${encodeURIComponent(row.id)}?tab=${can('analytics:sessions') ? 'sessions' : 'path'}`}
+                              state={{ source: 'accounts', accounts }}><PulseIcon size={16} /></Link>}
                             {mayReset && <IconButton type="button" aria-haspopup="dialog"
                               label={`${t('users.resetPassword')} · @${row.username}`} hint={t('users.resetPassword')}
                               onClick={() => {
@@ -330,7 +341,7 @@ export function UsersPage() {
         </div>
 
         {total > 0 ? (
-          <Pagination page={page} pageSize={PAGE_SIZE} total={total} onPageChange={setPage} />
+          <Pagination page={page} pageSize={PAGE_SIZE} total={total} onPageChange={page => update({ page })} />
         ) : null}
       </div>
 

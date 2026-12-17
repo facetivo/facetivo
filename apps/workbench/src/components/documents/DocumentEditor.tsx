@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, workbenchApi as api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
+import { press } from '@console/lib/analytics'
 import { createPortal } from 'react-dom'
 import type { Document, DocumentDraft, DocumentFormat, DocumentVersion, DocumentVersionSummary, DocumentVisibility } from '@console/types'
 import { useUnsavedNavigation } from '../../pages/shell/Pane'
@@ -393,6 +394,7 @@ export default function DocumentEditor({
 
   const publish = useCallback(async () => {
     if (reading || !hasDraft || barrier.current || state === 'conflict' || needsReview) return
+    press('document.publish')
     barrier.current = 'publish'
     setPublicationFailed(false)
     writeEpoch.current += 1
@@ -633,8 +635,6 @@ export default function DocumentEditor({
     }
   }
 
-  const chooseMode = (next: DocMode) => setMode(next)
-
   const chooseLayout = (next: 'source' | 'split' | 'preview') => {
     setWidePreview(next === 'preview')
     setSourceOnly(next === 'source')
@@ -648,6 +648,7 @@ export default function DocumentEditor({
   }, [widePreview])
 
   const leaveEditing = useCallback(async () => {
+    press('document.read')
     if (barrier.current || state === 'conflict') return
     window.clearTimeout(draftTimer.current)
     if (!await writeDraft() || dirty.current) return
@@ -775,7 +776,7 @@ export default function DocumentEditor({
         )}
       </div>
       <div className="wb-document-actions">
-        {writable && reading ? <Button size="sm" variant="primary" icon={<NotePenIcon size={15} />} onClick={() => chooseMode('edit')}>
+        {writable && reading ? <Button size="sm" variant="primary" icon={<NotePenIcon size={15} />} onClick={() => { press('document.edit'); setMode('edit') }}>
           {t(hasDraft ? 'docs.reviewDraft' : 'docs.modeEdit')}
         </Button> : null}
         {writable && !reading ? <>
@@ -797,7 +798,7 @@ export default function DocumentEditor({
             },
           }] : []),
           { label: t(readOnly ? 'docs.visibility' : 'docs.settings'), icon: <SettingsIcon size={15} />, onSelect: () => setSettingsOpen(true) },
-          ...(published?.canEdit && !unpublished ? [{ label: t('history.title'), icon: <ClockIcon size={15} />, onSelect: () => setHistoryOpen(true) }] : []),
+          ...(published?.canEdit && !unpublished ? [{ label: t('history.title'), icon: <ClockIcon size={15} />, onSelect: () => { press('document.history'); setHistoryOpen(true) } }] : []),
           ...(reading ? [{ label: t('docs.copySource'), icon: <CopyIcon size={15} />, onSelect: async () => {
             const copied = await copyText(shown)
             push(copied ? 'success' : 'error', t(copied ? 'workbench.copied' : 'docs.copySourceFailed'))

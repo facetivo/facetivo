@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import { Link, Navigate, Outlet, useLocation } from 'react-router-dom'
 import { useI18n } from '@console/i18n'
@@ -136,8 +136,10 @@ export function Shell() {
     if (sidebarPreference === null) return
     try { localStorage.setItem('wb.sidebar.collapsed', sidebarPreference ? '1' : '0') } catch { /* Keep the session preference. */ }
   }, [sidebarPreference])
-  useEffect(() => installPageTracking(), [])
-  useEffect(() => { pageChanged(workspaceURLWithUUIDs(location.pathname)) }, [location.pathname])
+  useLayoutEffect(() => user?.id ? installPageTracking(user.id) : undefined, [user?.id])
+  useLayoutEffect(() => {
+    pageChanged(workspaceURLWithUUIDs(location.pathname), location.search)
+  }, [user?.id, location.pathname, location.search])
   useEffect(() => {
     const measure = () => {
       const narrow = window.innerWidth < 768

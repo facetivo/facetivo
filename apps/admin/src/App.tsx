@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react'
-import { Navigate, Route, Routes, useLocation, useParams, useSearchParams } from 'react-router-dom'
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { AppLayout } from './layouts/AppLayout'
 import { AccessPage } from './pages/access/AccessPage'
 import { ChangePasswordPage } from './pages/auth/ChangePasswordPage'
@@ -7,7 +7,6 @@ import { DashboardPage } from './pages/DashboardPage'
 import { DataSourcesPage } from './pages/datasources/DataSourcesPage'
 import { AuditPage } from './pages/observability/AuditPage'
 import { InsightsPage } from './pages/observability/InsightsPage'
-import { PersonPage } from './pages/people/PersonPage'
 import { QueryLogPage } from './pages/observability/QueryLogPage'
 import { DatasetsPage } from './pages/datasets/DatasetsPage'
 import { LoginPage } from './pages/auth/LoginPage'
@@ -41,14 +40,6 @@ function RequireAuth() {
   return <AppLayout />
 }
 
-// The person's name travels in the query string so the page can print it without a second read;
-// the id is the part that decides whose page it is.
-function PersonRoute() {
-  const { actorId = '' } = useParams()
-  const [params] = useSearchParams()
-  return <PersonPage actorId={actorId} name={params.get('name') ?? ''} />
-}
-
 export function App() {
   return (
     <Routes>
@@ -70,7 +61,7 @@ export function App() {
         <Route path="/audit" element={<AuditPage />} />
         <Route path="/query-log" element={<QueryLogPage />} />
         <Route path="/insights" element={<InsightsPage />} />
-        <Route path="/insights/person/:actorId" element={<PersonRoute />} />
+        <Route path="/insights/person/:actorId" element={<InsightsPage />} />
         <Route path="/groups" element={<Navigate to="/access" replace />} />
         <Route path="/roles" element={<Navigate to="/access" replace />} />
       </Route>

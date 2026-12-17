@@ -17,40 +17,12 @@ import (
 const (
 	EventPageView  = "page.view"
 	EventPageLeave = "page.leave"
+	EventPageStay  = "page.stay"
 	EventClick     = "ui.click"
 	EventAPIError  = "api.error"
 	// The first row of a visit, written by the server that named it.
 	EventSessionInit = "session.init"
 )
-
-var eventNames = map[string]bool{
-	EventPageView: true, EventPageLeave: true,
-	EventClick: true, EventAPIError: true, EventSessionInit: true,
-}
-
-// uiClickTargets is the vocabulary a `ui.click` may name. Adding an affordance means adding it here
-// first — the moment to ask whether it answers a question worth a row.
-var uiClickTargets = map[string]bool{
-	"chat.send": true, "chat.stop": true, "chat.artifact.open": true,
-
-	"dataset.create": true, "dataset.update": true, "dataset.delete": true,
-	"dataset.preview": true, "dataset.relation.add": true, "dataset.relation.remove": true,
-
-	"dashboard.create": true, "dashboard.delete": true,
-	"dashboard.filter.add": true, "dashboard.filter.remove": true,
-	"panel.create": true, "panel.update": true, "panel.edit": true, "panel.remove": true,
-
-	"document.create": true, "document.delete": true,
-
-	"agent.create": true, "agent.update": true, "agent.run": true,
-
-	"connector.create": true, "connector.delete": true, "connector.createAgent": true,
-
-	"space.create": true, "member.invite": true,
-}
-
-// eventPropsLimit is how much one event may carry: a duration and a name, not something smuggled in.
-const eventPropsLimit = 2048
 
 // Event is one thing that happened in a browser.
 type Event struct {
@@ -59,8 +31,7 @@ type Event struct {
 	Name       string
 	ActorID    string
 	SessionID  string
-	// Entity is the kind of thing on screen and EntityID which one: `dataset` with an id is one
-	// dataset, `dataset` with none is the list. Not a URL — a path is the router's shape of the day.
+	// Entity is a page key and EntityID is an optional resource UUID.
 	Entity   string
 	EntityID string
 	Props    map[string]any
@@ -73,8 +44,7 @@ type EntitySummary struct {
 	Views  int `json:"views"`
 	Visits int `json:"visits"`
 	People int `json:"people"`
-	// No leaves means no dwell: a page opened and left unread is not zero milliseconds, and a zero
-	// here would drag every median down.
+	// Missing durations are excluded from averages and quantiles.
 	DwellP50 *int `json:"dwellP50Ms"`
 	DwellP90 *int `json:"dwellP90Ms"`
 	DwellAvg *int `json:"dwellAvgMs"`
@@ -112,70 +82,13 @@ func (r *Repo) AppendEvents(ctx context.Context, events []Event) error {
 	return nil
 }
 
-// PruneEvents drops the stream past its window. Rollups are what outlive it.
+// PruneEvents drops the stream past its window. Reports are limited to the same retention window.
 func (r *Repo) PruneEvents(ctx context.Context, before time.Time) (int64, error) {
 	result, err := r.db.ExecContext(ctx, `DELETE FROM events WHERE occurred_at < $1`, before)
 	if err != nil {
 		return 0, fmt.Errorf("prune events: %w", err)
 	}
 	return result.RowsAffected()
-}
-
-// EntitySummary reads one window per entity. Dwell comes from `page.leave`; an entity with no leaves
-// has none, because a page opened and abandoned is not zero seconds.
-func (r *Repo) EntitySummary(ctx context.Context, from, to time.Time, limit int) ([]EntitySummary, error) {
-	rows, err := r.db.QueryContext(ctx, `
-		WITH span AS (
-			SELECT entity, entity_id, name, session_id, actor_id, props
-			FROM events
-			WHERE occurred_at >= $1 AND occurred_at < $2
-		),
-		views AS (
-			SELECT entity,
-			       count(*) AS views,
-			       count(DISTINCT session_id) AS visits,
-			       count(DISTINCT actor_id) AS people
-			FROM span WHERE name = 'page.view'
-			GROUP BY entity
-		),
-		dwell AS (
-			SELECT entity,
-			       percentile_cont(0.5) WITHIN GROUP (ORDER BY (props->>'visibleMs')::int) AS p50,
-			       percentile_cont(0.9) WITHIN GROUP (ORDER BY (props->>'visibleMs')::int) AS p90,
-			       avg((props->>'visibleMs')::int) AS mean
-			FROM span
-			WHERE name = 'page.leave' AND props ? 'visibleMs'
-			GROUP BY entity
-		)
-		SELECT v.entity, v.views, v.visits, v.people, d.p50, d.p90, d.mean
-		FROM views v LEFT JOIN dwell d ON d.entity = v.entity
-		ORDER BY v.views DESC, v.entity
-		LIMIT $3`, from, to, limit)
-	if err != nil {
-		return nil, fmt.Errorf("summarise entities: %w", err)
-	}
-	defer rows.Close()
-
-	out := make([]EntitySummary, 0, 16)
-	for rows.Next() {
-		var one EntitySummary
-		var p50, p90, mean sql.NullFloat64
-		if err := rows.Scan(&one.Entity, &one.Views, &one.Visits, &one.People, &p50, &p90, &mean); err != nil {
-			return nil, err
-		}
-		one.DwellP50, one.DwellP90, one.DwellAvg = rounded(p50), rounded(p90), rounded(mean)
-		out = append(out, one)
-	}
-	return out, rows.Err()
-}
-
-// rounded keeps "no answer" and "zero" apart.
-func rounded(value sql.NullFloat64) *int {
-	if !value.Valid {
-		return nil
-	}
-	out := int(value.Float64)
-	return &out
 }
 
 // EventInput is one event as it arrives: the client sends a batch of these.
@@ -198,26 +111,21 @@ func (s *Service) RecordEvents(ctx context.Context, actor *domain.User, in []Eve
 	out := make([]Event, 0, len(in))
 	for _, raw := range in {
 		name := strings.TrimSpace(raw.Name)
-		if !eventNames[name] {
-			continue
-		}
+
 		entity := normaliseEntity(raw.Entity)
-		if entity == "" {
-			continue
-		}
-		if len(raw.EntityID) > 64 {
+		if !pageNames[entity] {
 			continue
 		}
 		session := strings.TrimSpace(raw.SessionID)
-		if session == "" || len(session) > 64 {
+		if resourceID(session) == "" && !shortID.MatchString(session) {
 			continue
 		}
-		// A click without a name from the vocabulary is not a question anybody asked.
-		if name == EventClick {
-			target, _ := raw.Props["target"].(string)
-			if !uiClickTargets[target] {
-				continue
-			}
+		props, ok := eventProps(name, raw.Props)
+		if !ok {
+			continue
+		}
+		if entity == "dataset" && raw.EntityID == "sql" && props["viewId"] == nil {
+			entity = "dataset_sql"
 		}
 		at := now
 		if raw.OccurredAt != "" {
@@ -229,13 +137,6 @@ func (s *Service) RecordEvents(ctx context.Context, actor *domain.User, in []Eve
 				}
 			}
 		}
-		props := raw.Props
-		if props == nil {
-			props = map[string]any{}
-		}
-		if encoded, err := json.Marshal(props); err != nil || len(encoded) > eventPropsLimit {
-			continue
-		}
 		out = append(out, Event{
 			ID:         uuid.NewString(),
 			OccurredAt: at,
@@ -243,7 +144,7 @@ func (s *Service) RecordEvents(ctx context.Context, actor *domain.User, in []Eve
 			ActorID:    actor.ID,
 			SessionID:  session,
 			Entity:     entity,
-			EntityID:   strings.TrimSpace(raw.EntityID),
+			EntityID:   resourceID(raw.EntityID),
 			Props:      props,
 		})
 	}

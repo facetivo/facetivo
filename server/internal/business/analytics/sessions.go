@@ -9,292 +9,186 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/authorization"
+	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 	"github.com/google/uuid"
 )
 
-// SessionSummary is one visit to one kind of thing: who, when, how long, and how much of it.
+// A visit that matched a path. The preview, duration and counts describe the
+// whole visit within the window, including the steps before and after a match.
 type SessionSummary struct {
-	SessionID string `json:"sessionId"`
-	Events    int    `json:"events"`
-	Views     int    `json:"views"`
-	// Touched names the kinds of thing the visit went through, in one line: "dataset conversation".
-	Touched   string    `json:"touched"`
-	StartedAt time.Time `json:"startedAt"`
-	EndedAt   time.Time `json:"endedAt"`
-	// The leaves, summed. Missing when the visit never said.
-	VisibleMs *int `json:"visibleMs"`
+	ActorID    string    `json:"actorId,omitempty"`
+	Name       string    `json:"name,omitempty"`
+	SessionID  string    `json:"sessionId"`
+	VisitID    string    `json:"visitId"`
+	Events     int       `json:"events"`
+	Views      int       `json:"views"`
+	Matches    int       `json:"matches"`
+	FirstMatch int       `json:"firstMatch"`
+	Preview    []string  `json:"preview"`
+	StartedAt  time.Time `json:"startedAt"`
+	EndedAt    time.Time `json:"endedAt"`
+	VisibleMs  *int64    `json:"visibleMs"`
 }
 
-// SessionEvent is one step of a visit, in order.
 type SessionEvent struct {
 	OccurredAt time.Time      `json:"occurredAt"`
 	Name       string         `json:"name"`
 	Entity     string         `json:"entity"`
-	EntityID   string         `json:"entityId"`
+	EntityID   string         `json:"entityId,omitempty"`
 	Props      map[string]any `json:"props"`
+	Matched    bool           `json:"matched"`
+	InPath     bool           `json:"inPath"`
 }
 
-// Sessions narrows to one kind of thing, one person, or both.
-//
-// This is where ids belong. A dashboard counts kinds of thing; "which one" is a question asked about
-// a visit, and the answer is the sequence inside it.
-func (r *Repo) Sessions(ctx context.Context, entity, actor string, from, to time.Time,
-	limit int) ([]SessionSummary, error) {
-	rows, err := r.db.QueryContext(ctx, `
-		WITH visits AS (
-			SELECT session_id,
-			       count(*) FILTER (WHERE name <> 'session.init') AS events,
-			       count(*) FILTER (WHERE name = 'page.view') AS views,
-			       string_agg(DISTINCT entity, ' ' ORDER BY entity)
-			           FILTER (WHERE name <> 'session.init') AS touched,
-			       min(occurred_at) AS started,
-			       max(occurred_at) AS ended,
-			       sum((props->>'visibleMs')::int) FILTER (WHERE name = 'page.leave') AS visible
-			FROM events
-			WHERE occurred_at >= $1 AND occurred_at < $2
-			  AND ($3 = '' OR entity = $3)
-			  AND ($4 = '' OR actor_id = NULLIF($4, '')::uuid)
-			  AND session_id IN (
-			      SELECT DISTINCT session_id FROM events
-			      WHERE occurred_at >= $1 AND occurred_at < $2
-			        AND name = 'page.view'
-			        AND ($3 = '' OR entity = $3)
-			        AND ($4 = '' OR actor_id = NULLIF($4, '')::uuid))
-			GROUP BY session_id
-		)
-		SELECT v.session_id, v.events, v.views, coalesce(v.touched, ''), v.started, v.ended, v.visible
-		FROM visits v
-		ORDER BY v.started DESC
-		LIMIT $5`, from, to, entity, actor, limit)
-	if err != nil {
-		return nil, fmt.Errorf("list sessions: %w", err)
-	}
-	defer rows.Close()
-
-	out := make([]SessionSummary, 0, 8)
-	for rows.Next() {
-		var one SessionSummary
-		var visible *int
-		if err := rows.Scan(&one.SessionID, &one.Events, &one.Views, &one.Touched,
-			&one.StartedAt, &one.EndedAt, &visible); err != nil {
-			return nil, err
-		}
-		one.VisibleMs = visible
-		out = append(out, one)
-	}
-	return out, rows.Err()
-}
-
-// SessionSequence is one visit, in the order it happened.
-func (r *Repo) SessionSequence(ctx context.Context, sessionID string) ([]SessionEvent, error) {
-	rows, err := r.db.QueryContext(ctx, `
-		SELECT occurred_at, name, entity, entity_id, props
-		FROM events
-		WHERE session_id = $1
-		ORDER BY seq
-		LIMIT 500`, sessionID)
-	if err != nil {
-		return nil, fmt.Errorf("read a session: %w", err)
-	}
-	defer rows.Close()
-
-	out := make([]SessionEvent, 0, 32)
-	for rows.Next() {
-		var one SessionEvent
-		var props []byte
-		if err := rows.Scan(&one.OccurredAt, &one.Name, &one.Entity, &one.EntityID, &props); err != nil {
-			return nil, err
-		}
-		if len(props) > 0 {
-			_ = json.Unmarshal(props, &one.Props)
-		}
-		out = append(out, one)
-	}
-	return out, rows.Err()
-}
-
-// Sessions is the entity's visits, gated like the rest of the behaviour page.
-func (s *Service) Sessions(ctx context.Context, actor *domain.User, entity, who string,
-	from, to time.Time) ([]SessionSummary, error) {
-	// The visits themselves are detail, and a heavier grant than the person's numbers.
-	if err := authorization.Require(ctx, s.authz, actor, domain.PermAnalyticsSessions); err != nil {
-		return nil, err
-	}
-	// One of the two filters has to be there: "every visit ever" is not a page.
-	if normaliseEntity(entity) == "" && who == "" {
-		return nil, nil
-	}
-	if to.Before(from) {
-		from, to = to, from
-	}
-	return s.repo.Sessions(ctx, normaliseEntity(entity), who, from, to, insightRows)
-}
-
-// SessionSequence is one visit's trail.
-func (s *Service) SessionSequence(ctx context.Context, actor *domain.User,
-	sessionID string) ([]SessionEvent, error) {
-	if err := authorization.Require(ctx, s.authz, actor, domain.PermAnalyticsSessions); err != nil {
-		return nil, err
-	}
-	if len(sessionID) == 0 || len(sessionID) > 64 {
-		return nil, nil
-	}
-	return s.repo.SessionSequence(ctx, sessionID)
-}
-
-// PersonSummary is one account in the filter: a name and a count, no more.
 type PersonSummary struct {
-	ActorID string `json:"actorId"`
-	Name    string `json:"name"`
-	Views   int    `json:"views"`
+	ActorID  string    `json:"actorId"`
+	Name     string    `json:"name"`
+	Views    int       `json:"views"`
+	Visits   int       `json:"visits"`
+	Clicks   int       `json:"clicks"`
+	Matches  int       `json:"matches"`
+	LastSeen time.Time `json:"lastSeen"`
 }
 
-// People is who used the product in the window.
-func (r *Repo) People(ctx context.Context, from, to time.Time, limit int) ([]PersonSummary, error) {
-	rows, err := r.db.QueryContext(ctx, `
-		SELECT coalesce(e.actor_id::text, ''), coalesce(u.username, ''),
-		       count(*) FILTER (WHERE e.name = 'page.view') AS views
-		FROM events e
-		LEFT JOIN users u ON u.id = e.actor_id
-		WHERE e.occurred_at >= $1 AND e.occurred_at < $2 AND e.actor_id IS NOT NULL
-		GROUP BY e.actor_id, u.username
-		ORDER BY views DESC, u.username
-		LIMIT $3`, from, to, limit)
+type Result[T any] struct {
+	Items []T `json:"items"`
+	Total int `json:"total"`
+}
+
+// Count and rows use one statement and snapshot, including an empty page
+// reached via a stale bookmark.
+func readPage[T any](ctx context.Context, r *Repo, w Window, query string, args ...any) (Result[T], error) {
+	var out Result[T]
+	var data []byte
+	err := r.db.QueryRowContext(ctx, pathSQL+query+`
+ SELECT (SELECT count(*) FROM results), coalesce(json_agg(page),'[]')
+ FROM (SELECT * FROM results ORDER BY ordinal LIMIT $9 OFFSET $10) page`,
+		append(append(w.args(), w.Limit, w.Offset), args...)...).Scan(&out.Total, &data)
 	if err != nil {
-		return nil, fmt.Errorf("list people: %w", err)
+		return out, fmt.Errorf("read activity: %w", err)
 	}
-	defer rows.Close()
+	err = json.Unmarshal(data, &out.Items)
+	return out, err
+}
 
-	out := make([]PersonSummary, 0, 8)
-	for rows.Next() {
-		var one PersonSummary
-		if err := rows.Scan(&one.ActorID, &one.Name, &one.Views); err != nil {
-			return nil, err
+func (s *Service) Sessions(ctx context.Context, actor *domain.User, w Window) (Result[SessionSummary], error) {
+	if err := s.authorize(ctx, actor, w, domain.PermAnalyticsSessions); err != nil {
+		return Result[SessionSummary]{}, err
+	}
+	names := false
+	if w.Actor == "" {
+		var err error
+		names, err = authorization.Allow(ctx, s.authz, actor, domain.PermAnalyticsPeople)
+		if err != nil {
+			return Result[SessionSummary]{}, err
 		}
-		out = append(out, one)
 	}
-	return out, rows.Err()
+	return readPage[SessionSummary](ctx, s.repo, w, `,
+ selected AS (
+   SELECT actor_id,session_id,count(*) AS matches,min(seq) AS first_match
+   FROM matched GROUP BY actor_id,session_id
+ ), results AS (
+   SELECT session_id AS "sessionId", (array_agg(id ORDER BY seq))[1] AS "visitId",
+          CASE WHEN $11::boolean THEN actor_id END AS "actorId",
+          CASE WHEN $11::boolean THEN (SELECT username FROM users WHERE users.id=steps.actor_id) END AS name,
+          count(*) AS events,count(*) FILTER (WHERE name='page.view') AS views,
+          matches,count(*) FILTER (WHERE seq<first_match) AS "firstMatch",
+          (array_agg(step ORDER BY seq))[1:5] AS preview,
+          min(occurred_at) AS "startedAt",max(occurred_at) AS "endedAt",sum(ms) AS "visibleMs",
+          row_number() OVER (ORDER BY min(occurred_at) DESC,session_id,actor_id) AS ordinal
+   FROM steps JOIN selected USING(actor_id,session_id)
+   GROUP BY actor_id,session_id,matches,first_match
+ )`, names)
 }
 
-// People is the filter's list.
-func (s *Service) People(ctx context.Context, actor *domain.User, from, to time.Time) ([]PersonSummary, error) {
-	if err := authorization.Require(ctx, s.authz, actor, domain.PermAnalyticsPeople); err != nil {
-		return nil, err
+func (s *Service) SessionSequence(ctx context.Context, actor *domain.User, w Window, session, visit string) (Result[SessionEvent], error) {
+	if err := s.authorize(ctx, actor, w, domain.PermAnalyticsSessions); err != nil {
+		return Result[SessionEvent]{}, err
 	}
-	if to.Before(from) {
-		from, to = to, from
+	if len(session) == 0 || len(session) > 64 || (visit != "" && resourceID(visit) == "") {
+		return Result[SessionEvent]{}, httpx.ValidationError(map[string]string{"visit": "Choose a visit."})
 	}
-	return s.repo.People(ctx, from, to, insightRows)
+	// A copied tab, or a previously shared browser, can reuse the session key.
+	// Resolve the account from a matching event without disclosing its identity.
+	// The old session-only URL works only when it identifies a single account.
+	w.session = session
+	result, err := readPage[SessionEvent](ctx, s.repo, w, `,
+ owner AS (
+   SELECT min(actor_id::text)::uuid AS actor_id FROM steps
+   WHERE $11='' OR id=NULLIF($11,'')::uuid
+   HAVING count(DISTINCT actor_id)=1
+ ), results AS (
+  SELECT s.occurred_at AS "occurredAt",s.name,s.entity,s.entity_id AS "entityId",
+         CASE WHEN s.name='ui.click' THEN json_build_object('target',s.step)
+              WHEN s.ms IS NOT NULL THEN json_build_object('visibleMs',s.ms) ELSE '{}'::json END AS props,
+         (m.seq IS NOT NULL AND $4<>'') AS matched,
+         ($4<>'' AND bool_or(m.seq IS NOT NULL) OVER (
+           ORDER BY s.seq ROWS BETWEEN CURRENT ROW AND
+           greatest(cardinality(string_to_array($4,'>'))-1,0) FOLLOWING)) AS "inPath",
+         s.seq AS ordinal
+  FROM steps s JOIN owner USING(actor_id) LEFT JOIN matched m ON m.seq=s.seq
+ )`, visit)
+	for i := range result.Items {
+		item := &result.Items[i]
+		item.EntityID = resourceID(item.EntityID)
+	}
+	return result, err
 }
 
-// Actions is what people pressed: the named affordances, busiest first.
-func (r *Repo) Actions(ctx context.Context, from, to time.Time, limit int) ([]ActionSummary, error) {
-	rows, err := r.db.QueryContext(ctx, `
-		SELECT props->>'target' AS target, count(*) AS count, count(DISTINCT actor_id) AS people
-		FROM events
-		WHERE occurred_at >= $1 AND occurred_at < $2
-		  AND name = 'ui.click' AND props ? 'target'
-		GROUP BY 1
-		ORDER BY count DESC, target
-		LIMIT $3`, from, to, limit)
-	if err != nil {
-		return nil, fmt.Errorf("summarise actions: %w", err)
+func (s *Service) People(ctx context.Context, actor *domain.User, w Window, search string) (Result[PersonSummary], error) {
+	if err := s.authorize(ctx, actor, w, domain.PermAnalyticsPeople); err != nil {
+		return Result[PersonSummary]{}, err
 	}
-	defer rows.Close()
-
-	out := make([]ActionSummary, 0, 8)
-	for rows.Next() {
-		var one ActionSummary
-		if err := rows.Scan(&one.Target, &one.Count, &one.People); err != nil {
-			return nil, err
-		}
-		out = append(out, one)
-	}
-	return out, rows.Err()
+	return readPage[PersonSummary](ctx, s.repo, w, `,
+ selected AS (
+   SELECT actor_id,session_id,count(*) AS matches FROM matched GROUP BY actor_id,session_id
+ ), visits AS (
+   SELECT actor_id,session_id,count(*) FILTER (WHERE name='page.view') AS views,
+     count(*) FILTER (WHERE name='ui.click') AS clicks,max(occurred_at) AS last_seen
+   FROM steps GROUP BY actor_id,session_id
+ ), results AS (
+   SELECT actor_id AS "actorId",coalesce(u.username,'') AS name,sum(views) AS views,sum(clicks) AS clicks,
+     count(*) AS visits,sum(matches) AS matches,max(last_seen) AS "lastSeen",
+     row_number() OVER (ORDER BY sum(matches) DESC,max(last_seen) DESC,actor_id) AS ordinal
+   FROM visits JOIN selected USING(actor_id,session_id) LEFT JOIN users u ON u.id=actor_id
+   WHERE $11='' OR position(lower($11) IN lower(u.username))>0
+   GROUP BY actor_id,u.username
+ )`, search)
 }
 
-// PersonDetail is one account's own numbers — the aggregate behind a person, not their visits.
+// Personal aggregates use the same step and dwell definitions as the dashboard.
 type PersonDetail struct {
 	ActorID  string          `json:"actorId"`
 	Name     string          `json:"name"`
 	Sessions int             `json:"sessions"`
 	Views    int             `json:"views"`
-	ReadMs   int             `json:"readMs"`
+	ReadMs   *int64          `json:"readMs"`
+	Totals   Totals          `json:"totals"`
+	Days     []Day           `json:"days"`
+	Journey  Journey         `json:"journey"`
+	Actions  []ActionSummary `json:"actions"`
 	Entities []EntitySummary `json:"entities"`
 }
 
-func (r *Repo) PersonDetail(ctx context.Context, actorID string, from, to time.Time) (PersonDetail, error) {
-	out := PersonDetail{ActorID: actorID, Entities: make([]EntitySummary, 0, 8)}
-	if err := r.db.QueryRowContext(ctx, `SELECT coalesce(username, '') FROM users WHERE id = $1`,
-		actorID).Scan(&out.Name); err != nil && err != sql.ErrNoRows {
-		return out, fmt.Errorf("read the person: %w", err)
+func (s *Service) PersonDetail(ctx context.Context, actor *domain.User, w Window) (PersonDetail, error) {
+	var out PersonDetail
+	if err := s.authorize(ctx, actor, w, domain.PermAnalyticsPeople); err != nil {
+		return out, err
 	}
-
-	if err := r.db.QueryRowContext(ctx, `
-		-- Only visits that showed a page: a session that opened and left is not a visit this page lists.
-		SELECT count(DISTINCT session_id) FILTER (WHERE name = 'page.view'),
-		       count(*) FILTER (WHERE name = 'page.view'),
-		       coalesce(sum((props->>'visibleMs')::int) FILTER (WHERE name = 'page.leave'), 0)
-		FROM events
-		WHERE occurred_at >= $1 AND occurred_at < $2 AND actor_id = $3`,
-		from, to, actorID).Scan(&out.Sessions, &out.Views, &out.ReadMs); err != nil {
-		return out, fmt.Errorf("summarise the person: %w", err)
+	if w.Actor == "" {
+		return out, httpx.ValidationError(map[string]string{"actor": "Choose an account."})
 	}
-
-	rows, err := r.db.QueryContext(ctx, `
-		WITH span AS (
-			SELECT entity, entity_id, name, session_id, props
-			FROM events
-			WHERE occurred_at >= $1 AND occurred_at < $2 AND actor_id = $3
-		),
-		views AS (
-			SELECT entity, count(*) AS views, count(DISTINCT session_id) AS visits
-			FROM span WHERE name = 'page.view' GROUP BY entity
-		),
-		dwell AS (
-			SELECT entity,
-			       percentile_cont(0.5) WITHIN GROUP (ORDER BY (props->>'visibleMs')::int) AS p50,
-			       percentile_cont(0.9) WITHIN GROUP (ORDER BY (props->>'visibleMs')::int) AS p90,
-			       avg((props->>'visibleMs')::int) AS mean
-			FROM span WHERE name = 'page.leave' AND props ? 'visibleMs' GROUP BY entity
-		)
-		SELECT v.entity, v.views, v.visits, d.p50, d.p90, d.mean
-		FROM views v LEFT JOIN dwell d ON d.entity = v.entity
-		ORDER BY v.views DESC, v.entity`, from, to, actorID)
-	if err != nil {
-		return out, fmt.Errorf("summarise the person's entities: %w", err)
+	out.ActorID = w.Actor
+	if err := s.repo.db.QueryRowContext(ctx, `SELECT username FROM users WHERE id=$1`, w.Actor).Scan(&out.Name); err != nil && err != sql.ErrNoRows {
+		return out, err
 	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var one EntitySummary
-		var p50, p90, mean sql.NullFloat64
-		if err := rows.Scan(&one.Entity, &one.Views, &one.Visits, &p50, &p90, &mean); err != nil {
-			return out, err
-		}
-		one.DwellP50, one.DwellP90, one.DwellAvg = rounded(p50), rounded(p90), rounded(mean)
-		// One person's own rows: whoever opened this entity, it was them.
-		if one.Views > 0 {
-			one.People = 1
-		}
-		out.Entities = append(out.Entities, one)
+	var report Insights
+	if err := s.repo.usage(ctx, w, &report); err != nil {
+		return out, err
 	}
-	return out, rows.Err()
-}
-
-// PersonDetail is the aggregate for one person, which is the lighter of the two people grants.
-func (s *Service) PersonDetail(ctx context.Context, actor *domain.User, actorID string,
-	from, to time.Time) (PersonDetail, error) {
-	if err := authorization.Require(ctx, s.authz, actor, domain.PermAnalyticsPeople); err != nil {
-		return PersonDetail{}, err
-	}
-	if len(actorID) != 36 {
-		return PersonDetail{}, nil
-	}
-	if to.Before(from) {
-		from, to = to, from
-	}
-	return s.repo.PersonDetail(ctx, actorID, from, to)
+	out.Totals, out.Days, out.Journey, out.Actions, out.Entities = report.Totals, report.Days, report.Journey, report.Actions, report.Entities
+	out.Sessions, out.Views, out.ReadMs = report.Totals.Visits, report.Totals.Views, report.Totals.VisibleMs
+	return out, nil
 }
 
 // StartSession names a visit and writes its first row.

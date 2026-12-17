@@ -61,6 +61,7 @@ func (h *Handler) AuditEntities(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) AuditQueries(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	filter := QueryFilter{
+		Target:       query.Get("target"),
 		DatasetID:    query.Get("datasetId"),
 		DataSourceID: query.Get("dataSourceId"),
 		ActorID:      query.Get("actorId"),

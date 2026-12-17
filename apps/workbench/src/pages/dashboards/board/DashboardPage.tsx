@@ -343,6 +343,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
 
   const write = async (next: Draft, publish = false) => {
     if (readOnly || writing.current || !sharedReady || baseConflict || !next.name.trim()) return
+    press(publish ? 'dashboard.publish' : 'dashboard.save')
     const revision = dashboardDrafts.get(space.homeKey, id)?.revision ?? 0
     let currentVersion = draftVersion.current
     setSaveProblem('')
@@ -412,6 +413,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
   const exportBoard = async () => {
     const element = dashboardFlow.current
     if (!element || exporting) return
+    press('dashboard.export')
     setExporting(true)
     setExportProblem('')
     try {
@@ -675,6 +677,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
   const putValue = (id: string, value: string[]) => {
     const filter = filters.find((one) => one.id === id)
     if (!filter) return
+    press('dashboard.filter.apply')
     const next = new URLSearchParams(params)
     next.delete(filterKey(id))
     next.delete(weekdayKey(id))
@@ -684,6 +687,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
 
   const clearFilterValues = (ids: string[]) => {
     if (ids.length === 0) return
+    press('dashboard.filter.clear')
     const next = new URLSearchParams(params)
     for (const id of ids) {
       next.delete(filterKey(id))
@@ -694,6 +698,8 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
 
   const changeGroupFilters = (section: DashboardSection, next: DashboardFilter[]) => {
     if (!draft) return
+    const count = section.filters?.length ?? 0
+    if (next.length !== count) press(next.length > count ? 'dashboard.filter.add' : 'dashboard.filter.remove')
     commit({ ...draft, sections: boardSections.map((one) => one.id === section.id ? { ...one, filters: next } : one) })
   }
 
@@ -944,6 +950,7 @@ function DashboardBoard({ id, embedded, fromExplore }: { id: string; embedded: b
 
   const saveText = () => {
     if (!draft || textEditing === null) return
+    press(textEditing === 'new' ? 'panel.create' : 'panel.update')
     const base =
       textEditing === 'new'
         ? { id: newID(), ...panelPosition(panels.filter((one) => !one.section), 6, 5, draft.grid.columns) }

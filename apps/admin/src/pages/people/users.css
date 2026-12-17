@@ -38,6 +38,7 @@
 .table-users col:nth-child(6) { width: 7.75rem; }
 .table-users[data-actions='1'] col:last-child { width: 3rem; }
 .table-users[data-actions='2'] col:last-child { width: 5.25rem; }
+.table-users[data-actions='3'] col:last-child { width: 7.5rem; }
 
 .table-users.table :is(th, td) {
   padding-inline: 0.5rem;
@@ -164,7 +165,7 @@
 }
 
 /* Keep the account and its actions together when six columns no longer fit. */
-@container (max-width: 43rem) {
+@container (max-width: 47rem) {
   .table.table-users,
   .table-users thead,
   .table-users tbody {
@@ -242,6 +243,14 @@
 }
 
 @container (max-width: 22rem) {
+  .table-users td.users-actions-column {
+    grid-area: 1 / 2;
+  }
+
+  .table-users .users-account {
+    grid-column: 1 / -1;
+  }
+
   .table-users .cell-muted {
     grid-column: 1 / -1;
   }

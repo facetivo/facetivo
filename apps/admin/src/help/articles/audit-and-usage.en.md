@@ -16,4 +16,13 @@ Use **Audit** for configuration changes, **Query log** for SQL execution records
 
 ## Review product usage
 
-Open **Insights** to review visits, conversations, page activity, and failed queries. Switch between the last 7, 30, or 90 days. Individual activity and session trails require additional permissions. Check them under **Access**.
+1. **Overview** shows the last seven days of Workbench activity. Choose a bar to inspect a day. Select a failure count or a query target to open the matching failed statements.
+2. In **Insights**, choose today, the last 7, 30 or 90 days, or use the calendar to select a day. Dates use your browser’s time zone. Refresh updates the cutoff.
+3. Choose a page or an action such as **Preview analysis**. In **Paths**, switch between **Previous step** and **Next step** and select a row to follow up to eight consecutive steps. Choose an earlier step to shorten the path.
+4. Select the user or visit count beside a path to see the matching list. Choose a user for individual activity, or open a visit to see the highlighted steps in context.
+
+Occurrences include repeated matches within a visit. Visit and user counts each remove duplicates. **No later step** can mean that subsequent activity fell outside the period. Visible time counts only time in the foreground, up to 30 minutes per page view.
+
+If you know the account, open **Users** and select the **Insights** icon in its row. Returning to the list restores the search and filters.
+
+Individual usage, visit details and the query log have separate permissions. Review roles under **Access**. Seeing an account on a visit requires both individual usage and visit details.

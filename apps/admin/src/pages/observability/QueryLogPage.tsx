@@ -1,4 +1,5 @@
-import { ChevronRightIcon, CopyIcon, FunnelIcon, SortDirectionIcon } from '@console/components/icons'
+import { useSearchParams } from 'react-router-dom'
+import { ChevronRightIcon, CloseIcon, CopyIcon, FunnelIcon, SortDirectionIcon } from '@console/components/icons'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import {
@@ -45,6 +46,8 @@ const queryStatuses = {
 
 type QueryFilters = {
   status: string
+  period?: { from: string; to: string }
+  target?: string
   datasetId: string
   dataSourceId: string
   actorId: string
@@ -88,13 +91,36 @@ function since(span: Span): string | undefined {
 // an audit answers "who changed the definition", this answers "what touched the table". Same
 // evidence, different question, different retention.
 export function QueryLogPage() {
+  const [params, setParams] = useSearchParams()
+  const from = params.get('from') ?? ''
+  const to = params.get('to') ?? ''
+  const period = Date.parse(from) < Date.parse(to) ? {
+    from: new Date(from).toISOString(), to: new Date(to).toISOString(),
+  } : undefined
+  const status = params.get('status') ?? ''
+  const span = params.get('span') ?? ''
+  const filters: QueryFilters = {
+    period,
+    target: params.get('target') || undefined,
+    status: Object.hasOwn(queryStatuses, status) ? status : '',
+    span: !period && Object.hasOwn(SPAN_HOURS, span) ? span as Span : '',
+    datasetId: params.get('datasetId') ?? '',
+    dataSourceId: params.get('dataSourceId') ?? '',
+    actorId: params.get('actorId') ?? '',
+    floor: params.get('floor') ?? '',
+    rowsFloor: params.get('rowsFloor') ?? '',
+  }
+  const setFilters = ({ period, ...next }: QueryFilters) => {
+    const search = new URLSearchParams(period)
+    for (const [key, value] of Object.entries(next)) if (value) search.set(key, value)
+    setParams(search, { replace: true })
+  }
   const { t, locale, dateTime, relative, errorText } = useI18n()
   const logTime = useMemo(() => new Intl.DateTimeFormat(locale, {
     month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
   }), [locale])
   const { push } = useToast()
   const filterButton = useRef<HTMLButtonElement>(null)
-  const [filters, setFilters] = useState(emptyFilters)
   const [filtersOpen, setFiltersOpen] = useState(false)
   // Which column the list is read down, and which way. The log is a table, so its header says so.
   const [sort, setSort] = useState('time')
@@ -127,7 +153,9 @@ export function QueryLogPage() {
         q: asked || undefined,
         minElapsedMs: filters.floor ? Number(filters.floor) : undefined,
         minRows: filters.rowsFloor ? Number(filters.rowsFloor) : undefined,
-        from: since(filters.span),
+        from: filters.period?.from ?? since(filters.span),
+        to: filters.period?.to,
+        target: filters.target,
         sort: sort === 'time' ? undefined : sort,
         dir: desc ? 'desc' : 'asc',
         pageSize: PAGE_SIZE,
@@ -178,6 +206,29 @@ export function QueryLogPage() {
           {activeFilterCount > 0 ? <ClearFilters active onClear={clearFilters} /> : null}
         </div>
       </div>
+      {(filters.period || filters.target || filters.status) && <div className="query-log-scope">
+        {filters.period && <span>
+          {logTime.formatRange(new Date(filters.period.from), new Date(filters.period.to))}
+          <IconButton type="button" label={t('insights.clearPeriod')} onClick={() => {
+            setFilters({ ...filters, period: undefined })
+            setPage(1)
+          }}><CloseIcon size={14} /></IconButton>
+        </span>}
+        {filters.target && <span>
+          {filters.target}
+          <IconButton type="button" label={t('insights.clearTarget')} onClick={() => {
+            setFilters({ ...filters, target: undefined })
+            setPage(1)
+          }}><CloseIcon size={14} /></IconButton>
+        </span>}
+        {filters.status && <span>
+          {t(queryStatuses[filters.status as keyof typeof queryStatuses])}
+          <IconButton type="button" label={t('insights.clearStatus')} onClick={() => {
+            setFilters({ ...filters, status: '' })
+            setPage(1)
+          }}><CloseIcon size={14} /></IconButton>
+        </span>}
+      </div>}
       {trail.isPending ? (
         <div className="panel-loading">
           <Spinner />
@@ -344,7 +395,11 @@ function QueryFilterDialog({ value, onApply, onClose }: {
         onApply(draft)
       }}>
         <Field label={t('audit.colTime')}>
-          <Select value={draft.span} onChange={(event) => update('span', event.target.value as Span)}>
+          <Select value={draft.period ? 'period' : draft.span} onChange={(event) => {
+            const next = event.target.value
+            setDraft({ ...draft, period: next === 'period' ? value.period : undefined, span: next === 'period' ? '' : next as Span })
+          }}>
+            {value.period && <option value="period">{t('insights.selected')}</option>}
             <option value="">{t('audit.anyTime')}</option>
             <option value="hour">{t('audit.spanHour')}</option>
             <option value="day">{t('audit.spanDay')}</option>
@@ -358,6 +413,13 @@ function QueryFilterDialog({ value, onApply, onClose }: {
             {Object.entries(queryStatuses).map(([status, label]) => <option key={status} value={status}>{t(label)}</option>)}
           </Select>
         </Field>
+        {draft.target && <div className="query-log-scope">
+          <span>{t('insights.target')} · {draft.target}
+            <IconButton type="button" label={t('insights.clearTarget')} onClick={() => update('target', undefined)}>
+              <CloseIcon size={14} />
+            </IconButton>
+          </span>
+        </div>}
         <Field label={t('audit.colDataset')}>
           <Combobox editable placeholder={t('audit.anyDataset')} value={draft.datasetId}
             onChange={(next) => update('datasetId', next)}

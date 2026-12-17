@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type CSSProperties } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ApiError, workbenchApi as api } from '@console/lib/api'
+import { press } from '@console/lib/analytics'
 import { utf8Length } from '@console/lib/validation'
 import { Button, Field, IconButton, InfoTip, Input, Modal, Select, Spinner, Tabs } from '@console/components/ui'
 import { CodeField } from '@console/components/editor/CodeField'
@@ -178,6 +179,7 @@ function PrometheusExploreEditor({ dashboard, draftVersion, editing, target }: {
       const draft = dashboardDrafts.get(homeKey, opened.dashboard.id)
       const body = draft?.body ?? opened.dashboard.body
       const previousPanel = opened.editing
+      press(previousPanel ? 'panel.update' : 'panel.create')
       const position = previousPanel ?? panelPosition(body.panels.filter((panel) => !panel.section), 8, 8, body.grid.columns)
       const fallback = source.queries!.length === 1 ? source.queries![0].legend || source.queries![0].expression.slice(0, 120) : 'Prometheus'
       const built: DashboardPanel = {

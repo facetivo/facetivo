@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { Avatar, Card, EmptyState, StatusBadge } from '@console/components/ui'
 import { AdminLoadError, AdminLoading } from '../components/AdminQueryFeedback'
+import { ActivityOverview } from './observability/ActivityOverview'
 import { RoleBadge } from '../components/RoleBadge'
 import { useIconHint } from '@console/components/IconHints'
 import { ArrowUpRightIcon, UserPlusIcon } from '@console/components/icons'
@@ -42,6 +43,7 @@ export function DashboardPage() {
 
   return (
     <div className="admin-overview">
+      {can('analytics:read') && <ActivityOverview />}
       {overview.isError ? <AdminLoadError error={overview.error} retrying={overview.isFetching} retry={() => void overview.refetch()} /> : null}
       <div className="admin-overview-grid">
         <Card className="panel overview-accounts">

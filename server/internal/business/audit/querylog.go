@@ -76,6 +76,7 @@ func (r *Repo) FinishQuery(ctx context.Context, id string, status domain.QuerySt
 // written once per statement — thousands a day — while a change to a definition is rare. They are
 // kept, read and eventually archived on different clocks.
 type QueryFilter struct {
+	Target       string
 	DatasetID    string
 	DataSourceID string
 	ActorID      string
@@ -128,16 +129,24 @@ func queryOrder(sort string, asc bool) string {
 	return column + " DESC, id"
 }
 
+// QueryTargetSQL groups the same logical target for analytics and log drill-down.
+// Sort multi-dataset statements so changing join order does not split the group.
+const QueryTargetSQL = `coalesce(NULLIF(dataset_slug, ''),
+    (SELECT string_agg(slug, ', ' ORDER BY slug) FROM jsonb_array_elements_text(
+       CASE WHEN jsonb_typeof(dataset_slugs)='array' THEN dataset_slugs ELSE '[]'::jsonb END) AS slug),
+    NULLIF(datasource_slug, ''), '—')`
+
 // queryWhere is the narrowing both the page and its count read.
 const queryWhere = `($1 = '' OR dataset_id = NULLIF($1, '')::uuid OR dataset_ids @> ARRAY[NULLIF($1, '')::uuid])
 		  AND ($2 = '' OR datasource_id = NULLIF($2, '')::uuid)
 		  AND ($3 = '' OR actor_id = NULLIF($3, '')::uuid)
 		  AND ($4 = '' OR status = $4)
 		  AND ($5::timestamptz IS NULL OR created_at >= $5)
-		  AND ($6::timestamptz IS NULL OR created_at <= $6)
+		  AND ($6::timestamptz IS NULL OR created_at < $6)
 		  AND ($7 = '' OR position(lower($7) in lower(statement)) > 0)
 		  AND ($8::int IS NULL OR elapsed_ms >= $8)
-		  AND ($9::int IS NULL OR row_count >= $9)`
+		  AND ($9::int IS NULL OR row_count >= $9)
+		  AND ($10 = '' OR ` + QueryTargetSQL + ` = $10)`
 
 // slowSince is the floor as a filter, absent rather than zero: every statement takes at least no time,
 // and a floor of zero would be a filter that matches everything while looking like one that matches
@@ -156,7 +165,7 @@ func (r *Repo) CountQueries(ctx context.Context, filter QueryFilter) (int, error
 	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM queries WHERE `+queryWhere,
 		filter.DatasetID, filter.DataSourceID, filter.ActorID, filter.Status,
 		zeroToNil(filter.From), zeroToNil(filter.To), filter.Q,
-		slowSince(filter.MinElapsedMS), slowSince(filter.MinRows)).Scan(&total); err != nil {
+		slowSince(filter.MinElapsedMS), slowSince(filter.MinRows), filter.Target).Scan(&total); err != nil {
 		return 0, fmt.Errorf("count queries: %w", err)
 	}
 	return total, nil
@@ -178,10 +187,10 @@ func (r *Repo) ListQueries(ctx context.Context, filter QueryFilter) ([]domain.Qu
 		FROM (SELECT * FROM queries WHERE `+queryWhere+`) q
 		LEFT JOIN users u ON u.id = q.actor_id
 		ORDER BY `+queryOrder(filter.Sort, filter.Asc)+`
-		LIMIT $10 OFFSET $11`,
+		LIMIT $11 OFFSET $12`,
 		filter.DatasetID, filter.DataSourceID, filter.ActorID, filter.Status,
 		zeroToNil(filter.From), zeroToNil(filter.To), filter.Q,
-		slowSince(filter.MinElapsedMS), slowSince(filter.MinRows), limit, filter.Offset)
+		slowSince(filter.MinElapsedMS), slowSince(filter.MinRows), filter.Target, limit, filter.Offset)
 	if err != nil {
 		return nil, fmt.Errorf("list queries: %w", err)
 	}
