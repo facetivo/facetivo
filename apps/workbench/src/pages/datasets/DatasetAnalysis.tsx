@@ -4,7 +4,7 @@ import { workbenchApi as api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import { press } from '@console/lib/analytics'
 import { Button, Combobox, Field, IconButton, Input, Modal, Select, Spinner } from '@console/components/ui'
-import { CloseIcon, CodeIcon, CopyIcon, DashboardIcon, FunnelIcon, NotePenIcon, PlayIcon, PlusIcon, RefreshIcon } from '@console/components/icons'
+import { ArrowUpRightIcon, CloseIcon, CopyIcon, DashboardIcon, FunnelIcon, NotePenIcon, PlayIcon, PlusIcon, RefreshIcon } from '@console/components/icons'
 import { aggregationLabel } from '@console/components/dataset/fields/aggregations'
 import { ComparisonValue } from '@console/components/dataset/editor/ComparisonValue'
 import { comparisons, comparisonsFor, type Comparison } from '@console/components/dataset/fields/conditions'
@@ -239,8 +239,11 @@ function AnalysisEditor({ shape, functions, onSql, onDashboard, insert, choice: 
         iconLabel={t('datasets.analysisAddCondition')}
         onClick={() => add(fields.filterable.find((one) => missing.includes(one.path))?.value ?? fields.filterable[0].value)} /> : null}
       {onSql ? <>
-        <Button type="button" size="sm" className="wb-analysis-destination" variant="ghost" icon={<CodeIcon />}
-          iconLabel={t('datasets.analysisSql')} disabled={!analysis} onClick={() => { if (sql) { press('analysis.sql'); onSql(sql) } }} />
+        <Button type="button" size="sm" className="wb-analysis-destination" variant="ghost"
+          aria-label={t('datasets.analysisSql')} title={t('datasets.analysisSql')} disabled={!analysis}
+          onClick={() => { if (sql) { press('analysis.sql'); onSql(sql) } }}>
+          SQL <ArrowUpRightIcon size={14} />
+        </Button>
         {space.canEdit ? <Button type="button" size="sm" className="wb-analysis-dashboard" variant="ghost" icon={<DashboardIcon />}
           iconLabel={t('datasets.analysisDashboard')} aria-haspopup="dialog" disabled={!analysis} onClick={() => setDialog('dashboard')} /> : null}
         <Button type="button" size="sm" variant="ghost" icon={<NotePenIcon />} iconLabel={t('datasets.analysisDocument')}

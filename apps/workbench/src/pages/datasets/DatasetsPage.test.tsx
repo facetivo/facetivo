@@ -484,6 +484,7 @@ it.each([
   { width: 1440, useDirectory: false, expected: { dataset: 'orders', domainId: 'commerce' } },
   { width: 390, useDirectory: true, expected: { domainId: 'commerce' } },
 ])('opens SQL once with the visible dataset context at $width pixels', async ({ width, useDirectory, expected }) => {
+  const submit = vi.spyOn(api, 'submitSQLRun')
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: width })
   vi.mocked(api.dataset).mockResolvedValue({ dataset: { ...dataset, domainId: 'commerce', domainName: 'Commerce' } })
   vi.mocked(api.listDatasetDomains).mockResolvedValue({ items: [{ id: 'commerce', name: 'Commerce', datasetCount: 1, description: '', kind: 'single' }], standaloneCount: 1 })
@@ -493,9 +494,13 @@ it.each([
     fireEvent.click(screen.getByRole('button', { name: 'Back to Datasets' }))
     expect(within(screen.getByRole('region', { name: 'Dataset directory' })).getByRole('heading', { name: 'Commerce' })).toBeVisible()
   }
-  fireEvent.click(screen.getByRole('button', { name: 'SQL query' }))
+  const openSql = screen.getByRole('link', { name: 'SQL query' })
+  expect(openSql).toHaveTextContent('SQL')
+  expect(openSql).toHaveAttribute('href', expect.stringContaining('/s/team/datasets/sql?'))
+  fireEvent.click(openSql)
   await screen.findByRole('heading', { name: 'SQL workspace' })
   expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toEqual(expected)
+  expect(submit).not.toHaveBeenCalled()
 })
 
 it('restores the sidebar search after SQL and the full directory filters after closing', async () => {
@@ -515,13 +520,13 @@ it('restores the sidebar search after SQL and the full directory filters after c
   await screen.findByRole('heading', { name: 'Orders' })
   expect(screen.getByRole('textbox', { name: 'Search datasets' })).toHaveValue('')
   fireEvent.change(screen.getByRole('textbox', { name: 'Search datasets' }), { target: { value: 'today' } })
-  fireEvent.click(screen.getByRole('button', { name: 'SQL query' }))
+  fireEvent.click(screen.getByRole('link', { name: 'SQL query' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Open a run' }))
   expect(new URLSearchParams(router.state.location.search).get('run')).toBe('run-1')
   fireEvent.click(screen.getByRole('link', { name: 'Back to datasets' }))
   expect(await screen.findByRole('heading', { name: 'Orders' })).toBeVisible()
   expect(screen.getByRole('textbox', { name: 'Search datasets' })).toHaveValue('today')
-  expect(screen.getByRole('button', { name: 'SQL query' })).toHaveFocus()
+  expect(screen.getByRole('link', { name: 'SQL query' })).toHaveFocus()
   fireEvent.click(screen.getByRole('button', { name: 'Close' }))
   expect(screen.getByRole('textbox', { name: 'Search datasets' })).toHaveValue('orders')
   expect(await screen.findByRole('button', { name: /^Commerce/ })).toHaveAttribute('aria-pressed', 'true')

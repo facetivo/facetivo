@@ -147,6 +147,16 @@
   flex: none;
 }
 
+.wb-datasets-workspace .wb-main-head > .sql-workspace-link {
+  padding-inline: .625rem;
+  background: rgb(var(--surface-nav-selected));
+  color: rgb(var(--link));
+}
+
+.wb-datasets-workspace .wb-main-head > .sql-workspace-link:hover {
+  background: rgb(var(--surface-hover));
+}
+
 .wb-dataset-about .wb-dataset-about-reference {
   display: flex;
   align-items: center;

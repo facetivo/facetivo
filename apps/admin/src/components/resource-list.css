@@ -195,7 +195,13 @@
   height: 2rem;
 }
 
-.admin-resource-row:has(> .icon-btn:hover) {
+.admin-resource-row > .sql-workspace-link {
+  /* Place the link above the main button's full-row hit area. */
+  position: relative;
+  margin-inline: .25rem;
+}
+
+.admin-resource-row:has(> :is(.icon-btn, .sql-workspace-link):hover) {
   background: var(--cui-color-background-panel);
 }
 

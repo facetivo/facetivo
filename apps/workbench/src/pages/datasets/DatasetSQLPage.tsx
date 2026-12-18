@@ -4,6 +4,7 @@ import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { Button, Field, Select, Spinner } from '@console/components/ui'
 import { ChevronLeftIcon, SchemaIcon, SearchIcon } from '@console/components/icons'
 import { SQLWorkbench } from '@console/components/sql/SQLWorkbench'
+import { SQLText } from '@console/components/sql/SQLText'
 import { useI18n } from '@console/i18n'
 import { press } from '@console/lib/analytics'
 import { workbenchApi as api } from '@console/lib/api'
@@ -140,7 +141,12 @@ function DatasetSQL({ home, directory }: { home: string; directory: string }) {
           </optgroup> : null}
       </Select></Field>}
       dialect="dataset" domainId={domainId || undefined} initialSQL={starter.sql} canRun={scopeAvailable} scopeNotice={scopeNotice}
-      onLoadRun={(run) => { press('sql.history'); chooseDomain(run.domainId ?? '') }}
+      scopeName={(id) => id ? domains.data?.items.find((domain) => domain.id === id)?.name
+        ?? t(domains.isPending ? 'sql.scopeLoading' : 'sql.scopeUnavailable') : t('datasets.standaloneDatasets')}
+      onLoadRun={(run) => {
+        press('sql.history')
+        if ((run.domainId ?? '') !== domainId || !resolved) chooseDomain(run.domainId ?? '')
+      }}
       completions={completions}
       api={{
         submit: (input) => { press('sql.run'); return api.submitSQLRun({ ...input, groupId: home }) },
@@ -163,7 +169,10 @@ function DatasetSQL({ home, directory }: { home: string; directory: string }) {
           </div> : null}
           {catalog.isSuccess && !catalog.hasNextPage && !datasets.length ? <p className="muted">{t('sql.noDatasetsInScope')}</p> : null}
           <ul className="sql-workbench-object-list">{datasets.map((one) => <li key={one.id}>
-            <button type="button" className="sql-catalog-dataset" aria-pressed={selected === one.slug} onClick={() => setSelected(one.slug)} title={one.name}><SchemaIcon size={14} /><span>{one.name}</span></button>
+            <button type="button" className="sql-catalog-dataset" aria-pressed={selected === one.slug} onClick={() => setSelected(one.slug)}>
+              <SchemaIcon size={14} />
+              <span><SQLText>{one.name}</SQLText>{one.slug !== one.name ? <small><SQLText>{one.slug}</SQLText></small> : null}</span>
+            </button>
           </li>)}</ul>
           {catalog.hasNextPage && !catalog.isError ? <Button size="sm" loading={catalog.isFetchingNextPage} onClick={() => void catalog.fetchNextPage()}>{t('common.loadMore')}</Button> : null}
           {shape.isError ? <div role="alert">

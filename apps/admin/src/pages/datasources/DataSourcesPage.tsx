@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { useLocation, useSearchParams } from 'react-router-dom'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Button,
@@ -10,7 +10,8 @@ import {
   Pagination,
   Spinner,
 } from '@console/components/ui'
-import { CodeIcon, PulseIcon } from '@console/components/icons'
+import { PulseIcon } from '@console/components/icons'
+import { SQLWorkspaceLink } from '@console/components/sql/SQLWorkspaceLink'
 import { useI18n } from '@console/i18n'
 import { resourceLabel } from '@console/lib/format'
 import type { MessageKey } from '@console/i18n/locales'
@@ -25,13 +26,14 @@ import { ResourceCreate, ResourceIdentity, ResourceSearch } from '../../componen
 const PAGE_SIZE = 20
 
 export function DataSourcesPage() {
-  const navigate = useNavigate()
   const { t, errorText } = useI18n()
   const { can } = useAuth()
   const { push } = useToast()
   const queryClient = useQueryClient()
 
   const [params, setParams] = useSearchParams()
+  const sqlSourceId = useLocation().state?.sqlSourceId
+  const sqlLink = useRef<HTMLAnchorElement>(null)
   const search = params.get('q') ?? ''
   const page = Math.max(1, Number.parseInt(params.get('page') ?? '', 10) || 1)
   const [debounced, setDebounced] = useState(search.trim())
@@ -63,6 +65,9 @@ export function DataSourcesPage() {
     queryFn: () => api.listDataSources({ q: debounced || undefined, page, pageSize: PAGE_SIZE }),
     placeholderData: keepPreviousData,
   })
+  useEffect(() => {
+    if (listQuery.isSuccess && document.activeElement === document.body) sqlLink.current?.focus()
+  }, [sqlSourceId, listQuery.isSuccess])
 
   // The engine list is server-side knowledge: a dialect added there shows up
   // here without a console change.
@@ -155,15 +160,13 @@ export function DataSourcesPage() {
                   </span>
                 </button>
                 {can('data:datasources:query') ? (
-                  <IconButton
+                  <SQLWorkspaceLink
+                    ref={sqlSourceId === source.id ? sqlLink : undefined}
                     hint={t('datasources.sqlAction')}
                     label={`${t('datasources.sqlAction')} · ${resourceLabel(source)}`}
-                    onClick={() => navigate(`/datasources/${encodeURIComponent(source.id)}/sql`, {
-                      state: { dataSourceListSearch: params.toString() },
-                    })}
-                  >
-                    <CodeIcon size={16} />
-                  </IconButton>
+                    to={`/datasources/${encodeURIComponent(source.id)}/sql`}
+                    state={{ dataSourceListSearch: params.toString() }}
+                  />
                 ) : null}
                 {can('data:datasources:test') ? (
                   <IconButton hint={t('datasource.test')} label={t('datasource.test') + ' · ' + resourceLabel(source)} onClick={() => testSource(source)}>

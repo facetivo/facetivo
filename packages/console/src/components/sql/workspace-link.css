@@ -1,0 +1,18 @@
+.sql-workspace-link {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: .25rem;
+  min-height: 2rem;
+  padding-inline: .5rem;
+  border-radius: var(--cui-radii-sm);
+  color: var(--cui-color-text-primary);
+  font-size: .8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.sql-workspace-link:hover {
+  background: var(--cui-color-background-hover);
+}

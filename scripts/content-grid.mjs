@@ -3,15 +3,17 @@
 export function measureContentGrid() {
   const style = getComputedStyle(document.documentElement)
   const pitch = innerWidth / Number(style.getPropertyValue('--layout-column-count'))
-  const gap = style.getPropertyValue('--layout-column-gap').trim()
-  const gutter = parseFloat(gap) * (gap.endsWith('rem') ? parseFloat(style.fontSize) : 1) / 2
+  const pixels = value => parseFloat(value) * (value.endsWith('rem') ? parseFloat(style.fontSize) : 1)
+  const gutter = pixels(style.getPropertyValue('--layout-column-gap').trim()) / 2
   const inset = pitch + gutter
+  // SQL pane boundaries follow the viewport grid. Their controls share the catalog's local padding.
+  const sqlInset = pixels(style.getPropertyValue('--theme-space-normal').trim())
   const visible = node => node.getClientRects().length && node.clientWidth && !node.closest('[inert], [hidden]')
   const errors = []
   let checked = 0
-  const edge = (element, name, actual, expected) => {
+  const edge = (element, name, actual, expected, tolerance = 1) => {
     checked++
-    if (!Number.isFinite(expected) || Math.abs(actual - expected) > 1) {
+    if (!Number.isFinite(expected) || Math.abs(actual - expected) > tolerance) {
       errors.push({ element: element.className, name, actual, expected })
     }
   }
@@ -19,7 +21,7 @@ export function measureContentGrid() {
     ['.wb-dashboard-workspace', '.wb-mobile-edit-notice, .wb-dashboard-edit-toolbar, .wb-dashboard-flow, .wb-dashboard-inline-status, .wb-dashboard-section-head, .wb-dashboard-grid'],
     ['.wb-dataset-inspector', ':scope > .tabs, .wb-dataset-field-toolbar, .wb-dataset-tab-panel, .wb-dataset-inspector-scroll, .dataset-field-tree, .wb-dataset-analysis, .wb-analysis-controls, .wb-analysis-tools, .wb-analysis-condition, .wb-dataset-analysis > .wb-chart'],
     ['.wb-doc[data-variant="page"]', '.wb-document-toolbar, .wb-doc-notice, .wb-doc-reading, .wb-doc-panes'],
-    ['.sql-workbench-page .sql-workbench-center', '.sql-workbench-toolbar, .sql-workbench-editor, .sql-workbench-output, .sql-workbench-results-head'],
+    ['.sql-workbench-page .sql-workbench-center', '.sql-workbench-toolbar, .sql-workbench-editor, .sql-workbench-output, .sql-workbench-results-head', sqlInset],
     ['.wb-explore-canvas', '.wb-explore-slots, .wb-explore-preview, .wb-prometheus-toolbar, .wb-prometheus-preview, .wb-prometheus-query-bank'],
     ['.ag-workspace', '.ag-tabs, .ag-scroll, .ag-column'],
     ['.handbook-reader', '.handbook-reader-details, :scope > .wb-markdown'],
@@ -40,7 +42,7 @@ export function measureContentGrid() {
       ':scope > .sql-workbench, .sql-workbench-head, .sql-workbench-body',
     ].join(', ')],
   ]
-  for (const [selector, rows] of frames) {
+  for (const [selector, rows, rowInset = inset] of frames) {
     for (const frame of document.querySelectorAll(selector)) {
       if (!visible(frame) || frame.closest('.wb-artifacts, [role="dialog"]')) continue
       const box = frame.getBoundingClientRect()
@@ -48,8 +50,8 @@ export function measureContentGrid() {
       const right = Math.round(box.right / pitch) * pitch
       edge(frame, 'frame left', box.left, left)
       edge(frame, 'frame right', box.right, right)
-      const start = left + inset
-      const end = right - inset
+      const start = left + rowInset
+      const end = right - rowInset
       for (const row of frame.querySelectorAll(rows)) {
         if (!visible(row) || row.closest('[role="dialog"]')) continue
         const bounds = row.getBoundingClientRect()
@@ -73,6 +75,18 @@ export function measureContentGrid() {
       edge(row, 'notice left', bounds.left, box.left + inset)
       edge(row, 'notice right', bounds.right, box.right - inset)
     }
+  }
+  for (const head of document.querySelectorAll('.sql-workbench-page .sql-workbench-head')) {
+    if (!visible(head)) continue
+    const box = head.getBoundingClientRect()
+    const back = head.querySelector('.sql-workbench-heading a')
+    const actions = head.querySelector('.sql-workbench-actions')
+    const catalog = head.parentElement.querySelector('.sql-workbench-catalog h2')
+    const start = box.left + sqlInset
+    if (catalog && visible(catalog)) edge(catalog, 'catalog title', catalog.getBoundingClientRect().left, start)
+    // The SVG path is inset inside the link. Allow for the text's side bearing.
+    edge(head, 'back chevron', back.querySelector('path').getBoundingClientRect().left, start, 2)
+    edge(head, 'actions', actions.getBoundingClientRect().right, box.right - sqlInset)
   }
   for (const pane of document.querySelectorAll('#admin-main .sql-workbench-center')) {
     if (!visible(pane)) continue

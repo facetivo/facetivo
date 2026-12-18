@@ -4,7 +4,7 @@ Open the SQL workbench from **Datasources** to browse database objects, test que
 
 ## Open the workbench and run a statement
 
-1. Find the connection in **Datasources** and choose its **Run SQL** icon.
+1. Find the connection in **Datasources** and follow its **SQL** link to open the editor.
 2. Choose a database or schema in the left pane and browse or search the tables. Select a table to inspect its columns or insert table and column references into the editor.
 3. Enter SQL in the editor. **Run** executes the selection when text is selected, or the statement at the cursor otherwise.
 4. Check the status and data under Results. You can request cancellation for a queued or running query. Use **My queries** to reopen a run you submitted.

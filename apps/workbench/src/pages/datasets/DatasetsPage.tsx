@@ -7,7 +7,8 @@ import { useI18n } from '@console/i18n'
 import { press } from '@console/lib/analytics'
 import { Button, EmptyState, IconButton, Spinner, Tabs } from '@console/components/ui'
 import type { WorkbenchDataset, DatasetMeasure } from '@console/types'
-import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, CodeIcon, PanelLeftIcon, RefreshIcon, SchemaIcon, SearchIcon } from '@console/components/icons'
+import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, PanelLeftIcon, RefreshIcon, SchemaIcon, SearchIcon } from '@console/components/icons'
+import { SQLWorkspaceLink } from '@console/components/sql/SQLWorkspaceLink'
 import LoadMore from '../../components/LoadMore'
 import { useDirectoryQuery, nextPage } from '../../paging'
 import { PageHead, PanelResize, PanelSearch, useContainerWidth, usePaneNavigationFocus, usePanelResize, usePaneOpen } from '../shell/Pane'
@@ -58,7 +59,7 @@ export function DatasetsPage() {
   const { ref: rootRef, width } = useContainerWidth<HTMLElement>()
   const inspectorRef = useRef<HTMLElement>(null)
   const directoryRef = useRef<HTMLElement>(null)
-  const sqlRef = useRef<HTMLButtonElement>(null)
+  const sqlRef = useRef<HTMLAnchorElement>(null)
   const restoreRef = useRef<string | null>(null)
   const directoryId = useId()
   const [open, setOpen] = usePaneOpen('datasets', true)
@@ -138,20 +139,18 @@ export function DatasetsPage() {
     replace: true, preventScrollReset: true,
     state: { ...location.state, datasetDirectory: { ...view, returnFocus: false, analysis: { home, id, choice } } },
   })
-  const openSql = async (sql?: string, choice?: AnalysisChoice) => {
-    const dataset = inspectorVisible && detail?.canQuery ? detail : null
-    const params = new URLSearchParams()
-    const queryDomain = catalogReady ? catalogDomain : undefined
-    if (dataset) params.set('dataset', dataset.slug)
-    if (queryDomain) params.set('domainId', queryDomain)
-    if (dataset && choice) await rememberAnalysis(choice)
-    const path = space.href('/datasets/sql')
-    navigate(params.size ? `${path}?${params}` : path, { state: {
-      ...(dataset && sql ? { analysis: { home, slug: dataset.slug, sql } } : {}),
-      datasetReturn: {
-        id,
-        directory: { ...view, returnFocus: true, analysis: dataset && choice ? { home, id: dataset.id, choice } : undefined },
-      },
+  const sqlDataset = inspectorVisible && detail?.canQuery ? detail : undefined
+  const sqlParams = new URLSearchParams()
+  if (sqlDataset) sqlParams.set('dataset', sqlDataset.slug)
+  if (catalogReady && catalogDomain) sqlParams.set('domainId', catalogDomain)
+  const sqlPath = space.href('/datasets/sql') + (sqlParams.size ? `?${sqlParams}` : '')
+  const sqlReturn = { id, directory: { ...view, returnFocus: true } }
+  const openSql = async (sql: string, choice: AnalysisChoice) => {
+    if (!sqlDataset) return
+    await rememberAnalysis(choice)
+    navigate(sqlPath, { state: {
+      analysis: { home, slug: sqlDataset.slug, sql },
+      datasetReturn: { id, directory: { ...sqlReturn.directory, analysis: { home, id: sqlDataset.id, choice } } },
     } })
   }
   const rows = (list: WorkbenchDataset[]) => <div className="wb-dataset-entries">
@@ -185,9 +184,9 @@ export function DatasetsPage() {
         </> : null}
         <IconButton label={t('common.close')} title={t('datasets.catalogAll')} onClick={close}><CloseIcon size={16} /></IconButton>
       </div> : null}
-      <Button ref={sqlRef} size="sm" variant="ghost" iconLabel={t('sql.open')} icon={<CodeIcon size={16} />} onClick={() => openSql()} />
       {!compact || refreshFailed ? <IconButton label={t(refreshFailed ? 'common.retry' : 'common.refresh')} onClick={refresh}
         disabled={listQuery.isFetching || domainsQuery.isFetching || detailQuery.isFetching}><RefreshIcon size={15} /></IconButton> : null}
+      <SQLWorkspaceLink ref={sqlRef} to={sqlPath} state={{ datasetReturn: sqlReturn }} label={t('sql.open')} />
     </>}>
       <h1 className={inspectorVisible ? 'wb-resource-title' : 'wb-page-title'} title={heading}>{heading}</h1>
     </PageHead>

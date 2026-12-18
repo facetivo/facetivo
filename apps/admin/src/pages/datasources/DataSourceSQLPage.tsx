@@ -69,7 +69,7 @@ function DataSourceSQL({ source, runID, list, onRun }: {
   ]
   return <>
     <SQLWorkbench title={t('sql.adminTitle')} showTitle={false} scopeKey={`admin:${source.id}`} runID={runID} openRun={onRun}
-      target={<><Link to={list} className="icon-btn" aria-label={backLabel} {...backHint}><ChevronLeftIcon size={16} /></Link>
+      target={<><Link to={list} state={{ sqlSourceId: source.id }} className="icon-btn" aria-label={backLabel} {...backHint}><ChevronLeftIcon size={16} /></Link>
         <strong className="sql-workbench-source" title={source.name}>{source.name}</strong>
         <span className="muted sql-workbench-source" title={source.catalog || undefined}>{t(`dialect.${source.engine}` as MessageKey)}{source.catalog ? ` · ${source.catalog}` : ''}</span>
         {can('data:datasources:update') ? <IconButton type="button" label={t('sql.policy')} aria-haspopup="dialog"

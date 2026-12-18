@@ -13,7 +13,7 @@
 .sql-workbench-page .sql-workbench-head {
   flex: none;
   min-height: var(--wb-page-head-height);
-  padding: 0.375rem var(--wb-page-inset);
+  padding: 0.375rem var(--theme-space-normal);
   border-bottom: 1px solid rgb(var(--border-light));
   background: rgb(var(--surface-primary));
 }
@@ -22,8 +22,13 @@
   grid-area: title;
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.25rem;
   min-width: 0;
+}
+/* Align the visible chevron with the catalog text while retaining the full hit area. */
+.sql-workbench-heading > .icon-btn {
+  margin-inline-start: -0.625rem;
+  outline-offset: 0;
 }
 .sql-workbench-page .sql-workbench-heading h1 {
   margin: 0;
@@ -33,6 +38,14 @@
 .sql-workbench-page .sql-workbench-target .field {
   min-width: 0;
 }
+.sql-workbench-page .sql-workbench-target .select-wrap {
+  flex-basis: auto;
+  max-width: min(32rem, 100%);
+}
+.sql-workbench-page .sql-workbench-target .select {
+  min-width: min(12rem, 100%);
+  field-sizing: content;
+}
 .sql-workbench-page .sql-workbench-body {
   min-height: 0;
   gap: 0;
@@ -40,7 +53,7 @@
 .sql-workbench-page .sql-workbench-catalog,
 .sql-workbench-page .sql-workbench-history {
   max-height: none;
-  padding: 0.75rem;
+  padding: var(--theme-space-normal);
   border: 0;
   border-radius: 0;
 }
@@ -75,18 +88,28 @@
 }
 .sql-catalog-dataset svg { flex: none; }
 .sql-catalog-dataset span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+.sql-catalog-dataset small {
+  display: block;
+  font-size: 0.75rem;
+  color: rgb(var(--text-secondary));
 }
 .sql-catalog-dataset:hover { background: rgb(var(--surface-hover)); }
 .sql-catalog-dataset[aria-pressed='true'] {
   background: rgb(var(--surface-nav-selected));
   color: rgb(var(--link));
 }
+.dataset-sql-fields .dataset-field-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .sql-workbench-page .sql-workbench-center {
   min-height: 0;
-  padding: 0.75rem var(--wb-page-inset);
+  padding: var(--theme-space-normal);
   overflow: auto;
 }
 .sql-workbench-page .sql-workbench-toolbar {
@@ -161,7 +184,7 @@
 }
 
 .sql-workbench-page .sql-workbench:not([data-compact]) .sql-workbench-history {
-  flex-basis: round(nearest, clamp(11rem, 18cqi, 16rem), var(--layout-column));
+  flex-basis: round(nearest, clamp(14rem, 21cqi, 19rem), var(--layout-column));
 }
 
 .sql-workbench-page .sql-workbench-head,
