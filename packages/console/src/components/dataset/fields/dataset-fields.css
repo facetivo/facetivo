@@ -182,7 +182,7 @@
 
 .dataset-field-drawer .drawer-header {
   align-items: center;
-  padding: 0.875rem 1rem;
+  padding-block: 0.875rem;
 }
 
 .dataset-field-drawer .drawer-title {
@@ -199,7 +199,7 @@
 
 .dataset-field-drawer .drawer-body {
   gap: 1rem;
-  padding: 1rem;
+  padding-block: 1rem;
 }
 
 @media (max-width: 380px) {

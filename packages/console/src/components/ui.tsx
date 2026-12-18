@@ -923,8 +923,7 @@ interface OverlayProps {
   wide?: boolean
 }
 
-// Sizes describe usable content: confirmations, forms, long-form reading and
-// wide editors. The frame adds its own insets and fits the viewport grid.
+// Sizes describe the usable grid span. The frame adds its own insets outside it.
 export type ModalSize = 'sm' | 'md' | 'lg' | 'xl'
 
 export type DrawerSize = 'md' | 'lg'

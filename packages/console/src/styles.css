@@ -2046,55 +2046,67 @@ select:focus-visible {
   position: absolute;
 }
 
-.overlay-in-dialog > .drawer {
-  --drawer-width: 23rem;
-  --drawer-edge-gutter: 0px;
-}
-
 @keyframes overlay-fade-in {
   from {
     opacity: 0;
   }
 }
 
-/* Each size reserves usable content space. Add the insets before rounding the
-   frame out to a centred pair of grid lines. Only the viewport can take
-   space away from the content. */
-.modal {
-  --modal-content-width: 28rem;
-  --modal-inset: clamp(1rem, round(nearest, 2vw, var(--layout-row-unit)), 1.5rem);
-  --modal-frame: calc(var(--modal-content-width) + 2 * var(--modal-inset));
-  --modal-max-height: 80vh;
+/* Size the usable grid span first. Padding extends the surface outwards and
+   container queries see the space available to the form. Centred dialogs
+   grow by column pairs; a drawer grows one column at a time from the end. */
+.modal,
+.drawer {
+  box-sizing: content-box;
   display: flex;
-  grid-column: 1 / -1;
-  width: var(--modal-frame);
-  width: calc(round(up, var(--modal-frame) + var(--layout-column-gap), 2 * var(--layout-column)) - var(--layout-column-gap));
-  max-width: calc(100% - 2 * var(--layout-column));
+  flex-direction: column;
+  width: var(--surface-content-width);
+  width: calc(round(up, var(--surface-content-width) + var(--layout-column-gap), var(--surface-step)) - var(--layout-column-gap));
   min-width: 0;
+  padding-inline: var(--surface-inset);
+  border: 0;
+  background: var(--cui-color-background-panel);
+}
+
+/* Let separators and scroll areas reach the frame without moving the controls. */
+.modal-header,
+.modal-body,
+.modal-footer,
+.drawer-header,
+.drawer-body,
+.drawer-footer {
+  margin-inline: calc(-1 * var(--surface-inset));
+  padding-inline: var(--surface-inset);
+}
+
+.modal {
+  --surface-content-width: 28rem;
+  --surface-step: calc(2 * var(--layout-column));
+  --surface-inset: clamp(1rem, round(nearest, 2vw, var(--layout-row-unit)), 1.5rem);
+  --modal-max-height: 80vh;
+  grid-column: 2 / -2;
+  max-width: 100%;
   height: calc-size(auto, round(up, size, calc(2 * var(--layout-row-unit))));
   max-height: round(down, min(var(--modal-max-height), calc(100dvh - 2rem)), calc(2 * var(--layout-row-unit)));
-  flex-direction: column;
   overflow: hidden;
-  border: 0;
   border-radius: 12px;
-  background: var(--cui-color-background-panel);
   box-shadow: 0 16px 70px 0 var(--cui-color-shadow), inset 0 0 0 1px var(--cui-color-stroke-default);
   animation: modal-in 150ms ease-out;
   container: modal / inline-size;
 }
 
 .modal[data-size='sm'] {
-  --modal-content-width: 22rem;
+  --surface-content-width: 22rem;
   --modal-max-height: 60vh;
 }
 
 .modal[data-size='lg'] {
-  --modal-content-width: 42rem;
+  --surface-content-width: 42rem;
   --modal-max-height: 88vh;
 }
 
 .modal[data-size='xl'] {
-  --modal-content-width: 56rem;
+  --surface-content-width: 56rem;
   --modal-max-height: 92vh;
 }
 
@@ -2154,7 +2166,7 @@ select:focus-visible {
   overflow-y: auto;
   overflow-wrap: anywhere;
   overscroll-behavior: contain;
-  padding: 0.25rem var(--modal-inset) 1.5rem;
+  padding-block: 0.25rem 1.5rem;
 }
 
 .modal-body:empty {
@@ -2183,11 +2195,6 @@ select:focus-visible {
   margin-right: auto;
   color: var(--cui-color-text-muted);
   font-size: var(--settings-fs-help);
-}
-
-.modal-header,
-.modal-footer {
-  padding-inline: var(--modal-inset);
 }
 
 /* Keep the primary action at the trailing edge. */
@@ -2231,15 +2238,16 @@ select:focus-visible {
   color: var(--cui-color-text-muted);
 }
 
+/* Nested drawers inherit the host's inset so their trailing edges coincide. */
+.overlay-side:not(.overlay-in-dialog) {
+  --surface-inset: var(--layout-inset);
+}
+
 .drawer {
-  --drawer-width: 27.5rem;
-  --drawer-edge-gutter: var(--layout-half-gutter);
-  display: flex;
-  width: calc(min(100%, round(nearest, var(--drawer-width), var(--layout-column))) - var(--drawer-edge-gutter));
+  --surface-content-width: 27.5rem;
+  --surface-step: var(--layout-column);
+  max-width: calc(100% - 2 * var(--surface-inset));
   height: round(down, 100%, var(--layout-row-unit));
-  flex-direction: column;
-  border: none;
-  background: var(--cui-color-background-panel);
   box-shadow: -8px 0 24px rgb(0 0 0 / 0.06);
   animation: drawer-slide-in 240ms var(--ease-drawer);
 }
@@ -2249,26 +2257,24 @@ select:focus-visible {
 .drawer-wide {
   /* A plan or a wide result is read across, not down: the drawer takes what the window has, and
      stops short of the edge so the page behind still says the drawer is a layer over it. */
-  --drawer-width: min(64rem, 94vw);
+  --surface-content-width: min(64rem, 100dvw - 3 * var(--layout-column) - var(--layout-column-gap));
 }
 
-/* Inspection and editing share a bounded gutter. A viewport grid column can
-   otherwise take more room than the value it surrounds on wide screens. */
 .drawer[data-size] {
-  --drawer-width: 34rem;
+  --surface-content-width: 34rem;
   container: form-drawer / inline-size;
 }
 
 .drawer[data-size='lg'] {
-  --drawer-width: clamp(36rem, 46vw, 46rem);
+  --surface-content-width: clamp(36rem, 46vw, 46rem);
+}
+
+.overlay-in-dialog > .drawer {
+  --surface-content-width: 23rem;
 }
 
 .overlay-in-dialog > .drawer[data-size] {
-  --drawer-width: clamp(32rem, 62%, 40rem);
-}
-
-.drawer[data-size] > :is(.drawer-header, .drawer-body, .drawer-footer) {
-  padding-inline: clamp(1rem, 3.75cqi, 1.5rem);
+  --surface-content-width: clamp(32rem, (100% - 2 * var(--surface-inset)) * 0.62, 40rem);
 }
 
 .drawer[data-size] > .drawer-header {
@@ -2290,12 +2296,6 @@ select:focus-visible {
   }
 }
 
-.drawer-header,
-.drawer-footer {
-  padding-inline-start: var(--layout-column);
-  padding-inline-end: calc(var(--layout-column) + var(--drawer-edge-gutter));
-}
-
 .drawer-header {
   border-bottom: 1px solid var(--cui-color-stroke-default);
 }
@@ -2308,8 +2308,7 @@ select:focus-visible {
   flex-direction: column;
   gap: 1.25rem;
   overflow-y: auto;
-  padding: 1.25rem var(--layout-column) 1.5rem;
-  padding-inline-end: calc(var(--layout-column) + var(--drawer-edge-gutter));
+  padding-block: 1.25rem 1.5rem;
   overscroll-behavior: contain;
 }
 

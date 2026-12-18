@@ -7,7 +7,7 @@
 }
 
 .configuration-drawer {
-  --drawer-width: 36rem;
+  --surface-content-width: 36rem;
   container-type: inline-size;
 }
 

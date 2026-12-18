@@ -347,6 +347,8 @@ try {
     check('Field search filters saved definitions', (await page.locator('.wb-dataset-inspector-scroll .dataset-field-label').innerText()).includes('revenue'))
     await page.locator('.wb-dataset-inspector-scroll .dataset-field-label').click()
     await ready('.dataset-field-properties')
+    await page.locator('.dataset-field-drawer').evaluate(drawer => Promise.all(drawer.getAnimations().map(animation => animation.finished)))
+    await checkGrid('Dataset field drawer')
     check('Expanded field shows its saved description', (await page.locator('.dataset-field-properties').innerText()).includes('Verification field revenue'))
     await page.getByRole('dialog', { name: 'Field properties' }).getByRole('button', { name: /Copy field/ }).click()
     await page.waitForFunction(() => document.querySelector('.dataset-field-reference .icon-btn')?.getAttribute('aria-label') === 'Copied')
@@ -590,6 +592,7 @@ try {
       })
       check(`${width}px unsaved changes keeps the content width and both actions on one row`,
         layout.usable >= 352 && layout.row.length === 2 && layout.row[0] === layout.row[1] && layout.emptyHeight === 0, layout)
+      await checkGrid(`${width}px unsaved changes dialog`)
     }
     await dialog.getByRole('button', { name: 'Keep editing', exact: true }).click()
     await page.getByRole('button', { name: 'Undo', exact: true }).click()

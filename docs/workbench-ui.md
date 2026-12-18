@@ -51,6 +51,8 @@ An editor owns its draft, revision and save semantics. The document editor provi
 
 Use a single drawer to inspect or configure a saved item alongside its list. Keep filtering, counts and creation in the list toolbar. Use a modal for confirming a destructive operation or choosing a temporary filter value. A configuration drawer with unsaved changes asks before closing. Its footer applies the draft to the owning editor or saves it through the API, matching the label on the action.
 
+Size drawers and modals by their usable content width. Align the title, form and footer to the same viewport columns, then extend the frame outwards for padding. A nested drawer shares the trailing content edge of its host. Keep horizontal spacing on the shared surface so container queries measure the actual form width.
+
 Use the shared Monaco code field for embedded SQL expressions, raw JSON and Markdown source. Associate help and validation messages with the field. Keep code in collection rows to a single-line preview that opens the editor.
 
 The document reading view gives the title and body the main content area. Document settings show who can read the published page. In edit mode the owner of a personal document can change its audience. Group documents inherit access from their group. Editing exposes the draft title, source and preview layout, save state and Publish action. Both views render the same article component. Report filters belong inside the article and refresh the data for the figures that use them.

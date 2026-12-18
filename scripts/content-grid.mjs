@@ -100,26 +100,39 @@ export function measureContentGrid() {
       edge(row, 'right', box.right, bounds.right)
     }
   }
-  // A drawer makes the page behind it inert. Check the visible content and
-  // controls against the drawer's own inset, including nested form drawers.
-  for (const drawer of document.querySelectorAll('.drawer')) {
-    if (!visible(drawer)) continue
-    const body = drawer.querySelector(':scope > .drawer-body')
-    if (!body) continue
-    const box = body.getBoundingClientRect()
-    const style = getComputedStyle(body)
-    const start = box.left + parseFloat(style.paddingLeft)
-    const end = box.right - parseFloat(style.paddingRight)
-    for (const row of drawer.querySelectorAll(':scope > :is(.drawer-header, .drawer-body, .drawer-footer)')) {
-      const rect = row.getBoundingClientRect()
-      const css = getComputedStyle(row)
-      edge(row, 'drawer left', rect.left + parseFloat(css.paddingLeft), start)
-      edge(row, 'drawer right', rect.right - parseFloat(css.paddingRight), end)
+  // A surface may extend past the columns. Its form, title and actions must
+  // agree with the viewport grid, even when the host dialog is inert.
+  const contentEdges = node => {
+    const { left, right } = node.getBoundingClientRect()
+    const css = getComputedStyle(node)
+    return {
+      left: left + parseFloat(css.borderLeftWidth) + parseFloat(css.paddingLeft),
+      right: right - parseFloat(css.borderRightWidth) - parseFloat(css.paddingRight),
+    }
+  }
+  for (const surface of document.querySelectorAll('.modal, .drawer')) {
+    if (!visible(surface)) continue
+    const { left, right } = contentEdges(surface)
+    const start = Math.round((left - gutter) / pitch) * pitch + gutter
+    const end = Math.round((right + gutter) / pitch) * pitch - gutter
+    edge(surface, 'content start', left, start, 0.75)
+    edge(surface, 'content end', right, end, 0.75)
+    const parent = surface.closest('.overlay-in-dialog')?.parentElement
+    if (parent) edge(surface, 'host content end', right, contentEdges(parent).right, 0.75)
+    for (const row of surface.children) {
+      if (!visible(row) || row.matches('.overlay')) continue
+      const box = contentEdges(row)
+      edge(row, 'row start', box.left, start, 0.75)
+      edge(row, 'row end', box.right, end, 0.75)
       for (const child of row.children) {
         if (!visible(child) || ['fixed', 'absolute'].includes(getComputedStyle(child).position)) continue
-        const bounds = child.getBoundingClientRect()
-        edge(child, 'within drawer start', Math.min(start, bounds.left), start)
-        edge(child, 'within drawer end', Math.max(end, bounds.right), end)
+        // The editor scrolls the focus ring with the form.
+        const bounds = child.matches('.dataset-editor-view') ? contentEdges(child) : child.getBoundingClientRect()
+        const full = child.matches('form, .dialog-stack, .dataset-editor-nav, .dataset-editor-view')
+        const title = row.matches('header') && child === row.firstElementChild
+        const close = row.matches('header') && child === row.lastElementChild
+        edge(child, 'surface start', full || title ? bounds.left : Math.min(start, bounds.left), start, 0.75)
+        edge(child, 'surface end', full || close ? bounds.right : Math.max(end, bounds.right), end, 0.75)
       }
     }
   }

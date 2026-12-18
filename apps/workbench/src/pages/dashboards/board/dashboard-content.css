@@ -1182,13 +1182,13 @@
 }
 
 .wb-panel-field-drawer .drawer-header {
-  padding: 0.875rem 1rem;
+  padding-block: 0.875rem;
   align-items: center;
 }
 
 .wb-panel-field-drawer .drawer-body {
   gap: 0.875rem;
-  padding: 1rem;
+  padding-block: 1rem;
 }
 
 @container panel-settings (max-width: 18rem) {
