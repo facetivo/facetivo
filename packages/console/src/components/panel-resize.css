@@ -1,0 +1,35 @@
+.panel-resize {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  flex: 0 0 var(--layout-column-gap);
+  align-self: stretch;
+  place-items: center;
+  inline-size: var(--layout-column-gap);
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.panel-resize::after {
+  content: '';
+  inline-size: 3px;
+  block-size: 2.25rem;
+  border-radius: 2px;
+  background: var(--cui-color-stroke-intense);
+}
+
+.panel-resize:focus-visible {
+  outline: none;
+}
+
+.panel-resize:is(:hover, :focus-visible, [data-resizing])::after {
+  block-size: 100%;
+  inline-size: 2px;
+  background: var(--cui-color-outline);
+}
+
+@media (forced-colors: active) {
+  .panel-resize::after { background: GrayText; forced-color-adjust: none; }
+  .panel-resize:is(:hover, :focus-visible, [data-resizing])::after { background: Highlight; }
+}

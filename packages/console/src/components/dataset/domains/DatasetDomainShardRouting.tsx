@@ -1,5 +1,7 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { PanelResize, useContainerWidth, usePanelResize } from '@console/components/PanelResize'
+import { SQLText } from '@console/components/sql/SQLText'
 import { CodeField } from '@console/components/editor/CodeField'
 import { CheckIcon, ChevronDownIcon, DatabaseIcon, PlusIcon, SchemaIcon, SearchIcon, TrashIcon } from '@console/components/icons'
 import { Button, Combobox, Drawer, Field, IconButton, Input, Modal, Select, Toggle } from '@console/components/ui'
@@ -40,6 +42,11 @@ export function DatasetDomainShardRouting({ tab, panelId, sources, sourceIds, sh
   const groups = sharding.tables ?? {}
   const groupNames = Object.keys(groups).sort()
   const hasTables = groupNames.length > 0
+  const mappings = useContainerWidth<HTMLDivElement>()
+  const tablesResize = usePanelResize({
+    storageKey: 'facetivo.admin.width.logical-tables', availableWidth: mappings.width,
+    initialWidth: mappings.width * 0.3, minWidth: 144, maxWidth: 360, contentMinWidth: 288,
+  })
   const currentTable = Object.hasOwn(groups, logicalTable) ? logicalTable : groupNames[0] ?? ''
   const allowed = Object.hasOwn(groups, currentTable) ? groups[currentTable] : noTables
   const allTables = Object.values(groups).flat()
@@ -116,9 +123,11 @@ export function DatasetDomainShardRouting({ tab, panelId, sources, sourceIds, sh
   </>
 
   return <>
-    <div className="dataset-shard-mappings" role="tabpanel" id={`${panelId}-panel-tables`} aria-labelledby={`${panelId}-tab-tables`}>
+    <div className="dataset-shard-mappings" ref={mappings.ref}
+      style={{ '--tables-width': `${tablesResize.width}px` } as CSSProperties}
+      role="tabpanel" id={`${panelId}-panel-tables`} aria-labelledby={`${panelId}-tab-tables`}>
       {errors['shardRoute.tables'] ? <p className="dataset-shard-mappings__error field-error" role="alert">{errors['shardRoute.tables']}</p> : null}
-      {hasTables ? <nav className="dataset-shard-mappings__tables" aria-label={t('datasets.domainTabTables')}>
+      {hasTables ? <nav id={`${id}-tables`} className="dataset-shard-mappings__tables" aria-label={t('datasets.domainTabTables')}>
         <div className="dataset-shard-heading">
           <h3>{t('datasets.domainTabTables')}</h3>
           <IconButton ref={addTableButton} type="button" label={t('datasets.shardAddLogicalTable')} disabled={disabled}
@@ -129,12 +138,14 @@ export function DatasetDomainShardRouting({ tab, panelId, sources, sourceIds, sh
             <button type="button" aria-pressed={!addingTable && name === currentTable}
               onClick={() => { setLogicalTable(name); setAddingTable(false) }}>
               <SchemaIcon size={15} />
-              <span>{name}</span>
+              <span><SQLText>{name}</SQLText></span>
               <span className="dataset-shard-count" aria-label={t('datasets.shardTableCount', { count: groups[name].length })}>{groups[name].length}</span>
             </button>
           </li>)}
         </ul>
       </nav> : null}
+      {hasTables ? <PanelResize resize={tablesResize} controls={`${id}-tables`}
+        label={t('workbench.layout.resizePanel', { name: t('datasets.domainTabTables') })} /> : null}
 
       {!hasTables || addingTable ? (
         <form className="dataset-shard-add-table" data-first={!hasTables || undefined} aria-labelledby={`${id}-add-table`}
@@ -160,7 +171,7 @@ export function DatasetDomainShardRouting({ tab, panelId, sources, sourceIds, sh
       ) : <section className="dataset-shard-mappings__allowlist" aria-labelledby={`${id}-allowlist`}>
           <div className="dataset-shard-heading">
             <div>
-              <h3 ref={allowlistHeading} tabIndex={-1} id={`${id}-allowlist`}>{currentTable}</h3>
+              <h3 ref={allowlistHeading} tabIndex={-1} id={`${id}-allowlist`}><SQLText>{currentTable}</SQLText></h3>
               <p className="field-hint">{t('datasets.shardPhysicalTables')}</p>
             </div>
             <IconButton type="button" label={t('datasets.shardRemoveLogicalTable')} disabled={disabled} onClick={removeLogicalTable}>
@@ -201,7 +212,7 @@ export function DatasetDomainShardRouting({ tab, panelId, sources, sourceIds, sh
                     onClick={() => setCollapsedSources(previous => expanded ? [...previous, sourceId] : previous.filter(entry => entry !== sourceId))}>
                     <ChevronDownIcon size={14} className="dataset-shard-chevron" aria-hidden="true" />
                     <DatabaseIcon size={16} />
-                    <span><strong>{name}</strong>{source?.slug && source.slug !== name ? <small>{source.slug}</small> : null}</span>
+                    <span><strong><SQLText>{name}</SQLText></strong>{source?.slug && source.slug !== name ? <small><SQLText>{source.slug}</SQLText></small> : null}</span>
                   </button>
                   <span className="dataset-shard-count" aria-label={t('datasets.shardTableCount', { count: rows.length })}>{rows.length}</span>
                   {canBrowse && source ? <Button id={`${sourceChoiceId}-${sourceId}`} type="button" size="sm" variant="secondary"
@@ -219,7 +230,7 @@ export function DatasetDomainShardRouting({ tab, panelId, sources, sourceIds, sh
                     <h5><SchemaIcon size={14} />{namespace}</h5>
                     <ul>
                       {tables.map(table => <li key={addressOf(table)}>
-                        <span>{table.table}</span>
+                        <span><SQLText>{table.table}</SQLText></span>
                         <IconButton type="button" label={t('datasets.shardRemoveTable', { table: addressOf(table) })} disabled={disabled}
                           onClick={() => setTables(allowed.filter(item => item !== table))}><TrashIcon size={13} /></IconButton>
                       </li>)}

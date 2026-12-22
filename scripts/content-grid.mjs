@@ -88,6 +88,40 @@ export function measureContentGrid() {
     edge(head, 'back chevron', back.querySelector('path').getBoundingClientRect().left, start, 2)
     edge(head, 'actions', actions.getBoundingClientRect().right, box.right - sqlInset)
   }
+  for (const handle of document.querySelectorAll('.panel-resize[aria-controls]')) {
+    if (!visible(handle)) continue
+    const panel = document.getElementById(handle.getAttribute('aria-controls'))
+    const box = handle.getBoundingClientRect()
+    const center = box.left + box.width / 2
+    edge(handle, 'divider on grid', center, Math.round(center / pitch) * pitch)
+    if (!panel || !visible(panel)) {
+      errors.push({ element: handle.className, name: 'divider without a visible panel' })
+      continue
+    }
+    const bounds = panel.getBoundingClientRect()
+    const gap = panel.matches('.sidebar') ? 0 : gutter
+    edge(panel, 'divider clearance', Math.min(Math.abs(bounds.right - center), Math.abs(bounds.left - center)), gap)
+    edge(panel, 'allocated width', bounds.width + 2 * gap, Number(handle.getAttribute('aria-valuenow')))
+  }
+  for (const catalog of document.querySelectorAll('#admin-main .sql-workbench-catalog')) {
+    if (!visible(catalog)) continue
+    const schema = catalog.querySelector('select').getBoundingClientRect()
+    const filter = catalog.querySelector('input').getBoundingClientRect()
+    edge(catalog, 'schema to filter gap', filter.top - schema.bottom, pixels(style.getPropertyValue('--layout-row-gap').trim()))
+    edge(catalog, 'filter height', filter.height, schema.height)
+    edge(catalog, 'catalog width', catalog.scrollWidth, catalog.clientWidth)
+    // A centred flex button can clip the start even when its box fits the list.
+    const text = document.createRange()
+    for (const row of catalog.querySelectorAll('li button, h3')) {
+      if (!visible(row)) continue
+      text.selectNodeContents(row)
+      const box = row.getBoundingClientRect()
+      const label = text.getBoundingClientRect()
+      edge(row, 'identifier start', Math.min(label.left, box.left), box.left)
+      edge(row, 'identifier end', Math.max(label.right, box.right), box.right)
+      edge(row, 'identifier height', row.scrollHeight, row.clientHeight)
+    }
+  }
   for (const pane of document.querySelectorAll('#admin-main .sql-workbench-center')) {
     if (!visible(pane)) continue
     const bounds = pane.getBoundingClientRect()

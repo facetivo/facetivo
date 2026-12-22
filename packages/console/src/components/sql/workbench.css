@@ -43,6 +43,10 @@
 .sql-workbench-target .select { min-width: 0; text-overflow: ellipsis; }
 .sql-workbench h2 { margin: 0; font-size: .875rem; }
 .sql-workbench-body { display: flex; min-width: 0; flex: 1; gap: var(--layout-column-gap); align-items: stretch; }
+/* The separator occupies the existing gutter. Both panel sizes include it. */
+.sql-workbench-body[data-split] { gap: 0; }
+.sql-workbench-body[data-split] > .sql-workbench-catalog { flex-basis: calc(var(--catalog-width, 15rem) - var(--layout-column-gap)); }
+.sql-workbench-body[data-split] > .sql-workbench-history { flex-basis: calc(var(--history-width, 15rem) - var(--layout-column-gap)); }
 .sql-workbench-center {
   container: sql-content / inline-size;
   display: flex;
@@ -122,8 +126,33 @@
   border-radius: var(--cui-radii-sm);
 }
 .sql-workbench-editor > textarea { width: 100%; height: 100%; padding: 12px; border: 0; font-family: monospace; }
-.sql-workbench-divider { display: flex; justify-content: center; padding: 3px; }
-.sql-workbench-divider input { width: 64px; height: 14px; cursor: ns-resize; accent-color: var(--cui-color-text-default); }
+.sql-workbench-resize {
+  display: grid;
+  flex: none;
+  place-items: center;
+  height: 1rem;
+  cursor: row-resize;
+  touch-action: none;
+  user-select: none;
+}
+.sql-workbench-resize::before {
+  content: '';
+  width: 2.25rem;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--sql-resize-grip, var(--cui-color-stroke-intense));
+}
+.sql-workbench-resize:is(:hover, :active, :focus-visible)::before {
+  background: var(--sql-resize-active, var(--cui-color-outline));
+}
+.sql-workbench-resize:focus-visible { outline: none; }
+
+@media (forced-colors: active) {
+  .sql-workbench-resize:focus-visible::before {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+}
 .sql-workbench-output { flex: 1; min-width: 0; }
 .sql-workbench-results-head {
   flex-wrap: wrap;
@@ -211,9 +240,9 @@
 }
 .sql-workbench-null { color: var(--cui-color-text-muted); font-style: italic; }
 @container sql-workbench (max-width: 900px) {
-  .sql-workbench-body { flex-direction: column; }
-  .sql-workbench-catalog, .sql-workbench-history { flex: none; max-height: 14rem; }
-  .sql-workbench-catalog .sql-workbench-object-list { max-height: 7rem; }
+  .sql-workbench-body:where(:not([data-split])) { flex-direction: column; }
+  :where(.sql-workbench-body:not([data-split])) > :is(.sql-workbench-catalog, .sql-workbench-history) { flex: none; max-height: 14rem; }
+  :where(.sql-workbench-body:not([data-split])) .sql-workbench-catalog .sql-workbench-object-list { max-height: 7rem; }
 }
 
 @container sql-workbench (max-width: 650px) {

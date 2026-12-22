@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { matchPath, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { cn, Avatar, IconButton, Menu } from '@console/components/ui'
+import { PanelResize, useContainerWidth, useLayoutColumn, usePanelResize } from '@console/components/PanelResize'
 import { IconHints } from '@console/components/IconHints'
 import { UserGuideLink } from '@console/components/UserGuideLink'
 import { RoleBadge } from '../components/RoleBadge'
@@ -27,7 +28,7 @@ import {
   SunIcon,
   UsersIcon,
 } from '@console/components/icons'
-import type { ReactNode } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { useI18n } from '@console/i18n'
 import type { MessageKey } from '@console/i18n/locales'
 import { catalogs, locales } from '@console/i18n/locales'
@@ -113,6 +114,14 @@ export function AppLayout() {
   const navClose = useRef<HTMLButtonElement>(null)
   const mobileNavOpen = mobile && navigationOpen
   const desktopCollapsed = !mobile && collapsed
+  const shell = useContainerWidth<HTMLDivElement>()
+  // The expanded sidebar keeps its icons centred on the collapsed rail.
+  const column = useLayoutColumn()
+  const railWidth = column ? Math.ceil(48 / column) * column : 48
+  const navigationResize = usePanelResize({
+    storageKey: 'facetivo.admin.width.navigation', availableWidth: shell.width,
+    initialWidth: 216, minWidth: railWidth + 118, maxWidth: 360, contentMinWidth: 640,
+  })
 
   const toggleSidebar = useCallback(() => setCollapsed((value) => !value), [])
 
@@ -205,7 +214,7 @@ export function AppLayout() {
   }
 
   return (
-    <IconHints><div className="app-shell">
+    <IconHints><div ref={shell.ref} className="app-shell">
       <a className="btn btn-primary admin-skip-link" href="#admin-main" inert={mobileNavOpen}
         onClick={(event) => {
           event.preventDefault()
@@ -214,6 +223,8 @@ export function AppLayout() {
       <aside
         id="admin-navigation"
         ref={navRef}
+        style={mobile ? undefined : { '--sidebar-expanded': `${navigationResize.width}px` } as CSSProperties}
+        data-resizing={navigationResize.resizing || undefined}
         className={cn('sidebar', collapsed && 'sidebar-collapsed', mobileNavOpen && 'sidebar-open')}
         role={mobileNavOpen ? 'dialog' : undefined}
         aria-modal={mobileNavOpen || undefined}
@@ -271,6 +282,8 @@ export function AppLayout() {
           </button>
         </div>
       </aside>
+      {!mobile && !collapsed ? <PanelResize resize={navigationResize} controls="admin-navigation"
+        label={t('workbench.layout.resizePanel', { name: t('workbench.layout.navigation') })} /> : null}
 
       <button
         type="button"

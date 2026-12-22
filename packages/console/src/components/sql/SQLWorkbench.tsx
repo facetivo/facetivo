@@ -1,5 +1,6 @@
 import { lazy, Suspense, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { PanelResize, useContainerWidth, usePairedPanelResize, usePanelSize } from '../PanelResize'
 import { Button, IconButton, InfoTip, Select, Spinner, Tabs } from '../ui'
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ClockIcon, CopyIcon, DownloadIcon, PanelLeftIcon, PlayIcon } from '../icons'
 import { useI18n } from '../../i18n'
@@ -74,16 +75,27 @@ export function SQLWorkbench({
   const previewLimitId = useId()
   const detailsId = useId()
   const [detailsFor, setDetailsFor] = useState<string>()
-  const [editorSize, setEditorSize] = useState(dialect === 'dataset' ? 25 : 42)
+  const native = dialect !== 'dataset'
+  const [editorSize, setEditorSize] = usePanelSize(native ? 'facetivo.admin.height.sql-editor' : undefined, native ? 42 : 25, 20, 64)
   const drag = useRef<{ pointer: number; y: number; size: number } | null>(null)
   const editorId = useId()
   const resizeEditor = (size: number) => setEditorSize(Math.round(Math.max(20, Math.min(64, size))))
   const viewportCompact = useSyncExternalStore(subscribeToPanelWidth, compactPanels)
-  const compact = containerCompact ?? viewportCompact
+  const body = useContainerWidth<HTMLDivElement>()
+  // A smaller desktop can still fit the editor and one resizable side panel.
+  const compact = containerCompact ?? (viewportCompact || (native && body.width < 600))
+  const singleSide = native && body.width < 832
   const [desktopPanels, setDesktopPanels] = useState({ catalog: true, history: false })
   const [compactPanel, setCompactPanel] = useState<Panel | null>(null)
-  const catalogOpen = compact ? compactPanel === 'catalog' : desktopPanels.catalog
   const historyOpen = compact ? compactPanel === 'history' : desktopPanels.history
+  const catalogOpen = compact ? compactPanel === 'catalog' : desktopPanels.catalog && (!singleSide || !historyOpen)
+  const split = native && !compact
+  const { left: catalogResize, right: historyResize } = usePairedPanelResize({
+    leftKey: native ? 'facetivo.admin.width.sql-catalog' : undefined,
+    rightKey: native ? 'facetivo.admin.width.sql-history' : undefined,
+    leftOpen: catalogOpen, rightOpen: historyOpen, availableWidth: body.width - 384,
+    initialWidth: Math.min(256, Math.max(176, window.innerWidth * 0.18)), minWidth: 176, maxWidth: 520,
+  })
   const catalogId = useId()
   const historyId = useId()
   const catalogPanel = useRef<HTMLElement>(null)
@@ -234,6 +246,7 @@ export function SQLWorkbench({
 
   const showPanel = (panel: Panel, show: boolean) => {
     if (compact) setCompactPanel(show ? panel : null)
+    else if (singleSide && show) setDesktopPanels({ catalog: panel === 'catalog', history: panel === 'history' })
     else setDesktopPanels((current) => ({ ...current, [panel]: show }))
   }
   const togglePanel = (panel: Panel, shown: boolean) => {
@@ -290,9 +303,12 @@ export function SQLWorkbench({
           aria-controls={historyId} onClick={() => togglePanel('history', historyOpen)}><ClockIcon size={16} /></IconButton>
       </div>
     </header>
-    <div className="sql-workbench-body">
+    <div className="sql-workbench-body" ref={native ? body.ref : undefined} data-split={split || undefined}
+      style={split ? { '--catalog-width': `${catalogResize.width}px`, '--history-width': `${historyResize.width}px` } as CSSProperties : undefined}>
       <aside ref={catalogPanel} id={catalogId} className="sql-workbench-catalog" aria-label={t('sql.catalog')}
         tabIndex={-1} hidden={!catalogOpen} onKeyDown={(event) => closePanelOnEscape(event, 'catalog')}>{catalog(insert)}</aside>
+      {split && catalogOpen ? <PanelResize resize={catalogResize} controls={catalogId}
+        label={t('workbench.layout.resizePanel', { name: t('sql.catalog') })} /> : null}
       {compact ? historyPane : null}
       <div className="sql-workbench-center">
         <div className="sql-workbench-toolbar">
@@ -327,7 +343,7 @@ export function SQLWorkbench({
               workbenchTheme={dialect === 'dataset'} dark={document.documentElement.dataset.theme === 'dark'} completions={completions} />
           </Suspense>
         </div>
-        {dialect === 'dataset' ? <div className="sql-workbench-resize" role="separator" tabIndex={0} aria-orientation="horizontal"
+        <div className="sql-workbench-resize" role="separator" tabIndex={0} aria-orientation="horizontal"
           aria-controls={editorId} aria-label={t('sql.editorHeight')} aria-valuemin={20} aria-valuemax={64} aria-valuenow={editorSize}
           onPointerDown={event => {
             if (event.button !== 0 || !event.isPrimary) return
@@ -339,16 +355,14 @@ export function SQLWorkbench({
             if (origin?.pointer === event.pointerId) resizeEditor(origin.size + (event.clientY - origin.y) * 100 / window.innerHeight)
           }}
           onLostPointerCapture={() => { drag.current = null }}
+          onDoubleClick={() => setEditorSize(null)}
           onKeyDown={event => {
             const next = { ArrowDown: editorSize + 2, ArrowUp: editorSize - 2, Home: 20, End: 64 }[event.key]
             if (next === undefined) return
             event.preventDefault()
             resizeEditor(next)
           }}
-        /> : <div className="sql-workbench-divider">
-          <input type="range" min="20" max="64" value={editorSize} aria-label={t('sql.editorHeight')}
-            onChange={(event) => setEditorSize(Number(event.target.value))} />
-        </div>}
+        />
         <section className="sql-workbench-output" aria-label={t('sql.results')}>
           <div ref={resultsHead} className="sql-workbench-results-head" tabIndex={-1}>
             <h2>{t('sql.results')}</h2>
@@ -398,6 +412,8 @@ export function SQLWorkbench({
           ) : null}
         </section>
       </div>
+      {split && historyOpen ? <PanelResize resize={historyResize} controls={historyId}
+        label={t('workbench.layout.resizePanel', { name: t('sql.history') })} /> : null}
       {!compact ? historyPane : null}
     </div>
   </section>

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import type { CSSProperties, KeyboardEvent, PointerEvent, ReactNode, Ref, RefObject } from 'react'
+import type { CSSProperties, ReactNode, Ref, RefObject } from 'react'
 import { useBeforeUnload, useBlocker, useLocation, useNavigate } from 'react-router-dom'
 import type { NavigateOptions } from 'react-router-dom'
 import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, PanelLeftIcon } from '@console/components/icons'
+import { PanelResize as ResizeHandle, useContainerWidth, usePanelResize } from '@console/components/PanelResize'
 import { useI18n } from '@console/i18n'
 import { useShell } from './Shell'
 
@@ -64,99 +65,10 @@ export function useUnsavedNavigation(dirty: boolean, changesEditor = navigationC
   }
 }
 
-export const PANEL_HANDLE_WIDTH = 8
-
-export function useContainerWidth<T extends HTMLElement>(): { ref: RefObject<T | null>; width: number } {
-  const ref = useRef<T>(null)
-  const [width, setWidth] = useState(() => window.innerWidth)
-  const observed = useRef<{ element: T; observer: ResizeObserver } | null>(null)
-  useEffect(() => {
-    const element = ref.current
-    if (observed.current?.element === element) return
-    observed.current?.observer.disconnect()
-    observed.current = null
-    if (!element) return
-    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width))
-    observer.observe(element)
-    observed.current = { element, observer }
-  })
-  useEffect(() => () => {
-    observed.current?.observer.disconnect()
-    observed.current = null
-  }, [])
-  return { ref, width }
-}
-
-export function usePanelResize({ storageKey, availableWidth, initialWidth = 280, minWidth = 220, maxWidth = 440, contentMinWidth = 480, side = 'left' }: {
-  storageKey: string
-  availableWidth: number
-  initialWidth?: number
-  minWidth?: number
-  maxWidth?: number
-  contentMinWidth?: number
-  side?: 'left' | 'right'
-}) {
-  const read = () => {
-    try {
-      const stored = Number(localStorage.getItem(storageKey))
-      if (stored >= minWidth && stored <= maxWidth) return stored
-    } catch { /* Storage may be unavailable. */ }
-    return initialWidth
-  }
-  const [preferences, setPreferences] = useState<Record<string, number>>(() => ({ [storageKey]: read() }))
-  const preferred = preferences[storageKey] ?? read()
-  const maximum = Math.max(minWidth, Math.min(maxWidth, availableWidth - contentMinWidth - PANEL_HANDLE_WIDTH))
-  const columns = Number.parseInt(getComputedStyle(document.documentElement).getPropertyValue('--layout-column-count'), 10)
-  const columnWidth = columns > 0 ? window.innerWidth / columns : 0
-  const lastColumn = columnWidth ? Math.floor(maximum / columnWidth) * columnWidth : maximum
-  const firstColumn = columnWidth ? Math.min(lastColumn, Math.ceil(minWidth / columnWidth) * columnWidth) : minWidth
-  const desired = columnWidth ? Math.round(preferred / columnWidth) * columnWidth : preferred
-  const width = Math.max(firstColumn, Math.min(desired, lastColumn))
-  const [resizing, setResizing] = useState(false)
-  const stopRef = useRef<(() => void) | null>(null)
-  useEffect(() => {
-    try { localStorage.setItem(storageKey, String(preferred)) } catch { /* Keep the in-memory preference. */ }
-  }, [storageKey, preferred])
-  useEffect(() => () => stopRef.current?.(), [])
-  const change = (next: number) => setPreferences((current) => ({ ...current, [storageKey]: Math.max(firstColumn, Math.min(lastColumn, next)) }))
-  const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return
-    event.preventDefault()
-    stopRef.current?.()
-    const start = event.clientX
-    const pointerId = event.pointerId
-    setResizing(true)
-    const move = (next: globalThis.PointerEvent) => {
-      if (next.pointerId === pointerId) change(width + (next.clientX - start) * (side === 'right' ? -1 : 1))
-    }
-    const stop = () => {
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', stop)
-      window.removeEventListener('pointercancel', stop)
-      window.removeEventListener('blur', stop)
-      stopRef.current = null
-      setResizing(false)
-    }
-    stopRef.current = stop
-    window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', stop)
-    window.addEventListener('pointercancel', stop)
-    window.addEventListener('blur', stop)
-  }
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const increment = columnWidth || 16
-    const step = event.key === 'ArrowLeft' ? -increment : event.key === 'ArrowRight' ? increment : 0
-    if (!step && event.key !== 'Home' && event.key !== 'End') return
-    event.preventDefault()
-    change(event.key === 'Home' ? firstColumn : event.key === 'End' ? lastColumn : width + step * (side === 'right' ? -1 : 1))
-  }
-  return { width, minWidth: firstColumn, maxWidth: lastColumn, resizing, onPointerDown, onKeyDown, onDoubleClick: () => change(initialWidth) }
-}
+export { PANEL_HANDLE_WIDTH, useContainerWidth, usePanelResize } from '@console/components/PanelResize'
 
 export function PanelResize({ resize, label }: { resize: ReturnType<typeof usePanelResize>; label: string }) {
-  return <div className="wb-pane-resize wb-pane-divider" role="separator" tabIndex={0} aria-label={label} title={label}
-    aria-orientation="vertical" aria-valuemin={resize.minWidth} aria-valuemax={resize.maxWidth} aria-valuenow={Math.round(resize.width)}
-    data-resizing={resize.resizing || undefined} onPointerDown={resize.onPointerDown} onKeyDown={resize.onKeyDown} onDoubleClick={resize.onDoubleClick} />
+  return <ResizeHandle className="wb-pane-resize wb-pane-divider" resize={resize} label={label} />
 }
 
 type PageHeadVariant = 'page' | 'workspace'

@@ -124,31 +124,9 @@
 .sql-workbench-page .sql-workbench-editor:focus-within {
   border-color: rgb(var(--link));
 }
-.sql-workbench-resize {
-  display: grid;
-  flex: none;
-  place-items: center;
-  height: 1rem;
-  cursor: row-resize;
-  touch-action: none;
-}
-.sql-workbench-resize::before {
-  content: '';
-  width: 2.25rem;
-  height: 3px;
-  border-radius: 2px;
-  background: rgb(var(--border-medium));
-}
-.sql-workbench-resize:is(:hover, :focus-visible)::before {
-  background: rgb(var(--link));
-}
-.sql-workbench-resize:focus-visible { outline: none; }
-
-@media (forced-colors: active) {
-  .sql-workbench-resize:focus-visible::before {
-    forced-color-adjust: none;
-    background: Highlight;
-  }
+.sql-workbench-page .sql-workbench-resize {
+  --sql-resize-grip: rgb(var(--border-medium));
+  --sql-resize-active: rgb(var(--link));
 }
 .sql-workbench-page .sql-workbench-empty {
   margin: 0;

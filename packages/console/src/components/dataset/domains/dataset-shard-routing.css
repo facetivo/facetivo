@@ -1,4 +1,5 @@
 .dataset-domain-form[data-sharded] {
+  container: shard-form / inline-size;
   min-block-size: round(up, min(31rem, 62dvh), var(--layout-row-unit));
 }
 
@@ -16,9 +17,9 @@
 
 .dataset-shard-mappings {
   display: grid;
-  grid-template-columns: minmax(0, calc(round(nearest, 30%, var(--layout-column)) - var(--layout-column-gap))) minmax(0, 1fr);
+  grid-template-columns: calc(var(--tables-width, 30%) - var(--layout-column-gap)) var(--layout-column-gap) minmax(0, 1fr);
   align-items: start;
-  gap: var(--layout-column-gap);
+  row-gap: var(--layout-column-gap);
 }
 
 .dataset-shard-mappings__error {
@@ -34,11 +35,6 @@
   display: grid;
   min-width: 0;
   gap: 0.75rem;
-}
-
-.dataset-shard-mappings__tables {
-  padding-inline-end: 0.75rem;
-  border-inline-end: 1px solid var(--cui-color-stroke-default);
 }
 
 .dataset-shard-heading {
@@ -358,15 +354,17 @@
   flex: none;
 }
 
-@media (max-width: 40rem) {
+@container shard-form (max-width: 32rem) {
   .dataset-shard-mappings {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .dataset-shard-mappings > .panel-resize {
+    display: none;
+  }
+
   .dataset-shard-mappings__tables {
-    padding-inline-end: 0;
     padding-block-end: 0.75rem;
-    border-inline-end: 0;
     border-block-end: 1px solid var(--cui-color-stroke-default);
   }
 

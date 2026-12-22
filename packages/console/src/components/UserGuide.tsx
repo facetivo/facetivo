@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Link, useLocation } from 'react-router-dom'
 import { useI18n } from '../i18n'
 import { ArrowLeftIcon, ChevronRightIcon, SearchIcon } from './icons'
 import { guideArticles, searchGuide, type GuideGroup } from './guideContent'
+import { PanelResize, type usePanelResize } from './PanelResize'
 import { Input } from './ui'
 import './user-guide.css'
 
@@ -13,12 +14,14 @@ interface UserGuideProps {
   groups: readonly GuideGroup[]
   basePath: string
   slug?: string
+  sidebarResize?: ReturnType<typeof usePanelResize>
 }
 
-export function UserGuide({ sources, groups, basePath, slug }: UserGuideProps) {
+export function UserGuide({ sources, groups, basePath, slug, sidebarResize }: UserGuideProps) {
   const { locale, t } = useI18n()
   const { hash } = useLocation()
   const root = useRef<HTMLDivElement>(null)
+  const sidebarId = useId()
   const [query, setQuery] = useState('')
   const topics = useMemo(() => guideArticles(sources, locale, groups), [sources, locale, groups])
   const results = useMemo(() => searchGuide(topics, query, locale), [topics, query, locale])
@@ -44,7 +47,8 @@ export function UserGuide({ sources, groups, basePath, slug }: UserGuideProps) {
 
   const noMatches = <p className="user-guide-empty" role="status">{t('guide.noMatches')}</p>
 
-  return <div className="user-guide" ref={root} data-article={Boolean(slug)}>
+  return <div className="user-guide" ref={root} data-article={Boolean(slug)}
+    style={slug && sidebarResize ? { '--guide-width': `${sidebarResize.width}px` } as CSSProperties : undefined}>
     {!slug ? <div className="user-guide-home">
       {search}
       {results.length ? <nav className="user-guide-topics" aria-label={t('guide.topics')}>
@@ -61,7 +65,7 @@ export function UserGuide({ sources, groups, basePath, slug }: UserGuideProps) {
         </section>)}
       </nav> : noMatches}
     </div> : <>
-      <aside className="user-guide-sidebar">
+      <aside id={sidebarId} className="user-guide-sidebar">
         <Link className="user-guide-back" to={basePath}><ArrowLeftIcon size={16} aria-hidden="true" />{t('guide.allTopics')}</Link>
         {search}
         {results.length ? <nav aria-label={t('guide.topics')}>
@@ -75,6 +79,8 @@ export function UserGuide({ sources, groups, basePath, slug }: UserGuideProps) {
           </div>)}
         </nav> : noMatches}
       </aside>
+      {sidebarResize ? <PanelResize resize={sidebarResize} controls={sidebarId}
+        label={t('workbench.layout.resizePanel', { name: t('guide.topics') })} /> : null}
       <article className="user-guide-article">
         <Link className="user-guide-back user-guide-compact-back" to={basePath}>
           <ArrowLeftIcon size={16} aria-hidden="true" />{t('guide.allTopics')}

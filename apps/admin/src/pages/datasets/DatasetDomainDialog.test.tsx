@@ -38,3 +38,31 @@ it('keeps the draft and returns focus on cancellation of a domain deletion', asy
   expect(saved).not.toHaveBeenCalled()
   expect(close).not.toHaveBeenCalled()
 })
+
+it('only splits mapped tables and preserves their selection and width across tabs', async () => {
+  localStorage.setItem('facetivo.locale', 'en')
+  const user = userEvent.setup()
+  render(<I18nProvider>
+    <DatasetDomainDialog domain={{ id: 'domain', name: 'Sales', kind: 'sharded', description: '', datasetCount: 0,
+      sharding: { keys: ['tenant_id'], tables: {} } }} sources={[]} onClose={vi.fn()} onSaved={vi.fn()} />
+  </I18nProvider>)
+  const tables = screen.getByRole('tab', { name: 'Logical tables' })
+  await user.click(tables)
+  expect(screen.queryByRole('separator')).toBeNull()
+  const name = 'sales_order_items'
+  await user.type(screen.getByRole('textbox', { name: 'Logical table name' }), name)
+  await user.click(screen.getByRole('button', { name: 'Add table' }))
+  const handle = () => screen.getByRole('separator', { name: 'Resize Logical tables' })
+  const initial = handle().getAttribute('aria-valuenow')
+  handle().focus()
+  await user.keyboard('{ArrowRight}')
+  const changed = handle().getAttribute('aria-valuenow')
+  expect(Number(changed)).toBeGreaterThan(Number(initial))
+  await user.click(screen.getByRole('tab', { name: 'General' }))
+  expect(screen.queryByRole('separator')).toBeNull()
+  await user.click(tables)
+  expect(handle()).toHaveAttribute('aria-valuenow', changed)
+  expect(screen.getByRole('heading', { name })).toBeVisible()
+  await user.dblClick(handle())
+  expect(handle()).toHaveAttribute('aria-valuenow', initial)
+})

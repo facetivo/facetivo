@@ -1,0 +1,68 @@
+.sql-source-catalog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--layout-row-gap);
+}
+
+.sql-source-catalog > * {
+  flex: none;
+  min-width: 0;
+}
+
+.sql-source-catalog > .sql-workbench-object-list {
+  margin: 0;
+}
+
+.sql-source-catalog select {
+  text-overflow: ellipsis;
+}
+
+[data-split] .sql-source-catalog {
+  block-size: 100%;
+}
+
+[data-split] .sql-source-catalog > .sql-workbench-object-list {
+  flex-shrink: 1;
+  min-height: 0;
+  max-height: 46%;
+}
+
+[data-split] .sql-source-catalog > .sql-workbench-object-list:last-child {
+  max-height: none;
+}
+
+[data-split] .sql-source-catalog > section {
+  flex: 1 1 0;
+  min-height: min(8rem, 35%);
+  overflow: auto;
+}
+
+.sql-source-catalog h3,
+.sql-source-catalog li button {
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.sql-source-catalog li button {
+  display: block;
+  width: 100%;
+  padding: 0.375rem 0.5rem;
+  border: 0;
+  border-radius: var(--cui-radii-sm);
+  background: transparent;
+  color: var(--cui-color-text-default);
+  text-align: start;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  cursor: pointer;
+  outline-offset: calc(-1 * var(--focus-ring-width));
+}
+
+.sql-source-catalog li button:hover {
+  background: var(--cui-color-background-hover);
+}
+
+.sql-source-catalog li button[aria-pressed='true'] {
+  background: var(--cui-color-background-active);
+  color: var(--cui-color-text-primary);
+}

@@ -26,6 +26,16 @@
   background: var(--cui-color-background-muted);
 }
 
+.app-shell > .sidebar[data-resizing] {
+  transition: none;
+}
+
+/* Straddle the navigation border without taking another column from the page. */
+.app-shell > .panel-resize {
+  z-index: var(--z-floating);
+  margin-inline: calc(-1 * var(--layout-half-gutter));
+}
+
 .admin-brand {
   display: grid;
   line-height: 1.2;

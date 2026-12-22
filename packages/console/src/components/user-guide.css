@@ -10,9 +10,15 @@
 
 .user-guide[data-article='true'] {
   display: grid;
-  grid-template-columns: calc(round(nearest, 15rem, var(--layout-column)) - var(--layout-column-gap)) minmax(0, 1fr);
+  grid-template-columns: calc(var(--guide-width, round(nearest, 15rem, var(--layout-column))) - var(--layout-column-gap)) var(--layout-column-gap) minmax(0, 1fr);
   align-items: start;
-  gap: var(--layout-column-gap);
+}
+
+.user-guide > .panel-resize {
+  position: sticky;
+  inset-block-start: 0.75rem;
+  align-self: start;
+  block-size: min(100%, calc(100dvh - 8.5rem));
 }
 
 .user-guide-search {
@@ -144,6 +150,7 @@
 }
 
 .user-guide-article {
+  grid-column: -2;
   min-width: 0;
   font-size: 0.9375rem;
   line-height: 1.65;
@@ -280,6 +287,7 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .user-guide > .panel-resize,
   .user-guide-sidebar {
     display: none;
   }
