@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useI18n } from '@console/i18n'
 import type { ChatContext } from '@console/types'
@@ -21,26 +21,23 @@ export function contextTone(percent: number): ContextTone {
   return 'low'
 }
 
-function compact(tokens: number): string {
-  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`
-  if (tokens >= 1000) return `${(tokens / 1000).toFixed(1)}K`
-  return String(tokens)
-}
-
 interface ContextRingProps {
   context: ChatContext | undefined
 }
 
-// The ring is what is left of the window, not what a reply cost: the same number the next
-// request will be judged against. It draws nothing at all until a reply has reported usage,
-// because a gauge filled from a guess teaches the reader to trust the wrong thing.
 export default function ContextRing({ context }: ContextRingProps) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
+  const tooltipId = useId()
   const [anchor, setAnchor] = useState<{ right: number; bottom: number } | null>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const openTimer = useRef<number | null>(null)
   const closeTimer = useRef<number | null>(null)
+
+  useEffect(() => () => {
+    if (openTimer.current !== null) window.clearTimeout(openTimer.current)
+    if (closeTimer.current !== null) window.clearTimeout(closeTimer.current)
+  }, [])
 
   const cancel = (timer: { current: number | null }) => {
     if (timer.current !== null) {
@@ -79,39 +76,31 @@ export default function ContextRing({ context }: ContextRingProps) {
     if (!anchor || !node) return
     const margin = 8
     const box = node.getBoundingClientRect()
-    const overflow = box.right - (window.innerWidth - margin)
-    if (overflow > 0) setAnchor({ ...anchor, right: anchor.right + overflow })
-  }, [anchor])
+    const right = Math.max(margin, Math.min(anchor.right, window.innerWidth - box.width - margin))
+    const bottom = Math.max(margin, Math.min(anchor.bottom, window.innerHeight - box.height - margin))
+    if (right !== anchor.right || bottom !== anchor.bottom) setAnchor({ right, bottom })
+  }, [anchor, context])
 
-  if (!context?.measured || context.window <= 0) return null
+  if (!context || (!context.estimated && !context.measured) || context.window <= 0) return null
 
-  const percent = Math.min(100, (context.used / context.window) * 100)
+  const percent = (context.used / context.window) * 100
   const current = contextTone(percent)
-
-  // Three parts, three colours: what the window is made of is a different question from how
-  // full it is, and the ring and the bar both answer the first one — the number answers the
-  // second.
   const parts = [
     { key: 'system', label: t('workbench.contextSystem'), value: context.system },
     { key: 'tools', label: t('workbench.contextTools'), value: context.tools },
     { key: 'conversation', label: t('workbench.contextConversation'), value: context.conversation },
-  ]
-  const share = (tokens: number) => (context.window > 0 ? (tokens / context.window) * 100 : 0)
-
-  // The ring is the same stacked reading as the bar, bent into a circle: one arc per part,
-  // each as long as its share of the window. A small gap between arcs so two neighbours of
-  // similar length read as two arcs rather than one.
-  const gap = 1.2
-  // A part worth a tenth of a percent is still a part: without a floor the three arcs of a
-  // fresh thread are invisible, and an invisible arc reads as "nothing there". The floor costs
-  // a little honesty about the first few percent, which is the same trade the bar makes.
-  const minArc = 2.5
+    { key: 'calls', label: t('workbench.contextToolCalls'), value: context.toolCalls ?? 0 },
+    { key: 'results', label: t('workbench.contextToolResults'), value: context.toolResults ?? 0 },
+    { key: 'reasoning', label: t('workbench.contextReasoning'), value: context.reasoning ?? 0 },
+    { key: 'images', label: t('workbench.contextAttachments'), value: context.attachments ?? 0 },
+  ].filter((part) => part.value > 0)
+  // Preserve proportions even when the estimate exceeds the configured window.
+  const share = (tokens: number) => tokens / Math.max(context.used, context.window)
   let start = 0
   const arcs = parts.map((part) => {
-    const span = (share(part.value) / 100) * CIRCUMFERENCE
-    const length = part.value > 0 ? Math.max(minArc, span - gap) : 0
+    const length = share(part.value) * CIRCUMFERENCE
     const arc = { ...part, length, offset: -start }
-    start += span
+    start += length
     return arc
   })
 
@@ -121,7 +110,16 @@ export default function ContextRing({ context }: ContextRingProps) {
         ref={triggerRef}
         type="button"
         className="wb-ring"
-        aria-label={t('workbench.contextUsage', { percent: percent.toFixed(1) })}
+        aria-label={t(context.estimated ? 'workbench.contextEstimateLabel' : 'workbench.contextUsage', {
+          percent: percent.toFixed(1),
+        })}
+        aria-describedby={anchor ? tooltipId : undefined}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            cancel(openTimer)
+            setAnchor(null)
+          }
+        }}
         aria-expanded={anchor !== null}
         onMouseEnter={scheduleOpen}
         onMouseLeave={scheduleClose}
@@ -137,23 +135,21 @@ export default function ContextRing({ context }: ContextRingProps) {
             fill="none"
             strokeWidth={STROKE}
           />
-          {arcs
-            .filter((arc) => arc.length > 0)
-            .map((arc) => (
-              <circle
-                key={arc.key}
-                className="wb-ring-fill"
-                data-kind={arc.key}
-                cx={SIZE / 2}
-                cy={SIZE / 2}
-                r={RADIUS}
-                fill="none"
-                strokeWidth={STROKE}
-                strokeDasharray={`${arc.length} ${CIRCUMFERENCE - arc.length}`}
-                strokeDashoffset={arc.offset}
-                transform={`rotate(-90 ${SIZE / 2} ${SIZE / 2})`}
-              />
-            ))}
+          {arcs.map((arc) => (
+            <circle
+              key={arc.key}
+              className="wb-ring-fill"
+              data-kind={arc.key}
+              cx={SIZE / 2}
+              cy={SIZE / 2}
+              r={RADIUS}
+              fill="none"
+              strokeWidth={STROKE}
+              strokeDasharray={`${arc.length} ${CIRCUMFERENCE - arc.length}`}
+              strokeDashoffset={arc.offset}
+              transform={`rotate(-90 ${SIZE / 2} ${SIZE / 2})`}
+            />
+          ))}
         </svg>
       </button>
 
@@ -163,29 +159,30 @@ export default function ContextRing({ context }: ContextRingProps) {
               ref={panelRef}
               className="wb-ring-pop"
               style={{ right: anchor.right, bottom: anchor.bottom }}
+              id={tooltipId}
               role="tooltip"
               onMouseEnter={() => cancel(closeTimer)}
               onMouseLeave={scheduleClose}
             >
               <div className="wb-ring-pop-head">
                 <span data-tone={current}>
-                  {t('workbench.contextUsed', { percent: percent.toFixed(1) })}
+                  {t(context.estimated ? 'workbench.contextEstimated' : 'workbench.contextUsed', {
+                    percent: percent.toFixed(1),
+                  })}
                 </span>
                 <span className="wb-ring-pop-count">
-                  {compact(context.used)} / {compact(context.window)}
+                  {context.used.toLocaleString(locale)} / {context.window.toLocaleString(locale)}
                 </span>
               </div>
               {/* Stacked, one colour per part: the ring says how full, this says with what. */}
               <div className="wb-ring-pop-bar">
-                {parts
-                  .filter((part) => part.value > 0)
-                  .map((part) => (
-                    <span
-                      key={part.key}
-                      data-kind={part.key}
-                      style={{ width: `${share(part.value)}%` }}
-                    />
-                  ))}
+                {parts.map((part) => (
+                  <span
+                    key={part.key}
+                    data-kind={part.key}
+                    style={{ width: `${share(part.value) * 100}%` }}
+                  />
+                ))}
               </div>
               <dl className="wb-ring-pop-rows">
                 {parts.map((part) => (
@@ -194,10 +191,19 @@ export default function ContextRing({ context }: ContextRingProps) {
                       <span className="wb-ring-pop-swatch" data-kind={part.key} aria-hidden="true" />
                       {part.label}
                     </dt>
-                    <dd>{share(part.value).toFixed(1)}%</dd>
+                    <dd>
+                      {part.value.toLocaleString(locale)}{' '}
+                      <span>{((part.value / context.window) * 100).toFixed(1)}%</span>
+                    </dd>
                   </div>
                 ))}
               </dl>
+              {context.lastPrompt ? (
+                <div className="wb-ring-pop-last">
+                  <span>{t('workbench.contextLast')}</span>
+                  <span>{context.lastPrompt.toLocaleString(locale)} tokens</span>
+                </div>
+              ) : null}
             </div>,
             document.body,
           )

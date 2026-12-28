@@ -25,8 +25,8 @@ type Provider interface {
 }
 ```
 
-The registry is built from the harness's own two always-offered tools, the builtin context
-provider, and whatever domain providers the composition root registers. Nothing above that
+The registry combines harness tools, the builtin context provider and the registered
+domain providers. Nothing above that
 interface knows memory from notes from data — not the registry, not `agent`, not the prompt
 builder.
 
@@ -109,84 +109,30 @@ information, not a failed run.
 
 ## Deferred catalogue
 
-Disclosure is two things, and only one of them is a schema.
+The prompt lists the available tool names and descriptions in a stable order.
+Only the schemas in a request's `tools` array are callable on that step.
 
-The **prompt** lists every tool with one sentence — a model cannot ask for what it does not
-know exists. The **request** carries the full schema only for the tools that are *resident*:
-the ones offered from the first step, and the ones this conversation has read the arguments of
-recently. Reading one is `tool_schema`.
+- `tool_schema` is always available. `ask_user` is available when the conversation
+  permits user interaction. Channel tools can be provided for a single turn.
+- For a deferred tool, `tool_schema` loads its argument contract for the next
+  model request. A large `dataset_ask` preview also loads `context_read_message`.
+- A tool remains available for eight user turns after its last disclosure or use.
+  A generated summary does not advance this clock. The conversation records the
+  first and latest disclosure in `disclosed_tools`.
+- Schemas follow their first disclosure order. Loading another schema appends
+  it to the existing set, which helps providers reuse the request prefix.
+  A previous `tool_schema` result becomes a short acknowledgement when the same
+  name, description and parameters are already in the request.
 
-### Residency, not a flag
-
-Residency is a window, because both of the simple answers are wrong in opposite directions:
-
-| Policy | What it costs |
-| --- | --- |
-| always resident | every step of every conversation pays for schemas nobody is calling |
-| forget on use | the same schema is bought again on the next turn, forever |
-
-So a tool is resident for **eight turns after it was last read or called**, and every call
-refreshes that. A conversation that keeps using `note_put` keeps its schema; one that changed
-subject three turns ago stops carrying it. The clock is turns rather than seconds: what a
-resident tool costs is room in a request, and a request is one turn.
-
-The record is `conversations.disclosed_tools`, a map from a tool's name to two turns: the one it
-was first disclosed on and the one it was last touched. The window is measured from the second;
-entries that have fallen out of it are dropped when another is written, so the map does not grow
-with the conversation.
-
-This matters most for the catalogues that are still growing — the analysis tools will be
-numbered in the dozens, and a permanent resident set is the difference between a window spent on
-work and a window spent on menus. `ask_user` and `tool_schema` are the only two that are
-resident by definition.
-
-### What is offered from the first step
-
-`ask_user` and `tool_schema`, and nothing else: a run that cannot ask a question or read a schema
-is not a run. Every other tool is named by the prompt and made callable by reading its arguments
-once — after which it is resident for eight turns, so the reading is paid at the start of a
-conversation rather than at every use.
-
-## Where disclosure sits, and why the prompt does not carry it
-
-A provider caches the prefix of a request: everything up to the first changed byte is reused, and
-everything after it is computed and paid for again. The request is serialised `system → tools →
-messages`, so **anything that moves anywhere in `system` or `tools` invalidates the whole
-transcript behind it**, and where inside that prefix the change sits only decides how many static
-bytes are lost with it.
-
-That leaves exactly one useful answer for the prompt: it must not change. So it is assembled from
-what the person configured, the full catalogue (one line per tool, fixed order), one section per
-domain, and the harness's closing section — and **no statement about what is callable**, because
-that statement would be rewritten on every disclosure, and the rewrite would cost the transcript.
-
-The `tools` array is what says it instead. A model is handed its callable functions; a tool that is
-in the array is callable and a tool that is not has to be read first. Repeating that in prose is a
-second place for the same fact, and the one that drags the cache down with it.
-
-Two things follow, and a third is a price:
-
-- The catalogue is not split into "callable" and "not callable yet" lists, and nothing else in the
-  prompt depends on disclosure. The same conversation sends the same bytes on every step — the
-  prompt is a constant, which is a property a test can hold on to.
-- The array is ordered by **first disclosure, oldest first**, not alphabetically: a tool somebody
-  just read is appended, so the schemas already there keep their positions. An alphabetical array
-  would insert it in the middle and rewrite everything after it.
-- A disclosure still costs one re-prefill, because the schema has to be in `tools` before the model
-  can make the call. That cannot be avoided while schemas are deferred; what can be avoided is
-  paying for it twice, and paying for it in the middle of the prompt.
-
-Since the prompt cannot say which tools are callable, the refusal has to teach: a call to a tool
-whose arguments were never read comes back as an error naming the tool and saying to read it once
-with `tool_schema` and call again. The static wording of `## Tools` says the same thing in advance,
-so the refusal is a reminder rather than a surprise.
+An attempt to call a deferred tool before its schema is available returns
+instructions to load it and try again.
 
 ## Dispatch
 
 ```
 call → look up by name → validate arguments against schema
      → permission check (the tool's own) → run with deadline
-     → result, truncated to a budget the model can afford to read
+     → persist result → prepare the next model request
 ```
 
 - An unknown or disabled tool is a result: `{"error": "unknown tool"}`.
@@ -194,20 +140,51 @@ call → look up by name → validate arguments against schema
   sentence says what is wrong, the paths say where, and a model repairing a tree — or a page
   repairing its own query — needs both to act on it.
 - A timeout is a result with a distinguishable reason, not a thrown exception.
-- Results are truncated by size before they reach the model; the full result is still
-  recorded.
+- The executor [budgets the model input](context.md#what-happens-before-a-model-call) after recording the tool response.
 - Every call is recorded whether or not its content is readable by the caller.
 
 ## What a call leaves in the transcript
 
-A call is two rows, not one: the assistant turn that asked (empty text, the call beside it)
-and the `tool` message that answers, joined by the call's id.
+The `tool_call` message identifies the call. The `tool_calls` row holds its name
+and arguments. When the tool finishes, a `tool_result` message stores the
+response in `messages.content`. The call's `resultMessageId` links to this row.
+A [model request](context.md) keeps the call and response together, including
+across context compaction.
 
-Both halves have to come back to the endpoint on the next step, and this is where a
-transcript starts being refused rather than merely long: an assistant turn with no text and
-no calls, a result whose call is not in the transcript, a call whose arguments are not JSON.
-`docs/context.md` has the table. The mock upstream enforces the same rules, because a stand-in
-that accepts anything hides exactly these bugs until a real vendor finds them.
+## Reading query details from a message
+
+A native `dataset_ask` response already belongs to the conversation. For large
+responses the model sees a preview with `messageId`, column names, sample rows
+and counts. The full response remains available to the user. To read a
+particular value, the model uses `context_read_message` with the original
+result message ID. It can also recover that ID from a conversation summary.
+
+For example, to read `amount` in row 4,377 the model sends these arguments.
+
+```json
+{"messageId":"0e82f9e9-ea3a-446d-95cb-da2c1497c2a9","offset":4376,"limit":1,"columns":["amount"]}
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `messageId` | The result message's `messages.id`, equal to the call's `resultMessageId`. Each returned page references this same message. |
+| `offset` | First row to read, counting from zero. Use `nextOffset` to continue. |
+| `limit` | From 1 to 100 rows, default 20. The row data also has an 8 KiB budget. |
+| `columns` | Optional unique output names in the requested order. Narrow this list if a row exceeds the budget. A single cell cannot span pages. |
+
+`readyTool` on a partial page indicates that the reader is callable immediately.
+After the schema expires, `tool_schema` can load it again. A read requires a
+successful query in the current actor's conversation and a matching authorization
+binding. The server checks current workspace membership, agent restrictions,
+permissions, dataset and source versions, definitions and shard binding.
+It reads the original message without running SQL against the source. Query
+IDs, tool call IDs, object IDs and messages from another conversation cannot
+authorize a read. Checkpoints without a binding keep their transcript only.
+
+`omittedRows` counts rows in the message outside the current page. `truncated`
+means the query itself stopped early. Use an aggregate query for totals across
+the full population. External MCP clients receive their usual query response
+and have no access to the native message reader.
 
 ## How a call reads
 
@@ -266,15 +243,13 @@ revoke individual client authorizations from the Workbench account menu.
 
 The protocol exists end to end: schemas derived from each tool's Go input struct rather than
 hand-written, `tool_calls` reassembled from stream fragments, dispatch, a recorded row per call,
-and the result re-entering the transcript as a `tool` message. A turn runs up to a thousand steps —
+and the result re-entering the transcript as a `tool_result` message. A turn runs up to a thousand steps —
 model calls, not tool calls; one step can carry every call a model asked for at once. The number is
 a guard against a model that loops and sits far above what a question needs, because a limit a real
 question can reach is a limit that turns work away. A turn that spends it says so (`tool_budget`)
 rather than ending with its tool calls and no answer.
 
-`builtin` and `domain` are the two sources that exist. The harness brings `ask_user` and
-`tool_schema` always; the builtin context provider adds one optional tool, and five domains bring
-the rest:
+The following providers supply tools for native conversations.
 
 | Provider | Tools |
 | --- | --- |
@@ -284,7 +259,7 @@ the rest:
 | `datasets` | `dataset_list`, `dataset_describe`, `dataset_ask` |
 | `documents` | `document_list`, `document_read`, `document_write`, `document_edit`, `document_insert` |
 | `dashboards` | `dashboard_list`, `dashboard_read`, `dashboard_create`, `dashboard_update` |
-| `context` (builtin) | `context` |
+| `context` (builtin) | `context` for the clock, `context_read_message` when `dataset_ask` is enabled in a native conversation |
 
 Pages are the domain where a run changes something a person keeps rather than answers a question.
 It is five verbs and no delete: what an editor does is look, read, write, correct and add, and a run
@@ -304,11 +279,9 @@ draft from the dashboard. See `docs/dashboards.md`.
 A name claimed twice is refused where it is claimed: the registry panics at registration rather
 than letting the later provider win, because a collision means two providers wrote the same verb.
 
-The deferred catalogue therefore has members and is used the way it was designed: `context`,
-`memory_*`, `note_*`, `datasource_*`, `dataset_*`, `document_*` and `dashboard_*` are named by the prompt, made
-callable by one `tool_schema` read, and stay resident for eight turns — a conversation doing data work keeps the
-data schemas and drops the note ones. Only the harness's two are offered with arguments from the
-first step.
+The [deferred catalogue](#deferred-catalogue) keeps recently used schemas available
+across turns. The message reader is scoped to the native conversation and follows
+the agent's query capability automatically.
 
 An agent may narrow the catalogue. `ToolRegistry.For(names, asks)` returns the registry a run
 actually holds: only the names the agent allows, and `ask_user` only when the run may ask. The
@@ -322,14 +295,9 @@ A tool's schema coming from its argument type is the property worth keeping: the
 refuses unknown fields, so what the model is told and what the tool accepts are the same
 struct.
 
-A call survives a second step because both halves of it are stored and both are sent back:
-the call rows are read per reply row, and a thinking model's own working-out is stored
-beside its text so it can be handed back. DeepSeek in thinking mode refuses to continue
-without that, and refuses a transcript that omits the field even when the model thought
-nothing — see `docs/context.md`.
-
-Missing: the `openapi` source, result truncation at the dispatch boundary (data results cap their
-own rows, which is a different thing and lives in `docs/query.md`).
+[Context assembly](context.md) retains the active turn's reasoning and signatures
+when the provider needs them to continue a tool exchange. [Dataset queries](query.md)
+enforce their own row limits independently of model input budgets.
 
 ## Open
 

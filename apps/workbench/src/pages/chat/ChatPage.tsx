@@ -779,7 +779,9 @@ function ConversationPage({ scope, activeId, store, state }: {
                   : emptyTurn ? t('workbench.working') : t('workbench.streamGenerating')}</span>
               </div> : null}
               {!sending && turn && ['failed', 'cancelled', 'interrupted'].includes(turn.status) ? <p className="wb-turn-state aui-turn-status" data-state={turn.status} role="status">
-                {turn.status === 'cancelled' ? t('workbench.executionCancelled') : turn.status === 'interrupted' ? t('workbench.executionInterrupted') : turn.errorMessage || t('workbench.executionFailed')}
+                {turn.status === 'cancelled' ? t('workbench.executionCancelled') : turn.status === 'interrupted' ? t('workbench.executionInterrupted')
+                  : turn.errorCode === 'context_window_exceeded' ? t('workbench.contextExceeded')
+                    : turn.errorMessage || t('workbench.executionFailed')}
               </p> : null}
             </>}
           </div>

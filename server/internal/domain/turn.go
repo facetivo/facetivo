@@ -54,12 +54,19 @@ type TurnSource struct {
 }
 
 type ContextUsage struct {
-	Window       int  `json:"window"`
-	Used         int  `json:"used"`
-	System       int  `json:"system"`
-	Tools        int  `json:"tools"`
-	Conversation int  `json:"conversation"`
-	Measured     bool `json:"measured"`
+	Window       int `json:"window"`
+	Used         int `json:"used"`
+	System       int `json:"system"`
+	Tools        int `json:"tools"`
+	Conversation int `json:"conversation"`
+	ToolCalls    int `json:"toolCalls"`
+	ToolResults  int `json:"toolResults"`
+	Reasoning    int `json:"reasoning"`
+	Attachments  int `json:"attachments"`
+	// Used is the projected prompt. LastPrompt is the provider's measured input.
+	Estimated  bool `json:"estimated"`
+	LastPrompt int  `json:"lastPrompt,omitempty"`
+	Measured   bool `json:"measured"`
 }
 
 type ConversationEvent struct {

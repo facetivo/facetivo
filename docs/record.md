@@ -88,8 +88,8 @@ account use".
 ## Today
 
 The transcript exists, ordered by `seq`, with `partial` and `cancelled` turns recorded, and
-tool results as `tool` messages. Tool calls have their own table: what was asked, what came
-back, how it ended.
+tool results as `tool_result` messages. Tool calls have their own table with the
+arguments, status and a reference to the terminal result message.
 
 Usage is recorded per message rather than in a ledger of its own: `prompt_tokens`,
 `completion_tokens`, `cached_tokens` and `cache_write_tokens` come back with the reply and are
@@ -98,6 +98,12 @@ this reply cost" and "which provider and model wrote it" for a conversation that
 either halfway, which is what a reader asks. It is not enough for "what did this account use
 this month" — there is no per-call ledger yet, and a deleted conversation takes its usage with
 it.
+
+On new steps, `prompt_estimate` stores a local estimate before calibration.
+The next [context calculation](context.md) can compare that estimate with
+`prompt_tokens` when the model and `prompt_provider_id` match. An accepted
+summary carries its own usage. A discarded summary leaves no message, so the
+[benchmark](context-benchmark.md) includes its cost from the provider stream.
 
 `cache_write_tokens` is zero for vendors that only report reads (the OpenAI-compatible ones,
 including DeepSeek). The popover hides that row when it is zero rather than printing a row of

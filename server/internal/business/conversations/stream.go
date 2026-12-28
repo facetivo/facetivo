@@ -15,18 +15,20 @@ import (
 
 // streamStep persists and compacts model output using the execution context.
 func (s *Service) streamStep(ctx context.Context, client provider.Client, actor *domain.User,
-	conversation *domain.Conversation, system string, history []domain.Message,
+	conversation *domain.Conversation, system string,
 	options provider.ChatOptions, publish func(string)) (*domain.Message, provider.StreamResult, error) {
-	calls, err := s.repo.ToolCallsByMessage(ctx, conversation.ID)
+	req, err := s.prepareContext(ctx, actor, conversation, system, options.Tools)
 	if err != nil {
 		return nil, provider.StreamResult{}, err
 	}
-	evidence, err := s.stepBriefContext(ctx, actor, conversation, history)
-	if err != nil {
+	if err = s.fitContext(ctx, client, req, &options); err != nil {
 		return nil, provider.StreamResult{}, err
 	}
-	messages := requestMessages(system, history, calls, s.partsFor(ctx, actor, history), evidence)
-
+	if conversation.ContextWindow > 0 && !conversation.ChannelPrivate {
+		if err = s.repo.EmitContext(ctx, conversation.ID, &req.usage); err != nil {
+			return nil, provider.StreamResult{}, err
+		}
+	}
 	var chunkErr error
 	// Each write has its own timeout to preserve received content after cancellation.
 	writeCtx := func() (context.Context, context.CancelFunc) {
@@ -59,7 +61,7 @@ func (s *Service) streamStep(ctx context.Context, client provider.Client, actor 
 	}()
 
 	rows := newSegments(s.repo, conversation.ID, writeCtx)
-	result, streamErr := client.Stream(streamCtx, conversation.ModelID, messages, options,
+	result, streamErr := client.Stream(streamCtx, conversation.ModelID, req.messages, options,
 		func(delta provider.Delta) error {
 			// The working-out follows the answer's rule exactly: buffered, written down, and only
 			// then sent. A reader who watched it arrive must not be the only one who has it —
@@ -144,10 +146,12 @@ func (s *Service) streamStep(ctx context.Context, client provider.Client, actor 
 			return nil, result, err
 		}
 		compacted, err := s.repo.CompactMessage(compactCtx, rows.current.ID, store.Compact{
-			Content:   text,
-			Usage:     result.Usage,
-			ErrorCode: errorCode,
-			Status:    status,
+			Content:        text,
+			Usage:          result.Usage,
+			PromptEstimate: req.raw,
+			ProviderID:     conversation.Provider,
+			ErrorCode:      errorCode,
+			Status:         status,
 		}, rows.current.Version)
 		if errors.Is(err, platformdb.ErrConflict) {
 			compacted, err = s.repo.GetMessage(compactCtx, rows.current.ID)
@@ -162,8 +166,19 @@ func (s *Service) streamStep(ctx context.Context, client provider.Client, actor 
 	if err := s.repo.TouchConversation(compactCtx, conversation.ID); err != nil {
 		return rows.lastAssistant, result, err
 	}
-	if err := s.emitContext(compactCtx, conversation.ID); err != nil {
-		return rows.lastAssistant, result, err
+	// The next iteration publishes the complete tool batch once, after projection.
+	if len(result.ToolCalls) == 0 && !conversation.ChannelPrivate {
+		turn, err := s.repo.LatestTurn(compactCtx, conversation.ID)
+		if err != nil {
+			return rows.lastAssistant, result, err
+		}
+		usage, err := s.contextFor(compactCtx, actor, conversation, turn)
+		if err != nil {
+			return rows.lastAssistant, result, err
+		}
+		if err := s.repo.EmitContext(compactCtx, conversation.ID, usage); err != nil {
+			return rows.lastAssistant, result, err
+		}
 	}
 	if stopped {
 		return rows.lastAssistant, result, ErrCancelled

@@ -86,10 +86,13 @@ docker run -p 8080:8080 -e API_UPSTREAM=http://facetivo-api:8080 ghcr.io/facetiv
 
 ## Where to read next
 
-`docs/` holds one file per part of the runtime — `run.md`, `context.md`, `tools.md`, `ask.md`,
-`memory.md`, `record.md`, `query.md`, `identity.md`, `datasets.md`, [Workbench integrations](docs/integrations.md), and the wire contract in
-`chat-stream.md`. Each says what its part owns, what it refuses to do, and what was traded away to
-get there.
+Follow a [conversation turn](docs/run.md) through [context budgeting](docs/context.md),
+[tool dispatch and message reads](docs/tools.md) and the [stream protocol](docs/chat-stream.md).
+The [Qwen4 benchmark](docs/context-benchmark.md) measures input usage, window limits
+and answer accuracy on large queries and follow-up questions.
+
+The other runtime guides cover `ask.md`, `memory.md`, `record.md`, `query.md`,
+`identity.md`, `datasets.md` and [Workbench integrations](docs/integrations.md).
 
 What is decided about the platform rather than about a run — identity, how authorization is
 expressed, what is locked, what is sealed — is written above the code that enforces it:

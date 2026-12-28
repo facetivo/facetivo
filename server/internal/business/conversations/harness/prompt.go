@@ -20,11 +20,7 @@ import (
 const ToolsPrompt = `## Tools
 
 %s
-Arguments are disclosed, not assumed: this prompt describes what a tool is for, not what it
-takes. The tools whose arguments this request carries are the ones you can call. A tool that is
-not among them has to be read first — ` + "`tool_schema`" + ` with its name, once — and it is callable for
-several turns after that. Guessing an argument is worse than reading it, and a call to a tool
-you have not read is refused with what to do about it.`
+Only call tools with argument schemas in the current request. For any other listed tool, first call tool_schema with its name. Load independent schemas together. A loaded schema stays available for several turns. Never guess arguments.`
 
 const ObjectLinksPrompt = `## Object links
 

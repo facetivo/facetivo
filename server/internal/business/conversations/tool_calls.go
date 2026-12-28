@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/facetivo/facetivo/server/internal/business/conversations/harness"
+	"github.com/facetivo/facetivo/server/internal/business/conversations/store"
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
@@ -72,23 +74,31 @@ func (s *Service) runTool(ctx context.Context, rt ToolRuntime, conversationID st
 	// map moves with the row, because both are read back in the same step — the prompt's callable
 	// line from one and the request's tools from the other — and two states that disagree produce
 	// a prompt and a request that disagree.
-	seat := rt.Disclosed[call.Name]
-	if seat.First == 0 {
-		seat.First = rt.Turn
-	}
-	seat.Last = rt.Turn
-	rt.Disclosed[call.Name] = seat
-	if rt.Touch != nil {
-		if err := rt.Touch(ctx, call.Name); err != nil {
-			slog.Warn("tool residency not refreshed", "tool", call.Name, "error", err)
-		}
-	}
+	rt.touchTool(ctx, call.Name)
 
 	return s.invokeRecordedTool(ctx, rt, recorded, tool)
 }
 
+func (rt ToolRuntime) touchTool(ctx context.Context, name string) {
+	seat := rt.Disclosed[name]
+	if seat.First == 0 {
+		seat.First = rt.Turn
+	}
+	seat.Last = rt.Turn
+	rt.Disclosed[name] = seat
+	if rt.Touch != nil {
+		if err := rt.Touch(ctx, name); err != nil {
+			slog.Warn("tool residency not refreshed", "tool", name, "error", err)
+		}
+	}
+}
+
 func (s *Service) invokeRecordedTool(ctx context.Context, rt ToolRuntime, call *domain.ToolCall, tool tooling.Tool) error {
 	rt.ToolCallID = call.ID
+	var view store.ResultContext
+	if call.Name == "dataset_ask" {
+		rt.BindResult = func(binding string) { view.Binding = binding }
+	}
 	value, err := tool.Invoke(tooling.WithRuntime(ctx, rt.Runtime), json.RawMessage(call.Arguments))
 	if err != nil {
 		// The model asked for something the tool does not do; it gets to read that and retry.
@@ -117,7 +127,24 @@ func (s *Service) invokeRecordedTool(ctx context.Context, rt ToolRuntime, call *
 		return err
 	}
 	payload = s.putIfAsked(ctx, rt, call.Name, call.ID, call.Arguments, payload)
-	return s.finishTool(ctx, call.ConversationID, call.ID, string(payload), domain.ToolOK, "")
+	if view.Binding != "" {
+		view.Preview = datasetPreview(payload, view.MessageID(), rt.modelID, rt.contextWindow)
+	} else if call.Name == "prometheus_query" {
+		// Reuse an exact encoding on subsequent steps instead of reading
+		// the full time series from PostgreSQL each time.
+		if encoded := compactSeries(string(payload)); len(encoded) < len(payload) {
+			view.Preview = encoded
+		}
+	}
+	if err := s.repo.FinishToolResult(ctx, call.ID, string(payload), domain.ToolOK, "", view); err != nil {
+		return err
+	}
+	if view.Binding != "" && view.Preview != "" && rt.Tools != nil && rt.Disclosed != nil {
+		if _, ok := rt.Tools.Get(harness.ContextReadMessage); ok {
+			rt.touchTool(ctx, harness.ContextReadMessage)
+		}
+	}
+	return nil
 }
 
 // putIfAsked puts an answer away when the call said to, and puts the id where the model will read
@@ -139,7 +166,7 @@ func (s *Service) putIfAsked(ctx context.Context, rt ToolRuntime, name, callID, 
 	// A body that is not an object has nowhere to put an id, and an answer that cannot name what it
 	// was stored as is worse than one that was not. `null` reads as a nil map rather than a refusal,
 	// which is why this asks for a map and not only for a successful read.
-	var envelope map[string]any
+	var envelope map[string]json.RawMessage
 	if err := json.Unmarshal(payload, &envelope); err != nil || envelope == nil {
 		return payload
 	}
@@ -156,7 +183,7 @@ func (s *Service) putIfAsked(ctx context.Context, rt ToolRuntime, name, callID, 
 		slog.Warn("storing a tool result failed", "tool", name, "error", err)
 		return payload
 	}
-	envelope["objectId"] = id
+	envelope["objectId"], _ = json.Marshal(id)
 	written, err := json.Marshal(envelope)
 	if err != nil {
 		return payload

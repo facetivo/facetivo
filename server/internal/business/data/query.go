@@ -110,6 +110,9 @@ func (s *DatasetService) runDatasetQuery(ctx context.Context, actor *domain.User
 	if err != nil {
 		return nil, err
 	}
+	if rt, ok := tooling.RuntimeFrom(ctx); ok && rt.BindResult != nil {
+		rt.BindResult(asked.answerKey())
+	}
 	read := func() (*domain.QueryResult, error) {
 		answer, err := s.queryChecked(ctx, actor, asked)
 		if err != nil {

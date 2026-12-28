@@ -72,9 +72,24 @@ func NewContextTool() tooling.Tool {
 		tooling.Appearance{Icon: "clock"})
 }
 
-// ContextTools is the builtin source for runtime facts. It is registered like a domain provider,
-// not with HarnessTools: its one tool is a capability an author chooses, while ask_user and
-// tool_schema are not choices at all.
+const ContextReadMessage = "context_read_message"
+
+type ReadMessageInput struct {
+	MessageID string   `json:"messageId" desc:"Copy messageId from the original query result preview or conversation summary."`
+	Offset    int      `json:"offset" desc:"Zero-based row offset in the original message. Row 1 is offset 0."`
+	Limit     int      `json:"limit,omitempty" desc:"1 to 100 rows, default 20."`
+	Columns   []string `json:"columns,omitempty" desc:"Optional exact output names to read, in order."`
+}
+
+// The conversation supplies an authorized reader. Keep this tool out of
+// the global catalogue and MCP, which have no native result-message context.
+func NewContextReadMessageTool(read func(context.Context, ReadMessageInput) (any, error)) tooling.Tool {
+	return tooling.Define(ContextReadMessage,
+		"Read omitted rows from a dataset_ask result message in this conversation. Use its messageId and zero-based offset. This reads the original rows without running SQL.",
+		read, tooling.Appearance{Icon: "schema", Summary: []string{"offset", "limit"}})
+}
+
+// ContextTools offers the clock independently of the conversation's reader.
 func ContextTools() tooling.Provider {
 	return tooling.ProviderOf("context", contextInstructions, NewContextTool())
 }

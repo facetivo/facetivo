@@ -48,7 +48,7 @@ Snapshot reads the conversation, messages, tools, latest turn, pending, context,
 - `turn` is the latest Turn object, which may already be terminal; it is `null` only when no v2 turn exists, not v1's `idle/running/parked` string.
 - `pending` is `null` when there is no question; otherwise it is `{id, version, turnId, question, options?: [{label, description?}], multiple?}`. `version` is the interaction/tool version, not turn.version.
 - `tools` provides call identity, `name/arguments`, status, version, and timestamps; v2 `items` no longer duplicates `call.arguments`.
-- `context` is `{window, used, system, tools, conversation, measured}`. `used` comes from the actual `promptTokens` of the most recent assistant/reasoning message; the three components are estimates apportioned by character count, not exact tokenizer results. Without usage data, `measured=false`.
+- `context` carries `window`, `used`, `estimated`, `measured`, optional `lastPrompt` and seven additive parts named `system`, `tools`, `conversation`, `toolCalls`, `toolResults`, `reasoning` and `attachments`. With `estimated=true`, `used` projects the current request even before any provider measurement. `measured=true` means a matching previous input measurement exists in `lastPrompt`. For legacy events without `estimated`, `used` is the previous reported input. See [context accounting](context.md).
 - Message metadata preserves `provider, modelId, reasoningEffort, contextWindow, usage, feedback, version, createdAt`; `usage` is `{promptTokens, completionTokens, cachedTokens, cacheWriteTokens}`, with cache-read tokens being a subset of prompt tokens.
 - `ReasoningSignature` is used only by the server to continue model calls; snapshots, events, and public Message JSON never return the signature. Turn actor/locale/lease tokens are not public either; authentication or provider credentials are not protocol fields.
 
@@ -109,11 +109,13 @@ Implementation: `server/internal/business/conversations/transport/turns.go`, `se
 
 v2 has a single authoritative copy of call parameters in `tool_calls.name/arguments`; a `tool_call` message records the call position and `toolCallId` (equal to row.id), with empty content. A terminal tool result is stored in exactly one `tool_result` message, with a unique constraint preventing two results for the same call; for new turns, the tool `result` column holds only pending interaction payloads, not a duplicate of terminal text. Old history is read from legacy data.
 
-Terminal `tools[]` and `tool.upsert.tool` contain only `resultMessageId`, without duplicating the `result` body; the result body exists only in the `content` of the `tool_result` Message. The frontend associates results through that reference when projecting the display, rather than storing another copy in conversation state. The `result` of `awaiting_input` is an unsettled interaction payload and is still returned with the tool; the server can read complete tool results when constructing model requests.
+Terminal `tools[]` and `tool.upsert.tool` contain only `resultMessageId`, without duplicating the `result` body; the result body exists only in the `content` of the `tool_result` Message. The frontend associates results through that reference when projecting the display, rather than storing another copy in conversation state. The `result` of `awaiting_input` is an unsettled interaction payload and is still returned with the tool; a private model preview and binding can be stored alongside the authoritative body. These internal fields never appear in the public message or tool JSON.
 
 Events are a replayable UI mutation log, **not full event sourcing**: entity tables remain authoritative, old history is not backfilled into events, and changes such as feedback do not all emit events; replay cannot restore model checkpoints or automatically redo tools. Single-copy result storage does not imply exactly-once external side effects.
 
 Implementation: `server/internal/platform/db/migrations/20261031110000_conversation_turns.sql:21`, `server/internal/business/conversations/store/turns.go`, `server/internal/business/conversations/turns.go`, `server/internal/business/conversations/store/tools.go`.
+
+A turn that still cannot fit after [compaction](context.md#what-happens-before-a-model-call) ends in `failed` with `errorCode=context_window_exceeded`. The stored transcript remains available.
 
 ## 6. Control commands and idempotency
 

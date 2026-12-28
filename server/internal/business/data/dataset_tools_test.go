@@ -25,6 +25,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/domain"
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
+	"github.com/facetivo/facetivo/server/internal/platform/sqlparse"
 	"github.com/facetivo/facetivo/server/internal/platform/tooling"
 )
 
@@ -1014,5 +1015,27 @@ func TestFieldInspectorMetadataPreservesNestedFormatAndTranslations(t *testing.T
 	got = projected.Fields[0]
 	if got.NativeType != leaf.NativeType || string(got.Format) != string(leaf.Format) {
 		t.Fatalf("Workbench lost published metadata: %+v", got)
+	}
+}
+
+func TestPromptAggregateExamplesBind(t *testing.T) {
+	orders := map[string]*domain.Dataset{"orders": {Slug: "orders", Columns: []domain.DatasetColumn{
+		{Name: "order_id", DataType: "number", Dimension: true},
+		{Name: "is_paid", DataType: "boolean", Filterable: true},
+		{Name: "amount", DataType: "number", Aggregatable: true},
+	}}}
+	for _, prefix := range []string{"SELECT sum(amount)", "with paid as ("} {
+		start := strings.Index(datasetInstructions, prefix)
+		if start < 0 {
+			t.Fatalf("missing SQL example %q", prefix)
+		}
+		sql, _, _ := strings.Cut(datasetInstructions[start:], "\n")
+		q, err := sqlparse.Parse(strings.TrimSuffix(sql, "."))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sqlparse.ToQuestion(q, orders); err != nil {
+			t.Fatalf("example %q: %v", sql, err)
+		}
 	}
 }

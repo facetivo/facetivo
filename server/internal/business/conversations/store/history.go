@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -12,41 +13,71 @@ import (
 	"github.com/facetivo/facetivo/server/internal/domain"
 )
 
-// MessageHistory is the conversation as one request carries it: the newest summary, then
-// everything after the messages that summary stands in for.
-//
-// The summary is placed by hand rather than by its own seq, because a compaction can happen
-// between two steps of a turn and therefore be written after rows that belong *after* it. Its
-// position in a request is "first", and that is a fact about what it is, not about when the row
-// was created.
-func (r *Repo) MessageHistory(ctx context.Context, conversationID string) ([]domain.Message, error) {
-	items, err := r.Messages(ctx, conversationID)
+// RequestHistory omits replaced rows at the database. A turn cut in the
+// middle still needs the user's original question, attachments and turn ID.
+// Only the active tool arguments are read. conversation_tool_json would pull
+// the complete results a second time, including those behind the cut.
+type RequestHistory struct {
+	Messages    []domain.Message
+	Calls       map[string][]domain.ToolCall
+	Calibration Calibration
+}
+
+type Calibration struct {
+	ModelID, ProviderID string
+	Estimated, Tokens   int
+}
+
+func (r *Repo) RequestHistory(ctx context.Context, cid string) (RequestHistory, error) {
+	var out RequestHistory
+	rows, err := r.db.QueryContext(ctx, `WITH cut AS (
+   SELECT seq, replaces_through, turn_id FROM messages
+   WHERE conversation_id=$1 AND replaces_through>0 ORDER BY seq DESC LIMIT 1
+ ), calibration AS (
+   SELECT model_id,prompt_provider_id,prompt_estimate,prompt_tokens FROM messages
+   WHERE conversation_id=$1 AND role IN ('assistant','reasoning') AND prompt_tokens>0
+   ORDER BY seq DESC LIMIT 1
+ ), latest AS (
+   SELECT seq FROM messages WHERE conversation_id=$1 AND role='user' AND replaces_through=0
+   ORDER BY seq DESC LIMIT 1
+ )
+ SELECT m.id, m.role, m.seq, m.replaces_through, m.tool_call_id,
+        COALESCE(m.context_content,m.content), m.reasoning_signature, m.briefs,
+        COALESCE(m.turn_id::text,''), m.step_index,
+        COALESCE(t.name,''),COALESCE(t.arguments,''),COALESCE(a.model_id,''),
+        COALESCE(a.prompt_provider_id::text,''),COALESCE(a.prompt_estimate,0),COALESCE(a.prompt_tokens,0)
+ FROM messages m LEFT JOIN calibration a ON true
+ LEFT JOIN tool_calls t ON m.role='tool_call' AND t.id=m.id AND t.conversation_id=m.conversation_id
+ WHERE m.conversation_id=$1 AND m.status<>'streaming'
+ AND (m.seq=(SELECT seq FROM cut) OR (m.replaces_through=0 AND
+   (m.seq>COALESCE((SELECT replaces_through FROM cut),0) OR
+    (m.role='user' AND m.turn_id=(SELECT turn_id FROM cut)))))
+ AND (m.role<>'reasoning' OR m.seq>=(SELECT seq FROM latest))
+ ORDER BY (m.replaces_through>0) DESC, m.seq`, cid)
 	if err != nil {
-		return nil, err
+		return out, fmt.Errorf("read model history: %w", err)
 	}
-
-	newest := -1
-	for index, item := range items {
-		if item.ReplacesThrough > 0 {
-			newest = index
+	defer rows.Close()
+	out.Calls = make(map[string][]domain.ToolCall)
+	for rows.Next() {
+		var m domain.Message
+		var refs []byte
+		var call domain.ToolCall
+		cal := &out.Calibration
+		if err := rows.Scan(&m.ID, &m.Role, &m.Seq, &m.ReplacesThrough, &m.ToolCallID, &m.Content, &m.ReasoningSignature, &refs,
+			&m.TurnID, &m.StepIndex, &call.Name, &call.Arguments, &cal.ModelID, &cal.ProviderID, &cal.Estimated, &cal.Tokens); err != nil {
+			return out, err
 		}
-	}
-	if newest < 0 {
-		return items, nil
-	}
-
-	summary := items[newest]
-	kept := make([]domain.Message, 0, len(items))
-	kept = append(kept, summary)
-	for _, item := range items {
-		// An older summary is subsumed by the newest one; the rows it replaced are behind the
-		// newest cut, so they are skipped by the seq test below.
-		if item.ReplacesThrough > 0 || item.Seq <= int64(summary.ReplacesThrough) {
-			continue
+		if err := json.Unmarshal(refs, &m.Briefs); err != nil {
+			return out, err
 		}
-		kept = append(kept, item)
+		if call.Name != "" {
+			call.ID = m.ID
+			out.Calls[m.ID] = []domain.ToolCall{call}
+		}
+		out.Messages = append(out.Messages, m)
 	}
-	return kept, nil
+	return out, rows.Err()
 }
 
 // Summarise writes a summary where the messages it stands in for end. It is a person's
@@ -107,22 +138,24 @@ func (r *Repo) Summarise(ctx context.Context, conversationID string, through int
 	return &item, nil
 }
 
-// PromptCalibration reads the last measured request.
-func (r *Repo) PromptCalibration(ctx context.Context, conversationID string) (Calibration, error) {
-	var out Calibration
-	err := r.db.QueryRowContext(ctx, `
-		SELECT m.prompt_tokens,
-		       COALESCE((SELECT SUM(length(content)) FROM messages
-		                  WHERE conversation_id = m.conversation_id AND seq < m.seq), 0),
-		       m.seq
-		FROM messages m
-		WHERE m.conversation_id = $1 AND m.role = 'assistant' AND m.prompt_tokens > 0
-		ORDER BY m.seq DESC LIMIT 1`, conversationID).Scan(&out.Tokens, &out.Chars, &out.Seq)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return Calibration{}, nil
-	case err != nil:
-		return Calibration{}, fmt.Errorf("read prompt calibration: %w", err)
+// Rebuild the bounded list on each cut so that repeated summarization never
+// has to transcribe an opaque ID. Only model previews are read, never raw rows.
+func (r *Repo) RecentPreviews(ctx context.Context, cid string, through int64) ([]string, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT context_content FROM messages
+      WHERE conversation_id=$1 AND seq<=$2 AND role='tool_result'
+        AND result_binding IS NOT NULL AND context_content IS NOT NULL
+      ORDER BY seq DESC LIMIT 4`, cid, through)
+	if err != nil {
+		return nil, err
 	}
-	return out, nil
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var text string
+		if err := rows.Scan(&text); err != nil {
+			return nil, err
+		}
+		out = append(out, text)
+	}
+	return out, rows.Err()
 }

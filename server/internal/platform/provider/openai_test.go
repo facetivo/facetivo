@@ -136,3 +136,15 @@ func TestAPictureWithoutWordsIsStillATurn(t *testing.T) {
 		t.Fatalf("content = %#v, want one image part", encoded[0].Content)
 	}
 }
+
+func TestStreamReportsLimitedAnswerWithoutUsage(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"truncated\"},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n"))
+	}))
+	defer server.Close()
+	result, err := (OpenAI{BaseURL: server.URL}).Stream(t.Context(), "test", nil, ChatOptions{}, func(Delta) error { return nil })
+	if err != nil || !result.Limited || result.Text != "truncated" || result.Usage.CompletionTokens != 0 {
+		t.Fatalf("result=%+v err=%v", result, err)
+	}
+}

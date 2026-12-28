@@ -30,7 +30,7 @@ func (r *Repo) ResidentTools(ctx context.Context, conversationID string, window 
 	err := r.db.QueryRowContext(ctx, `
 		SELECT c.disclosed_tools,
 		       (SELECT COUNT(*) FROM messages
-		         WHERE conversation_id = c.id AND role = 'user')
+		         WHERE conversation_id = c.id AND role = 'user' AND replaces_through=0)
 		FROM conversations c WHERE c.id = $1`, conversationID).Scan(&raw, &latest)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, 0, platformdb.ErrNotFound
@@ -131,13 +131,4 @@ func decodeDisclosures(raw []byte) (map[string]domain.ToolDisclosure, error) {
 		seen[name] = pair
 	}
 	return seen, nil
-}
-
-// Calibration is the last request the endpoint measured: what it said the prompt cost, the
-// characters of conversation that produced it, and the message it was measured on — the last of
-// those is what makes an estimate of the next request possible without recounting everything.
-type Calibration struct {
-	Tokens int
-	Chars  int
-	Seq    int64
 }

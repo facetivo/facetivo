@@ -29,15 +29,14 @@ it, not when a call fails.
 
 ## Budgets
 
-Three, and they are not interchangeable:
+The executor limits a turn to 1,000 model steps. One step can request several
+tools. Exhausting this limit produces `tool_budget`.
 
-- **steps** — how many model calls a run may make (eight, today);
-- **context** — how much the model may be shown per call;
-- **deadline** — how long one tool may take.
-
-Running out of one is not running out of another, and none of them is a failure of the run
-in the way an upstream error is. Only the first exists yet; context has no budget check, and
-a tool has no deadline.
+Each request also has a [context budget](context.md#what-happens-before-a-model-call).
+The executor measures the projected input, reserves room for the answer, and
+reduces or summarizes history when necessary. The current question and each
+tool exchange stay intact. If the required input still exceeds the budget,
+the turn fails with `context_window_exceeded`. The transcript remains available.
 
 ## Cancellation
 
@@ -64,6 +63,6 @@ why the writes that finish a turn run on a context of their own.
 
 ## Open
 
-- Whether a run that stops at `call_budget` can be continued explicitly ("keep going") as
+- Whether a run that stops at `tool_budget` can be continued explicitly ("keep going") as
   a new run over the same context.
 - Whether the deadline is per tool, per run, or both.

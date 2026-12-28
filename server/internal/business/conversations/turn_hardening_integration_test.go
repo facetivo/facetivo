@@ -39,7 +39,7 @@ func TestTurnPostgresMixedDeltaAndContextProjection(t *testing.T) {
 		}
 		return provider.StreamResult{Reasoning: "reason", Text: "answer", Usage: domain.Usage{PromptTokens: 80, CompletionTokens: 10}}, nil
 	}}
-	if _, _, err := s.streamStep(writer, client, nil, c, "system", nil, provider.ChatOptions{}, nil); err != nil {
+	if _, _, err := s.streamStep(writer, client, nil, c, "system", provider.ChatOptions{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.runTool(writer, ToolRuntime{Runtime: tooling.Runtime{Actor: user, Disclosed: map[string]domain.ToolDisclosure{}, Schemas: s.tools.Schemas()}, Tools: s.tools}, c.ID, 0, domain.ToolCall{Name: "unknown", Arguments: `{"huge":"argument"}`}); err != nil {
@@ -75,7 +75,7 @@ func TestTurnPostgresMixedDeltaAndContextProjection(t *testing.T) {
 		}
 		if event.Type == "context.upsert" {
 			found = true
-			if event.Context == nil || !event.Context.Measured || event.Context.Used != 80 {
+			if event.Context == nil || !event.Context.Measured || event.Context.LastPrompt != 80 || !event.Context.Estimated || event.Context.Used <= 0 {
 				t.Fatalf("context event is missing usage: %s", e.Data)
 			}
 		}

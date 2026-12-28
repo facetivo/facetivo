@@ -445,6 +445,8 @@ type StreamResult struct {
 	ReasoningSignature string
 	ToolCalls          []domain.ToolCall
 	Usage              domain.Usage
+	// Limited marks an incomplete answer even if a provider omits usage.
+	Limited bool
 }
 
 // Delta is one piece of what a model produced, and which channel it came on. Text is what
@@ -531,6 +533,7 @@ func (c OpenAI) Stream(ctx context.Context, model string, messages []ChatMessage
 			calls   map[int]*domain.ToolCall
 			ordered []int
 			usage   domain.Usage
+			limited bool
 		}
 	)
 	scanning.calls = map[int]*domain.ToolCall{}
@@ -564,6 +567,7 @@ func (c OpenAI) Stream(ctx context.Context, model string, messages []ChatMessage
 			Reasoning: scanning.reasoning.String(),
 			ToolCalls: collect(),
 			Usage:     scanning.usage,
+			Limited:   scanning.limited,
 		}, err
 	}
 
@@ -579,7 +583,8 @@ func (c OpenAI) Stream(ctx context.Context, model string, messages []ChatMessage
 		}
 		var chunk struct {
 			Choices []struct {
-				Delta struct {
+				FinishReason string `json:"finish_reason"`
+				Delta        struct {
 					Content   string `json:"content"`
 					Reasoning string `json:"reasoning_content"`
 					// Some endpoints spell the same channel without the suffix.
@@ -634,6 +639,10 @@ func (c OpenAI) Stream(ctx context.Context, model string, messages []ChatMessage
 		}
 		if len(chunk.Choices) == 0 {
 			continue
+		}
+		switch chunk.Choices[0].FinishReason {
+		case "length", "content_filter", "max_tokens":
+			scanning.limited = true
 		}
 		delta := chunk.Choices[0].Delta
 

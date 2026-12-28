@@ -4,98 +4,105 @@ import (
 	"context"
 
 	"github.com/facetivo/facetivo/server/internal/business/conversations/harness"
-
+	"github.com/facetivo/facetivo/server/internal/business/conversations/store"
 	"github.com/facetivo/facetivo/server/internal/domain"
+	"github.com/facetivo/facetivo/server/internal/platform/provider"
+	"github.com/facetivo/facetivo/server/internal/platform/tooling"
 )
 
-// ContextUsage is how full the conversation's window is, and what fills it.
-//
-// The total is measured: an endpoint reports what the last request actually cost, and that is
-// the only number here that is not an estimate. The split is apportioned across the parts by
-// their share of the characters — there is no tokenizer in this process, and inventing one
-// would make three numbers look as exact as the one they came from.
 type ContextUsage = domain.ContextUsage
 
-// ContextUsage reads the state of one conversation's window. It rebuilds the same three parts
-// the next request would carry, so the ring answers "how full is this thread" rather than
-// "what did the last call cost".
-func (s *Service) ContextUsage(ctx context.Context, actor *domain.User,
-	id string) (*ContextUsage, error) {
+// A snapshot uses the same projection and accounting as the executor. The
+// executor uses its actual per-step tool list (including channel overrides).
+func (s *Service) ContextUsage(ctx context.Context, actor *domain.User, id string) (*ContextUsage, error) {
 	conversation, err := s.Get(ctx, actor, id)
 	if err != nil {
 		return nil, err
 	}
-	items, err := s.repo.MessageHistory(ctx, id)
+	turn, err := s.repo.LatestTurn(ctx, id)
 	if err != nil {
 		return nil, err
 	}
+	return s.contextFor(ctx, actor, conversation, turn)
+}
 
-	usage := &ContextUsage{Window: conversation.ContextWindow}
-	for index := len(items) - 1; index >= 0; index-- {
-		if items[index].Role != domain.RoleAssistant && items[index].Role != domain.RoleReasoning {
-			continue
-		}
-		if items[index].Usage.PromptTokens > 0 {
-			usage.Used = items[index].Usage.PromptTokens
-			usage.Measured = true
-			break
-		}
-	}
-	if !usage.Measured {
-		return usage, nil
-	}
-
-	// The same two parts the request carries, built the same way a run builds them. The prompt is
-	// a constant; the tools are not, and a resident schema is a real share of the window — a ring
-	// drawn without it under-reports. The registry is the run's own: an agent that narrowed its
-	// tools does not pay for the ones it left out, and the ring must say so.
+func (s *Service) contextFor(ctx context.Context, actor *domain.User, c *domain.Conversation, turn *domain.Turn) (*ContextUsage, error) {
 	var source *domain.TurnSource
-	if len(conversation.ExternalTools) > 0 {
-		latest, err := s.repo.LatestTurn(ctx, id)
-		if err != nil {
-			return usage, err
-		}
-		if latest != nil {
-			source = latest.Source
-		}
+	var extra string
+	if turn != nil {
+		source = turn.Source
+		extra = turn.Instructions
 	}
-	tools, err := s.turnRegistry(ctx, actor, conversation, source, nil)
-	if err != nil {
-		return usage, err
-	}
-	resident, _, err := s.repo.ResidentTools(ctx, id, toolResidencyTurns)
-	if err != nil {
-		return usage, err
-	}
-	systemChars := len([]rune(harness.Prompt(s.withInstalled(ctx, actor, conversation), tools.Catalogue(),
-		tools.Instructions(), conversation.Asks && source == nil)))
-	toolsChars := 0
-	for _, spec := range tools.Specs(resident) {
-		toolsChars += len([]rune(spec.Name)) + len([]rune(spec.Description)) +
-			len([]rune(string(spec.Parameters)))
-	}
-	calls, err := s.repo.ToolCallsByMessage(ctx, id)
+	tools, err := s.turnRegistry(ctx, actor, c, source, nil)
 	if err != nil {
 		return nil, err
 	}
-	evidence, err := s.stepBriefContext(ctx, actor, conversation, items)
+	resident, _, err := s.repo.ResidentTools(ctx, c.ID, toolResidencyTurns)
 	if err != nil {
 		return nil, err
 	}
-	conversationChars := 0
-	for _, item := range requestMessages("", items, calls, nil, evidence)[1:] {
-		conversationChars += len([]rune(item.Content)) + len([]rune(item.Reasoning))
-		for _, call := range item.ToolCalls {
-			conversationChars += len([]rune(call.Name)) + len([]rune(call.Arguments))
+	specs := tools.Specs(resident)
+	catalogue := tools.Catalogue()
+	if turn != nil {
+		for _, t := range turn.ChannelTools {
+			specs = append(specs, t)
+			catalogue = append(catalogue, tooling.Catalogue{Name: t.Name, Description: t.Description})
 		}
 	}
+	instructions := tools.Instructions()
+	if withoutCharts(c, source) {
+		instructions = tools.InstructionsWithoutReplyCharts()
+	}
+	system := harness.Prompt(joinSections([]string{s.withInstalled(ctx, actor, c), extra}), catalogue, instructions, c.Asks && source == nil)
+	req, err := s.prepareContext(ctx, actor, c, system, specs)
+	if err != nil {
+		return nil, err
+	}
+	return &req.usage, nil
+}
 
-	total := systemChars + toolsChars + conversationChars
-	if total == 0 {
-		return usage, nil
+// A step is assembled once. Its history is already scoped to the newest
+// summary. Replanning a cut operates on these same inputs and never rebuilds
+// tool registrations, reads images twice, or rewrites transcript messages.
+type stepContext struct {
+	conversation *domain.Conversation
+	system       string
+	tools        []domain.ToolSpec
+	history      store.RequestHistory
+	parts        map[string][]provider.Part
+	evidence     string
+	counter      *tokenCounter
+	messages     []provider.ChatMessage
+	raw          int
+	usage        domain.ContextUsage
+}
+
+func (s *Service) prepareContext(ctx context.Context, actor *domain.User, c *domain.Conversation, system string, specs []domain.ToolSpec) (*stepContext, error) {
+	history, err := s.repo.RequestHistory(ctx, c.ID)
+	if err != nil {
+		return nil, err
 	}
-	usage.System = usage.Used * systemChars / total
-	usage.Tools = usage.Used * toolsChars / total
-	usage.Conversation = usage.Used - usage.System - usage.Tools
-	return usage, nil
+	evidence, err := s.stepBriefContext(ctx, actor, c, history.Messages)
+	if err != nil {
+		return nil, err
+	}
+	req := &stepContext{conversation: c, system: system, tools: specs, history: history, counter: counterFor(c.ModelID),
+		parts: s.partsFor(ctx, actor, history.Messages), evidence: evidence}
+	req.assemble(history.Messages)
+	return req, nil
+}
+
+func (p *stepContext) assemble(history []domain.Message) {
+	p.messages = requestMessages(p.system, history, p.history.Calls, p.parts, p.evidence)
+	projectResults(p.messages, p.tools)
+	p.measure()
+	if w := p.conversation.ContextWindow; w > 0 && p.usage.Used > softLimit(w) {
+		p.reduceResults(softLimit(w))
+	}
+}
+
+func (p *stepContext) measure() {
+	raw := p.counter.measure(p.messages, p.tools)
+	p.raw = raw.Used
+	p.usage = calibrated(raw, p.conversation, p.history.Calibration)
 }

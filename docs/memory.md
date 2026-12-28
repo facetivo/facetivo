@@ -68,9 +68,9 @@ Notes are read and written under `/api/conversations/{id}/notes`, gated by owner
 conversation rather than by a capability — whoever may read a conversation may read what it
 wrote down.
 
-A note is what makes a compaction safe: when older messages are replaced by a summary, the
-summary says so and points here, which is the one place that still holds what somebody asked
-to keep. See `context.md`.
+A saved note remains available when [context compaction](context.md) replaces older
+messages in a model request. The summary can omit details. Use the note to check
+facts the user explicitly asked to keep.
 
 ## API
 

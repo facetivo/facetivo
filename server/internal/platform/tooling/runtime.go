@@ -29,7 +29,10 @@ type Runtime struct {
 	// FreshData bypasses cached answers for a scheduled data check.
 	FreshData bool
 	// ToolCallID identifies the persisted invocation for tools that save a durable side effect.
-	ToolCallID           string
+	ToolCallID string
+	// BindResult records the authorized query identity for later snapshot reads.
+	// Only the conversation executor supplies it.
+	BindResult           func(string)
 	ResumedAuthorization bool
 	// Locale is the interface language the request asked for, empty when it did not say.
 	Locale string

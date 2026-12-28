@@ -3247,27 +3247,47 @@
   stroke: rgb(var(--border-heavy));
 }
 
-/* One colour per kind of prompt text, shared by the ring's arcs, the bar's segments and the
-   swatches beside the rows — the same three names in all three places. */
-.wb-ring-fill[data-kind='system'],
-.wb-ring-pop-bar > span[data-kind='system'],
-.wb-ring-pop-swatch[data-kind='system'] {
+/* Ring, stacked bar and legend share the same palette. */
+.wb-ring [data-kind='system'],
+.wb-ring-pop [data-kind='system'] {
   stroke: rgb(var(--blue-600));
   background: rgb(var(--blue-600));
 }
 
-.wb-ring-fill[data-kind='tools'],
-.wb-ring-pop-bar > span[data-kind='tools'],
-.wb-ring-pop-swatch[data-kind='tools'] {
+.wb-ring [data-kind='tools'],
+.wb-ring-pop [data-kind='tools'] {
   stroke: rgb(var(--amber-500));
   background: rgb(var(--amber-500));
 }
 
-.wb-ring-fill[data-kind='conversation'],
-.wb-ring-pop-bar > span[data-kind='conversation'],
-.wb-ring-pop-swatch[data-kind='conversation'] {
+.wb-ring [data-kind='conversation'],
+.wb-ring-pop [data-kind='conversation'] {
   stroke: rgb(var(--surface-submit));
   background: rgb(var(--surface-submit));
+}
+
+.wb-ring [data-kind='calls'],
+.wb-ring-pop [data-kind='calls'] {
+  stroke: rgb(var(--blue-400));
+  background: rgb(var(--blue-400));
+}
+
+.wb-ring [data-kind='results'],
+.wb-ring-pop [data-kind='results'] {
+  stroke: rgb(var(--green-500));
+  background: rgb(var(--green-500));
+}
+
+.wb-ring [data-kind='reasoning'],
+.wb-ring-pop [data-kind='reasoning'] {
+  stroke: rgb(var(--gray-500));
+  background: rgb(var(--gray-500));
+}
+
+.wb-ring [data-kind='images'],
+.wb-ring-pop [data-kind='images'] {
+  stroke: rgb(var(--red-400));
+  background: rgb(var(--red-400));
 }
 
 /* How full it is survives as a colour on the number: quiet, amber past two thirds, red when
@@ -3294,9 +3314,6 @@
 .wb-ring-pop-bar > span {
   display: block;
   height: 100%;
-  /* A part that is one token wide is still a part: a sliver too small to see reads as
-     "nothing here", which is a different claim from "a little". */
-  min-width: 2px;
   transition: width var(--theme-motion-normal) ease;
 }
 
@@ -3312,7 +3329,9 @@
 .wb-ring-pop {
   position: fixed;
   z-index: 70;
-  width: min(17rem, calc(100vw - 1rem));
+  width: min(19rem, calc(100vw - 1rem));
+  max-height: calc(100vh - 1rem);
+  overflow: auto;
   padding: 0.7rem 0.8rem;
   border: 1px solid rgb(var(--border-light));
   border-radius: var(--theme-control-radius);
@@ -3335,6 +3354,7 @@
 }
 
 .wb-ring-pop-count {
+  text-align: right;
   font-variant-numeric: tabular-nums;
   color: rgb(var(--text-tertiary));
   font-weight: 400;
@@ -3362,6 +3382,22 @@
 
 .wb-ring-pop-row dd {
   margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-ring-pop-row dd span {
+  display: inline-block;
+  min-width: 4rem;
+  color: rgb(var(--text-tertiary));
+  text-align: right;
+}
+
+.wb-ring-pop-last {
+  display: flex;
+  justify-content: space-between;
+  padding-top: 0.5rem;
+  margin-top: 0.5rem;
+  border-top: 1px solid rgb(var(--border-light));
   font-variant-numeric: tabular-nums;
 }
 

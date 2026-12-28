@@ -196,10 +196,12 @@ func (r *Repo) Chunks(ctx context.Context, messageID string) (string, error) {
 // Compact is what a finished reply turns into: what it said, what it thought on the way,
 // what it cost, and how the turn ended.
 type Compact struct {
-	Content   string
-	Usage     domain.Usage
-	ErrorCode string
-	Status    domain.MessageStatus
+	PromptEstimate int
+	ProviderID     string
+	Content        string
+	Usage          domain.Usage
+	ErrorCode      string
+	Status         domain.MessageStatus
 }
 
 // CompactMessage writes the finished text into the row and drops the chunks. The
@@ -218,11 +220,12 @@ func (r *Repo) CompactMessage(ctx context.Context, id string, in Compact,
 		UPDATE messages
 		SET content = $2, status = $3, error_code = $4,
 			prompt_tokens = $5, completion_tokens = $6, cached_tokens = $7,
-			cache_write_tokens = $8, version = version + 1
+			cache_write_tokens = $8, version = version + 1, prompt_estimate=NULLIF($10::integer,0),
+			prompt_provider_id=NULLIF($11,'')::uuid
 		WHERE id = $1 AND version = $9 AND status = 'streaming'`,
 		id, in.Content, string(in.Status), in.ErrorCode,
 		in.Usage.PromptTokens, in.Usage.CompletionTokens, in.Usage.CachedTokens,
-		in.Usage.CacheWriteTokens, expectedVersion)
+		in.Usage.CacheWriteTokens, expectedVersion, in.PromptEstimate, in.ProviderID)
 	if err != nil {
 		return nil, fmt.Errorf("compact message: %w", err)
 	}

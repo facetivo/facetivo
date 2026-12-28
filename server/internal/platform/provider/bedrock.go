@@ -236,6 +236,7 @@ func (b Bedrock) Stream(ctx context.Context, model string, messages []ChatMessag
 		calls     = map[int32]*domain.ToolCall{}
 		order     []int32
 		usage     domain.Usage
+		limited   bool
 	)
 	// Closing the stream is what unblocks a read of an endpoint that went quiet without ending. The
 	// flag is what tells that apart from an endpoint that ended properly: the read that follows a
@@ -296,6 +297,8 @@ func (b Bedrock) Stream(ctx context.Context, model string, messages []ChatMessag
 				}
 			}
 
+		case *bedrocktypes.ConverseStreamOutputMemberMessageStop:
+			limited = one.Value.StopReason != bedrocktypes.StopReasonEndTurn && one.Value.StopReason != bedrocktypes.StopReasonToolUse
 		case *bedrocktypes.ConverseStreamOutputMemberMetadata:
 			if one.Value.Usage == nil {
 				continue
@@ -315,6 +318,7 @@ func (b Bedrock) Stream(ctx context.Context, model string, messages []ChatMessag
 		}
 	}
 	result := collected(said.String(), reasoning.String(), signature.String(), calls, order, usage)
+	result.Limited = limited
 	if stalled.Load() {
 		return result, ErrUpstreamIdle
 	}

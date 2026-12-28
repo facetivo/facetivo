@@ -989,18 +989,19 @@ export interface Note {
   updatedAt: string
 }
 
-/**
- * How full the conversation's window is. `used` is what the endpoint reported for the last
- * request; the three parts are that number apportioned by character share, because nothing in
- * this process counts tokens.
- */
+/** Projected input for the next model request. Older events only report a measured total. */
 export interface ChatContext {
   window: number
   used: number
   system: number
   tools: number
   conversation: number
-  /** False until a reply has reported usage — nothing is drawn before then. */
+  toolCalls?: number
+  toolResults?: number
+  reasoning?: number
+  attachments?: number
+  estimated?: boolean
+  lastPrompt?: number
   measured: boolean
 }
 

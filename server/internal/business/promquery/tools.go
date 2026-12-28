@@ -95,6 +95,6 @@ func Tools(s *Service) tooling.Provider {
 			"explicitly supplied by the user. Use native PromQL with prometheus_query on an authorized connection. "+
 			"PromQL is independent of dataset SQL. "+
 			"Samples carry Unix seconds and string values (including NaN and infinities). "+
-			"A range result has a time-series chart in the tool details. Report truncation and warnings.",
+			"For a regular series, values[i] is the sample at start + i * stepSeconds, indexed from zero. A range result has a time-series chart in the tool details. Report truncation and warnings.",
 		list, metrics, query)
 }

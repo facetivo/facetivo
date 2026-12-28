@@ -192,10 +192,13 @@ func (s *Service) MCPRuntime(ctx context.Context, actor *domain.User, workspaceI
 		}
 		channelTools = []tooling.Tool{mcpChannelSend(s, send)}
 	}
-	tools, err := s.turnRegistry(ctx, actor, conversation, nil, channelTools)
+	// A conversation can narrow an external host's tools, but the host
+	// still owns its transcript. Native result locators stay local.
+	external, err := s.conversationExternalTools(ctx, actor, conversation, nil)
 	if err != nil {
 		return ToolRuntime{}, err
 	}
+	tools := s.tools.ForTurn(conversation.Tools, conversation.Asks, channelTools, external...)
 	runtime.ConversationID = conversation.ID
 	runtime.DataScopeAgentID = conversation.DataScopeAgentID
 	runtime.AgentID = conversation.AgentID

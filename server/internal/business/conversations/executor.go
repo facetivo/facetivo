@@ -3,6 +3,7 @@ package conversations
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/facetivo/facetivo/server/internal/business/conversations/harness"
 	"github.com/facetivo/facetivo/server/internal/business/conversations/store"
@@ -29,6 +30,10 @@ func (s *finalAnswerStream) tool() tooling.Tool {
 			s.active = true
 			return "Write the final answer now. It will stream directly to the originating chat.", nil
 		})
+}
+
+func withoutCharts(c *domain.Conversation, source *domain.TurnSource) bool {
+	return source != nil && !source.Test && (source.Kind == "wecom" || source.ReminderID != "" && c.ChannelPrivate)
 }
 
 // newRuntime is one run's own state: what it has read the arguments of, and where to read
@@ -58,8 +63,7 @@ func (s *Service) newRuntime(ctx context.Context, conversation *domain.Conversat
 	}
 	var instructions []string
 	// Reminders re-enter their conversation as new turns and use its existing reply route.
-	if source := turn.Source; source != nil && !source.Test &&
-		(source.Kind == "wecom" || (source.ReminderID != "" && conversation.ChannelPrivate)) {
+	if withoutCharts(conversation, turn.Source) {
 		instructions = tools.InstructionsWithoutReplyCharts()
 	} else {
 		instructions = tools.Instructions()
@@ -82,23 +86,42 @@ func (s *Service) newRuntime(ctx context.Context, conversation *domain.Conversat
 			},
 		},
 		Tools:                   tools,
+		modelID:                 conversation.ModelID,
+		contextWindow:           conversation.ContextWindow,
 		toolInstructions:        instructions,
 		integrationInstructions: turn.Instructions,
 		finalAnswer:             finalAnswer,
 	}, nil
 }
 
+func (s *Service) conversationExternalTools(ctx context.Context, actor *domain.User, conversation *domain.Conversation, source *domain.TurnSource) ([]tooling.Tool, error) {
+	if s.externalTools == nil || len(conversation.ExternalTools) == 0 {
+		return nil, nil
+	}
+	return s.externalTools(ctx, actor, conversation, source)
+}
+
 func (s *Service) turnRegistry(ctx context.Context, actor *domain.User, conversation *domain.Conversation,
 	source *domain.TurnSource, turnTools []tooling.Tool) (*tooling.ToolRegistry, error) {
-	var external []tooling.Tool
-	if s.externalTools != nil && len(conversation.ExternalTools) > 0 {
-		var err error
-		external, err = s.externalTools(ctx, actor, conversation, source)
-		if err != nil {
-			return nil, err
-		}
+	external, err := s.conversationExternalTools(ctx, actor, conversation, source)
+	if err != nil {
+		return nil, err
+	}
+	if access := s.resultAccess(conversation); access != nil {
+		// The reader becomes resident with the first saved preview.
+		// Conversations that never need it pay no schema cost.
+		external = append(external, s.messageReader(access))
 	}
 	return s.tools.ForTurn(conversation.Tools, conversation.Asks && source == nil, turnTools, external...), nil
+}
+
+func (s *Service) resultAccess(c *domain.Conversation) resultAuthorizer {
+	if s.tools == nil || (c.Tools != nil && !slices.Contains(c.Tools, "dataset_ask")) {
+		return nil
+	}
+	tool, _ := s.tools.Get("dataset_ask")
+	access, _ := tool.(resultAuthorizer)
+	return access
 }
 
 // runSteps drives the model calls of one turn. It is shared by the paths that start a turn
@@ -132,20 +155,6 @@ func (s *Service) runSteps(ctx context.Context, conversation *domain.Conversatio
 		}
 		rt.Actor = actor
 
-		// Before every step, not only the first: a run grows between steps, and a step with
-		// three tool results can be the one that no longer fits. What gets summarised is still
-		// everything before the last thing the person said, so the work in hand stays whole.
-		//
-		// Best effort on purpose. A summary that could not be written leaves the conversation
-		// as long as it was — the request that follows may fail on its own terms, which is a
-		// failure the reader can see and retry. Losing the turn to housekeeping is worse.
-		_ = s.compact(ctx, conversation, client)
-
-		history, err := s.repo.MessageHistory(ctx, id)
-		if err != nil {
-			return last, err
-		}
-
 		// Both are rebuilt every step, and only one of them can change: the request's tools follow
 		// what this run has read, while the prompt is the same text on every step — which is what
 		// makes it a prefix a provider can keep.
@@ -165,7 +174,7 @@ func (s *Service) runSteps(ctx context.Context, conversation *domain.Conversatio
 			system += "\n\nWrite only the final answer for the originating chat. Do not call any tools."
 			publish = rt.finalAnswer.appendText
 		}
-		compacted, result, streamErr := s.streamStep(ctx, client, rt.Actor, conversation, system, history, options, publish)
+		compacted, result, streamErr := s.streamStep(ctx, client, rt.Actor, conversation, system, options, publish)
 		if compacted != nil {
 			last = compacted
 		}
@@ -185,13 +194,8 @@ func (s *Service) runSteps(ctx context.Context, conversation *domain.Conversatio
 		}
 
 		for _, call := range result.ToolCalls {
-			toolErr := s.runTool(ctx, rt, id, step, call)
-			contextErr := s.emitContext(ctx, id)
-			if toolErr != nil {
-				return last, toolErr
-			}
-			if contextErr != nil {
-				return last, contextErr
+			if err := s.runTool(ctx, rt, id, step, call); err != nil {
+				return last, err
 			}
 		}
 		finalAnswer = rt.finalAnswer != nil && rt.finalAnswer.active

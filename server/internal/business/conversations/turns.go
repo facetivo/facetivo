@@ -182,14 +182,9 @@ func (s *Service) Snapshot(ctx context.Context, actor *domain.User, cid string) 
 		if err != nil {
 			return err
 		}
-		snapshot.Tools, err = read.ConversationTools(ctx, cid)
+		snapshot.Tools, err = read.SnapshotTools(ctx, cid)
 		if err != nil {
 			return err
-		}
-		for index := range snapshot.Tools {
-			if snapshot.Tools[index].Status != domain.ToolAwaiting {
-				snapshot.Tools[index].Result = ""
-			}
 		}
 		snapshot.Turn, err = read.LatestTurn(ctx, cid)
 		if err != nil {
@@ -199,7 +194,7 @@ func (s *Service) Snapshot(ctx context.Context, actor *domain.User, cid string) 
 		if err != nil {
 			return err
 		}
-		snapshot.Context, err = local.ContextUsage(ctx, actor, cid)
+		snapshot.Context, err = local.contextFor(ctx, actor, snapshot.Conversation, snapshot.Turn)
 		if err != nil {
 			return err
 		}
@@ -373,24 +368,6 @@ func (s *Service) executeTurn(parent context.Context, turn *domain.Turn, turnToo
 	if err := s.repo.FinishTurn(finish, turn, status, code, message); err != nil {
 		slog.Warn("could not settle turn; awaiting lease cleanup", "turnId", turn.ID, "error", err)
 	}
-}
-func (s *Service) emitContext(ctx context.Context, cid string) error {
-	conversation, err := s.repo.GetConversation(ctx, cid)
-	if err != nil {
-		return err
-	}
-	if conversation.ChannelPrivate {
-		return nil
-	}
-	actor, err := s.users.Get(ctx, conversation.CreatedBy)
-	if err != nil {
-		return err
-	}
-	usage, err := s.ContextUsage(ctx, actor, cid)
-	if err != nil {
-		return err
-	}
-	return s.repo.EmitContext(ctx, cid, usage)
 }
 
 func (s *Service) executeSteps(ctx context.Context, turn *domain.Turn, turnTools ...tooling.Tool) error {
