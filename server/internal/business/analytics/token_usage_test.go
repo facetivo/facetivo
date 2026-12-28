@@ -39,6 +39,27 @@ func TestTokenUsageAccessAndBounds(t *testing.T) {
 	}
 }
 
+func TestTokenUsagePageTies(t *testing.T) {
+	// Missing cache metrics are common. Ties use descending volume, then a
+	// stable account or model ID, regardless of the order returned by SQL.
+	for _, models := range []bool{false, true} {
+		makeRow := func(key string, total int64) TokenRow {
+			row := TokenRow{TokenCounts: TokenCounts{TotalTokens: total}}
+			if models {
+				row.ModelID = key
+			} else {
+				row.Account = &TokenAccount{ActorID: key}
+			}
+			return row
+		}
+		report := TokenReport{Items: []TokenRow{makeRow("z", 4), makeRow("c", 8), makeRow("b", 8), makeRow("a", 3)}}
+		report.orderPage(tokenMetric("cacheWrite"), true, 1, 2)
+		if report.Total != 4 || len(report.Items) != 2 || report.Items[0].key() != "c" || report.Items[1].key() != "z" {
+			t.Fatalf("unstable page %+v", report)
+		}
+	}
+}
+
 // Use a fresh schema so the pruning assertion can never trim unrelated data.
 func usageDatabase(t *testing.T) *sql.DB {
 	t.Helper()
@@ -85,7 +106,7 @@ func TestTokenUsageReports(t *testing.T) {
 	repo := NewRepo(db)
 	s := New(repo, grants{domain.PermAnalyticsPeople: true})
 	user := &domain.User{ID: uuid.NewString(), Role: domain.RoleMember}
-	a, b, id, provider, turn, question := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	a, b := uuid.NewString(), uuid.NewString()
 	from := time.Date(2025, 3, 9, 5, 0, 0, 0, time.UTC)
 	next := from.Add(23 * time.Hour) // Start of the next calendar day after the DST change.
 	win := Window{From: from, To: next.Add(time.Hour), Zone: "America/New_York", Limit: 1}
@@ -100,30 +121,17 @@ func TestTokenUsageReports(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write(`SELECT set_config('app.turn_control','1',true)`)
 	write(`INSERT INTO users(id,username,name,role_key,status) VALUES
 		($1,'delta','运营一组','member','active'),($2,'bravo','运营二组','member','suspended'),($3,'viewer','Viewer','member','active')`, a, b, user.ID)
-	write(`INSERT INTO providers(id,slug,name,base_url) VALUES ($1,'demo','demo','http://127.0.0.1:1')`, provider)
-	write(`INSERT INTO conversations(id,provider_id,model_id,created_by,title) VALUES ($1,$2,'new-model',$3,'Private conversation')`, id, provider, a)
-	write(`INSERT INTO messages(id,conversation_id,role,seq,content,status,prompt_tokens,created_at)
-		VALUES($1,$2,'user',1,'Private question','complete',700,$3)`, question, id, from)
-	write(`INSERT INTO conversation_turns(id,conversation_id,user_message_id,client_message_id,actor_id,status)
-		VALUES($1,$2,$3,'first',$4,'completed')`, turn, id, question, b)
-	write(`INSERT INTO messages(id,conversation_id,turn_id,role,seq,content,status,model_id,created_at)
-		VALUES(gen_random_uuid(),$1,$2,'assistant',2,'','streaming','chat',$3)`, id, turn, from)
-	write(`UPDATE messages SET status='complete',prompt_tokens=80,completion_tokens=45,cached_tokens=22 WHERE seq=2`)
-	write(`UPDATE messages SET status='complete' WHERE seq=2`)
-	write(`INSERT INTO messages(id,conversation_id,role,seq,content,status,model_id,created_at,prompt_tokens,completion_tokens,cached_tokens,cache_write_tokens,replaces_through)
-		VALUES
-		(gen_random_uuid(),$1,'assistant',3,'Private reply','complete','chat',$2,200,30,125,40,0),
-		(gen_random_uuid(),$1,'reasoning',4,'Private thought','partial','chat',$2,10,1,0,0,0),
-		(gen_random_uuid(),$1,'user',5,'Private summary','complete','small',$3,12,2,0,0,3),
-		(gen_random_uuid(),$1,'assistant',6,'missing usage','complete','chat',$2,0,0,0,0,0),
-		(gen_random_uuid(),$1,'assistant',7,'past end','complete','chat',$4,999,1,0,0,0),
-		(gen_random_uuid(),$1,'assistant',8,'before start','complete','chat',$5,999,1,0,0,0),
-		(gen_random_uuid(),$1,'assistant',9,'not finished','streaming','chat',$2,400,0,0,0,0)`, id, from, next, win.To, from.Add(-time.Second))
 	write(`INSERT INTO model_token_usage(id,actor_id,occurred_at,model_id,kind,prompt_tokens,completion_tokens,cached_tokens,cache_write_tokens)
-		VALUES(gen_random_uuid(),$1,$2,'small','title',5,1,0,0)`, a, next)
+		VALUES
+		(gen_random_uuid(),$1,$3,'chat','reply',200,30,125,40),
+		(gen_random_uuid(),$1,$3,'chat','reply',10,1,0,0),
+		(gen_random_uuid(),$1,$4,'small','summary',12,2,0,0),
+		(gen_random_uuid(),$1,$4,'small','title',5,1,0,0),
+		(gen_random_uuid(),$1,$5,'chat','reply',999,1,0,0),
+		(gen_random_uuid(),$1,$6,'chat','reply',999,1,0,0),
+		(gen_random_uuid(),$2,$3,'chat','reply',80,45,22,0)`, a, b, from, next, win.To, from.Add(-time.Second))
 	if err = tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +152,7 @@ func TestTokenUsageReports(t *testing.T) {
 		t.Fatalf("wrong day boundary %+v", report.Days)
 	}
 	raw, _ := json.Marshal(report)
-	for _, s := range []string{"Private", id, turn, question, provider, b, "new-model"} {
+	for _, s := range []string{b, "bravo", "运营二组", "chat", "small"} {
 		if strings.Contains(string(raw), s) {
 			t.Fatalf("unexpected disclosure of %q in %s", s, raw)
 		}
@@ -152,7 +160,7 @@ func TestTokenUsageReports(t *testing.T) {
 	win.Offset = 1
 	second := load(win, "", "total")
 	if second.Items[0].Account.ActorID != b || second.Totals != want || second.Items[0].Requests != 1 {
-		t.Fatalf("turn actor or page %+v", second)
+		t.Fatalf("account page %+v", second)
 	}
 	win.Offset = 45
 	if empty := load(win, "", ""); empty.Total != 2 || len(empty.Items) != 0 || empty.Totals != want {
@@ -180,12 +188,6 @@ func TestTokenUsageReports(t *testing.T) {
 	detail := load(win, "", "input")
 	if detail.Actor.Username != "delta" || detail.Total != 2 || detail.Totals != report.Items[0].TokenCounts || detail.Items[0].Account != nil || detail.Items[0].ModelID != "chat" || detail.Items[0].TotalTokens != 241 || detail.Items[1].ModelID != "small" || detail.Items[1].TotalTokens != 20 {
 		t.Fatalf("model breakdown %+v", detail)
-	}
-	if _, err := db.ExecContext(ctx, `DELETE FROM conversations WHERE id=$1`, id); err != nil {
-		t.Fatal(err)
-	}
-	if after := load(win, "", ""); after.Totals != detail.Totals {
-		t.Fatalf("deleted chat erased usage: %+v", after)
 	}
 	if n, err := repo.PruneTokenUsage(ctx, next); err != nil || n != 4 {
 		t.Fatalf("prune %d: %v", n, err)

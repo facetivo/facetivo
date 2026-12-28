@@ -216,25 +216,25 @@ func (r *Repo) CompactMessage(ctx context.Context, id string, in Compact,
 	}
 	defer tx.Rollback()
 
-	result, err := tx.ExecContext(ctx, `
+	item, err := scanMessage(tx.QueryRowContext(ctx, `
 		UPDATE messages
 		SET content = $2, status = $3, error_code = $4,
 			prompt_tokens = $5, completion_tokens = $6, cached_tokens = $7,
 			cache_write_tokens = $8, version = version + 1, prompt_estimate=NULLIF($10::integer,0),
 			prompt_provider_id=NULLIF($11,'')::uuid
-		WHERE id = $1 AND version = $9 AND status = 'streaming'`,
+		WHERE id = $1 AND version = $9 AND status = 'streaming'
+		RETURNING `+messageColumns,
 		id, in.Content, string(in.Status), in.ErrorCode,
 		in.Usage.PromptTokens, in.Usage.CompletionTokens, in.Usage.CachedTokens,
-		in.Usage.CacheWriteTokens, expectedVersion, in.PromptEstimate, in.ProviderID)
+		in.Usage.CacheWriteTokens, expectedVersion, in.PromptEstimate, in.ProviderID))
+	if errors.Is(err, platformdb.ErrNotFound) {
+		return nil, platformdb.ErrConflict
+	}
 	if err != nil {
 		return nil, fmt.Errorf("compact message: %w", err)
 	}
-	affected, err := result.RowsAffected()
-	if err != nil {
+	if err := recordMessageUsage(ctx, tx, item); err != nil {
 		return nil, err
-	}
-	if affected == 0 {
-		return nil, platformdb.ErrConflict
 	}
 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM message_chunks WHERE message_id = $1`, id); err != nil {
@@ -243,7 +243,7 @@ func (r *Repo) CompactMessage(ctx context.Context, id string, in Compact,
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit compaction: %w", err)
 	}
-	return r.GetMessage(ctx, id)
+	return item, nil
 }
 
 // ReserveReply opens a reply row for one step of a run that is already in progress. Later

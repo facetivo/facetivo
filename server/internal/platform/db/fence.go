@@ -26,12 +26,13 @@ var (
 	ErrConflict = errors.New("record version conflict")
 )
 
-// Lease is the turn a write belongs to: which turn, the token that proves this writer still owns
-// it, and how many steps it has taken.
+// Lease identifies the running turn, the writer's proof of ownership and
+// its current step. ActorID is the account that initiated the turn.
 type Lease struct {
-	ID    string
-	Token string
-	Step  int
+	ID      string
+	Token   string
+	Step    int
+	ActorID string
 }
 
 type leaseKey struct{}

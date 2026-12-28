@@ -141,6 +141,9 @@ func (r *Repo) Summarise(ctx context.Context, id string, c *domain.Conversation,
 		item.CreatedAt); err != nil {
 		return nil, fmt.Errorf("write summary: %w", err)
 	}
+	if err := recordMessageUsage(ctx, tx, &item); err != nil {
+		return nil, err
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit summary: %w", err)
 	}

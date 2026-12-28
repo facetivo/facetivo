@@ -39,10 +39,11 @@ use the arrow keys to move between dates and Enter to select one.
   A missing usage report contributes neither tokens nor a request. A model
   that omits cache metrics contributes zero to those fields.
 - The final saved segment of a step carries the usage, including a partial
-  response with counts. A trigger records it once by message ID with the
-  turn actor, falling back to the conversation owner for legacy messages.
-  Compaction summaries are synthetic user messages. Ordinary user messages,
-  copied checkpoints and conversation events do not add usage.
+  response with counts. The Go conversation store writes the usage and the
+  reply or compaction summary in the same transaction. The turn supplies
+  the actor. Older messages without a turn use the conversation owner.
+  A retry uses the same message ID, so it cannot add a second count.
+  Ordinary user messages, copied checkpoints and conversation events add no usage.
 - Requests without a saved message, including automatic titles, rejected
   summaries and empty responses, record counts separately on a best-effort
   basis. The time is the message creation time for saved replies and the
@@ -50,9 +51,18 @@ use the arrow keys to move between dates and Enter to select one.
   across providers. Changing the current model leaves previous counts intact.
 - `model_token_usage` retains counts for 90 days independently of thread
   deletion. It stores no conversation text, SQL, tool arguments or results.
-  The upgrade imports the last 90 days of available message usage after the
-  recording trigger is installed. It cannot recover deleted messages or calls
-  whose usage was never persisted, including historical title requests.
+  The initial import reads the last 90 days of available message usage once.
+  It cannot recover deleted messages or calls whose usage was never persisted,
+  including historical title requests.
+
+PostgreSQL returns one aggregate per local day and one per account or model.
+Go computes the period totals, sorts and pages the rows, and builds the API
+response. The report transfers no per-request records to the application.
+
+When upgrading from the trigger-based release, drain old conversation writers
+before the first new API process starts. The migration removes the usage
+trigger, function and view and preserves every recorded count. An old writer
+that finishes a reply after that migration can no longer record its usage.
 
 ## Counting rules
 
@@ -154,4 +164,4 @@ per-account and per-model totals, local day boundaries and retention.
 To verify token recording through the conversation executor and the upgrade
 from an earlier schema, set `TURN_TEST_DATABASE_URL` to a disposable database
 named `facetivo_turn_hardening`. From `server` run
-`go test -count=1 -run 'TestTurnPostgres(TokenUsageAcrossModelCalls|UpgradedDatabase)' ./internal/business/conversations ./internal/platform/db`.
+`go test -count=1 -run 'TestTurnPostgres(TokenUsage|Usage|UpgradedDatabase)' ./internal/business/conversations ./internal/business/conversations/store ./internal/platform/db`.

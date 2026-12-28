@@ -108,6 +108,14 @@ func TestTurnPostgresUpgradedDatabase(t *testing.T) {
 		t.Fatalf("legacy tool result did not record the interruption: %q %v", interrupted, err)
 	}
 	var count int
+	var automated bool
+	if err := conn.QueryRowContext(ctx, `SELECT
+		to_regprocedure('record_message_token_usage()') IS NOT NULL
+		OR to_regclass('message_token_usage') IS NOT NULL
+		OR EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid='messages'::regclass AND tgname='messages_usage')`).
+		Scan(&automated); err != nil || automated {
+		t.Fatalf("unexpected database-side usage writer: %t %v", automated, err)
+	}
 	if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM model_token_usage`).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("expected one retained usage record after upgrade, got %d: %v", count, err)
 	}

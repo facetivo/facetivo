@@ -28,7 +28,7 @@ var ErrTurnBusy = fmt.Errorf("conversation already has an active turn: %w", plat
 // WithTurnLease marks writes as belonging to this turn.
 func WithTurnLease(ctx context.Context, turn *domain.Turn) context.Context {
 	return platformdb.WithLease(ctx, platformdb.Lease{
-		ID: turn.ID, Token: turn.LeaseToken, Step: turn.StepIndex,
+		ID: turn.ID, Token: turn.LeaseToken, Step: turn.StepIndex, ActorID: turn.ActorID,
 	})
 }
 
