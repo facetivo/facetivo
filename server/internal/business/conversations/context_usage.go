@@ -89,6 +89,7 @@ func (s *Service) prepareContext(ctx context.Context, actor *domain.User, c *dom
 	req := &stepContext{conversation: c, system: system, tools: specs, history: history, counter: counterFor(c.ModelID),
 		parts: s.partsFor(ctx, actor, history.Messages), evidence: evidence}
 	req.assemble(history.Messages)
+	req.keepJustSavedPage()
 	return req, nil
 }
 

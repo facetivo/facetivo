@@ -40,11 +40,20 @@ func (r *Repo) RequestHistory(ctx context.Context, cid string) (RequestHistory, 
  ), latest AS (
    SELECT seq FROM messages WHERE conversation_id=$1 AND role='user' AND replaces_through=0
    ORDER BY seq DESC LIMIT 1
+ ), last_message AS (
+   SELECT role,tool_call_id FROM messages WHERE conversation_id=$1 AND status<>'streaming'
+   ORDER BY seq DESC LIMIT 1
  )
  SELECT m.id, m.role, m.seq, m.replaces_through, m.tool_call_id,
-        COALESCE(m.context_content,m.content), m.reasoning_signature, m.briefs,
+        CASE WHEN m.artifact_ref IS NOT NULL AND m.seq < (SELECT seq FROM latest)
+                  AND octet_length(m.content) > 2048
+             THEN m.artifact_ref ELSE COALESCE(m.context_content,m.content) END, m.reasoning_signature, m.briefs,
         COALESCE(m.turn_id::text,''), m.step_index,
-        COALESCE(t.name,''),COALESCE(t.arguments,''),COALESCE(a.model_id,''),
+        COALESCE(t.name,''),COALESCE(t.status,''),
+        CASE WHEN t.name='document_write' AND t.context_arguments IS NOT NULL
+                  AND octet_length(t.arguments)<=65536
+                  AND t.id::text=(SELECT tool_call_id FROM last_message WHERE role='tool_result')
+             THEN t.arguments ELSE COALESCE(t.context_arguments,t.arguments,'') END,COALESCE(a.model_id,''),
         COALESCE(a.prompt_provider_id::text,''),COALESCE(a.prompt_estimate,0),COALESCE(a.prompt_tokens,0)
  FROM messages m LEFT JOIN calibration a ON true
  LEFT JOIN tool_calls t ON m.role='tool_call' AND t.id=m.id AND t.conversation_id=m.conversation_id
@@ -65,7 +74,7 @@ func (r *Repo) RequestHistory(ctx context.Context, cid string) (RequestHistory, 
 		var call domain.ToolCall
 		cal := &out.Calibration
 		if err := rows.Scan(&m.ID, &m.Role, &m.Seq, &m.ReplacesThrough, &m.ToolCallID, &m.Content, &m.ReasoningSignature, &refs,
-			&m.TurnID, &m.StepIndex, &call.Name, &call.Arguments, &cal.ModelID, &cal.ProviderID, &cal.Estimated, &cal.Tokens); err != nil {
+			&m.TurnID, &m.StepIndex, &call.Name, &call.Status, &call.Arguments, &cal.ModelID, &cal.ProviderID, &cal.Estimated, &cal.Tokens); err != nil {
 			return out, err
 		}
 		if err := json.Unmarshal(refs, &m.Briefs); err != nil {
@@ -156,6 +165,27 @@ func (r *Repo) RecentPreviews(ctx context.Context, cid string, through int64) ([
 			return nil, err
 		}
 		out = append(out, text)
+	}
+	return out, rows.Err()
+}
+
+// RecentArtifacts keeps the summary independent of a model's ability to
+// transcribe opaque IDs. Only successful artifact tools set this column.
+func (r *Repo) RecentArtifacts(ctx context.Context, cid string, through int64) ([]string, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT artifact_ref FROM messages
+        WHERE conversation_id=$1 AND seq<=$2 AND artifact_ref IS NOT NULL
+        ORDER BY seq DESC LIMIT 24`, cid, through)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var ref string
+		if err := rows.Scan(&ref); err != nil {
+			return nil, err
+		}
+		out = append(out, ref)
 	}
 	return out, rows.Err()
 }

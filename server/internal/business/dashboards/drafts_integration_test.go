@@ -222,6 +222,45 @@ func TestDashboardDraftCollaboration(t *testing.T) {
 			shared.Body.Panels[1].ID != "update" || !strings.Contains(string(shared.Body.Panels[1].Viz), "Agent change") {
 			t.Fatalf("Agent patch differed from the shared editor draft: %+v, %v", shared, err)
 		}
+		// A field patch still goes through the shared draft, validation
+		// and the version fence. Failed edits must not advance that fence.
+		patch := func(panel string) json.RawMessage {
+			return json.RawMessage(fmt.Sprintf(`{"dashboardId":%q,"expectedVersion":%d,"baseVersion":%d,"panelPatches":[%s]}`, made.DashboardID, shared.Version, shared.BaseVersion, panel))
+		}
+		update := NewDashboardUpdateTool(service)
+		for _, invalid := range []string{
+			`{"id":"update","x":0}`,
+			`{"id":"update","viz":{"kind":"unsupported"}}`,
+			`{"id":"unknown","title":"new"}`,
+			`{"id":"update","question":{},"title":"bad"}`,
+		} {
+			if _, err := update.Invoke(run(member, home), patch(invalid)); err == nil {
+				t.Errorf("saved invalid patch %s", invalid)
+			}
+		}
+		part := json.RawMessage(fmt.Sprintf(`{"dashboardId":%q,"panelIds":["update"]}`, made.DashboardID))
+		if _, err := NewDashboardReadTool(service).Invoke(run(owner, ""), part); !errors.Is(err, httpx.ErrNotFound) {
+			t.Fatalf("selected panel escaped scope %v", err)
+		}
+		if _, err := update.Invoke(run(owner, ""), patch(`{"id":"update","title":"no"}`)); !errors.Is(err, httpx.ErrNotFound) {
+			t.Fatalf("patch escaped scope %v", err)
+		}
+		edit := patch(`{"id":"update","title":"new"}`)
+		if _, err := update.Invoke(run(member, home), edit); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := update.Invoke(run(owner, home), edit); !errors.Is(err, httpx.ErrConflict) {
+			t.Errorf("stale patch: %v", err)
+		}
+		readOne, err := NewDashboardReadTool(service).Invoke(run(owner, home), part)
+		if err != nil {
+			t.Fatal(err)
+		}
+		latest := readOne.(dashboardReadOut)
+		if !latest.Partial || len(latest.Panels) != 1 || string(latest.Panels[0].Title) != `"new"` || string(latest.Panels[0].Viz) != string(shared.Body.Panels[1].Viz) || latest.Version <= shared.Version {
+			t.Fatal("targeted edit lost content or did not save", latest)
+		}
+
 		if _, err = service.Get(ctx, reader, made.DashboardID); !errors.Is(err, httpx.ErrNotFound) {
 			t.Fatalf("an Agent edited the published dashboard: %v", err)
 		}

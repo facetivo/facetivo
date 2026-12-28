@@ -31,6 +31,7 @@ func projectResults(messages []provider.ChatMessage, specs []domain.ToolSpec) {
 			names[call.ID] = call.Name
 		}
 	}
+	projectArtifacts(messages, names, lastUser)
 	for i := range messages {
 		m := &messages[i]
 		if m.Role != "tool" {
@@ -213,12 +214,16 @@ func (p *stepContext) reduceResults(target int) {
 
 func trimToolPayloads(messages []provider.ChatMessage, c *tokenCounter, excess int) {
 	queryPages := make(map[string]bool)
+	reads := make(map[string]string)
 	for i := range messages {
 		if excess <= 0 {
 			break
 		}
 		m := &messages[i]
 		for _, call := range m.ToolCalls {
+			if call.Name == "dashboard_read" || call.Name == "document_read" {
+				reads[call.ID] = call.Name
+			}
 			if call.Name == "dataset_ask" || call.Name == harness.ContextReadMessage {
 				queryPages[call.ID] = true
 			}
@@ -229,6 +234,13 @@ func trimToolPayloads(messages []provider.ChatMessage, c *tokenCounter, excess i
 		n := c.count(m.Content)
 		if n <= 256 {
 			continue
+		}
+		if name := reads[m.ToolCallID]; name != "" {
+			if ref, ok := artifactResult(name, []byte(m.Content)); ok {
+				m.Content = asJSON(ref)
+				excess -= n - c.count(m.Content)
+				continue
+			}
 		}
 		shortenTool(m, c, max(192, n-excess-32), queryPages[m.ToolCallID])
 		excess -= n - c.count(m.Content)

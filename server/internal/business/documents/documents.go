@@ -393,6 +393,12 @@ func (s *Service) WorkingCopy(ctx context.Context, actor *domain.User,
 	if err != nil {
 		return nil, err
 	}
+	return s.workingCopy(ctx, actor, doc)
+}
+
+// A tool resolving a slug already has the authorized document. Avoid a
+// second fetch of its entire published body before looking up the draft.
+func (s *Service) workingCopy(ctx context.Context, actor *domain.User, doc *domain.Document) (*WorkingCopy, error) {
 	home := ""
 	if doc.GroupID != nil {
 		home = *doc.GroupID

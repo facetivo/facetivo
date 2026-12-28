@@ -28,6 +28,7 @@ export function DocumentView({
   const slug = text(page.slug)
   const title = text(page.title)
   const format = text(page.format)
+  const partial = page.partial === true
   const body = text(page.body) ?? text(page.content) ?? text(page.markdown)
   const documentId = text(artifact.documentId) ?? text(page.documentId)
   const { t } = useI18n()
@@ -38,7 +39,7 @@ export function DocumentView({
     <div className="tool-doc">
       <div className="tool-doc-head">
         <span className="tool-doc-title">{title ?? slug}</span>
-        {format === 'html' ? <Chip>{t('tools.staticPreview')}</Chip> : null}
+        {partial ? <Chip>{t('tools.excerpt')}</Chip> : body && format === 'html' ? <Chip>{t('tools.staticPreview')}</Chip> : null}
         {onOpen && documentId ? (
           <button type="button" className="tool-link" onClick={() => onOpen(documentId)}>
             <ArrowUpRightIcon size={12} />
@@ -47,7 +48,9 @@ export function DocumentView({
         ) : null}
       </div>
       {/* The tool card summarizes the result. Open the document for its interactive renderer. */}
-      {body && format === 'html' ? (
+      {body && partial ? (
+        <pre className="tool-doc-body">{body}</pre>
+      ) : body && format === 'html' ? (
         <div className="tool-doc-body tool-doc-frame">
           <HtmlDocument text={body} />
         </div>
@@ -123,20 +126,32 @@ export function DashboardView({
   }
 
   const dashboard = 'dashboard' in result ? object(result.dashboard) : result
-  const panels = list(result.panels ?? dashboard.panels).map(object)
+  const panels = list(dashboard.panelIndex ?? result.panelIndex ?? result.panels ?? dashboard.panels).map(object)
+  const sections = list(dashboard.sectionIndex ?? result.sectionIndex ?? result.sections ?? dashboard.sections).map(object)
+  const partial = dashboard.partial === true || result.partial === true
   const id = text(dashboard.dashboardId) ?? text(dashboard.id)
   const name = text(dashboard.name)
   const description = text(dashboard.description)
 
-  if (!name && panels.length === 0) return null
+  if (!name && panels.length === 0 && sections.length === 0) return null
 
   return (
-    <div className="tool-dashboard">
+    <div className="tool-dashboard" data-partial={partial}>
       <div className="tool-doc-head">
         <span className="tool-doc-title">{name ?? t('dashboards.untitled')}</span>
+        {partial ? <Chip>{t('tools.selectedContent')}</Chip> : null}
         {open(id, dashboard.groupId)}
       </div>
       {description ? <Note>{description}</Note> : null}
+      {panels.length === 0 && sections.length > 0 ? (
+        <div className="tool-doclist">
+          {sections.map((section) => (
+            <div className="tool-doclist-row" key={text(section.id)}>
+              <span className="tool-doclist-title">{text(section.title) ?? text(section.id)}</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
       {panels.length > 0 ? (
         <div className="tool-doclist">
           {panels.map((panel, index) => {
@@ -144,7 +159,7 @@ export function DashboardView({
               .filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
             const title = pickText(text(panel.title) ?? translations, locale, text(panel.defaultLocale))
             return <div className="tool-doclist-row" key={text(panel.id) ?? text(panel.panelId) ?? index}>
-              <span className="tool-doclist-title">{title ?? text(panel.dataset) ?? t('dashboards.untitledPanel')}</span>
+              <span className="tool-doclist-title">{title ?? text(panel.preview) ?? text(panel.dataset) ?? t('dashboards.untitledPanel')}</span>
             </div>
           })}
         </div>

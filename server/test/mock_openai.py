@@ -228,6 +228,20 @@ ASK_FRAGMENTS = [
     },
 ]
 
+def page_revision(messages, slug):
+    """Copy the last observed revision for the mock's edit and insert commands."""
+    for message in reversed(messages):
+        if message.get("role") != "tool":
+            continue
+        try:
+            result = json.loads(message.get("content") or "{}")
+        except (TypeError, ValueError):
+            continue
+        if isinstance(result, dict) and result.get("slug") == slug and result.get("revision"):
+            return result["revision"]
+    return ""
+
+
 def this_turn_wants_a_call(messages):
     """Whether the next step of this turn is a call: the first step, or the one after a schema.
 
@@ -239,7 +253,7 @@ def this_turn_wants_a_call(messages):
         return True
     if results == 1:
         last = next((m for m in reversed(messages) if m.get('role') == 'tool'), {})
-        return 'parameters' in (last.get('content') or '')
+        return any(key in (last.get('content') or '') for key in ('parameters', '"loaded":true'))
     return False
 
 
@@ -499,7 +513,8 @@ class Handler(BaseHTTPRequestHandler):
             offered = {tool.get('function', {}).get('name') for tool in (body.get('tools') or [])}
             if 'document_edit' in offered:
                 call = {'name': 'document_edit', 'arguments': json.dumps({
-                    'slug': slug, 'find': find, 'replace': replacement})}
+                    'slug': slug, 'find': find, 'replace': replacement,
+                    'expectedRevision': page_revision(messages, slug)})}
             else:
                 call = {'name': 'tool_schema', 'arguments': json.dumps({'name': 'document_edit'})}
             fragment = {
@@ -520,7 +535,7 @@ class Handler(BaseHTTPRequestHandler):
             slug = parts[0].strip()
             after = parts[1] if len(parts) > 1 else ''
             text = '|'.join(parts[2:]) if len(parts) > 2 else ''
-            args = {'slug': slug, 'text': text}
+            args = {'slug': slug, 'text': text, 'expectedRevision': page_revision(messages, slug)}
             if after.strip():
                 args['after'] = after
             offered = {tool.get('function', {}).get('name') for tool in (body.get('tools') or [])}

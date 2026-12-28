@@ -235,31 +235,70 @@ they are already holding. A page opens in the tab it is already in, never twice 
 run that writes a page gives it a tab of its own. Tabs are not a document feature either — the strip
 is part of the frame, so the next surface that belongs beside a conversation joins it.
 
-## A run writes here too
+## Editing with an Agent
 
-Five tools, and no delete: `document_list`, `document_read`, `document_write`, `document_edit`,
-`document_insert`. What a run can do to a page is what an editor does to one — look at the tree, read
-it, write it, correct part of it, add to it. Removing a page or moving one is not on the list, because
-a conversation is not the place where somebody's outline is decided.
+Each write saves the writer's private draft. An editor publishes it separately.
+These tools cannot move or delete pages. Use
+`document_list` to look up a slug in the current workspace. Each `document_read`
+returns the title, format, state, revision, published version, draft sequence
+and length in Unicode code points. It reads the writer's draft when one exists.
 
-`document_edit` and `document_insert` are the pair worth learning: an edit replaces one exact piece of
-text, an insert adds after one. Both refuse an anchor that is not there, and both refuse one that is
-there twice — the second occurrence is a question only the model can answer, and guessing is how a page
-ends up saying something nobody wrote. An insert with no anchor appends to the end, which is where a
-new section usually goes.
+| Read parameters in addition to `slug` | Result |
+| --- | --- |
+| `overview: true` | Metadata only, useful for renaming a page. |
+| `search: "review-owner"` | The first exact, case-sensitive match with surrounding source text. Includes `found`, total `matches` and the zero-based `matchOffset` when found. |
+| `offset: 1200, limit: 600` | Up to 600 characters starting at character 1,200, counted from zero. |
+| `full: true` | The complete body. The model's context limit still applies. |
+| No selector | Native chat reads up to 1,200 characters on pages longer than 4,096 characters. Smaller pages and unqualified MCP reads return the whole body. |
 
-**A run writes the draft, never the page.** What it produced is text nobody has read yet, and the
-person who owns the page is the one who publishes it; a page a run creates is created with an empty
-body and its content as the draft. So `document_read` answers with the draft when there is one and
-says which it gave (`state`), and two writers never fight over the published row.
+Search defaults to 480 characters per excerpt. Range reads default to 1,200.
+Both accept `limit` from 1 to 8,192. When `nextOffset` is present, copy it to
+`offset` and supply the same `search` if one was used. Pass `expectedRevision`
+to ensure the remaining excerpts come from the same version. A search advances
+past a match even when the next match is inside the same excerpt. `partial` marks
+an incomplete body. The workbench shows it as source text.
 
-The draft has its own write order, `seq`: every write takes the next number, and a writer that
-computed its change from an older number is refused rather than applied. That is the whole
-concurrency story — no locks, no merge. A run that read a page and lost the race is told to read it
-again, which is true; and a person typing is never refused, because their keystrokes are the truth
-about what they see.
+For a new page, send `title`, `format` and `body` to `document_write`. The server
+assigns the slug. The save result includes the new revision and character count.
+For an existing page, native edits require `expectedRevision`
+from the latest read or successful write. A revision identifies the document,
+published version and the draft generation. The sequence alone can repeat after
+a discarded draft. Legacy MCP calls without the revision retain the previous
+write behavior. Supplying it enables the same stale-read check.
 
-For the pane, a run's write is an ordinary draft:
+- `document_edit` changes the title, an exact `find` and `replace` pair, or both.
+  Set `replace` to the empty string for deletion. A match must be unique unless
+  `all` is true.
+- `document_insert` adds `text` after a unique `after` anchor. Omit the anchor
+  to append. Appending adds a newline if the page lacks a trailing one. With
+  an anchor, include any desired newlines in the inserted text.
+- `document_write` with a slug replaces the entire body. A partial read should
+  never be sent back as a replacement.
+
+To change one HTML label, first locate the element using `document_read`.
+
+```json
+{ "slug": "regional-review", "search": "review-owner" }
+```
+
+Copy the exact source span into `find` and the returned `revision` into
+`expectedRevision` for `document_edit`. This example assumes that the search
+returned this span and revision.
+
+```json
+{
+  "slug": "regional-review",
+  "expectedRevision": "09db8e402aaf5198",
+  "find": "<span id=\"review-owner\">华南销售部</span>",
+  "replace": "<span id=\"review-owner\">渠道运营组</span>"
+}
+```
+
+If a concurrent save changes the revision, read the affected text again without
+`expectedRevision` and reconcile the change. The save checks the published
+version and draft generation transactionally.
+
+The editor handles an Agent's save like any other draft change.
 
 - It polls, so a page written while it is open arrives on its own — a draft that changed and a page
   that was published are two different kinds of news, so the pane watches both.

@@ -261,20 +261,16 @@ The following providers supply tools for native conversations.
 | `dashboards` | `dashboard_list`, `dashboard_read`, `dashboard_create`, `dashboard_update` |
 | `context` (builtin) | `context` for the clock, `context_read_message` when `dataset_ask` is enabled in a native conversation |
 
-Pages are the domain where a run changes something a person keeps rather than answers a question.
-It is five verbs and no delete: what an editor does is look, read, write, correct and add, and a run
-that could remove a page or move one would be a run deciding the shape of somebody's tree.
+The [document tools](document.md#editing-with-an-agent) list pages, search or
+read excerpts, create drafts and edit exact spans. A native edit supplies
+`expectedRevision` from a read or successful save. The
+[dashboard tools](dashboards.md#working-with-an-agent) read an overview or
+definitions selected by ID or panel title. They apply `panelPatches` and `sectionPatches` against
+both draft and published versions. Editors publish changes separately.
 
-The verbs write the page's **draft**, not what it published: a run's text is text nobody has read
-yet, and the person it belongs to is the one who publishes it. The draft carries a write order
-(`seq`), and a write computed from an older number is refused instead of applied — so two writers
-never overwrite each other silently, and a page a run creates is created with an empty body and its
-content in the draft. For the pane, that arrival is an ordinary draft change, which is why an agent's
-edit is one Ctrl+Z. See `docs/document.md`.
-
-Dashboard tools create or revise the same shared draft that editors open in Artifacts and Dashboards.
-Read a board before updating it and use both returned versions. An editor explicitly publishes the
-draft from the dashboard. See `docs/dashboards.md`.
+The [model history](context.md#editing-saved-artifacts) can carry a save receipt
+and a reference to the working copy. Tool details retain the full arguments
+and result for that call.
 
 A name claimed twice is refused where it is claimed: the registry panics at registration rather
 than letting the later provider win, because a collision means two providers wrote the same verb.

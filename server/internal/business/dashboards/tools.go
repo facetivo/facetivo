@@ -28,19 +28,18 @@ type dashboardBrief struct {
 	Published   bool    `json:"published"`
 }
 
-type dashboardReadIn struct {
-	DashboardID string `json:"dashboardId"`
-}
-
 type dashboardReadOut struct {
 	dashboardToolResult
-	Description string                    `json:"description,omitempty"`
-	FolderID    *string                   `json:"folderId,omitempty"`
-	Grid        domain.DashboardGrid      `json:"grid"`
-	Panels      []domain.DashboardPanel   `json:"panels"`
-	Sections    []domain.DashboardSection `json:"sections,omitempty"`
-	Theme       *domain.DashboardTheme    `json:"theme,omitempty"`
-	CanEdit     bool                      `json:"canEdit"`
+	Partial      bool                      `json:"partial,omitempty"`
+	PanelIndex   []dashboardIndexItem      `json:"panelIndex,omitempty"`
+	SectionIndex []dashboardIndexItem      `json:"sectionIndex,omitempty"`
+	Description  string                    `json:"description,omitempty"`
+	FolderID     *string                   `json:"folderId,omitempty"`
+	Grid         domain.DashboardGrid      `json:"grid"`
+	Panels       []domain.DashboardPanel   `json:"panels"`
+	Sections     []domain.DashboardSection `json:"sections,omitempty"`
+	Theme        *domain.DashboardTheme    `json:"theme,omitempty"`
+	CanEdit      bool                      `json:"canEdit"`
 }
 
 type dashboardCreateIn struct {
@@ -51,13 +50,15 @@ type dashboardCreateIn struct {
 }
 
 type dashboardUpdateIn struct {
-	DashboardID      string   `json:"dashboardId"`
-	ExpectedVersion  *int64   `json:"expectedVersion" desc:"Use dashboard_read.version. Zero means no saved draft existed when read."`
-	BaseVersion      *int64   `json:"baseVersion" desc:"Use dashboard_read.baseVersion. This identifies the published version the draft starts from."`
-	Name             *string  `json:"name,omitempty"`
-	Description      *string  `json:"description,omitempty"`
-	RemovePanelIDs   []string `json:"removePanelIds,omitempty" desc:"Remove the listed panel IDs. Leave absent unless removal was requested."`
-	RemoveSectionIDs []string `json:"removeSectionIds,omitempty" desc:"Remove the listed group IDs. Move or explicitly remove panels in those groups in the same call."`
+	DashboardID      string         `json:"dashboardId"`
+	ExpectedVersion  *int64         `json:"expectedVersion" desc:"Use dashboard_read.version. Zero means no saved draft existed when read."`
+	BaseVersion      *int64         `json:"baseVersion" desc:"Use dashboard_read.baseVersion. This identifies the published version the draft starts from."`
+	Name             *string        `json:"name,omitempty"`
+	Description      *string        `json:"description,omitempty"`
+	PanelPatches     []panelPatch   `json:"panelPatches,omitempty" desc:"Edit existing panels by ID. Supply changed fields only. Nested objects merge, arrays replace, null removes an option."`
+	SectionPatches   []sectionPatch `json:"sectionPatches,omitempty" desc:"Edit group titles, positions or collapsed state by ID."`
+	RemovePanelIDs   []string       `json:"removePanelIds,omitempty" desc:"Remove the listed panel IDs. Leave absent unless removal was requested."`
+	RemoveSectionIDs []string       `json:"removeSectionIds,omitempty" desc:"Remove the listed group IDs. Move or explicitly remove panels in those groups in the same call."`
 	DashboardToolContent
 }
 
@@ -125,7 +126,7 @@ func NewDashboardListTool(service *Service) tooling.Tool {
 
 func NewDashboardReadTool(service *Service) tooling.Tool {
 	return tooling.Define("dashboard_read",
-		"Read a dashboard's current editable draft, or its published version if there is no draft you can edit. Returns the panel and group definitions and both version numbers for dashboard_update.",
+		"Read a panel by panelTitle or panelIds, a group by sectionIds, or the overview of a dashboard. Reads the editable draft when available.",
 		func(ctx context.Context, in dashboardReadIn) (any, error) {
 			rt, err := dashboardRuntime(ctx)
 			if err != nil {
@@ -139,11 +140,11 @@ func NewDashboardReadTool(service *Service) tooling.Tool {
 			if draft != nil {
 				body, description = draft.Body, draft.Description
 			}
-			return dashboardReadOut{
+			return in.selectContent(dashboardReadOut{
 				dashboardToolResult: dashboardResult(board, draft),
 				Description:         description, FolderID: board.FolderID, CanEdit: board.CanEdit,
 				Grid: body.Grid, Panels: body.Panels, Sections: body.Sections, Theme: body.Theme,
-			}, nil
+			}, rt.ToolCallID != "")
 		}, tooling.Appearance{Icon: "dashboard"})
 }
 
@@ -175,7 +176,7 @@ func NewDashboardCreateTool(service *Service) tooling.Tool {
 
 func NewDashboardUpdateTool(service *Service) tooling.Tool {
 	return tooling.Define("dashboard_update",
-		"Save targeted changes to the dashboard's shared draft. Read the dashboard first and send its version and baseVersion. It is published separately by an editor.",
+		"Save changes to the shared draft. Prefer panelPatches and sectionPatches for local edits. Supply both versions.",
 		func(ctx context.Context, in dashboardUpdateIn) (any, error) {
 			rt, err := dashboardRuntime(ctx)
 			if err != nil {
@@ -185,7 +186,7 @@ func NewDashboardUpdateTool(service *Service) tooling.Tool {
 				return nil, fmt.Errorf("read the dashboard first, then supply its version as expectedVersion and its baseVersion")
 			}
 			if in.Name == nil && in.Description == nil && in.Grid == nil && in.Theme == nil &&
-				len(in.Panels)+len(in.Sections)+len(in.RemovePanelIDs)+len(in.RemoveSectionIDs) == 0 {
+				len(in.PanelPatches)+len(in.SectionPatches)+len(in.Panels)+len(in.Sections)+len(in.RemovePanelIDs)+len(in.RemoveSectionIDs) == 0 {
 				return nil, fmt.Errorf("supply a name, a layout change, or a panel or group to change")
 			}
 			board, draft, err := readToolDashboard(ctx, service, rt, in.DashboardID)
@@ -211,6 +212,9 @@ func NewDashboardUpdateTool(service *Service) tooling.Tool {
 			}
 			next, err := in.DashboardToolContent.apply(body, in.RemovePanelIDs, in.RemoveSectionIDs)
 			if err != nil {
+				return nil, err
+			}
+			if err := in.patch(&next); err != nil {
 				return nil, err
 			}
 			if err := service.validateAgentBoard(ctx, rt, name, description, &next, body); err != nil {
@@ -264,11 +268,12 @@ const dashboardInstructions = `## Dashboards
 
 Build recurring interactive dashboards with the dashboard tools. The user can open the result in Artifacts and edit the same shared draft. Only an editor can publish it. Use the Dashboard tools for these boards and document tools for narrative reports.
 
-- A dashboard reference of the form [[dashboard:<id>]] on the latest user message identifies the dashboard open in Artifacts. Use dashboard_read before answering about it or editing it. The reference by itself is context; write only when the user requests a change. Otherwise discover dashboards in the current workspace with dashboard_list.
-- Use dashboard_create with sections and panels to build a dashboard. Use dashboard_update to change specific panels and groups by ID, with expectedVersion and baseVersion copied from dashboard_read. For a changed panel or group, copy its definition and change only the requested values. Omitted panels and groups stay as they were. On a conflict, read again and check the other edit before retrying.
+- A dashboard reference of the form [[dashboard:<id>]] on the latest user message identifies the dashboard open in Artifacts. Read it when you need its current contents or versions. The reference by itself is context; write only when the user requests a change. Otherwise discover dashboards in the current workspace with dashboard_list.
+- Use dashboard_create for a new board. For a local edit, use dashboard_read with panelIds or sectionIds for known IDs, or panelTitle for an exact title. For ambiguous titles, use overview=true to locate IDs. Omit full. Use dashboard_update with panelPatches or sectionPatches for presentation changes. Send only the ID and changed fields. For structural changes supply complete panels or sections by ID. Never use an overview as a replacement.
+- Copy version into expectedVersion and keep baseVersion from the latest read or successful save. Reuse them while editing. On conflict, read again and check the other edit. Fields listed in appliedInFull are saved and hidden only in history. Do not resubmit them.
 - Use dataset_list and dataset_describe to select published data, then use the dashboard's structured question. Use only fields, measures, and data definitions available for the selected dataset. Each data panel reads one dataset. Groups set their panels' common dataset and share filters; omit dataset on grouped panels. For a recurring joined result, the administrator can publish a prepared dataset. Prometheus graphs are standalone; use a connection and metrics visible in this workspace.
 - Query select entries have stable keys. For grouped results use one-based positions in group (for example [1]), and bind chart slots to the select keys. Use section.definitionFilters or question.definitionFilters with {name} references to satisfy required metric conditions. Raw comparisons in panel filters do not count as named conditions. Chart sizes and positions are in grid units. Panels in the same group share a grid and must fit without overlap.
-- Report that the result is a draft and can be continued in Artifacts. Do not say it was published.`
+- Confirm a change only after a successful dashboard_create or dashboard_update returns the new draft version for this request. An editor can continue in Artifacts and publish separately.`
 
 func DashboardProvider(service *Service) tooling.Provider {
 	return tooling.ProviderOf("dashboards", dashboardInstructions,

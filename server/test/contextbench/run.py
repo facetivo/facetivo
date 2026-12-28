@@ -49,38 +49,39 @@ def model_info():
     raise SystemExit("FACETIVO_BENCH_MODEL is not served at the specified endpoint.")
 
 
-def compile_fixture(path, tree):
+def compile_fixture(path, tree, fixtures):
     """Build without editing or switching the caller's checkout."""
     path.mkdir()
     with tempfile.TemporaryFile() as archive:
         subprocess.run(["git", "archive", "--prefix=server/", tree], cwd=ROOT, stdout=archive, check=True)
         archive.seek(0)
         subprocess.run(["tar", "-xf", "-"], stdin=archive, cwd=path, check=True)
-    dest = path / "server/internal/business/conversations" / FIXTURE.name
+    dest = path / "server/internal/business/conversations"
     overlay = path / "overlay.json"
-    overlay.write_text(json.dumps({"Replace": {str(dest): str(FIXTURE)}}))
+    overlay.write_text(json.dumps({"Replace": {str(dest / f.name): str(f) for f in fixtures}}))
     subprocess.run(["go", "test", "-c", "-overlay=" + str(overlay), "-o", str(path / "bench"),
                     "./internal/business/conversations"], cwd=path / "server", check=True)
 
 
-def run_suite(path):
+def run_suite(path, test, prefix, cases):
     run = subprocess.run([str(path / "bench"), "-test.v", "-test.timeout=60m",
-                          "-test.run=^TestContextLive$"], cwd=path / "server",
+                          f"-test.run=^{test}$"], cwd=path / "server",
                          text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if run.returncode:
         # Don't copy connection URLs or application logs to the benchmark report.
         for line in run.stdout.splitlines():
-            if "FAIL:" in line or "context_live_test.go:" in line:
+            if "FAIL:" in line or "_live_test.go:" in line:
                 print(line[:250], file=sys.stderr)
         raise SystemExit("Fixture failed. The run is incomplete.")
     scores = [json.loads(line.split(" ", 1)[1]) for line in run.stdout.splitlines()
-              if line.startswith("CONTEXT_SCORE ")]
-    if sorted(x["case"] for x in scores) != sorted(CASES + DIAGNOSTICS):
+              if line.startswith(prefix + " ")]
+    if sorted(x["case"] for x in scores) != sorted(cases):
         raise SystemExit("Missing or duplicated fixture scores.")
     return scores
 
 
-def measure(args):
+def measure(args, *, test="TestContextLive", prefix="CONTEXT_SCORE",
+            cases=CASES + DIAGNOSTICS, fixtures=(FIXTURE,), max_output=1024):
     if args.rounds < 1:
         raise SystemExit("Use at least one round.")
     if args.out.exists():
@@ -92,18 +93,18 @@ def measure(args):
     record = {
         "schema": 1, "startedUTC": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "serverTrees": trees, "go": output(["go", "version"], ROOT / "server"),
-        "fixtureSHA256": hashlib.sha256(FIXTURE.read_bytes()).hexdigest(),
+        "fixtureSHA256": hashlib.sha256(b"".join(f.read_bytes() for f in fixtures)).hexdigest(),
         **model_info(), "seed": 42, "temperature": 0, "thinking": False,
-        "maxSteps": 14, "maxOutput": 1024, "rounds": args.rounds, "runs": [],
+        "maxSteps": 14, "maxOutput": max_output, "rounds": args.rounds, "runs": [],
     }
     with tempfile.TemporaryDirectory(prefix="facetivo-context-") as tmp:
         folders = {side: Path(tmp).resolve() / side for side in SIDES}
         for side in SIDES:
-            compile_fixture(folders[side], trees[side])
+            compile_fixture(folders[side], trees[side], fixtures)
         for index in range(args.rounds):
             for side in (SIDES if index % 2 == 0 else reversed(SIDES)):
                 print(f"Round {index + 1}/{args.rounds} {side} server {trees[side][:10]}", flush=True)
-                scores = run_suite(folders[side])
+                scores = run_suite(folders[side], test, prefix, cases)
                 record["runs"].append({"side": side, "round": index + 1, "cases": scores})
                 # Checkpoint each pass so an interrupted benchmark is recognizable.
                 args.out.write_text(json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n")
@@ -239,15 +240,19 @@ def report(data):
     return failures
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--before", default=BASELINE)
+def arguments(description, baseline, filename):
+    parser = argparse.ArgumentParser(description=description)
+    parser.add_argument("--before", default=baseline)
     parser.add_argument("--after", default="HEAD")
     parser.add_argument("--rounds", type=int, default=5)
-    parser.add_argument("--out", type=Path, default=Path("context-bench.json"))
+    parser.add_argument("--out", type=Path, default=Path(filename))
     parser.add_argument("--report", type=Path, help="Read an existing result offline")
     parser.add_argument("--check", action="store_true", help="Fail on a regression in the primary suite")
-    args = parser.parse_args()
+    return parser.parse_args()
+
+
+def main():
+    args = arguments(__doc__, BASELINE, "context-bench.json")
     data = json.loads(args.report.read_text()) if args.report else measure(args)
     failures = report(data)
     if failures:

@@ -89,7 +89,9 @@ docker run -p 8080:8080 -e API_UPSTREAM=http://facetivo-api:8080 ghcr.io/facetiv
 Follow a [conversation turn](docs/run.md) through [context budgeting](docs/context.md),
 [tool dispatch and message reads](docs/tools.md) and the [stream protocol](docs/chat-stream.md).
 The [Qwen4 benchmark](docs/context-benchmark.md) measures input usage, window limits
-and answer accuracy on large queries and follow-up questions.
+and answer accuracy on large queries and follow-up questions. The
+[artifact benchmark](docs/artifact-benchmark.md) checks saved drafts, concurrent edits
+and input usage for large HTML documents and dashboards.
 
 The other runtime guides cover `ask.md`, `memory.md`, `record.md`, `query.md`,
 `identity.md`, `datasets.md` and [Workbench integrations](docs/integrations.md).

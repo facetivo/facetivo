@@ -170,6 +170,7 @@ func (s *Service) compact(ctx context.Context, client provider.Client, p *stepCo
 	asked := requestMessages(compactRole, thoughtless(h[:at]), p.history.Calls, nil, "")
 	asked = append(asked, provider.ChatMessage{Role: "user", Content: compactInstruction})
 	projectResults(asked, p.tools)
+	omitDocumentRevisions(asked)
 	limit := min(2048, c.ContextWindow/10)
 	if maxOutput > 0 {
 		limit = min(limit, maxOutput)
@@ -206,6 +207,13 @@ func (s *Service) compact(ctx context.Context, client provider.Client, p *stepCo
 		return err
 	} else if refs != "" {
 		summary.Content += "\n\n" + refs
+	}
+	if readers := s.artifactReaders(c); len(readers) > 0 {
+		if recent, err := s.repo.RecentArtifacts(ctx, c.ID, through); err != nil {
+			return err
+		} else if refs := artifactReferences(recent, readers, p.counter, min(384, c.ContextWindow/32)); refs != "" {
+			summary.Content += "\n\n" + refs
+		}
 	}
 	candidate := *p
 	candidate.assemble(keptHistory(h, at, &summary))

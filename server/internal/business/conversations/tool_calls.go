@@ -127,6 +127,10 @@ func (s *Service) invokeRecordedTool(ctx context.Context, rt ToolRuntime, call *
 		return err
 	}
 	payload = s.putIfAsked(ctx, rt, call.Name, call.ID, call.Arguments, payload)
+	if ref, ok := artifactResult(call.Name, payload); ok {
+		view.Artifact = asJSON(ref)
+		view.Arguments, view.Preview = projectWrite(call.Name, call.Arguments, string(payload))
+	}
 	if view.Binding != "" {
 		view.Preview = datasetPreview(payload, view.MessageID(), rt.modelID, rt.contextWindow)
 	} else if call.Name == "prometheus_query" {

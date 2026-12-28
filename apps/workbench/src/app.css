@@ -5845,6 +5845,16 @@
   font-size: inherit;
 }
 
+pre.tool-doc-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tool-dashboard[data-partial='true'] .tool-doclist {
+  max-height: 12rem;
+  overflow: auto;
+}
+
 .tool-doclist {
   display: flex;
   flex-direction: column;

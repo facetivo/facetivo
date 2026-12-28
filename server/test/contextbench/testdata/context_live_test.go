@@ -86,8 +86,40 @@ type benchRequest struct {
 	Summary  bool `json:"summary,omitempty"`
 }
 
+func attachEstimates(t *testing.T, ctx context.Context, db *sql.DB, conversationID string, beforeCursor int64, requests []benchRequest) {
+	t.Helper()
+	// Skip the end-of-turn UI refresh between the two live turns.
+	rows, e := db.QueryContext(ctx, `WITH usage AS (
+                SELECT cursor,(data->'context'->>'used')::int AS estimate
+                FROM conversation_events WHERE conversation_id=$1 AND data->>'type'='context.upsert'
+                AND data->'context'->>'estimated'='true'
+            ) SELECT estimate FROM usage WHERE cursor IS DISTINCT FROM
+              (SELECT max(cursor) FROM usage WHERE cursor<=$2) ORDER BY cursor`, conversationID, beforeCursor)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer rows.Close()
+	for i, req := range requests {
+		if req.Summary {
+			continue
+		}
+		if rows.Next() {
+			if e := rows.Scan(&requests[i].Estimate); e != nil {
+				t.Fatal(e)
+			}
+		}
+	}
+	if e := rows.Err(); e != nil {
+		t.Fatal(e)
+	}
+}
+
 // The proxy fixes decoding settings, limits runaway loops, and never invents a reply.
 func modelProxy(t *testing.T, scores *benchScore) *httptest.Server {
+	return modelProxyWithLimit(t, scores, 1024)
+}
+
+func modelProxyWithLimit(t *testing.T, scores *benchScore, limit int) *httptest.Server {
 	endpoint, err := url.Parse(os.Getenv("FACETIVO_BENCH_URL"))
 	if err != nil || endpoint.Host == "" {
 		t.Fatal("set FACETIVO_BENCH_URL to a vLLM /v1 endpoint")
@@ -108,8 +140,8 @@ func modelProxy(t *testing.T, scores *benchScore) *httptest.Server {
 		body["seed"] = 42
 		body["temperature"] = 0
 		body["chat_template_kwargs"] = map[string]bool{"enable_thinking": false}
-		if budget, ok := body["max_tokens"].(float64); !ok || budget > 1024 {
-			body["max_tokens"] = 1024
+		if budget, ok := body["max_tokens"].(float64); !ok || budget > float64(limit) {
+			body["max_tokens"] = limit
 		}
 		b, _ := json.Marshal(body)
 		req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, endpoint.String(), bytes.NewReader(b))
@@ -471,31 +503,7 @@ func TestContextLive(t *testing.T) {
 			if len(result.Requests) == 0 {
 				t.Fatalf("no prompt usage for %s", tc.name)
 			}
-			// Skip the end-of-turn UI refresh between the two live turns.
-			rows, e := db.QueryContext(ctx, `WITH usage AS (
-                SELECT cursor,(data->'context'->>'used')::int AS estimate
-                FROM conversation_events WHERE conversation_id=$1 AND data->>'type'='context.upsert'
-                AND data->'context'->>'estimated'='true'
-            ) SELECT estimate FROM usage WHERE cursor IS DISTINCT FROM
-              (SELECT max(cursor) FROM usage WHERE cursor<=$2) ORDER BY cursor`, c.ID, beforeCursor)
-			if e != nil {
-				t.Fatal(e)
-			}
-			defer rows.Close()
-			for i, req := range result.Requests {
-				if req.Summary {
-					continue
-				}
-				if rows.Next() {
-					if e := rows.Scan(&result.Requests[i].Estimate); e != nil {
-						t.Fatal(e)
-					}
-				}
-			}
-			if e := rows.Err(); e != nil {
-				t.Fatal(e)
-			}
-			rows.Close()
+			attachEstimates(t, ctx, db, c.ID, beforeCursor, result.Requests)
 			saved, e := s.repo.GetTurn(t.Context(), turn.ID)
 			if e != nil {
 				t.Fatal(e)

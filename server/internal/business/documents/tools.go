@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
@@ -27,31 +28,37 @@ type documentListIn struct {
 const documentToolPage = 100
 
 type documentReadIn struct {
-	Slug string `json:"slug" desc:"The page, by the slug document_list returned."`
+	Slug             string  `json:"slug" desc:"Page slug in this workspace."`
+	Full             bool    `json:"full,omitempty" desc:"Only for whole-page tasks. For a local edit use search or offset instead."`
+	Overview         bool    `json:"overview,omitempty" desc:"Metadata and revision only."`
+	Search           *string `json:"search,omitempty" desc:"Exact case-sensitive text or HTML element ID. Returns the matching source excerpt."`
+	Offset           *int    `json:"offset,omitempty" desc:"Zero-based Unicode character offset. Use nextOffset to continue."`
+	Limit            *int    `json:"limit,omitempty" desc:"Characters per excerpt, 1–8192. Defaults to 480 for search or 1200 for a range."`
+	ExpectedRevision string  `json:"expectedRevision,omitempty" desc:"Only for continuing an earlier excerpt. Omit to get the latest version."`
 }
 
 type documentWriteIn struct {
-	Slug  string `json:"slug,omitempty" desc:"The page to rewrite. Leave it out to create a page."`
-	Title string `json:"title,omitempty" desc:"What the page is called. Required when creating one."`
-	Body  string `json:"body" desc:"The whole body, as it should read when written."`
-	// The format is how the page is read, chosen once: the same characters as markdown and as html
-	// are two different pages.
-	Format string `json:"format,omitempty" desc:"markdown (default) or html. Fixed when the page is created."`
+	Slug             string  `json:"slug,omitempty" desc:"Existing page to replace. NEVER set on creation."`
+	Title            string  `json:"title,omitempty" desc:"Required when creating a page."`
+	Body             *string `json:"body" desc:"Complete Markdown or HTML."`
+	Format           string  `json:"format,omitempty" desc:"markdown (default) or html. Fixed at creation."`
+	ExpectedRevision string  `json:"expectedRevision,omitempty" desc:"Required for replacement. Copy revision from the latest read or write."`
 }
 
 type documentInsertIn struct {
-	Slug string `json:"slug" desc:"The page to add to, by its slug."`
-	// The anchor is text, not a line number: a page is edited by somebody else between the read
-	// and the write, and a line number would point at whatever moved into it.
-	After string `json:"after,omitempty" desc:"Insert directly after this text, copied from document_read. Leave it out to add to the end of the page."`
-	Text  string `json:"text" desc:"What to insert, exactly as it should read — newlines included."`
+	Slug             string `json:"slug"`
+	ExpectedRevision string `json:"expectedRevision" desc:"Copy revision from the latest read or write."`
+	After            string `json:"after,omitempty" desc:"Insert after this unique exact text. Omit to append."`
+	Text             string `json:"text" desc:"Exact text including newlines."`
 }
 
 type documentEditIn struct {
-	Slug    string `json:"slug" desc:"The page to change, by its slug."`
-	Find    string `json:"find" desc:"The exact text to replace, copied from document_read."`
-	Replace string `json:"replace" desc:"What to put in its place. An empty string deletes it."`
-	All     bool   `json:"all,omitempty" desc:"Replace every occurrence, not just the one."`
+	Slug             string  `json:"slug"`
+	ExpectedRevision string  `json:"expectedRevision" desc:"Copy revision from the latest read or write."`
+	Title            *string `json:"title,omitempty" desc:"New page title. Omit find and replace to rename only."`
+	Find             string  `json:"find,omitempty" desc:"Exact text copied from document_read."`
+	Replace          *string `json:"replace,omitempty" desc:"Required with find. An empty string deletes the match."`
+	All              bool    `json:"all,omitempty" desc:"Replace every occurrence instead of requiring a unique match."`
 }
 
 // pageByName is how a run turns the name it was given into the page it means: inside the home the
@@ -77,8 +84,7 @@ func documentArtifact(id string, seq, version int64, draft bool) map[string]any 
 
 func NewDocumentListTool(d *Service) tooling.Tool {
 	return tooling.Define("document_list",
-		"List pages with their slugs, titles, formats and where they sit in the tree. Call it before "+
-			"reading or writing one whose slug you do not already have.",
+		"Find a page by title when its slug is unknown.",
 		func(ctx context.Context, in documentListIn) (any, error) {
 			rt, ok := tooling.RuntimeFrom(ctx)
 			if !ok {
@@ -148,209 +154,134 @@ func inWorkspace(pageGroup, runGroup string) error {
 
 func NewDocumentReadTool(d *Service) tooling.Tool {
 	return tooling.Define("document_read",
-		"Read one page: its title, format, and the whole body. Read before editing, and read again "+
-			"after somebody else may have written to it.",
+		"Read a page. Use search for text or an HTML ID, offset for a range or overview for metadata. Long pages are paged in chat.",
 		func(ctx context.Context, in documentReadIn) (any, error) {
 			rt, ok := tooling.RuntimeFrom(ctx)
 			if !ok {
 				return nil, errors.New("pages work inside a run")
 			}
-			slug := strings.TrimSpace(in.Slug)
-			if slug == "" {
-				return nil, errors.New("name the page: call document_list first")
-			}
-			// What is being worked on, not what was published: a page with an unfinished copy
-			// reads as that copy, and the answer says which one it gave.
-			page, err := pageByName(ctx, d, rt, slug)
+			id, w, err := toolCopy(ctx, d, rt, in.Slug, in.ExpectedRevision, false)
 			if err != nil {
 				return nil, err
 			}
-			working, err := d.WorkingCopy(ctx, rt.Actor, page.ID)
-			if err != nil {
+			out := documentResult(id, w)
+			if err := in.excerpt(out, w.Body, rt.ToolCallID != ""); err != nil {
 				return nil, err
 			}
-			if err := inWorkspace(working.GroupID, rt.GroupID); err != nil {
-				return nil, err
-			}
-			state := "published"
-			if working.Draft {
-				state = "draft"
-			}
-			return map[string]any{
-				"artifact": documentArtifact(page.ID, working.Seq, working.Version, working.Draft),
-				"slug":     working.Slug,
-				"title":    working.Title,
-				"format":   string(working.Format),
-				"state":    state,
-				"version":  working.Version,
-				"seq":      working.Seq,
-				"body":     working.Body,
-			}, nil
-		},
-		tooling.Appearance{Icon: "note", Summary: []string{"slug"}})
+			return out, nil
+		}, tooling.Appearance{Icon: "note", Summary: []string{"slug", "search"}})
 }
 
 func NewDocumentWriteTool(d *Service) tooling.Tool {
 	return tooling.Define("document_write",
-		"Write a whole page: create one, or replace the body of one that exists. Use document_edit "+
-			"for a change to part of a page — this replaces everything in it.",
+		"Create a page using ONLY title, format and body. The server assigns the slug. To replace an existing page also supply slug and expectedRevision.",
 		func(ctx context.Context, in documentWriteIn) (any, error) {
 			rt, ok := tooling.RuntimeFrom(ctx)
 			if !ok {
 				return nil, errors.New("pages work inside a run")
 			}
-			slug := strings.TrimSpace(in.Slug)
-			title := strings.TrimSpace(in.Title)
-
-			// A page made by a run is a page with a draft on it: the body nobody has read yet is
-			// not what other people see until its owner publishes it.
+			if in.Body != nil && utf8.RuneCountInString(*in.Body) > maxDocumentBodyRunes {
+				return nil, fmt.Errorf("a page is at most %d characters", maxDocumentBodyRunes)
+			}
+			if in.Body == nil {
+				return nil, errors.New("supply the complete page body")
+			}
+			slug, title := strings.TrimSpace(in.Slug), strings.TrimSpace(in.Title)
+			var id string
+			var w *WorkingCopy
 			if slug == "" {
-				if title == "" {
-					return nil, errors.New("a new page needs a title")
+				if title == "" || in.ExpectedRevision != "" {
+					return nil, errors.New("supply a title to create a page, or a slug to replace one")
 				}
 				format := strings.TrimSpace(in.Format)
 				if format == "" {
 					format = string(domain.DocumentMarkdown)
 				}
-				home := rt.GroupID
 				page, err := d.Create(ctx, rt.Actor,
-					DocumentInput{Title: &title, Format: &format, GroupID: &home, DraftOnly: true})
+					DocumentInput{Title: &title, Format: &format, GroupID: &rt.GroupID, DraftOnly: true})
 				if err != nil {
 					return nil, err
 				}
-				working, err := d.WriteWorkingCopy(ctx, rt.Actor, page.ID, title, in.Body, WorkingCopy{Version: page.Version})
+				id, w = page.ID, &WorkingCopy{Version: page.Version}
+			} else {
+				var err error
+				id, w, err = toolCopy(ctx, d, rt, slug, in.ExpectedRevision, true)
 				if err != nil {
 					return nil, err
 				}
-				return map[string]any{
-					"artifact": documentArtifact(page.ID, working.Seq, working.Version, true),
-					"slug":     working.Slug,
-					"title":    working.Title,
-					"format":   string(working.Format),
-					"state":    "draft",
-					"seq":      working.Seq,
-					"note":     "Created, as a draft. Its owner publishes it.",
-				}, nil
+				if title == "" {
+					title = w.Title
+				}
 			}
+			return saveToolCopy(ctx, d, rt, id, w, title, *in.Body)
+		}, tooling.Appearance{Icon: "note", Summary: []string{"slug", "title"}})
+}
 
-			// The seq is read rather than remembered: a run that writes twice must not fail on its
-			// own second write, and one that writes after somebody else gets a conflict to report
-			// instead of a silent overwrite.
-			page, err := pageByName(ctx, d, rt, slug)
-			if err != nil {
-				return nil, err
-			}
-			working, err := d.WorkingCopy(ctx, rt.Actor, page.ID)
-			if err != nil {
-				return nil, err
-			}
-			if title == "" {
-				title = working.Title
-			}
-			saved, err := d.WriteWorkingCopy(ctx, rt.Actor, page.ID, title, in.Body, *working)
-			if err != nil {
-				return nil, err
-			}
-			return map[string]any{
-				"artifact": documentArtifact(page.ID, saved.Seq, saved.Version, true),
-				"slug":     saved.Slug,
-				"title":    saved.Title,
-				"format":   string(saved.Format),
-				"state":    "draft",
-				"seq":      saved.Seq,
-				"note":     "Written to the draft. Its owner publishes it.",
-			}, nil
-		},
-		tooling.Appearance{Icon: "note", Summary: []string{"slug", "title"}})
+func saveToolCopy(ctx context.Context, d *Service, rt tooling.Runtime, id string, w *WorkingCopy, title, body string) (map[string]any, error) {
+	saved, err := d.WriteWorkingCopy(ctx, rt.Actor, id, title, body, *w)
+	if err != nil {
+		return nil, err
+	}
+	out := documentResult(id, saved)
+	out["length"] = utf8.RuneCountInString(saved.Body)
+	out["note"] = "Draft saved successfully. Its owner publishes it."
+	return out, nil
 }
 
 func NewDocumentEditTool(d *Service) tooling.Tool {
-	return tooling.Define("document_edit",
-		"Change part of a page: replace one exact piece of text with another. The text has to be "+
-			"copied from document_read, and it has to occur once — pass all=true to replace every "+
-			"occurrence.",
+	return tooling.Define("document_edit", "Rename a page or replace exact text from document_read. Keep the rest unchanged.",
 		func(ctx context.Context, in documentEditIn) (any, error) {
 			rt, ok := tooling.RuntimeFrom(ctx)
 			if !ok {
 				return nil, errors.New("pages work inside a run")
 			}
-			slug := strings.TrimSpace(in.Slug)
-			if slug == "" {
-				return nil, errors.New("name the page: call document_list first")
+			if (in.Find == "" && (in.Title == nil || in.Replace != nil || in.All)) || (in.Find != "" && in.Replace == nil) {
+				return nil, errors.New("supply a title, a nonempty find and its replacement, or both")
 			}
-			if in.Find == "" {
-				return nil, errors.New("nothing to find: copy the text to change from document_read")
-			}
-			page, err := pageByName(ctx, d, rt, slug)
+			id, w, err := toolCopy(ctx, d, rt, in.Slug, in.ExpectedRevision, true)
 			if err != nil {
 				return nil, err
 			}
-			working, err := d.WorkingCopy(ctx, rt.Actor, page.ID)
+			title, body := w.Title, w.Body
+			if in.Title != nil {
+				title = strings.TrimSpace(*in.Title)
+				if title == "" {
+					return nil, errors.New("a title cannot be blank")
+				}
+			}
+			replaced := 0
+			if in.Find != "" {
+				replaced = strings.Count(body, in.Find)
+				if replaced == 0 {
+					return nil, fmt.Errorf("that text is not in %q. Read the page again and copy it exactly", w.Slug)
+				}
+				if replaced > 1 && !in.All {
+					return nil, fmt.Errorf("that text appears %d times in %q. Give more surrounding text or pass all", replaced, w.Slug)
+				}
+				body = strings.ReplaceAll(body, in.Find, *in.Replace)
+			}
+			out, err := saveToolCopy(ctx, d, rt, id, w, title, body)
 			if err != nil {
 				return nil, err
 			}
-			if err := inWorkspace(working.GroupID, rt.GroupID); err != nil {
-				return nil, err
-			}
-
-			// Ambiguity is a question, not a guess: replacing the first of three identical
-			// sentences is how a page ends up saying something nobody wrote.
-			found := strings.Count(working.Body, in.Find)
-			if found == 0 {
-				return nil, fmt.Errorf("that text is not in %q; read the page again and copy it exactly", working.Slug)
-			}
-			if found > 1 && !in.All {
-				return nil, fmt.Errorf("that text appears %d times in %q; give more of the surrounding text, or pass all", found, working.Slug)
-			}
-
-			body := strings.Replace(working.Body, in.Find, in.Replace, 1)
-			replaced := 1
-			if in.All {
-				body = strings.ReplaceAll(working.Body, in.Find, in.Replace)
-				replaced = found
-			}
-			saved, err := d.WriteWorkingCopy(ctx, rt.Actor, page.ID, working.Title, body, *working)
-			if err != nil {
-				return nil, err
-			}
-			return map[string]any{
-				"artifact": documentArtifact(page.ID, saved.Seq, saved.Version, true),
-				"slug":     saved.Slug,
-				"state":    "draft",
-				"seq":      saved.Seq,
-				"replaced": replaced,
-				"note":     "Changed in the draft. Its owner publishes it.",
-			}, nil
-		},
-		tooling.Appearance{Icon: "note", Summary: []string{"slug", "find"}})
+			out["replaced"] = replaced
+			return out, nil
+		}, tooling.Appearance{Icon: "note", Summary: []string{"slug", "find"}})
 }
 
 func NewDocumentInsertTool(d *Service) tooling.Tool {
 	return tooling.Define("document_insert",
-		"Add text to a page without touching what is already there: after a heading or a line you "+
-			"copy from document_read, or at the end. The text goes in exactly as given, newlines "+
-			"included, so write the blank line you want.",
+		"Insert text after a unique anchor or append it.",
 		func(ctx context.Context, in documentInsertIn) (any, error) {
 			rt, ok := tooling.RuntimeFrom(ctx)
 			if !ok {
 				return nil, errors.New("pages work inside a run")
 			}
-			slug := strings.TrimSpace(in.Slug)
-			if slug == "" {
-				return nil, errors.New("name the page: call document_list first")
-			}
 			if strings.TrimSpace(in.Text) == "" {
 				return nil, errors.New("nothing to insert")
 			}
-			page, err := pageByName(ctx, d, rt, slug)
+			id, working, err := toolCopy(ctx, d, rt, in.Slug, in.ExpectedRevision, true)
 			if err != nil {
-				return nil, err
-			}
-			working, err := d.WorkingCopy(ctx, rt.Actor, page.ID)
-			if err != nil {
-				return nil, err
-			}
-			if err := inWorkspace(working.GroupID, rt.GroupID); err != nil {
 				return nil, err
 			}
 
@@ -377,37 +308,17 @@ func NewDocumentInsertTool(d *Service) tooling.Tool {
 				body = working.Body[:at] + in.Text + working.Body[at:]
 			}
 
-			saved, err := d.WriteWorkingCopy(ctx, rt.Actor, page.ID, working.Title, body, *working)
-			if err != nil {
-				return nil, err
-			}
-			return map[string]any{
-				"artifact": documentArtifact(page.ID, saved.Seq, saved.Version, true),
-				"slug":     saved.Slug,
-				"state":    "draft",
-				"seq":      saved.Seq,
-				"note":     "Added to the draft. Its owner publishes it.",
-			}, nil
+			return saveToolCopy(ctx, d, rt, id, working, working.Title, body)
 		},
 		tooling.Appearance{Icon: "note", Summary: []string{"slug", "text"}})
 }
 
-// documentInstructions is the pages domain's section. What a page is, which of these four to reach
-// for, and the one thing a model gets wrong about them: a page is not a chat reply.
 const documentInstructions = `## Pages
 
-A page is a document somebody keeps, such as a report or a weekly note. For a native Workbench dashboard, use the Dashboard tools when available. ` + "`document_list`" + ` shows
-the tree, ` + "`document_read`" + ` reads one in full, and ` + "`document_write`" + ` creates or replaces one.
-` + "`document_edit`" + ` replaces a piece of one and ` + "`document_insert`" + ` adds a piece to it — prefer those
-two over a rewrite, because they keep the rest of the page byte for byte what its author wrote. An
-insert goes after a line you copied, or at the end when you leave the anchor out, and the text lands
-exactly as written: include the blank lines a markdown section needs.
-
-Every write here lands in the page's **draft**, never in what its owner published: they read it and
-publish it, and until they do, nobody else sees it. ` + "`document_read`" + ` gives you the draft when there
-is one and says so (` + "`state`" + `, ` + "`seq`" + `), and the ` + "`seq`" + ` is what the write sends back — if the
-page moved in between, the write is refused instead of undoing somebody's typing. When that happens,
-read it again rather than retrying the same text.
+Use document tools for reports and dashboard tools for native dashboards. Creating or editing a page requires a tool call.
+Use ` + "`document_list`" + ` for slugs. With ` + "`document_read`" + `, use search for an exact phrase, offset and limit for a range, or overview for a title. To edit a named HTML element, call document_read with its ID as search (e.g. {"slug":"weekly","search":"sales-total"}). Copy the exact source from the excerpt. Omit full for local edits, including after compaction. To continue, pass nextOffset as offset with the same search and expectedRevision.
+Use ` + "`document_write`" + ` to create with title, format and body only (slug is generated), or explicitly rewrite an existing page. For local changes use ` + "`document_edit`" + ` (title or exact find and replace) or ` + "`document_insert`" + ` (after unique text or append). Include newlines.
+Copy revision from the latest read or successful write into expectedRevision for each change to an existing page. Reuse a recent result when it has the needed text. On conflict, read the affected text without expectedRevision and reconcile the changes. Fields listed in appliedInFull were saved and are hidden only in history. Never resubmit them or use a partial result as a whole page.
 
 A page is written in markdown or html, and the format is chosen when the page is created and never
 after: the same characters read the two ways are two different pages.
@@ -508,13 +419,11 @@ statement, so a page that reads both ways wants the same fields from each.
 HTML documents run in a sandbox when opened or previewed. Render the report layout before the
 first answer arrives, and show a loading state beside each chart while its data is pending.
 
-What you write happens immediately — there is no proposal to accept. It lands in the page's own
-editor as an edit, so its owner can take it back with Ctrl+Z the way they take back typing, and it
-stays a draft until they publish it. Ask when a page could reasonably go two ways: one question costs
-less than an edit somebody has to notice and unwind.`
+Clarify ambiguous changes before editing. For a clear request, save the draft using the appropriate
+document tool. Confirm a change only after a successful write returns the new revision for this
+request. A chat reply alone saves nothing. The owner can undo the edit and publishes separately.`
 
-// DocumentTools is the pages domain as a provider: four tools, and the section that says what a page
-// is for.
+// DocumentTools supplies the page tools and their shared instructions.
 func DocumentTools(d *Service) tooling.Provider {
 	return tooling.ProviderOf("documents", documentInstructions,
 		NewDocumentListTool(d), NewDocumentReadTool(d), NewDocumentWriteTool(d),

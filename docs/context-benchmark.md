@@ -4,6 +4,8 @@
 
 [逐请求数据](benchmarks/context-qwen4-5090.json) · [评测脚本](../server/test/contextbench/run.py) · [测试用例](../server/test/contextbench/testdata/context_live_test.go) · [上下文机制](context.md)
 
+本次查询评测的目标版本是 `0eb4a745`。后续的[文档与看板编辑实测](artifact-benchmark.md)以它为基线，两组数据分别统计。
+
 ## 一次查询如何支持后续追问
 
 分析师拿到按行号排序的查询结果，随后问“上次查询的第 777 行，金额是多少？”
@@ -94,4 +96,4 @@ python3 server/test/contextbench/run.py \
   --out /tmp/facetivo-context.json --check
 ```
 
-`--check` 检查配对完整性、答案和工具动作、摘要采用、回读、越窗、估算误差及总输入。当前版须通过全部主任务，越窗为零，普通请求估算齐全且 P95 误差不超过 10%，总输入低于基线。用 `git rev-parse HEAD:server` 可以核对原始记录中的 `serverTrees.after`。
+`--check` 检查配对完整性、答案和工具动作、摘要采用、回读、越窗、估算误差及总输入。当前版须通过全部主任务，越窗为零，普通请求估算齐全且 P95 误差不超过 10%，总输入低于基线。用 `git rev-parse 0eb4a745:server` 可以核对本页原始记录中的 `serverTrees.after`。要使用当时的测试用例和构建脚本，请在该提交下运行。

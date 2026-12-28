@@ -17,10 +17,48 @@ same dashboard and draft as the Dashboards page. Save human changes to the draft
 Agent to build on them. With a dashboard open, a message identifies the active dashboard so you can
 ask for changes to it directly. Review the result and publish it from the editor when ready.
 
-`dashboard_create` can populate a new draft with charts, text, panel groups and filters.
-`dashboard_read` returns the current draft when available to the editor. `dashboard_update` uses the
-read revisions and applies changes to specific panel or group IDs, preserving unrelated work. Chart
-definitions still use the structured single-dataset query or a configured Prometheus connection.
+`dashboard_create` can populate a new draft with charts, text, panel groups and
+filters. `dashboard_read` returns the shared draft for an editor when available,
+or the published board otherwise. Choose the smallest read that answers the question.
+
+| Selector alongside `dashboardId` | Content |
+| --- | --- |
+| `overview: true` | `panelIndex` and `sectionIndex` with IDs, titles, chart kinds and group references. Text panels without a title include a short preview. |
+| `panelTitle: "Regional sales"` | The complete definition of the one panel with this exact title in any language. If the title matches zero or multiple panels, check the overview and use IDs. |
+| `panelIds: ["sales"]` | Complete definitions for those panels. |
+| `sectionIds: ["weekly"]` | Group definitions including filters. Request member panels explicitly with `panelIds` in the same call if needed. |
+| `full: true` | Complete board. |
+| No selector | Native chat defaults to the overview above eight panels or eight groups. Unqualified MCP reads retain the full board. |
+
+Use either `panelTitle` or `panelIds` in one request. Both can include
+`sectionIds`. Selected results and overviews have `partial: true`. Unknown or repeated IDs
+fail the read. Use the latest read or successful save to set `expectedVersion`
+from `version` and pass `baseVersion` unchanged. A conflict requires a fresh read.
+
+For example, a `dashboard_update` can rename a chart and set the precision on
+the same draft without sending its query or the other panels.
+
+```json
+{
+  "dashboardId": "80bce334-8f34-4e1a-a779-b0617026024d",
+  "expectedVersion": 7,
+  "baseVersion": 3,
+  "panelPatches": [
+    { "id": "sales", "title": { "zh": "本周销售额" }, "format": { "decimals": 2 } }
+  ]
+}
+```
+
+`panelPatches` accepts `title`, `x`, `y`, `w`, `h`, `viz`, `format` and `labels`.
+Nested objects merge by key, arrays and scalars replace the value, and `null`
+removes a nested key. For a translated title, supply the changed language tags.
+`sectionPatches` accepts `title`, `collapsed` and `y`. All edits are validated
+together. An ID may appear in only one operation per collection.
+
+Use `panels` and `sections` to add entries or supply complete replacements by ID,
+including changes to queries or data sources. Use `removePanelIds` and
+`removeSectionIds` for explicit removals. Chart definitions still use the
+structured single-dataset query or a configured Prometheus connection.
 
 ## Panels and groups
 

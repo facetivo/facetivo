@@ -70,7 +70,7 @@ func TestWeComRoutineThroughGroupWebSocket(t *testing.T) {
 			return
 		}
 		system := input.Messages[0]
-		_, afterDatasetHeading, hasDatasets := strings.Cut(system.Content, "## Datasets\n")
+		_, afterDatasetHeading, hasDatasets := strings.Cut(system.Content, "## Dataset SQL\n")
 		datasetPrompt, documentPrompt, hasDocuments := strings.Cut(afterDatasetHeading, "## Pages\n")
 		if system.Role != "system" || !hasDatasets ||
 			!strings.Contains(system.Content, "- dataset_ask — ") {
@@ -80,8 +80,8 @@ func TestWeComRoutineThroughGroupWebSocket(t *testing.T) {
 			t.Error("WeCom model prompt teaches charts in chat replies")
 		}
 		if !hasDocuments || !strings.Contains(documentPrompt, "facetivo.ask") ||
-			!strings.Contains(documentPrompt, "```chart\n") {
-			t.Error("WeCom model prompt is missing document instructions or the document chart example")
+			!strings.Contains(documentPrompt, "```chart\n") || !strings.Contains(documentPrompt, "expectedRevision") {
+			t.Error("WeCom model prompt is missing document edit guidance or the document chart example")
 		}
 		last := input.Messages[len(input.Messages)-1]
 		toolIndex := func(name string) int {

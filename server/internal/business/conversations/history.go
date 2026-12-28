@@ -85,7 +85,7 @@ func requestMessages(system string, history []domain.Message,
 			}
 		}
 		if m.Role == domain.RoleAssistant {
-			entry.ToolCalls = calls[m.ID]
+			entry.ToolCalls = append([]domain.ToolCall(nil), calls[m.ID]...)
 			entry.Reasoning, entry.ReasoningSignature = working, signature
 			if index >= at && m.Reasoning != "" {
 				entry.Reasoning += m.Reasoning

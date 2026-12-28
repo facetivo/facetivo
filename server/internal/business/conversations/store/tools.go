@@ -97,8 +97,9 @@ func scanToolList(rows *sql.Rows, err error) ([]domain.ToolCall, error) {
 // A preview and its binding commit with the result. Checkpoints and the
 // transcript still use the original payload.
 type ResultContext struct {
-	Preview, Binding string
-	messageID        string
+	Preview, Binding    string
+	Arguments, Artifact string
+	messageID           string
 }
 
 // Allocate once so the model preview refers to the same tool_result message
@@ -145,14 +146,14 @@ func (r *Repo) FinishToolResult(ctx context.Context, id, result string, status d
 	if status != domain.ToolAwaiting {
 		payload = ""
 		_, err = tx.ExecContext(ctx, `WITH c AS (UPDATE conversations SET next_message_seq=next_message_seq+1 WHERE id=$2 RETURNING next_message_seq)
- INSERT INTO messages(id,conversation_id,role,seq,content,status,tool_call_id,provider,model_id,reasoning_effort,context_window,version,created_at,context_content,result_binding)
- SELECT $1,$2,'tool_result',c.next_message_seq,$3,'complete',$4,'','','',0,1,now(),NULLIF($5,''),NULLIF($6,'') FROM c`, view.MessageID(), cid, result, id, view.Preview, view.Binding)
+ INSERT INTO messages(id,conversation_id,role,seq,content,status,tool_call_id,provider,model_id,reasoning_effort,context_window,version,created_at,context_content,result_binding,artifact_ref)
+ SELECT $1,$2,'tool_result',c.next_message_seq,$3,'complete',$4,'','','',0,1,now(),NULLIF($5,''),NULLIF($6,''),NULLIF($7,'') FROM c`, view.MessageID(), cid, result, id, view.Preview, view.Binding, view.Artifact)
 		if err != nil {
 			return err
 		}
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE tool_calls SET result=$2,status=$3,error_code=$4,
- finished_at=CASE WHEN $3='awaiting_input' THEN NULL ELSE now() END,version=version+1 WHERE id=$1`, id, payload, string(status), code)
+	_, err = tx.ExecContext(ctx, `UPDATE tool_calls SET result=$2,status=$3,error_code=$4,context_arguments=NULLIF($5,''),
+ finished_at=CASE WHEN $3='awaiting_input' THEN NULL ELSE now() END,version=version+1 WHERE id=$1`, id, payload, string(status), code, view.Arguments)
 	if err != nil {
 		return err
 	}

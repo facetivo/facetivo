@@ -76,6 +76,8 @@ export const en = {
   'docs.reloadDescription': 'Replace your local edits with the server draft or published page. Choosing the published page also discards the server draft.',
   'docs.useServerDraft': 'Use server draft',
   'docs.usePublished': 'Use published version',
+  'tools.excerpt': 'Excerpt',
+  'tools.selectedContent': 'Partial view',
   'tools.staticPreview': 'Static preview',
   'tools.yes': 'Yes',
   'tools.no': 'No',

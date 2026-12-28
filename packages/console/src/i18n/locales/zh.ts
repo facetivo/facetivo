@@ -72,6 +72,8 @@ export const zh: Record<MessageKey, string> = {
   'docs.reloadDescription': '用服务器草稿或已发布页面替换本地修改。采用已发布页面也会丢弃服务器草稿。',
   'docs.useServerDraft': '采用服务器草稿',
   'docs.usePublished': '采用已发布版本',
+  'tools.excerpt': '正文片段',
+  'tools.selectedContent': '部分内容',
   'tools.staticPreview': '静态预览',
   'tools.yes': '是',
   'tools.no': '否',

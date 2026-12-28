@@ -118,6 +118,56 @@ the model preview when present. It also retrieves the latest calibrated step,
 including reasoning-only responses. Snapshot tools reference their result
 messages by ID so the snapshot reads the complete body once.
 
+## Editing saved artifacts
+
+When a user asks for a change to one chart or one line of HTML, the Agent can
+[read a panel or group by ID](dashboards.md#working-with-an-agent) or
+[search the page and edit the matching text](document.md#editing-with-an-agent).
+Both tools return the current version, which protects the next edit. Opening
+a draft in the editor still loads the complete artifact.
+
+The API runs the [artifact migration](../server/internal/platform/db/migrations/20261228140000_artifact_context.sql)
+at startup. It adds two nullable columns and a partial index. No backfill is
+required.
+
+- After a successful, identified draft write, the server can store shorter
+  `tool_calls.context_arguments` and a matching `messages.context_content`
+  receipt in the same transaction as the tool result. The projection applies
+  to argument strings of at least 512 bytes when it reduces the total size.
+  It keeps the call identity and revision fields. The receipt names the
+  arguments saved in full (`appliedInFull`). For a panel or group collection
+  it also gives the count and up to 12 IDs. The original arguments and result
+  stay in the transcript. Failed or unconfirmed writes keep their arguments.
+  The request builder also projects confirmed writes from older transcripts.
+- The request immediately following `document_write` can keep its exact
+  body so the model can verify what it just submitted. An absent required
+  field here can cause an unnecessary rewrite. The original arguments must
+  fit within 64 KiB and 4,096 estimated tokens. With a configured window
+  they must also fit in one eighth of that window and leave total input at or
+  below 75%. The gauge includes the body only when the model receives it.
+  Subsequent requests and summaries use the short receipt.
+- `messages.artifact_ref` stores the reader name and the last observed document
+  ID, slug and revision or dashboard ID and version pair. Before the latest
+  user message, results over 2,048 bytes can use this reference. Within a turn
+  the [projection](../server/internal/business/conversations/artifact_context.go)
+  replaces duplicate large reads and reads of superseded versions with
+  references. Distinct excerpts of the same revision stay available until the
+  window requires trimming. HTML goes to the model as literal markup, with
+  JSON escaping preserved for quotes, control characters and backslashes.
+- Compaction considers the latest 24 stored references in the replaced
+  prefix and preserves up to four distinct artifacts with enabled readers.
+  The allowance is the smaller of 384 tokens and 1/32 of the window.
+  Document references keep the slug, ID, published version and draft
+  sequence. The summarizer and the appended references omit the opaque
+  edit revision. When only the summary remains, the Agent needs a fresh
+  read before editing. Calls retained after the cut still carry their revisions.
+  The reader checks current access and returns the current working copy.
+  `context_read_message` retrieves rows of a past query. It cannot restore an
+  old document or dashboard version.
+
+The [live artifact benchmark](artifact-benchmark.md) checks draft contents,
+version conflicts and token use across consecutive changes.
+
 ## What happens before a model call
 
 1. Assemble the projected messages and active tool schemas. At more than 75%
@@ -134,8 +184,9 @@ messages by ID so the snapshot reads the complete body once.
 4. Summarize the older prefix without reasoning, images or callable tools.
    The summary output is bounded by 2,048 tokens, one tenth of the window and
    any smaller provider maximum. Its input has its own budget. The server
-   appends up to four query result message IDs with metadata and up to three
-   historical user quotes from the replaced prefix. Message references use
+   appends up to four query result message IDs with metadata, four
+   [artifact references](#editing-saved-artifacts) and three historical
+   user quotes from the replaced prefix. Message references use
    at most 512 tokens or 1/24 of the window. Quotes use at most 320 tokens or
    1/48 of the window.
    Each allowance takes the smaller limit. For a long message only complete
@@ -149,8 +200,8 @@ messages by ID so the snapshot reads the complete body once.
    A summary never advances the eight-turn tool residency clock.
 6. If still over the input budget, shorten tool bodies oldest first. Partial
    payloads use `modelOmitted` or explicit page bounds. Preserve the user's
-   text, tool arguments, current evidence and required instructions. If these
-   cannot fit, fail the turn with `context_window_exceeded` before the main
+   text, projected tool arguments, current evidence and required instructions.
+   If these cannot fit, fail the turn with `context_window_exceeded` before the main
    model call. A failed summary can leave the original request usable if it
    still fits. Cancellation stops the operation.
 
