@@ -95,6 +95,20 @@ func (s *Service) streamStep(ctx context.Context, client provider.Client, actor 
 			return err
 		})
 
+	// Most steps record usage in the same transaction as the final segment.
+	// Preserve a reported count even when there is no text or persistence
+	// fails. Reusing the segment ID also covers an ambiguous commit.
+	stored := false
+	defer func() {
+		if !stored {
+			id := ""
+			if rows.current != nil {
+				id = rows.current.ID
+			}
+			s.repo.RecordUnstoredUsage(ctx, conversation.CreatedBy, conversation.ModelID, "reply", id, result.Usage)
+		}
+	}()
+
 	// Whatever was still held when the stream ended goes out before the row does, or the last
 	// quarter-second of thinking would simply be missing from what the reader saw.
 	if err := rows.flushHeld(); err != nil {
@@ -159,6 +173,7 @@ func (s *Service) streamStep(ctx context.Context, client provider.Client, actor 
 		if err != nil {
 			return nil, result, err
 		}
+		stored = compacted.Usage == result.Usage
 		if compacted.Role == domain.RoleAssistant {
 			rows.lastAssistant = compacted
 		}

@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
+	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 	"github.com/facetivo/facetivo/server/internal/platform/provider"
 )
@@ -187,6 +188,15 @@ func (s *Service) compact(ctx context.Context, client provider.Client, p *stepCo
 		said.WriteString(delta.Text)
 		return nil
 	})
+	// A rejected handover still used the model. Reuse the same ID if the
+	// message commit fails so a lost acknowledgement cannot double count.
+	summaryID := platformdb.NewID()
+	stored := false
+	defer func() {
+		if !stored {
+			s.repo.RecordUnstoredUsage(ctx, c.CreatedBy, c.ModelID, "summary", summaryID, result.Usage)
+		}
+	}()
 	if err != nil {
 		return fmt.Errorf("summarise: %w", err)
 	}
@@ -220,9 +230,10 @@ func (s *Service) compact(ctx context.Context, client provider.Client, p *stepCo
 	if candidate.usage.Used >= p.usage.Used || candidate.usage.Used > hard {
 		return nil
 	}
-	if _, err := s.repo.Summarise(ctx, c.ID, through, summary.Content, c.Provider, c.ModelID, result.Usage); err != nil {
+	if _, err := s.repo.Summarise(ctx, summaryID, c, through, summary.Content, result.Usage); err != nil {
 		return err
 	}
+	stored = true
 	slog.Info("compacted context", "conversation", c.ID, "through", through, "from", p.usage.Used, "to", candidate.usage.Used)
 	*p = candidate
 	return nil

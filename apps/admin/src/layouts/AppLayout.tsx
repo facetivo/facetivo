@@ -55,7 +55,7 @@ const navigation: { label: MessageKey | null; items: NavEntry[] }[] = [
       { to: '/overview', key: 'nav.overview', icon: <OverviewIcon size={16} /> },
       // How the product is used is its own axis, so its own grant: whoever runs the product for its
       // users reads this without being able to change a dataset.
-      { to: '/insights', key: 'nav.insights', icon: <PulseIcon size={16} />, needs: 'analytics:read' },
+      { to: '/insights', key: 'nav.insights', icon: <PulseIcon size={16} />, needs: ['analytics:read', 'analytics:people'] },
     ],
   },
   {

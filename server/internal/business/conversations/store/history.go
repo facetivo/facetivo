@@ -93,8 +93,8 @@ func (r *Repo) RequestHistory(ctx context.Context, cid string) (RequestHistory, 
 // message rather than the model's — an assistant message would read as something the model
 // said itself — and it carries the seq it replaces, which is what makes the request begin
 // there next turn.
-func (r *Repo) Summarise(ctx context.Context, conversationID string, through int64,
-	content, provider, modelID string, usage domain.Usage) (*domain.Message, error) {
+func (r *Repo) Summarise(ctx context.Context, id string, c *domain.Conversation, through int64,
+	content string, usage domain.Usage) (*domain.Message, error) {
 	tx, err := r.beginWrite(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("begin summary: %w", err)
@@ -107,7 +107,7 @@ func (r *Repo) Summarise(ctx context.Context, conversationID string, through int
 	var seq int64
 	err = tx.QueryRowContext(ctx, `
 		UPDATE conversations SET next_message_seq = next_message_seq + 1
-		WHERE id = $1 RETURNING next_message_seq`, conversationID).Scan(&seq)
+		WHERE id = $1 RETURNING next_message_seq`, c.ID).Scan(&seq)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, platformdb.ErrNotFound
 	}
@@ -116,14 +116,14 @@ func (r *Repo) Summarise(ctx context.Context, conversationID string, through int
 	}
 
 	item := domain.Message{
-		ID:              platformdb.NewID(),
-		ConversationID:  conversationID,
+		ID:              id,
+		ConversationID:  c.ID,
 		Role:            domain.RoleUser,
 		Seq:             seq,
 		Content:         content,
 		Status:          domain.MessageComplete,
-		Provider:        provider,
-		ModelID:         modelID,
+		Provider:        c.Provider,
+		ModelID:         c.ModelID,
 		ReplacesThrough: int(through),
 		Usage:           usage,
 		Version:         1,

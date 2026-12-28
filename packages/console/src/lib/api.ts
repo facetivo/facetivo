@@ -16,6 +16,7 @@ import type {
   ActivityPaging,
   Insights,
   PersonUsage,
+  TokenReport,
   UsageScope,
   UsageWindow,
   PersonDetail,
@@ -746,6 +747,8 @@ export const adminApi = {
     adminRequest<Insights>(`/analytics/insights${toQuery(params)}`),
   people: (params: UsageScope & ActivityPaging & { q?: string }) =>
     adminRequest<ActivityPage<PersonUsage>>(`/analytics/people${toQuery(params)}`),
+  tokenUsage: (params: UsageWindow & ActivityPaging & { actor?: string; q?: string; sort: string; dir: 'desc' | 'asc' }) =>
+    adminRequest<TokenReport>(`/analytics/tokens${toQuery(params)}`),
   personDetail: (actorId: string, params: UsageScope) =>
     adminRequest<PersonDetail>(`/analytics/person/${encodeURIComponent(actorId)}${toQuery(params)}`),
   sessions: (params: UsageScope & ActivityPaging & { actor?: string }) =>

@@ -79,6 +79,11 @@ func TestTurnPostgresUpgradedDatabase(t *testing.T) {
  ('00000000-0000-0000-0000-000000000005','00000000-0000-0000-0000-000000000003','assistant',2,'','streaming'),
  ('00000000-0000-0000-0000-000000000006','00000000-0000-0000-0000-000000000003','tool_call',3,'','complete');
  INSERT INTO message_chunks(message_id,seq,content) VALUES('00000000-0000-0000-0000-000000000005',1,'old prefix');
+ INSERT INTO messages(id,conversation_id,role,seq,content,status,prompt_tokens,completion_tokens,created_at)
+ SELECT gen_random_uuid(),id,'assistant',4,'old reply','complete',250,30,now() FROM conversations;
+ INSERT INTO messages(id,conversation_id,role,seq,content,status,prompt_tokens,created_at)
+ SELECT gen_random_uuid(),id,'assistant',5,'expired','complete',60,now()-interval '100 days' FROM conversations;
+ UPDATE conversations SET next_message_seq=5;
  INSERT INTO tool_calls(id,conversation_id,name,arguments,status,result) VALUES('00000000-0000-0000-0000-000000000006','00000000-0000-0000-0000-000000000003','ask_user','{}','awaiting_input','{"question":"old?"}');`); err != nil {
 		t.Fatal(err)
 	}
@@ -103,6 +108,13 @@ func TestTurnPostgresUpgradedDatabase(t *testing.T) {
 		t.Fatalf("legacy tool result did not record the interruption: %q %v", interrupted, err)
 	}
 	var count int
+	if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM model_token_usage`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("expected one retained usage record after upgrade, got %d: %v", count, err)
+	}
+	if err := conn.QueryRowContext(ctx, `SELECT prompt_tokens+completion_tokens FROM model_token_usage
+		WHERE actor_id='00000000-0000-0000-0000-000000000001'`).Scan(&count); err != nil || count != 280 {
+		t.Fatalf("legacy response usage missing or attributed to the wrong account: %d %v", count, err)
+	}
 	if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM messages WHERE role='tool_result'`).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("legacy tool result was not settled: %d %v", count, err)
 	}

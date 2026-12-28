@@ -1277,6 +1277,26 @@ export interface ActivityPaging {
 
 export type ActivityPage<T> = Pick<Paginated<T>, 'items' | 'total'>
 
+export interface TokenCounts extends MessageUsage {
+  totalTokens: number
+  requests: number
+  summaryTokens: number
+  titleTokens: number
+}
+
+export interface TokenAccount {
+  actorId: string
+  username: string
+  name: string
+}
+
+export type TokenUsageRow = TokenCounts & { account?: TokenAccount; modelId?: string }
+export interface TokenReport extends ActivityPage<TokenUsageRow> {
+  actor?: TokenAccount
+  totals: TokenCounts
+  days: (TokenCounts & { date: string })[]
+}
+
 export interface UsageTotals {
   people: number
   visits: number

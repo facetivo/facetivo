@@ -11,6 +11,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/business/documents"
 	"github.com/facetivo/facetivo/server/internal/business/groups"
 	"github.com/facetivo/facetivo/server/internal/domain"
+	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 	"github.com/facetivo/facetivo/server/internal/platform/provider"
 	"github.com/facetivo/facetivo/server/internal/platform/tooling"
 )
@@ -299,7 +300,7 @@ func TestTurnPostgresArtifactReplayDoesNotChangeTranscript(t *testing.T) {
 		}
 	}
 	writer = store.WithTurnLease(ctx, second)
-	if _, err := s.repo.Summarise(writer, c.ID, ref.Seq, "summary", c.Provider, c.ModelID, domain.Usage{}); err != nil {
+	if _, err := s.repo.Summarise(writer, platformdb.NewID(), c, ref.Seq, "summary", domain.Usage{}); err != nil {
 		t.Fatal(err)
 	}
 	later, err := s.repo.RecentArtifacts(ctx, c.ID, ref.Seq)

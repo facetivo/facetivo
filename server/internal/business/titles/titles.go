@@ -93,46 +93,54 @@ func (s *Service) Set(ctx context.Context, actor *domain.User, in TitleModel) (T
 	return in, nil
 }
 
+type GeneratedTitle struct {
+	Text    string
+	ModelID string
+	Usage   domain.Usage
+}
+
 // Name asks the configured model what to call a thread, from what the person typed. It runs beside
 // the turn rather than after it: a thread is named while its first answer is being written, not
 // once that answer is done, so the list is right by the time anybody looks at it. Every failure is
 // a skipped line in the log — a thread with no name is still a thread.
-func (s *Service) Name(ctx context.Context, said string) string {
+func (s *Service) Name(ctx context.Context, said string) GeneratedTitle {
 	if s == nil || strings.TrimSpace(said) == "" {
-		return ""
+		return GeneratedTitle{}
 	}
 	model, err := s.Get(ctx)
 	if err != nil || model.ProviderID == "" {
 		if err != nil {
 			httpx.Logger(ctx).Warn("could not read the title model", "error", err)
 		}
-		return ""
+		return GeneratedTitle{}
 	}
 	providerItem, err := s.providers.Get(ctx, model.ProviderID)
 	if err != nil {
 		httpx.Logger(ctx).Warn("the configured title provider is gone",
 			"provider_id", model.ProviderID, "error", err)
-		return ""
+		return GeneratedTitle{}
 	}
 	client, err := s.providers.Client(ctx, providerItem)
 	if err != nil {
 		httpx.Logger(ctx).Warn("could not reach the title provider",
 			"provider_id", model.ProviderID, "error", err)
-		return ""
+		return GeneratedTitle{}
 	}
 	var answer strings.Builder
-	_, err = client.Stream(ctx, model.ModelID, []provider.ChatMessage{
+	result, err := client.Stream(ctx, model.ModelID, []provider.ChatMessage{
 		{Role: "system", Content: titleInstruction},
 		{Role: "user", Content: said},
 	}, provider.ChatOptions{MaxTokens: titleTokenBudget}, func(delta provider.Delta) error {
 		answer.WriteString(delta.Text)
 		return nil
 	})
+	title := GeneratedTitle{ModelID: model.ModelID, Usage: result.Usage}
 	if err != nil {
 		httpx.Logger(ctx).Warn("the title model did not answer", "provider_id", model.ProviderID, "error", err)
-		return ""
+		return title
 	}
-	return tidyTitle(answer.String())
+	title.Text = tidyTitle(answer.String())
+	return title
 }
 
 // tidyTitle keeps the first line and drops what models add around it. What is left is capped by

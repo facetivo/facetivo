@@ -11,7 +11,7 @@ import { SessionTrail } from '../../components/SessionTrail'
 import { ResourceSearch } from '../../components/ResourceList'
 import { duration, stepLabel } from './insightsRange'
 
-const PAGE_SIZE = 15
+export const PAGE_SIZE = 15
 
 interface VisitProps {
   scope: UsageScope
@@ -21,7 +21,7 @@ interface VisitProps {
 }
 
 // A shared bookmark or a change to retention can leave a page past the end.
-function useValidPage(total: number | undefined, page: number, onPage: VisitProps['onPage']) {
+export function useValidPage(total: number | undefined, page: number, onPage: VisitProps['onPage']) {
   const last = total == null ? page : Math.max(1, Math.ceil(total / PAGE_SIZE))
   useEffect(() => {
     if (page > last) onPage(last, true)
@@ -33,6 +33,24 @@ function timeFormat(locale: string) {
   return new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
 }
 
+// Only the pending keystrokes belong to this particular history entry.
+// Browser Back restores its own filter, even if the table stays mounted.
+export function AccountSearch({ label, search, onSearch }: {
+  label: string
+  search: string
+  onSearch: (query: string) => void
+}) {
+  const { key } = useLocation()
+  const [draft, setDraft] = useState<{ key: string; value: string }>()
+  const text = draft?.key === key ? draft.value : search
+  useEffect(() => {
+    if (text.trim() === search) return
+    const id = setTimeout(() => onSearch(text.trim()), 250)
+    return () => clearTimeout(id)
+  }, [text, search, onSearch])
+  return <ResourceSearch label={label} value={text} onChange={value => setDraft({ key, value })} />
+}
+
 export function UsersReport({ scope, page, onPage, personLink, returnTo, onSearch }: VisitProps & {
   personLink: (actor: string) => string
   onSearch: (query: string) => void
@@ -41,12 +59,6 @@ export function UsersReport({ scope, page, onPage, personLink, returnTo, onSearc
   const location = useLocation()
   // Keep names out of shared URLs while retaining the search on browser Back.
   const search = typeof location.state?.search === 'string' ? location.state.search : ''
-  const [text, setText] = useState(search)
-  useEffect(() => {
-    if (text.trim() === search) return
-    const id = setTimeout(() => onSearch(text.trim()), 250)
-    return () => clearTimeout(id)
-  }, [text, search, onSearch])
   const params = { ...scope, q: search || undefined, offset: (page - 1) * PAGE_SIZE, pageSize: PAGE_SIZE }
   const people = useQuery({ queryKey: ['insightPeople', params], queryFn: () => api.people(params) })
   const valid = useValidPage(people.data?.total, page, onPage)
@@ -55,7 +67,7 @@ export function UsersReport({ scope, page, onPage, personLink, returnTo, onSearc
   const rowClass = 'activity-row activity-users' + (scope.path ? ' selected' : '')
   return <>
     <div className="activity-heading">
-      <ResourceSearch label={t('insights.searchUser')} value={text} onChange={setText} />
+      <AccountSearch label={t('insights.searchUser')} search={search} onSearch={onSearch} />
       {scope.path && <span className="activity-note">{t('insights.context')}</span>}
     </div>
     {people.isError ? <AdminLoadError error={people.error} retrying={people.isFetching} retry={() => void people.refetch()} />

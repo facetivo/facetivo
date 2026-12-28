@@ -78,7 +78,8 @@ func TestTurnPostgresContextKeepsOnlyActiveMessagesAndPrivatePreviews(t *testing
 	if err := repo.FinishToolCall(writer, latest.ID, "latest", domain.ToolOK, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.Summarise(writer, cid, h.Messages[2].Seq, "mid-turn handoff", providerID, "mock", domain.Usage{PromptTokens: 999}); err != nil {
+	c := &domain.Conversation{ID: cid, Provider: providerID, ModelID: "mock"}
+	if _, err := repo.Summarise(writer, platformdb.NewID(), c, h.Messages[2].Seq, "mid-turn handoff", domain.Usage{PromptTokens: 999}); err != nil {
 		t.Fatal(err)
 	}
 	h, err = repo.RequestHistory(ctx, cid)
@@ -105,7 +106,7 @@ func TestTurnPostgresContextKeepsOnlyActiveMessagesAndPrivatePreviews(t *testing
 	}
 	writer = WithTurnLease(ctx, turn)
 	through := h.Messages[3].Seq
-	if _, err := repo.Summarise(writer, cid, through, "second handoff", providerID, "mock", domain.Usage{}); err != nil {
+	if _, err := repo.Summarise(writer, platformdb.NewID(), c, through, "second handoff", domain.Usage{}); err != nil {
 		t.Fatal(err)
 	}
 	h, err = repo.RequestHistory(ctx, cid)

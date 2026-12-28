@@ -118,6 +118,21 @@ func (h *Handler) People(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, rows)
 }
 
+// TokenUsage returns account totals or the selected account's model breakdown.
+func (h *Handler) TokenUsage(w http.ResponseWriter, r *http.Request) {
+	win, ok := windowOf(w, r)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	report, err := h.service.TokenUsage(r.Context(), httpx.Actor(r.Context()), win, q.Get("q"), q.Get("sort"), q.Get("dir"))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, report)
+}
+
 // PersonDetail is one person's own numbers — the aggregate behind a name, no sessions in it.
 func (h *Handler) PersonDetail(w http.ResponseWriter, r *http.Request) {
 	win, ok := windowOf(w, r)

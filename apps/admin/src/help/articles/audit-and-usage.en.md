@@ -26,3 +26,11 @@ Occurrences include repeated matches within a visit. Visit and user counts each 
 If you know the account, open **Users** and select the **Insights** icon in its row. Returning to the list restores the search and filters.
 
 Individual usage, visit details and the query log have separate permissions. Review roles under **Access**. Seeing an account on a visit requires both individual usage and visit details.
+
+## Review token usage by user
+
+1. In **Insights**, open **Token usage**. This requires access to individual activity. Accounts with the most tokens over the last seven days appear first.
+2. Search by name or username. Totals, daily usage and shares cover all matching accounts across pages. Select a column heading to sort, or use the sort menu and direction button on a narrow screen.
+3. Select an account to see usage by model. Select a bar to inspect a single day. Returning to the user list restores your search, sort and page.
+
+Total tokens equal input plus output. Input includes cache reads and writes. One question can trigger several model requests, including context summaries and automatic titles. Counts include background runs under the account and only cover requests with reported usage. Usage is retained for 90 days even when the chat is deleted.

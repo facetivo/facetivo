@@ -65,7 +65,7 @@ import (
 // table" over the last weeks; older than that it is volume, not evidence.
 const queryLogRetentionDays = 30
 
-// Activity summaries and visit details use the same retained events.
+// Activity events and per-account token usage share the same retention window.
 const eventRetentionDays = 90
 
 // How long an object survives the call that produced it. Long enough that tidying a conversation is
@@ -333,10 +333,16 @@ func main() {
 				} else if pruned > 0 {
 					logger.Info("pruned the query log", "rows", pruned, "days", queryLogRetentionDays)
 				}
-				if pruned, err := analyticsRepo.PruneEvents(ctx, time.Now().UTC().AddDate(0, 0, -eventRetentionDays)); err != nil {
+				cutoff := time.Now().UTC().AddDate(0, 0, -eventRetentionDays)
+				if pruned, err := analyticsRepo.PruneEvents(ctx, cutoff); err != nil {
 					logger.Warn("could not prune events", "error", err)
 				} else if pruned > 0 {
 					logger.Info("pruned events", "rows", pruned, "days", eventRetentionDays)
+				}
+				if pruned, err := analyticsRepo.PruneTokenUsage(ctx, cutoff); err != nil {
+					logger.Warn("could not prune token usage", "error", err)
+				} else if pruned > 0 {
+					logger.Info("pruned token usage", "rows", pruned, "days", eventRetentionDays)
 				}
 			}
 		}

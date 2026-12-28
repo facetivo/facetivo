@@ -18,6 +18,42 @@ successors in the initial list. The selected path can be extended in either dire
 Click its visit or user count to see matching records. Each visit opens at the first
 match, with the full matched sequence highlighted and surrounding steps available.
 
+## Token usage by account
+
+Open **Insights → Token usage** or follow **Token usage** from **Overview**.
+The directory ranks accounts by reported token volume. Search by name or
+username to narrow the totals, daily bars and shares. Select a row to compare
+that account's models. Each model's share uses the selected account's total.
+Both views use the same local calendar and cutoff. A page change leaves totals
+unchanged. Select a daily bar to inspect that day. With the chart focused,
+use the arrow keys to move between dates and Enter to select one.
+
+- A request counts when the provider reports positive input or output. A
+  turn may spend several requests, including tool-only completions, summary
+  attempts and automatic titles. Background runs use their executing account.
+  A visit or browser event is optional. The provider connectivity test and
+  external clients making their own model requests are outside these totals.
+- Total tokens equal `promptTokens + completionTokens`. Cache reads and writes
+  are input details. Summary and title tokens are parts of the total. The
+  report uses provider counts without context estimates or price conversion.
+  A missing usage report contributes neither tokens nor a request. A model
+  that omits cache metrics contributes zero to those fields.
+- The final saved segment of a step carries the usage, including a partial
+  response with counts. A trigger records it once by message ID with the
+  turn actor, falling back to the conversation owner for legacy messages.
+  Compaction summaries are synthetic user messages. Ordinary user messages,
+  copied checkpoints and conversation events do not add usage.
+- Requests without a saved message, including automatic titles, rejected
+  summaries and empty responses, record counts separately on a best-effort
+  basis. The time is the message creation time for saved replies and the
+  recording time for these additional calls. Models group by recorded model ID
+  across providers. Changing the current model leaves previous counts intact.
+- `model_token_usage` retains counts for 90 days independently of thread
+  deletion. It stores no conversation text, SQL, tool arguments or results.
+  The upgrade imports the last 90 days of available message usage after the
+  recording trigger is installed. It cannot recover deleted messages or calls
+  whose usage was never persisted, including historical title requests.
+
 ## Counting rules
 
 - A step is a page view or a named UI action. A click captures the interaction at the
@@ -85,6 +121,7 @@ independently of the navigation shown in the browser.
 | `/analytics/insights` | `analytics:read` | Aggregate paths, pages, actions and query health |
 | `/analytics/people` | `analytics:people` | Matching accounts with optional username substring `q` |
 | `/analytics/person/{actorID}` | `analytics:people` | Activity and paths for one account |
+| `/analytics/tokens` | `analytics:people` | Account usage, daily totals and shares calculated by the client. With `actor`, returns one account and its model breakdown. |
 | `/analytics/sessions` | `analytics:sessions` | Visits and previews. Names and account IDs require `analytics:people` as well. |
 | `/analytics/sessions/{sessionID}` | `analytics:sessions` | Ordered steps with optional resource UUID and match flags |
 | `/audit/queries` | `data:datasets:update` or `data:datasources:update` | Query logs, with optional `status` and exact `target` filters |
@@ -97,10 +134,24 @@ or last recorded step within those bounds. Lists accept `offset` and `pageSize`
 `actor`. Pass `visit` from the list's `visitId` to disambiguate a session key shared
 across accounts. An ambiguous key alone produces no trail.
 
+Token usage accepts the same `from`, `to`, `tz`, `offset` and `pageSize`.
+Use either `q` for a case-insensitive name or username substring or `actor`
+for one UUID. Sort by `total` (default), `input`, `output`, `requests`, `cached`
+or `cacheWrite` with `dir=asc` or `dir=desc` (default). The response contains
+`totals`, populated `days`, the full matching row count `total`, paginated
+`items` and the selected `actor` when present. The UI fills days without
+usage with zeros. An activity path cannot filter model usage.
+
 ## Verification
 
 Run `npm run check` from the repository root and `go test ./...` from `server`.
 For the database cases, set `ANALYTICS_TEST_DATABASE_URL` to a disposable PostgreSQL
 database and run `go test -count=1 ./internal/business/analytics` in `server`.
 These tests run migrations and create their own data. They cover matching and
-pagination, access boundaries, visibility checkpoints and query log consistency.
+pagination, access boundaries, visibility checkpoints, query log consistency,
+per-account and per-model totals, local day boundaries and retention.
+
+To verify token recording through the conversation executor and the upgrade
+from an earlier schema, set `TURN_TEST_DATABASE_URL` to a disposable database
+named `facetivo_turn_hardening`. From `server` run
+`go test -count=1 -run 'TestTurnPostgres(TokenUsageAcrossModelCalls|UpgradedDatabase)' ./internal/business/conversations ./internal/platform/db`.

@@ -130,6 +130,7 @@ func TestRouterSurfaces(t *testing.T) {
 		{"GET", "/audit/verify"},
 		{"GET", "/analytics/insights"},
 		{"GET", "/analytics/people"},
+		{"GET", "/analytics/tokens"},
 		{"GET", "/analytics/person/123"},
 		{"GET", "/analytics/sessions"},
 		{"GET", "/analytics/sessions/123"},

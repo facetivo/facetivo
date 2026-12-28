@@ -35,15 +35,17 @@ func (s *Service) nameInBackground(ctx context.Context, conversation *domain.Con
 	if s.titles == nil {
 		return
 	}
-	go s.replaceTitle(detached, conversation.ID, named, said)
+	go s.replaceTitle(detached, conversation.ID, conversation.CreatedBy, named, said)
 }
 
 // replaceTitle asks the model for a summary and swaps it in only if the title still reads as what
 // was written before it — a person renaming the thread while the model thinks keeps their own.
-func (s *Service) replaceTitle(ctx context.Context, conversationID, provisional, said string) {
+func (s *Service) replaceTitle(ctx context.Context, conversationID, actorID, provisional, said string) {
 	naming, done := context.WithTimeout(ctx, namingTimeout)
 	defer done()
-	title := s.titles.Name(naming, said)
+	generated := s.titles.Name(naming, said)
+	s.repo.RecordUnstoredUsage(naming, actorID, generated.ModelID, "title", "", generated.Usage)
+	title := generated.Text
 	if title == "" {
 		httpx.Logger(ctx).Warn("conversation keeps its own words: no title model, or it said nothing",
 			"conversation_id", conversationID)

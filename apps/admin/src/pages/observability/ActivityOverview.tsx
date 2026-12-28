@@ -32,6 +32,7 @@ export function ActivityOverview() {
         <InfoTip label={t('insights.workbench')}>{t('insights.totalsHelp')}</InfoTip>
       </div>
       <div className="activity-tools">
+        {can('analytics:people') && <Link className="link-quiet" to={link('tokens')}>{t('insights.tokens')} <ArrowUpRightIcon size={13} /></Link>}
         <Link className="link-quiet" to={link('path')}>{t('nav.insights')} <ArrowUpRightIcon size={13} /></Link>
         <IconButton type="button" label={t('common.refresh')} loading={report.isFetching}
           onClick={() => setAt(new Date().toISOString())}><RefreshIcon size={16} /></IconButton>

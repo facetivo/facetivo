@@ -7,9 +7,10 @@ import type { ActivityOverview, DailyUsage, UsageTotals, UsageWindow } from '@co
 import { duration, fillDays, INSIGHTS_RANGES, localDay, moveDays, queryLogURL } from './insightsRange'
 import './insights.css'
 
-export type ActivityTab = 'path' | 'pages' | 'actions' | 'users' | 'sessions' | 'queries'
+export type ActivityTab = 'path' | 'pages' | 'actions' | 'users' | 'sessions' | 'queries' | 'tokens'
 
-export function ReportRange({ days, date, at, period, onChange, onDay, onRefresh, loading }: {
+export function ReportRange({ days, date, at, period, onChange, onDay, onRefresh, loading, help }: {
+  help?: string
   at: string
   onDay: (date: string) => void
   days: number
@@ -44,7 +45,7 @@ export function ReportRange({ days, date, at, period, onChange, onDay, onRefresh
             else if (event.target.value && event.target.validity.valid) onDay(event.target.value)
           }} />
       </label>
-      <InfoTip label={t('insights.scope')}>{t('insights.totalsHelp')}</InfoTip>
+      <InfoTip label={t('insights.scope')}>{help ?? t('insights.totalsHelp')}</InfoTip>
       <IconButton type="button" label={t('common.refresh')} loading={loading} onClick={onRefresh}>
         <RefreshIcon size={16} />
       </IconButton>

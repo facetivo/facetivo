@@ -5,7 +5,7 @@ import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { I18nProvider } from '@console/i18n'
 import { adminApi as api } from '@console/lib/api'
-import type { Insights, UsageScope } from '@console/types'
+import type { Insights, TokenReport, UsageScope } from '@console/types'
 import { ToastProvider } from '@console/state/toast'
 import { RolesProvider } from '../../state/roles'
 import { UsersPage } from '../people/UsersPage'
@@ -16,6 +16,18 @@ import { activityRange, fillDays, localDay } from './insightsRange'
 const grants = new Set<string>()
 vi.mock('@console/state/auth', () => ({ useAuth: () => ({ can: (grant: string) => grants.has(grant) }) }))
 const at = '2025-03-26T11:00:00.000Z'
+const tokenAccount = { actorId: 'person1', name: 'Dale Turner', username: 'river' }
+const counts = {
+  requests: 32, promptTokens: 8000, completionTokens: 2000, totalTokens: 10000,
+  cachedTokens: 5010, cacheWriteTokens: 120, summaryTokens: 620, titleTokens: 50,
+}
+function tokens(actor?: string): TokenReport {
+  return {
+    actor: actor ? tokenAccount : undefined, totals: counts,
+    days: [{ ...counts, date: '2025-03-25' }], total: actor ? 1 : 16,
+    items: [{ ...counts, ...(actor ? { modelId: 'qwen4' } : { account: tokenAccount }) }],
+  }
+}
 const reach = { people: 1, visits: 2, count: 3 }
 const sample: Insights = {
   totals: { people: 1, visits: 2, views: 4, clicks: 3, visibleMs: 30000 },
@@ -63,6 +75,7 @@ beforeEach(() => {
   grants.add('analytics:read')
   vi.spyOn(api, 'insights').mockImplementation(async scope => report(scope))
   vi.spyOn(api, 'activityOverview').mockResolvedValue(sample)
+  vi.spyOn(api, 'tokenUsage').mockImplementation(async ({ actor }) => tokens(actor))
   vi.spyOn(api, 'people').mockResolvedValue({
     total: 1, items: [{ actorId: 'person1', name: 'river', visits: 2, views: 4, clicks: 3, matches: 3, lastSeen: at }],
   })
@@ -108,6 +121,7 @@ it('drills in both directions without requesting identities or raw visits for ag
   await user.click(await screen.findByRole('button', { name: /No later step/ }))
   await waitFor(() => expect(api.insights).toHaveBeenLastCalledWith(expect.objectContaining({ path: 'dataset_list>dataset', end: true })))
   expect(screen.queryByRole('tab', { name: 'Users' })).toBeNull()
+  expect(screen.queryByRole('tab', { name: 'Token usage' })).toBeNull()
   expect(screen.queryByRole('tab', { name: 'Visits' })).toBeNull()
   expect(api.people).not.toHaveBeenCalled()
   expect(api.sessions).not.toHaveBeenCalled()
@@ -241,4 +255,110 @@ it('restores the filtered account directory even with only the individual usage 
   await user.click(screen.getByRole('link', { name: 'Back to users' }))
   expect(await screen.findByRole('textbox', { name: 'Search users' })).toHaveValue('riv')
   expect(screen.getByRole('combobox', { name: 'Filter by status' })).toHaveValue('active')
+})
+
+it('opens token usage at the overview cutoff independently of visits', async () => {
+  grants.add('analytics:people')
+  const user = mount('/overview')
+  await user.click(await screen.findByRole('link', { name: 'Token usage' }))
+  await screen.findByRole('table', { name: 'Usage by user' })
+  expect(api.tokenUsage).toHaveBeenCalledWith({ ...vi.mocked(api.activityOverview).mock.calls[0][0],
+    offset: 0, pageSize: 15, sort: 'total', dir: 'desc' })
+  expect(api.insights).not.toHaveBeenCalled()
+  expect(api.people).not.toHaveBeenCalled()
+})
+
+it('does not request token usage on a direct link without the people grant', () => {
+  mount('/insights?tab=tokens')
+  expect(screen.getByText('Access to individual activity required')).toBeVisible()
+  expect(api.tokenUsage).not.toHaveBeenCalled()
+  expect(api.insights).not.toHaveBeenCalled()
+})
+
+it('keeps account filters, snapshot, sort and page when returning from a model breakdown', async () => {
+  grants.clear()
+  grants.add('analytics:people')
+  const user = mount('/insights?at=' + at + '&path=dataset')
+  const table = within(await screen.findByRole('table', { name: 'Usage by user' }))
+  expect(screen.queryByRole('tab', { name: 'Paths' })).toBeNull()
+  expect(table.getByRole('columnheader', { name: 'Total tokens' })).toHaveAttribute('aria-sort', 'descending')
+  expect(table.getByText('10,000')).toBeVisible()
+  expect(table.getByText('5,010')).toBeVisible()
+  expect(table.getByText('100%')).toBeVisible()
+  await user.click(table.getByRole('button', { name: 'Output' }))
+  await user.click(table.getByRole('button', { name: 'Output' }))
+  await user.click(await screen.findByRole('button', { name: 'Next page' }))
+  await waitFor(() => expect(api.tokenUsage).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 15, sort: 'output', dir: 'asc' })))
+  await user.type(screen.getByRole('textbox', { name: 'Search by name or username' }), 'riv')
+  await waitFor(() => expect(api.tokenUsage).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0, q: 'riv' })))
+  expect(await screen.findByText('Totals reflect matching users')).toBeVisible()
+  await user.click(await screen.findByRole('button', { name: 'Next page' }))
+  const person = await screen.findByRole('link', { name: /Dale Turner/ })
+  expect(person.getAttribute('href')).not.toContain('riv')
+  expect(person.getAttribute('href')).not.toContain('path=')
+  await user.click(person)
+  expect(await screen.findByRole('heading', { name: 'Dale Turner' })).toBeVisible()
+  expect(within(screen.getByRole('table', { name: 'Usage by model' })).getByText('qwen4')).toBeVisible()
+  expect(api.tokenUsage).toHaveBeenLastCalledWith(expect.objectContaining({ actor: 'person1', q: undefined, offset: 0, to: at }))
+  await user.click(screen.getByRole('link', { name: 'Back to usage by user' }))
+  expect(await screen.findByRole('textbox', { name: 'Search by name or username' })).toHaveValue('riv')
+  expect(await screen.findByText('2 / 2')).toBeVisible()
+  expect(screen.getByRole('columnheader', { name: 'Output' })).toHaveAttribute('aria-sort', 'ascending')
+  expect(api.insights).not.toHaveBeenCalled()
+  expect(api.personDetail).not.toHaveBeenCalled()
+  expect(api.sessions).not.toHaveBeenCalled()
+})
+
+it('restores the account search for the previous range on browser Back', async () => {
+  grants.add('analytics:people')
+  const user = mount('/insights?tab=tokens&at=' + at)
+  const search = await screen.findByRole('textbox', { name: 'Search by name or username' })
+  await user.type(search, 'river')
+  await waitFor(() => expect(api.tokenUsage).toHaveBeenLastCalledWith(expect.objectContaining({ q: 'river' })))
+  await user.click(screen.getByRole('button', { name: 'Last 30 days' }))
+  await user.clear(search)
+  await user.type(search, 'dale')
+  await waitFor(() => expect(api.tokenUsage).toHaveBeenLastCalledWith(expect.objectContaining({ q: 'dale' })))
+  await user.click(screen.getByRole('button', { name: 'Browser back' }))
+  expect(screen.getByRole('button', { name: 'Last 7 days' })).toHaveAttribute('aria-pressed', 'true')
+  expect(search).toHaveValue('river')
+})
+
+it('fills idle days and drills into one local day without carrying path or paging filters', async () => {
+  grants.add('analytics:people')
+  const user = mount('/insights?tab=tokens&at=' + at + '&days=7&page=2&path=dataset')
+  const chart = within(await screen.findByRole('region', { name: 'Daily usage' }))
+  const days = chart.getAllByRole('button')
+  expect(days).toHaveLength(7)
+  const day = chart.getByRole('button', { name: /2025-03-25, 10,000 tokens, 8,000 input, 2,000 output/ })
+  days[0].focus()
+  await user.keyboard('{End}{ArrowLeft}')
+  expect(days[5]).toHaveFocus()
+  expect(days[0]).toHaveAccessibleName(/0 tokens/)
+  await user.click(day)
+  await waitFor(() => expect(api.tokenUsage).toHaveBeenLastCalledWith(expect.objectContaining({
+    from: new Date(2025, 2, 25).toISOString(), to: new Date(2025, 2, 26).toISOString(), offset: 0,
+  })))
+  await screen.findByRole('table')
+  expect(screen.queryByRole('region', { name: 'Daily usage' })).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Last 90 days' }))
+  expect(within(await screen.findByRole('region', { name: 'Daily usage' })).getAllByRole('button')).toHaveLength(90)
+  await user.click(screen.getByRole('button', { name: 'Refresh' }))
+  await waitFor(() => expect(vi.mocked(api.tokenUsage).mock.calls.at(-1)?.[0].to).not.toEqual(at))
+})
+
+it('recovers from a failed token request, stale page and search with no matching accounts', async () => {
+  grants.add('analytics:people')
+  vi.mocked(api.tokenUsage).mockRejectedValueOnce(new Error('offline')).mockImplementation(async ({ q }) =>
+    q ? { ...tokens(), total: 0, items: [], days: [] } : { ...tokens(), total: 1 })
+  const user = mount('/insights?tab=tokens&page=40')
+  await user.click(await screen.findByRole('button', { name: 'Retry' }))
+  await screen.findByRole('link', { name: /Dale Turner/ })
+  expect(api.tokenUsage).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0 }))
+  const search = screen.getByRole('textbox', { name: 'Search by name or username' })
+  await user.type(search, 'missing')
+  expect(await screen.findByText('No matching records')).toBeVisible()
+  expect(screen.queryByRole('table')).toBeNull()
+  await user.keyboard('{Escape}')
+  expect(await screen.findByRole('link', { name: /Dale Turner/ })).toBeVisible()
 })

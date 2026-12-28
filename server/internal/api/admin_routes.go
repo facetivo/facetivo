@@ -81,6 +81,7 @@ func (a *API) mountAdmin(routes surfaceRoutes) {
 	routes.handle("GET /audit/verify", a.requireAuth(a.audit.VerifyAudit))
 	routes.handle("GET /analytics/insights", a.requireAuth(a.analytics.Insights))
 	routes.handle("GET /analytics/people", a.requireAuth(a.analytics.People))
+	routes.handle("GET /analytics/tokens", a.requireAuth(a.analytics.TokenUsage))
 	routes.handle("GET /analytics/person/{actorID}", a.requireAuth(a.analytics.PersonDetail))
 	routes.handle("GET /analytics/sessions", a.requireAuth(a.analytics.Sessions))
 	routes.handle("GET /analytics/sessions/{sessionID}", a.requireAuth(a.analytics.SessionSequence))
