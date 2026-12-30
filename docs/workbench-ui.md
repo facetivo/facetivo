@@ -1,6 +1,8 @@
 # Workbench UI
 
-A Workbench URL identifies the current space and resource. The shell owns space switching, the account menu and primary navigation. Each route owns its data and its page commands. The same components render personal and group spaces.
+A Workbench URL identifies the current space and resource. The shell owns space switching, conversation search within that space, appearance controls, the account menu and primary navigation. Each route owns its data and its page commands. The same components render personal and group spaces.
+
+Place Conversations, Dashboards and Documents first so people can reopen their work. Keep Datasets, Handbook and External tools in Resources, and Agents and Integrations in Automation. Team settings follow the links at the bottom. The two consoles share `NavigationGroup`, row sizes and current-page styles. The collapsed rail keeps accessible names and shows hints beside the icons. In a mobile drawer, cancelling returns focus to its trigger and navigation moves focus to the destination.
 
 Workbench links encode UUID path segments as 22-character Base64URL codes with alphanumeric starts. Use `spaceHref` or `space.href` to build links and `workspaceRouteID` to read UUID parameters. Existing UUID links are accepted and replaced with the short form after entering the space. API calls, cache keys and analytics use UUIDs. Personal space, preset keys, panel IDs, share tokens, query strings and fragments keep their own formats.
 
@@ -21,11 +23,11 @@ The **Conversations** navigation item opens the Agent composer in the current sp
 
 ## Visual roles
 
-`PageHead` owns the height, insets and typography of the title row. Top-level pages use `variant="page"` with a `.wb-page-title` heading. `WorkPane` selects it for a directory index and for a compact layout showing the directory. A full-width landing page can request it through `headVariant`. The page header is 48px tall with a 16px heading and a bottom divider at every width.
+`PageHead` owns the height, insets and typography of the title row. Top-level pages use `variant="page"` with a `.wb-page-title` heading. `WorkPane` selects it for a directory index and for a compact layout showing the directory. A full-width landing page can request it through `headVariant`. The page header is 48px tall with a 1.125rem heading and a bottom divider at every width.
 
 Detail and editing routes use the compact workspace header. A resource name in that header uses `.wb-resource-title` for display and inline renaming. The conversation and its artifacts share a top edge on wide screens. In a document's reading view the article owns its title.
 
-`apps/workbench/src/design/foundation.css` defines both palettes, type sizes, control and row heights, page insets and the shared console color mappings. Use semantic roles for canvas, editing surface, navigation selection, focus and feedback. Defining a role at the root also makes it available to portaled menus and dialogs. Route styles belong with the module and describe its layout.
+`packages/console/src/styles.css` defines the light and dark palettes shared with Admin. `apps/workbench/src/design/foundation.css` maps those colors to Workbench roles and defines type sizes, control and row heights and page insets. Use semantic roles for canvas, editing surface, navigation selection, focus and feedback. Defining a role at the root also makes it available to portaled menus and dialogs. Route styles belong with the module and describe its layout.
 
 The page host provides one primary background for lists, reading views, editors and open content panes. Divide open panes with borders or resize separators. The desktop navigation rail, table headers and selections use their own surface roles. The primary background is white in light mode and uses the same dark tone across pages in dark mode.
 

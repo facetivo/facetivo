@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 116" fill="none">
+  <defs>
+    <linearGradient id="wing" x1="134" y1="37" x2="244" y2="20" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#a8e5ff"/>
+      <stop offset=".48" stop-color="#70adff"/>
+      <stop offset="1" stop-color="#4670f8"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="160" y1="47" x2="192" y2="84" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#2a63e5"/>
+      <stop offset="1" stop-color="#172b9e"/>
+    </linearGradient>
+    <linearGradient id="body" x1="174" y1="62" x2="243" y2="16" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#4975ff"/>
+      <stop offset="1" stop-color="#98e3ff"/>
+    </linearGradient>
+    <linearGradient id="tip" x1="187" y1="78" x2="240" y2="32" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#2543d6"/>
+      <stop offset="1" stop-color="#628fff"/>
+    </linearGradient>
+    <linearGradient id="trail">
+      <stop stop-color="#a8d4ff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#6996ff" stop-opacity=".82"/>
+    </linearGradient>
+  </defs>
+  <path d="M1 98C58 96 104 65 75 58 54 53 47 104 112 90 134 85 140 79 158 68"
+    stroke="url(#trail)" stroke-width="1.65" stroke-dasharray="4 5" stroke-linecap="round"/>
+  <path d="m131 40 121-29-79 48Z" fill="url(#wing)"/>
+  <path d="m173 59 79-48-87 77Z" fill="url(#fold)"/>
+  <path d="m165 88 22-25 19 5Z" fill="#2443be"/>
+  <path d="m165 88 22-25 65-52Z" fill="#80a5ff"/>
+  <path d="m187 63 65-52-31 85Z" fill="url(#body)"/>
+  <path d="m187 63 65-52-31 85Z" fill="url(#tip)" opacity=".62"/>
+  <path d="m187 63 65-52-48 68Z" fill="url(#body)"/>
+  <path d="m131 40 121-29-65 52" stroke="#fff" stroke-opacity=".58" stroke-width=".75"/>
+  <path d="M125 62 99 76m48-16-12 7m-17-37-19 6m155 29-9 17" stroke="#8abbff" stroke-opacity=".6" stroke-width="1.6" stroke-linecap="round"/>
+  <path d="m87 25 2 6 6 2-6 2-2 6-2-6-6-2 6-2zm178 20 1 4 4 1-4 1-1 4-1-4-4-1 4-1z" fill="#7faaff"/>
+  <circle cx="134" cy="98" r="2.8" fill="#93c9ff"/>
+  <circle cx="171" cy="14" r="2.2" fill="#74a3fc"/>
+</svg>

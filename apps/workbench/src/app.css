@@ -2363,7 +2363,7 @@
   font-size: var(--font-size-xs);
 }
 
-/* Sign-in and first-password share one account form. */
+/* The consent screen identifies the account before access is granted. */
 .login-shell {
   display: grid;
   height: round(down, 100dvh, calc(2 * var(--layout-row-unit)));

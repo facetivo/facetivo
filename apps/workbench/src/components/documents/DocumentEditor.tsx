@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, workbenchApi as api } from '@console/lib/api'
@@ -28,6 +28,7 @@ import { Button, Field, Menu, Modal, Select } from '@console/components/ui'
 import VersionHistory from '../VersionHistory'
 import { copyText } from '../../clipboard'
 import type { AskFailure } from './ScriptedDocument'
+import { DocumentSections, useReadingPosition } from './DocumentSections'
 import './document-workspace.css'
 
 // The editor is a dependency the size of a small application, and it is only needed on this page.
@@ -674,11 +675,13 @@ export default function DocumentEditor({
   // else's to write, and the difference is a whole room rather than a disabled button: there is one
   // text, and a second one being typed into it would be a second page.
   const writable = !readOnly && (published?.canEdit ?? false)
-  useEffect(() => {
+  const { viewport, remember, restore } = useReadingPosition()
+  const revision = JSON.stringify([id, published?.version, published?.published ? published.bodySha256 : draft?.bodySha256])
+  useLayoutEffect(() => {
     if (variant === 'page' && writable && !reading) titleField.current?.focus({ preventScroll: true })
-    if (reading && wasEditing.current) articleTitle.current?.focus({ preventScroll: true })
+    if (reading && wasEditing.current && !restore(revision)) articleTitle.current?.focus({ preventScroll: true })
     wasEditing.current = writable && !reading
-  }, [id, variant, writable, reading])
+  }, [id, variant, writable, reading, restore, revision])
   const canChangeAudience = !reading && writable && published?.groupId === null && published.ownerId === user?.id
   const groupName = published?.groupId ? space?.groups.find((group) => group.id === published.groupId)?.name : undefined
   const audience = published?.groupId
@@ -774,9 +777,15 @@ export default function DocumentEditor({
             placeholder={t('docs.untitled')} aria-label={t('docs.titleLabel')} spellCheck={false}
             onChange={(event) => onTitle(event.target.value)} />
         )}
+        {reading && variant === 'page' && format === 'markdown' && shown
+          ? <DocumentSections viewport={viewport} title={readingTitle} body={shown} /> : null}
       </div>
       <div className="wb-document-actions">
-        {writable && reading ? <Button size="sm" variant="primary" icon={<NotePenIcon size={15} />} onClick={() => { press('document.edit'); setMode('edit') }}>
+        {writable && reading ? <Button size="sm" variant="primary" icon={<NotePenIcon size={15} />} onClick={() => {
+          press('document.edit')
+          remember(revision)
+          setMode('edit')
+        }}>
           {t(hasDraft ? 'docs.reviewDraft' : 'docs.modeEdit')}
         </Button> : null}
         {writable && !reading ? <>
@@ -963,6 +972,7 @@ export default function DocumentEditor({
       {reading ? (
         <div
           className="wb-doc-reading"
+          ref={viewport}
           data-format={format}
         >
           {article}

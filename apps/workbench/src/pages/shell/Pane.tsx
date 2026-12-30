@@ -225,9 +225,15 @@ export function PanelSearch({ value, onChange, placeholder, label, icon, inputRe
     <div className="wb-pane-search">
       {icon}
       <input ref={ref} value={value} placeholder={placeholder} aria-label={label ?? placeholder}
-        onKeyDown={(event) => { if (event.key === 'Escape' && value) { event.stopPropagation(); onChange('') } }}
+        enterKeyHint="search" autoComplete="off" autoCapitalize="none" spellCheck={false}
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || (!value && !event.nativeEvent.isComposing)) return
+          event.stopPropagation()
+          if (!event.nativeEvent.isComposing) onChange('')
+        }}
         onChange={(event) => onChange(event.target.value)} />
-      {value ? <button className="wb-search-clear" type="button" aria-label={t('common.clear')} onClick={() => { onChange(''); ref.current?.focus() }}><CloseIcon size={12} /></button> : null}
+      {value ? <button className="wb-search-clear" type="button" aria-label={t('common.clear')} title={t('workbench.clearSearch')}
+        onClick={() => { onChange(''); ref.current?.focus() }}><CloseIcon size={14} /></button> : null}
     </div>
   )
 }

@@ -70,7 +70,7 @@ function render(wire: ConversationSnapshot, {
           Text: (props) => { texts.push(props); return h('span', { 'data-text-status': props.status.type }, props.text) },
           Reasoning: (props) => { reasoning.push(props); return h('span', { 'data-reasoning-status': props.status.type }, props.text) },
           tools: { Fallback: (props) => { tools.push(props); return h('span', { 'data-call': props.toolCallId, 'data-status': props.status.type }, props.argsText) } },
-        } })) }) : h(ConversationThread, { messages, tools: wire.tools, pendingCallId: wire.pending?.id, paused, onShowQuestion: () => {}, onOpenPage: () => {}, onRate: () => {} }),
+        } })) }) : h(ConversationThread, { messages, tools: wire.tools, pendingCallId: wire.pending?.id, paused, onReuse: () => {}, onShowQuestion: () => {}, onOpenPage: () => {}, onRate: () => {} }),
       h(ThreadPrimitive.Suggestions, { children: () => h(SuggestionPrimitive.Trigger, { send: false, className: 'test-suggestion' }, h(SuggestionPrimitive.Title)) }),
       h(SelectionToolbarPrimitive.Root, null, h(SelectionToolbarPrimitive.Quote, null, 'Quote selection')),
       h(ComposerPrimitive.Root, null,

@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1000" fill="none">
+  <defs>
+    <linearGradient id="sky" x1=".25" y1="0" x2=".74" y2=".8">
+      <stop stop-color="#f0f6ff"/>
+      <stop offset=".6" stop-color="#b9cfff"/>
+      <stop offset="1" stop-color="#7fa9ff"/>
+    </linearGradient>
+    <linearGradient id="blue" gradientUnits="userSpaceOnUse" x1="300" y1="221" x2="392" y2="405">
+      <stop stop-color="#f3ffff"/>
+      <stop offset=".08" stop-color="#b1e4ff"/>
+      <stop offset=".48" stop-color="#4b7bff"/>
+      <stop offset="1" stop-color="#0733ed"/>
+    </linearGradient>
+    <linearGradient id="glass" gradientUnits="userSpaceOnUse" x1="194" y1="312" x2="750" y2="34">
+      <stop stop-color="#2842ce"/>
+      <stop offset=".35" stop-color="#5084ff" stop-opacity=".04"/>
+      <stop offset=".78" stop-color="#f6fbff" stop-opacity=".6"/>
+      <stop offset=".97" stop-color="#62c7ff" stop-opacity=".25"/>
+    </linearGradient>
+    <linearGradient id="fold" gradientUnits="userSpaceOnUse" x1="106" y1="400" x2="428" y2="400">
+      <stop stop-color="#5d91ff"/>
+      <stop offset=".22" stop-color="#1644ff"/>
+      <stop offset=".5" stop-color="#132bb5"/>
+      <stop offset=".8" stop-color="#091778"/>
+      <stop offset="1" stop-color="#456aff"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#f5fdff"/>
+      <stop offset=".6" stop-color="#b8deff"/>
+      <stop offset="1" stop-color="#6689ff" stop-opacity=".05"/>
+    </linearGradient>
+    <linearGradient id="base" x1=".7" y1=".28" x2=".52" y2="1">
+      <stop stop-color="#0923af"/>
+      <stop offset=".38" stop-color="#3b64ff"/>
+      <stop offset=".77" stop-color="#70c2ff"/>
+      <stop offset="1" stop-color="#d3eaff"/>
+    </linearGradient>
+    <path id="face" d="M1000-120 200 280Q90 335 250 415L1000 40Z"/>
+    <g id="ribbon">
+      <use href="#face" fill="url(#blue)"/>
+      <use href="#face" fill="url(#glass)"/>
+      <path d="M200 280C80 340 80 460 200 520L1000 920 1000 790 250 415Q90 335 200 280Z" fill="url(#fold)"/>
+      <path d="M200 280Q90 335 250 415L1000 40Z" fill="#e5fbff" opacity=".17"/>
+      <path d="M200 280C80 340 80 460 200 520L1000 920 250 415Q90 335 200 280Z" fill="#3daaff" opacity=".22"/>
+      <path d="M1000-120 200 280C80 340 80 460 200 520" stroke="url(#edge)" stroke-width="2"/>
+      <path d="M200 280Q90 335 250 415L1000 40" stroke="url(#edge)"/>
+    </g>
+    <filter id="texture">
+      <feTurbulence type="fractalNoise" baseFrequency=".7" numOctaves="3" stitchTiles="stitch"/>
+      <feColorMatrix type="saturate" values="0"/>
+    </filter>
+    <pattern id="grain" width="180" height="180" patternUnits="userSpaceOnUse">
+      <rect width="180" height="180" filter="url(#texture)"/>
+    </pattern>
+  </defs>
+  <rect width="800" height="1000" fill="url(#sky)"/>
+  <use href="#ribbon"/>
+  <use href="#ribbon" x="90" y="207"/>
+  <path d="M-120 959 900 449 900 1050-120 1050Z" fill="url(#base)"/>
+  <path d="M-10 904 810 494 100 1020H-10Z" fill="#ccf8ff" opacity=".2"/>
+  <path d="M-10 904 810 494" stroke="#efffff" stroke-width="2"/>
+  <rect width="800" height="1000" fill="url(#grain)" opacity=".085"/>
+</svg>

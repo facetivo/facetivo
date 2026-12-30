@@ -94,6 +94,18 @@ it('keeps three separate directories and opens existing entries in reading mode'
   expect(await screen.findByRole('textbox', { name: 'presets.body' })).toHaveValue(preset.body)
 })
 
+it('clears only the directory search and keeps the selected tab and unsaved editor draft', async () => {
+  const router = mount('/s/me/handbook/preset?tab=guidelines&edit=1&q=Other')
+  const editor = await screen.findByRole('textbox', { name: 'presets.body' })
+  fireEvent.change(editor, { target: { value: 'Unsaved text' } })
+  const reset = await screen.findByRole('button', { name: 'workbench.clearSearch' })
+  fireEvent.click(reset)
+  expect(await screen.findByRole('link', { name: 'Guide' })).toHaveAttribute('aria-current', 'page')
+  expect(screen.getByRole('textbox', { name: 'handbook.search' })).toHaveFocus()
+  expect(router.state.location.search).toBe('?tab=guidelines&edit=1')
+  expect(editor).toHaveValue('Unsaved text')
+})
+
 it('redirects old preset shortcuts to their type and stays in reading mode', async () => {
   const router = mount('/s/me/presets/guide')
   expect(await screen.findByText(preset.body)).toBeVisible()

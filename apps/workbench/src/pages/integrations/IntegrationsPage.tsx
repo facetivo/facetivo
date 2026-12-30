@@ -11,7 +11,7 @@ import type { ChannelBinding, ChannelKind, ChannelRun, Connector, IntegrationEnd
 import AgentGlyph from '../../components/agents/AgentGlyph'
 import { DiscardChangesDialog } from '../../components/DiscardChangesDialog'
 import { copyText } from '../../clipboard'
-import { type DirectorySection, DirectoryResults, DirectorySectionContent, DirectoryToolbar, ResourceDirectory, ResourceDirectoryLink } from '../../components/ResourceDirectory'
+import { type DirectorySection, DirectoryResults, DirectorySectionContent, DirectoryToolbar, ResourceDirectory, ResourceDirectoryLink, useDirectorySearch } from '../../components/ResourceDirectory'
 import LoadMore from '../../components/LoadMore'
 import { nextPage, useDirectoryQuery, useLoaded } from '../../paging'
 import { workspaceRouteID } from '../../routing/workspaceUrl'
@@ -105,6 +105,7 @@ function Triggers({ id, bindings, endpoints, occupiedInboundConnections, section
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const [search, setSearch] = useState('')
+  const { field, clearSearch } = useDirectorySearch(search, setSearch)
   const [kind, setKind] = useState<TriggerKind | ''>('')
   const [choosing, setChoosing] = useState(false)
   const [createTarget, setCreateTarget] = useState<BindingTarget>()
@@ -162,7 +163,7 @@ function Triggers({ id, bindings, endpoints, occupiedInboundConnections, section
       head={<h1 className="wb-page-title">{t('integrations.title')}</h1>}
       panel={<div className="resource-directory resource-directory-tabbed">
         <DirectorySectionContent section={sections}>
-          <DirectoryToolbar value={search} onChange={setSearch} placeholder={t('integrations.searchTriggers')}
+          <DirectoryToolbar {...field} placeholder={t('integrations.searchTriggers')}
             controls={<div className="integration-trigger-tools">
               <Menu label={t('integrations.filterTriggerKind')}
                 trigger={<IconButton label={t('integrations.filterTriggerKind')} className="trigger-kind-filter" data-filtered={Boolean(kind || ownerId) || undefined}><FunnelIcon size={16} /></IconButton>}
@@ -174,7 +175,7 @@ function Triggers({ id, bindings, endpoints, occupiedInboundConnections, section
               {canManage && <Button size="sm" variant="primary" iconLabel={t('integrations.newTrigger')} icon={<PlusIcon size={16} />}
                 onClick={() => setChoosing(true)} />}
             </div>} />
-          <DirectoryResults columns={{ name: t('integrations.triggerName'), detail: t('integrations.target'), meta: t('drawer.status') }}
+          <DirectoryResults onClearSearch={clearSearch} columns={{ name: t('integrations.triggerName'), detail: t('integrations.target'), meta: t('drawer.status') }}
             pending={loading} error={error ? errorText(error) : undefined} onRetry={onRetry}
             empty={filtered.length ? undefined : t(term || kind || ownerId ? 'common.nothingMatches' : 'integrations.noTriggers')}>
             {filtered.map((binding) => {
@@ -250,14 +251,14 @@ function ChooseTriggerAgent({ onClose, onSelect }: {
   const targets = useLoaded(searchResult.data).filter((agent) => group || agent.access === 'owner').map((agent) => ({
     ownerType: 'agent' as const, ownerId: agent.id, name: localizedText(agent.name, agent.defaultLocale, locale), icon: <AgentGlyph icon={agent.icon} size={16} />,
   }))
-  const searchRef = useRef<HTMLInputElement>(null)
+  const { field, clearSearch } = useDirectorySearch(search, setSearch)
   return <Modal open title={t('integrations.chooseTriggerTarget')}
-    initialFocusRef={searchRef} onClose={onClose}
+    initialFocusRef={field.inputRef} onClose={onClose}
     footer={<Button onClick={onClose}>{t('common.cancel')}</Button>}>
     <div className="dialog-stack">
       <div className="integration-target-results">
-        <DirectoryToolbar inputRef={searchRef} value={search} onChange={setSearch} placeholder={t('agents.search')} />
-        <DirectoryResults pending={query !== search.trim() || searchResult.isPending}
+        <DirectoryToolbar {...field} placeholder={t('agents.search')} />
+        <DirectoryResults onClearSearch={clearSearch} pending={query !== search.trim() || searchResult.isPending}
           error={searchResult.error ? errorText(searchResult.error) : undefined}
           empty={targets.length || searchResult.hasNextPage ? undefined : t(search.trim() ? 'common.nothingMatches' : 'integrations.noTriggerTargets')}
           onRetry={() => void searchResult.refetch()}>

@@ -69,10 +69,13 @@ export function IconHints({ children }: { children: ReactNode }) {
     const tip = hint.current
     if (!target || !tip) return
     const { top, bottom, left, width } = target.getBoundingClientRect()
-    const x = left + (width - tip.offsetWidth) / 2
-    const y = bottom + tip.offsetHeight + 14 > window.innerHeight ? top - tip.offsetHeight - 6 : bottom + 6
+    // Keep all adjacent destinations visible when travelling down the icon rail.
+    const rail = target.closest<HTMLElement>('[data-nav-collapsed]')
+    const x = rail ? rail.getBoundingClientRect().right + 6 : left + (width - tip.offsetWidth) / 2
+    const y = rail ? (top + bottom - tip.offsetHeight) / 2
+      : bottom + tip.offsetHeight + 14 > window.innerHeight ? top - tip.offsetHeight - 6 : bottom + 6
     tip.style.left = Math.max(8, Math.min(x, window.innerWidth - tip.offsetWidth - 8)) + 'px'
-    tip.style.top = Math.max(8, y) + 'px'
+    tip.style.top = Math.max(8, Math.min(y, window.innerHeight - tip.offsetHeight - 8)) + 'px'
     // A filtered row can disappear without a pointerout or blur event.
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(() => {

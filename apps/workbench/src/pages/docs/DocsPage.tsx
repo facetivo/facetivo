@@ -10,7 +10,7 @@ import { press } from '@console/lib/analytics'
 import { Button, Menu, Tabs } from '@console/components/ui'
 import { PlusIcon } from '@console/components/icons'
 import DocumentsPanel, { documentCreateItems } from '../../components/documents/DocumentsPanel'
-import { DirectoryToolbar } from '../../components/ResourceDirectory'
+import { DirectoryToolbar, useDirectorySearch } from '../../components/ResourceDirectory'
 import { DocumentLibrary } from '../../components/documents/DocumentLibrary'
 import DocumentEditor from '../../components/documents/DocumentEditor'
 import { nextPage, useLoaded } from '../../paging'
@@ -50,6 +50,7 @@ export function DocsPage() {
       return next
     }, { replace: true, preventScrollReset: true })
   }
+  const { field, clearSearch } = useDirectorySearch(search, setSearch)
   const outline = Boolean(id) || view === 'outline'
   const client = useQueryClient()
   const space = useSpace()
@@ -219,8 +220,8 @@ export function DocsPage() {
             : <Button variant="primary" size="sm" loading={creating} icon={<PlusIcon size={16} />}>{t('docs.new')}</Button>} /> : null}
       </>}
       panel={<div className={id ? 'wb-document-library' : 'resource-directory wb-document-library'}>
-        {id ? null : <DirectoryToolbar controls={views} value={search} onChange={setSearch} placeholder={t(outline ? 'docs.searchLoaded' : 'docs.searchLibrary')} />}
-        {outline ? tree : <DocumentLibrary drafts={view === 'drafts'} search={search} hrefFor={documentHref} />}
+        {id ? null : <DirectoryToolbar controls={views} {...field} placeholder={t(outline ? 'docs.searchLoaded' : 'docs.searchLibrary')} />}
+        {outline ? tree : <DocumentLibrary drafts={view === 'drafts'} search={search} onClearSearch={clearSearch} hrefFor={documentHref} />}
       </div>}
     >
       {id ? <DocumentEditor key={id} id={id} readOnly={readOnly} initialEdit={initialEdit} directoryHref={directoryHref} readingHref={readingHref}

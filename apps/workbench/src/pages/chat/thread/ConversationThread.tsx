@@ -100,7 +100,7 @@ const GroupContext = createContext<{
   onOpenPage: (reference: string) => void
   onOpenDashboard?: OpenDashboard
   onRate: (messageId: string, rating: number) => void
-  onReuse?: () => void
+  onReuse?: (text: string) => void
   onQuote?: (message: ChatMessage) => void
 } | null>(null)
 
@@ -159,7 +159,8 @@ function GroupMessage() {
           /> : null}
           {entry.role === 'user' && entry.source ? <ActionBarPrimitive.Root className="wb-msg-actions wb-user-actions" autohide="never" data-pending={entry.optimistic || undefined}>
             <ActionBarPrimitive.Copy className="wb-msg-action" copiedDuration={1400} aria-label={t('workbench.copyInput')} title={t('workbench.copyInput')}><CopyIcon size={14} /></ActionBarPrimitive.Copy>
-            <ThreadPrimitive.Suggestion prompt={userText} send={false} clearComposer className="wb-reuse-input" onClick={context.onReuse}>{t('workbench.reuseInput')}</ThreadPrimitive.Suggestion>
+            {context.onReuse && userText && <button type="button" className="wb-reuse-input"
+              onClick={() => context.onReuse?.(userText)}>{t('workbench.reuseInput')}</button>}
           </ActionBarPrimitive.Root> : null}
         </>}
       </article>
@@ -183,7 +184,7 @@ export function ConversationThread({ messages, tools, pendingCallId, paused = fa
   onOpenPage: (reference: string) => void
   onOpenDashboard?: OpenDashboard
   onRate: (messageId: string, rating: number) => void
-  onReuse?: () => void
+  onReuse?: (text: string) => void
   onQuote?: (message: ChatMessage) => void
 }) {
   const { t } = useI18n()

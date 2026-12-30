@@ -83,3 +83,28 @@ it('keeps failed queries and the exact period when the drill-down target is clea
   await user.click(screen.getByRole('button', { name: 'Clear status' }))
   expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ target: undefined, status: undefined, q: 'sum' }))
 })
+
+it('does not present the old query results under a new scope while loading', async () => {
+  localStorage.setItem('facetivo.locale', 'en')
+  let finish!: () => void
+  const pending = new Promise<{ items: []; total: number }>(resolve => {
+    finish = () => resolve({ items: [], total: 0 })
+  })
+  vi.spyOn(api, 'listAuditQueries').mockResolvedValueOnce({
+    items: [{
+      id: 'query', dataSourceId: 'source', source: 'sql', statement: 'SELECT 1', status: 'failed',
+      rowCount: 0, truncated: false, elapsedMs: 42, createdAt: '2026-01-01T00:00:00Z',
+    }],
+    total: 1,
+  }).mockReturnValueOnce(pending)
+  const user = userEvent.setup()
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={client}><I18nProvider><ToastProvider>
+    <MemoryRouter initialEntries={['/query-log?status=failed']}><QueryLogPage /></MemoryRouter>
+  </ToastProvider></I18nProvider></QueryClientProvider>)
+  await screen.findByRole('table')
+  await user.click(screen.getByRole('button', { name: 'Clear status' }))
+  expect(screen.queryByRole('table')).toBeNull()
+  finish()
+  expect(await screen.findByText('Nothing has been asked yet')).toBeVisible()
+})

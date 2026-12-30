@@ -4,7 +4,7 @@ A dashboard puts charts, tables, and notes on one page. Build it manually, or op
 
 ## Create a dashboard
 
-1. On a desktop-width screen, choose the workspace where you want the dashboard and open **Artifacts → Dashboards**.
+1. On a desktop-width screen, choose the workspace where you want the dashboard and open **Dashboards**.
 2. Select **New dashboard** from the directory's plus menu. To create a dashboard inside a folder, use **New dashboard** in that folder's own menu. Open the new board and give it a recognizable name.
 3. Select the pencil icon **Edit** when the board is in reading mode. In **Add to dashboard**, choose **Data panel**, [Prometheus panel](./prometheus), **Text box**, or [New panel group](./dashboard-filters). A text box can explain what the page measures or when to use it.
 

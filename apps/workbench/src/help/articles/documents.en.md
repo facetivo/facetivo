@@ -4,13 +4,15 @@ Create a document for a written report, a team reference, or an Agent-generated 
 
 ## Find and organize pages
 
-Open **Artifacts → Documents**. Use **Document tree** to see the hierarchy, **List view** to find published pages, and **My drafts** to return to work you have in progress. Use the document tree's page controls to create child pages and reorganize the outline. Confirm the destination workspace before moving a page.
+Open **Documents**. Use **Document tree** to see the hierarchy, **All documents** to find published pages, and **My drafts** to return to work you have in progress. Use the document tree's page controls to create child pages and reorganize the outline. Confirm the destination workspace before moving a page.
+
+In a Markdown document with several sections, select **On this page** or the current section name in the header to jump to a section. Choose the document title to return to the top. When you leave the editor, you return to your place in the text if the version you were reading is unchanged.
 
 ## Write, preview, and publish
 
 1. Select **New page** and choose **Markdown page** for text reports, or **HTML page** for a page that needs HTML markup or a custom interactive report.
 2. Set a title and write in **Source**. Select **Preview** to see the rendered result, or **Split** when there is enough room for both.
-3. Drafts save automatically. Check the status before leaving the editor. You can return from reading mode with **Review draft** or **Edit**.
+3. Drafts save automatically. Check the status before leaving the editor. You can return from reading mode with **Resume draft** or **Edit**.
 4. Select **Publish** after reviewing the page. Open the reading view to check that the published changes look right.
 
 For custom charts and shared filters, see [interactive HTML documents](./html-documents).

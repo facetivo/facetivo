@@ -1,7 +1,7 @@
 import { useSearchParams } from 'react-router-dom'
 import { ChevronRightIcon, CloseIcon, CopyIcon, FunnelIcon, SortDirectionIcon } from '@console/components/icons'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import {
   Button,
   Combobox,
@@ -142,8 +142,9 @@ export function QueryLogPage() {
     return () => clearTimeout(timer)
   }, [asked, keyword])
 
+  const scope = JSON.stringify({ ...filters, asked })
   const trail = useQuery({
-    queryKey: ['queryLog', filters, { asked, sort, desc, page }],
+    queryKey: ['queryLog', scope, { sort, desc, page }],
     queryFn: () =>
       api.listAuditQueries({
         status: filters.status || undefined,
@@ -161,7 +162,8 @@ export function QueryLogPage() {
         pageSize: PAGE_SIZE,
         offset: (page - 1) * PAGE_SIZE,
       }),
-    placeholderData: keepPreviousData,
+    // Keep headers mounted while sorting the same records, but never pair new filters with old rows.
+    placeholderData: (data, prior) => prior?.queryKey[1] === scope ? data : undefined,
   })
 
   const items = trail.data?.items ?? []
@@ -194,7 +196,7 @@ export function QueryLogPage() {
   }
 
   return (
-    <div className="section query-log">
+    <div className="section query-log" aria-busy={trail.isFetching}>
       <div className="audit-search-row">
         <ResourceSearch label={t('audit.searchStatement')} value={keyword} onChange={setKeyword} />
         <div className="query-filter-actions">

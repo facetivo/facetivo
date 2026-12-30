@@ -94,6 +94,17 @@ it('provides an explicit clear action and consumes Escape only when search text 
   expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull()
 })
 
+it('lets Escape cancel IME composition without clearing the query or closing the parent', () => {
+  const changed = vi.fn()
+  const parentKey = vi.fn()
+  render(wrap(<PanelSearch value="草稿" onChange={changed} placeholder="Find documents" icon={<span />} />))
+  document.addEventListener('keydown', parentKey)
+  fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape', isComposing: true })
+  document.removeEventListener('keydown', parentKey)
+  expect(changed).not.toHaveBeenCalled()
+  expect(parentKey).not.toHaveBeenCalled()
+})
+
 it('retains the preferred panel width when the content budget temporarily narrows', () => {
   function SizedPane({ available }: { available: number }) {
     const resize = usePanelResize({ storageKey: 'width-test', availableWidth: available, initialWidth: 320 })

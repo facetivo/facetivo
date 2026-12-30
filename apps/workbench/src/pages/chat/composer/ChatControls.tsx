@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from '@console/components/icons'
+import { CheckIcon, ChevronDownIcon, ChevronUpIcon, SparklesIcon } from '@console/components/icons'
 import { Button } from '@console/components/ui'
+import AgentGlyph from '../../../components/agents/AgentGlyph'
 import { useI18n } from '@console/i18n'
 import type { Agent, PendingQuestion, ProviderModel, ReasoningEffort } from '@console/types'
 
@@ -115,6 +116,7 @@ export function AgentPicker({ agents, current, disabled, onPick, more }: {
     <button type="button" ref={trigger} className="wb-picker-trigger" disabled={disabled} title={label}
       aria-label={`${t('workbench.agent')}: ${label}`} aria-controls={open ? panelId : undefined}
       aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <AgentGlyph icon={current?.icon} size={16} />
       <span className="wb-picker-label">{label}</span>
       <ChevronDownIcon size={14} />
     </button>
@@ -177,6 +179,7 @@ export function ModelPicker({ choices, current, fallbackLabel, contextWindow, ef
     <button type="button" ref={trigger} className="wb-picker-trigger" disabled={disabled || !choices.length} title={label}
       aria-label={`${t('workbench.model')}: ${label}`}
       aria-controls={open ? panelId : undefined} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <SparklesIcon size={16} />
       <span className="wb-picker-label">{label}</span>
       <ChevronDownIcon size={14} />
     </button>

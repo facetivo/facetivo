@@ -7,7 +7,12 @@ import { useDirectoryQuery, nextPage, useLoaded } from '../../paging'
 import { useSpace } from '../../state/space'
 import { DirectoryResults, ResourceDirectoryLink } from '../ResourceDirectory'
 
-export function DocumentLibrary({ drafts, search, hrefFor }: { drafts: boolean; search: string; hrefFor: (id: string, edit: boolean) => string }) {
+export function DocumentLibrary({ drafts, search, onClearSearch, hrefFor }: {
+  drafts: boolean
+  search: string
+  onClearSearch?: () => void
+  hrefFor: (id: string, edit: boolean) => string
+}) {
   const { t, relative, dateTime, errorText } = useI18n()
   const space = useSpace()
   const query = useDirectoryQuery(search)
@@ -21,9 +26,9 @@ export function DocumentLibrary({ drafts, search, hrefFor }: { drafts: boolean; 
   })
   const pages = useLoaded(library.data)
 
-  return <DirectoryResults
+  return <DirectoryResults onClearSearch={onClearSearch}
     columns={{ name: t('docs.titleLabel'), meta: t('docs.lastEdited') }}
-    pending={library.isPending}
+    pending={library.isPending || (!pages.length && query !== search.trim())}
     error={library.isError && !library.isFetchNextPageError ? errorText(library.error) : undefined} onRetry={() => void library.refetch()}
     empty={pages.length ? undefined : t(query ? 'common.nothingMatches' : drafts ? 'docs.noDrafts' : 'docs.empty')}>
     {pages.map((page) => <ResourceDirectoryLink key={page.id}

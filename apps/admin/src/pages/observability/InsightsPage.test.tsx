@@ -11,6 +11,7 @@ import { RolesProvider } from '../../state/roles'
 import { UsersPage } from '../people/UsersPage'
 import { ActivityOverview } from './ActivityOverview'
 import { InsightsPage } from './InsightsPage'
+import { QueryLogPage } from './QueryLogPage'
 import { activityRange, fillDays, localDay } from './insightsRange'
 
 const grants = new Set<string>()
@@ -62,6 +63,7 @@ function mount(start: string) {
     <Routes>
       <Route path="/users" element={<ToastProvider><RolesProvider><UsersPage /></RolesProvider></ToastProvider>} />
       <Route path="/overview" element={<ActivityOverview />} />
+      <Route path="/query-log" element={<ToastProvider><QueryLogPage /></ToastProvider>} />
       <Route path="/insights" element={<InsightsPage />} />
       <Route path="/insights/person/:actorId" element={<InsightsPage />} />
     </Routes>
@@ -106,6 +108,74 @@ it('keeps the home summary lightweight and links a local calendar day to the sam
   expect(scope.to).toBe(to)
   expect(localDay(new Date(scope.from))).toBe(localDay(new Date(to)))
   expect(new Date(scope.from).getHours()).toBe(0)
+})
+
+it('switches the daily series without refetching and restores it after inspecting a day', async () => {
+  const user = mount('/overview')
+  const selector = await screen.findByRole('combobox', { name: 'Metric' })
+  const days = screen.getAllByRole('link', { name: /Active users .*Visits .*Views/ })
+  expect(selector).toHaveValue('visits')
+  await user.selectOptions(selector, 'people')
+  expect(days[1].getAttribute('href')).toContain('tab=path')
+  await user.selectOptions(selector, 'views')
+  expect(days[1].getAttribute('href')).toContain('tab=pages')
+  expect(api.activityOverview).toHaveBeenCalledTimes(1)
+  const snapshot = vi.mocked(api.activityOverview).mock.calls[0][0]
+  days[0].focus()
+  await user.keyboard('{ArrowRight}')
+  expect(days[1]).toHaveFocus()
+  await user.keyboard('{ArrowLeft}')
+  expect(days[0]).toHaveFocus()
+  await user.keyboard('{Enter}')
+  expect(await screen.findByRole('tab', { name: 'Pages' })).toHaveAttribute('aria-selected', 'true')
+  expect(vi.mocked(api.insights).mock.calls[0][0].from).toBe(snapshot.from)
+  await user.click(screen.getByRole('button', { name: 'Browser back' }))
+  expect(await screen.findByRole('combobox', { name: 'Metric' })).toHaveValue('views')
+  expect(screen.getAllByRole('link', { name: /Active users .*Visits .*Views/ })[0]).toHaveFocus()
+  expect(api.activityOverview).toHaveBeenCalledTimes(1)
+})
+
+it('compares consecutive completed days and identifies the unfinished day without comparing it', async () => {
+  const cutoff = new Date(2025, 2, 26, 9, 15).toISOString()
+  vi.mocked(api.activityOverview).mockResolvedValue({
+    ...sample, days: [12, 0, 3].map((visits, i) => ({
+      date: `2025-03-${24 + i}`, visits, people: 1, views: 1, clicks: 1,
+    })),
+  })
+  const user = mount('/overview?at=' + cutoff)
+  const trend = within(await screen.findByRole('region', { name: 'Daily activity' }))
+  const days = trend.getAllByRole('link')
+  expect(trend.getByText('−12 vs Mar 24')).toBeVisible()
+  days[0].focus()
+  await user.keyboard('{End}')
+  expect(days[6]).toHaveFocus()
+  expect(trend.getByText('As of 09:15')).toBeVisible()
+  expect(trend.queryByText(/ vs /)).toBeNull()
+  await user.keyboard('{ArrowLeft}{ArrowLeft}')
+  expect(trend.getByText('+12 vs Mar 23')).toBeVisible()
+  await user.keyboard('{Home}')
+  expect(days[0]).toHaveFocus()
+  expect(trend.queryByText(/ vs /)).toBeNull()
+})
+
+it('accounts for unlisted failures and keeps the original cutoff after inspecting failed statements', async () => {
+  grants.add('data:datasources:update')
+  vi.mocked(api.activityOverview).mockResolvedValue({
+    ...sample, conversations: { ...sample.conversations, queries: 30, failed: 10 },
+    failures: ['sales', 'warehouse', 'retention', 'orders'].map((dataset, i) => ({ dataset, total: 5, failed: 4 - i })),
+  })
+  const list = vi.spyOn(api, 'listAuditQueries').mockResolvedValue({ items: [], total: 0 })
+  const user = mount('/overview')
+  expect(await screen.findByText('9 of 10 failures shown')).toBeVisible()
+  const { from, to } = vi.mocked(api.activityOverview).mock.calls[0][0]
+  await user.click(screen.getByRole('link', { name: /warehouse/ }))
+  expect(await screen.findByText('warehouse')).toBeVisible()
+  expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ from, to, target: 'warehouse', status: 'failed' }))
+  await user.click(screen.getByRole('button', { name: 'Browser back' }))
+  expect(await screen.findByRole('link', { name: /warehouse/ })).toBeVisible()
+  expect(api.activityOverview).toHaveBeenCalledTimes(1)
+  expect(screen.getByRole('link', { name: 'All failed queries' })).toHaveAttribute('href',
+    '/query-log?' + new URLSearchParams({ from, to, status: 'failed' }))
 })
 
 it('drills in both directions without requesting identities or raw visits for aggregate readers', async () => {

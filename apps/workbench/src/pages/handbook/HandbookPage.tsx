@@ -7,7 +7,7 @@ import { useI18n } from '@console/i18n'
 import { Button, Spinner, Tabs } from '@console/components/ui'
 import { AccessIcon, NotePenIcon, PencilIcon, PlayIcon, PlusIcon, UploadIcon } from '@console/components/icons'
 import { DiscardChangesDialog } from '../../components/DiscardChangesDialog'
-import { DirectoryResults, DirectorySectionContent, DirectoryToolbar, ResourceDirectoryLink } from '../../components/ResourceDirectory'
+import { DirectoryResults, DirectorySectionContent, DirectoryToolbar, ResourceDirectoryLink, useDirectorySearch } from '../../components/ResourceDirectory'
 import LoadMore from '../../components/LoadMore'
 import PresetEditor from '../../components/presets/PresetEditor'
 import { nextPage, useDirectoryQuery, useLoaded } from '../../paging'
@@ -119,6 +119,7 @@ function HandbookWorkspace({ space }: { space: ReturnType<typeof useSpace> }) {
     }, { replace: true, preventScrollReset: true, state })
   }
 
+  const { field, clearSearch } = useDirectorySearch(search, changeSearch)
   const changeTab = (next: Tab) => {
     searchOf.current[tab] = search
     navigate(space.href(handbookPath(next, searchOf.current[next])))
@@ -152,7 +153,7 @@ function HandbookWorkspace({ space }: { space: ReturnType<typeof useSpace> }) {
               id={`${tabId}-panel-${value}`} role="tabpanel" aria-labelledby={`${tabId}-tab-${value}`} />)}
           </>,
         }}>
-          <DirectoryToolbar value={search} onChange={changeSearch} placeholder={t('handbook.search', { category: t(category.label) })}
+          <DirectoryToolbar {...field} placeholder={t('handbook.search', { category: t(category.label) })}
             controls={canEdit ? <div className="handbook-directory-actions">
               {tab === 'briefs' ? <Button variant="secondary" size="sm" className="handbook-import-launch" aria-label={t('handbook.importCSV')}
                 title={t('handbook.importCSV')} icon={<UploadIcon size={15} />} onClick={() => setImporting(true)}>
@@ -160,9 +161,10 @@ function HandbookWorkspace({ space }: { space: ReturnType<typeof useSpace> }) {
               </Button> : null}
               {!creating ? <Button variant="primary" size="sm" iconLabel={t(category.create)} icon={<PlusIcon size={16} />} onClick={openCreate} /> : null}
             </div> : undefined} />
-          <DirectoryResults
+          <DirectoryResults onClearSearch={clearSearch}
             columns={tab === 'briefs' ? { name: t('presets.name'), detail: t('handbook.source'), meta: t('handbook.effectiveFrom') } : undefined}
-            pending={listing.isPending} error={listing.isError && !listing.isFetchNextPageError ? errorText(listing.error) : undefined}
+            pending={listing.isPending || (empty && query !== search.trim())}
+            error={listing.isError && !listing.isFetchNextPageError ? errorText(listing.error) : undefined}
             onRetry={() => void listing.refetch()} empty={empty ? t(query ? 'common.nothingMatches' : category.empty) : undefined}>
             {tab === 'briefs' ? briefItems.map((entry) => <ResourceDirectoryLink key={entry.id} href={rowHref(entry.id)} current={entry.id === id}
               icon={<RowIcon size={16} />} name={entry.title} tag={entry.published ? undefined : t('handbook.draft')}

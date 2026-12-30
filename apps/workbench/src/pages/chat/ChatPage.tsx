@@ -8,9 +8,9 @@ import { AssistantRuntimeProvider, SelectionToolbarPrimitive, SuggestionPrimitiv
 import { Button, IconButton, InfoTip, Spinner } from '@console/components/ui'
 import { ArrowUpRightIcon, ChevronDownIcon, ClockIcon, PanelRightIcon, PlusIcon, RobotIcon, ShareIcon, WorkbenchIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
-import type { Agent, BriefSummary, ChatMessage, Preset } from '@console/types'
+import type { BriefSummary, ChatMessage, Preset } from '@console/types'
 import { press } from '@console/lib/analytics'
-import { localizedList } from '@console/lib/text'
+import { localizedList, localizedText } from '@console/lib/text'
 import { ApiError, workbenchApi as api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
 import { OutboundChannels } from '../integrations/OutboundChannels'
@@ -27,8 +27,13 @@ import ArtifactBody from '../../components/artifacts/ArtifactBody'
 import PagePicker from '../../components/artifacts/PagePicker'
 import { useShell } from '../shell/Shell'
 import { ResourceDirectoryLink } from '../../components/ResourceDirectory'
-import { ConversationHistory, useConversations } from './ConversationHistory'
-import { nextPage } from '../../paging'
+import { ConversationHistory } from './ConversationHistory'
+import { conversationDraftKey, hasConversationDraft } from './state/conversationDraft'
+import { useConversations } from './state/useConversations'
+import { useDraftTarget } from './state/useDraftTarget'
+import { useThreadPosition } from './state/useThreadPosition'
+import { nextPage, useLoaded } from '../../paging'
+import { AgentShortcuts } from './AgentShortcuts'
 import { WorkPane, usePaneOpen } from '../shell/Pane'
 import { spaceHref, useSpace } from '../../state/space'
 import { workspaceRouteID } from '../../routing/workspaceUrl'
@@ -119,7 +124,7 @@ function ConversationPage({ scope, activeId, store, state }: {
     }, { replace: true })
   }
   const [narrow, setNarrow] = useState(() => window.innerWidth < 768)
-  const draftKey = `facetivo.chat.draft:${scope}:${activeId ?? 'new'}`
+  const draftKey = conversationDraftKey(scope, activeId)
   const briefKey = `${draftKey}:briefs`
   const [briefs, setBriefs] = useState(() => readBriefDraft(briefKey))
   useEffect(() => writeBriefDraft(briefKey, briefs), [briefKey, briefs])
@@ -148,16 +153,21 @@ function ConversationPage({ scope, activeId, store, state }: {
     queryFn: ({ pageParam }) => api.listAgents({ home: homeKey, page: pageParam, pageSize: 50 }),
     initialPageParam: 1, getNextPageParam: nextPage, enabled: !activeId,
   })
+  const agents = useLoaded(agentChoices.data)
+  const moreAgents = agentChoices.hasNextPage ? {
+    loading: agentChoices.isFetchingNextPage,
+    failed: agentChoices.isFetchNextPageError,
+    load: () => void agentChoices.fetchNextPage({ cancelRefetch: false }),
+  } : undefined
   const choices = useMemo<ModelChoice[]>(() => (providers.data ?? []).filter((provider) => provider.enabled)
     .flatMap((provider) =>
       provider.models
         .filter((model) => model.enabled && model.purpose !== 'utility')
         .map((model) => ({ providerId: provider.id, providerName: provider.name, model })),
     ), [providers.data])
-  const [draftModel, setDraftModel] = useState<ModelChoice | null>(null)
-  // Which agent a new thread starts from. Kept here rather than in the composer: it decides how the
-  // conversation is created, and the composer only shows the choice.
-  const [pickedAgent, setPickedAgent] = useState<Agent | null>(null)
+  const draftTarget = useDraftTarget(activeId ? null : `${draftKey}:target`, Boolean(draft.trim()), agents, choices, threads[0])
+  const { pickedAgent, setPickedAgent, draftContext, draftEffort } = draftTarget
+  const current = active ? choices.find((choice) => choice.providerId === active.providerId && choice.model.id === active.modelId) ?? null : draftTarget.current
   const [selecting, setSelecting] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
   // What a share can carry: a summary, a reasoning trace or a tool row is part of an answer, not a
@@ -175,18 +185,6 @@ function ConversationPage({ scope, activeId, store, state }: {
   }
   const selectableUnits = useMemo(() => unitsOf(snapshot?.items ?? []), [snapshot?.items])
   const [picked, setPicked] = useState<Set<string>>(() => new Set())
-  const [draftContext, setDraftContext] = useState(0)
-  const [draftEffort, setDraftEffort] = useState<ReasoningEffort>('')
-  const current = active ? choices.find((choice) => choice.providerId === active.providerId && choice.model.id === active.modelId) ?? null : draftModel
-  useEffect(() => {
-    if (activeId || draftModel || !choices.length) return
-    const previous = threads[0]
-    const choice = choices.find((one) => one.providerId === previous?.providerId && one.model.id === previous?.modelId) ?? choices[0]
-    setDraftModel(choice)
-    setDraftContext(choice.model.contextWindows.at(-1)?.value ?? 0)
-    setDraftEffort(choice.model.reasoningEfforts[0] ?? '')
-  }, [activeId, choices, draftModel, threads])
-
   const conversationId = active?.id
   useEffect(() => {
     if (!conversationId) return
@@ -218,7 +216,7 @@ function ConversationPage({ scope, activeId, store, state }: {
           providerId: choice.providerId, modelId: choice.model.id, contextWindow, reasoningEffort, expectedVersion: active.version,
         })
         store.reconnect()
-      } else { setDraftModel(choice); setDraftContext(contextWindow); setDraftEffort(reasoningEffort) }
+      } else draftTarget.pickModel(choice, contextWindow, reasoningEffort)
     } catch (error) { notifyError(error) } finally { store.release() }
   }
 
@@ -272,12 +270,12 @@ function ConversationPage({ scope, activeId, store, state }: {
       // send ended on the server's own "nothing to follow" frame. Follow it without announcing a
       // reconnect — the request that created the turn just succeeded.
       target.follow()
-      if (!activeId && mounted.current) writeStorage(sessionStorage, `facetivo.chat.draft:${scope}:${id}`, draftRef.current)
+      if (!activeId && mounted.current) writeStorage(sessionStorage, conversationDraftKey(scope, id), draftRef.current)
     } catch (error) {
       if (error instanceof ApiError && error.status < 500 && target.getState().submission?.clientMessageId === submission.clientMessageId) {
         target.dispatch({ type: 'submission', submission: null })
         target.dispatch({ type: 'optimistic', message: null })
-        const key = `facetivo.chat.draft:${scope}:${id}`
+        const key = conversationDraftKey(scope, id)
         const text = withoutMessageDashboard(submission.content)
         if (mounted.current && !draftRef.current) setDraft(text)
         if (!readStorage(sessionStorage, key)) writeStorage(sessionStorage, key, mounted.current ? draftRef.current || text : text)
@@ -361,7 +359,7 @@ function ConversationPage({ scope, activeId, store, state }: {
   const openMaterialized = (settings: boolean) => {
     if (!mounted.current || !materialized.current) return
     const { id } = materialized.current
-    const savedKey = `facetivo.chat.draft:${scope}:${id}`
+    const savedKey = conversationDraftKey(scope, id)
     writeStorage(sessionStorage, savedKey, draftRef.current)
     writeBriefDraft(`${savedKey}:briefs`, briefs)
     writeStorage(sessionStorage, `${savedKey}:presets`, staged.length ? JSON.stringify(staged) : '')
@@ -424,8 +422,8 @@ function ConversationPage({ scope, activeId, store, state }: {
       if (mounted.current) {
         if (!draftRef.current) setDraft(text)
         if (!activeId && id) {
-          writeStorage(sessionStorage, `facetivo.chat.draft:${scope}:${id}`, draftRef.current)
-          writeBriefDraft(`facetivo.chat.draft:${scope}:${id}:briefs`, briefs)
+          writeStorage(sessionStorage, conversationDraftKey(scope, id), draftRef.current)
+          writeBriefDraft(`${conversationDraftKey(scope, id)}:briefs`, briefs)
           navigate(conversationHref(id))
         }
       }
@@ -517,6 +515,9 @@ function ConversationPage({ scope, activeId, store, state }: {
   const projected = useMemo(() => projectConversation({ snapshot, optimistic, userMessageKeys }), [snapshot, optimistic, userMessageKeys])
   const sending = state.busy && Boolean(optimistic)
   const showThread = Boolean(activeId || projected.length)
+  const { viewportRef, restorePosition, autoScroll, resumeFollow } = useThreadPosition(scope, activeId, Boolean(snapshot))
+  const agentName = pickedAgent && localizedText(pickedAgent.name, pickedAgent.defaultLocale, locale)
+  const agentDescription = pickedAgent && localizedText(pickedAgent.description, pickedAgent.defaultLocale, locale)
   const starters = localizedList(active?.starters ?? pickedAgent?.starters,
     active?.agentDefaultLocale ?? pickedAgent?.defaultLocale ?? 'en', locale)
   const suggestions = projected.length ? [] : starters.map((prompt) => ({ prompt }))
@@ -536,6 +537,17 @@ function ConversationPage({ scope, activeId, store, state }: {
   }), [runtime, setDraft])
   const composerRef = useRef<HTMLDivElement>(null)
   const richRef = useRef<RichComposerHandle>(null)
+  const focusDraftEnd = () => {
+    richRef.current?.focus()
+    requestAnimationFrame(() => {
+      if (document.activeElement === composerRef.current) richRef.current?.caretAtEnd()
+    })
+  }
+  const reuseInput = (text: string) => {
+    const currentText = draftRef.current
+    setDraft(currentText.trim() ? `${currentText}\n${text}` : text)
+    focusDraftEnd()
+  }
   const linkedContext = useId()
   const linkedContextId = active?.externalThread ? linkedContext : undefined
   const [scratchOpen, setScratchOpen] = useState(false)
@@ -557,13 +569,12 @@ function ConversationPage({ scope, activeId, store, state }: {
     onOpenMemory={(scope) => { setScratchScope(scope); setScratchOpen(true) }}
     onOpenOutbound={!activeId || (active && active.createdBy === user?.id) ? () => setOutboundOpen(true) : undefined}
     onAddImages={(files) => void addImages(files)}
-    agents={activeId ? undefined : agentChoices.data?.pages.flatMap((page) => page.items)} agent={pickedAgent}
-    moreAgents={agentChoices.hasNextPage ? {
-      loading: agentChoices.isFetchingNextPage,
-      load: () => void agentChoices.fetchNextPage({ cancelRefetch: false }),
-    } : undefined}
+    agents={activeId ? undefined : agents} agent={pickedAgent}
+    moreAgents={moreAgents}
     onPickAgent={(next) => setPickedAgent(next)}
     context={snapshot?.context} choices={choices} current={current} fallbackLabel={active?.modelId}
+    targetStatus={draftTarget.missing ? t((draftTarget.missing === 'agent' ? agentChoices.isPending : providers.isPending)
+      ? 'workbench.resourcesWait' : 'workbench.reselectDraftTarget') : undefined}
     modelsLoading={providers.isFetching && !providers.data}
     modelsError={providers.isError && !providers.data ? errorText(providers.error) : undefined}
     onRetryModels={() => void providers.refetch()}
@@ -722,7 +733,8 @@ function ConversationPage({ scope, activeId, store, state }: {
           <button type="button" disabled={state.busy} onClick={() => void retrySubmission()}>{t('workbench.retrySubmission')}</button>
         </div> : null}
         <div style={{ position: 'relative', display: 'flex', flex: 1, minHeight: 0 }}>
-        <ThreadPrimitive.Viewport className="wb-scroll wb-aui-viewport aui-viewport" autoScroll turnAnchor="bottom" scrollToBottomOnRunStart={false}>
+        <ThreadPrimitive.Viewport ref={viewportRef} className="wb-scroll wb-aui-viewport aui-viewport" autoScroll={showThread && autoScroll}
+          turnAnchor="bottom" scrollToBottomOnInitialize={showThread && !restorePosition} scrollToBottomOnRunStart={false}>
           <div className={showThread ? 'wb-thread' : 'wb-landing'}>
             {activeId && !snapshot ? <div className="wb-blank wb-conversation-load">{state.error ? <>
               <p role="alert">{errorText(state.error)}</p>
@@ -730,8 +742,8 @@ function ConversationPage({ scope, activeId, store, state }: {
             </> : <p role="status"><Spinner />{t('workbench.loadingConversation')}</p>}</div> : <>
               {!showThread ? <>
                 <header className="wb-landing-intro">
-                  <h2 className="wb-landing-title">{t('workbench.homeTitle')}</h2>
-                  <p>{t('workbench.homeDescription')}</p>
+                  <h2 className="wb-landing-title">{agentName || t('workbench.homeTitle')}</h2>
+                  <p>{agentDescription || t('workbench.homeDescription')}</p>
                 </header>
                 <div className="wb-composer-band wb-chat-home-composer">{composer}</div>
               </> : null}
@@ -755,22 +767,38 @@ function ConversationPage({ scope, activeId, store, state }: {
                 onShowQuestion={() => setQuestionReveal((value) => value + 1)}
                 onOpenPage={(reference) => void openPageReference(reference)} onOpenDashboard={openDashboardReference}
                 onRate={(id, value) => void rate(id, value)}
-                onReuse={() => composerRef.current?.focus()} onQuote={inFlight || state.busy ? undefined : (message) => {
+                onReuse={pending ? undefined : reuseInput} onQuote={inFlight || state.busy ? undefined : (message) => {
                   runtime.thread.composer.setQuote({ messageId: message.id, text: message.content })
                   composerRef.current?.focus()
                 }} />
               </ConversationChartScope.Provider> : null}
               {!inFlight && !state.busy && !state.submission && suggestions.length ? <div className="wb-starters">
                 {!showThread ? <h2 className="wb-starters-title">{t('workbench.homeStarters')}</h2> : null}
-                <ThreadPrimitive.Suggestions>{() => <SuggestionPrimitive.Trigger send={false} clearComposer className="wb-starter"
-                  onClick={() => composerRef.current?.focus()}><span><SuggestionPrimitive.Title /></span><ArrowUpRightIcon size={14} /></SuggestionPrimitive.Trigger>}</ThreadPrimitive.Suggestions>
+                <ThreadPrimitive.Suggestions>{() => <SuggestionPrimitive.Trigger send={false} clearComposer={false} className="wb-starter"
+                  onClick={focusDraftEnd}><span><SuggestionPrimitive.Title /></span><ArrowUpRightIcon size={14} /></SuggestionPrimitive.Trigger>}</ThreadPrimitive.Suggestions>
               </div> : null}
-              {!activeId && !showThread && threads.length ? <section className="wb-chat-recent">
-                <h2 className="wb-starters-title">{t('workbench.recentConversations')}</h2>
-                {threads.slice(0, 3).map((item) => <ResourceDirectoryLink key={item.id} href={space.href(`/c/${item.id}`)}
-                  name={item.title} icon={<WorkbenchIcon size={15} />}
-                  meta={<time dateTime={item.updatedAt}>{relative(item.updatedAt)}</time>} />)}
-              </section> : null}
+              {!showThread && <div className="wb-home-lists">
+                {conversations.isError && !conversations.data && <div className="wb-home-error" role="alert">
+                  {t('workbench.historyLoadFailed')}
+                  <Button size="sm" onClick={() => void conversations.refetch()}>{t('common.retry')}</Button>
+                </div>}
+                {threads.length ? <section className="wb-chat-recent">
+                  <div className="wb-home-section-head"><h2>{t('workbench.recentConversations')}</h2></div>
+                  {threads.slice(0, 4).map((item) => <ResourceDirectoryLink key={item.id} href={space.href(`/c/${item.id}`)}
+                    name={item.title} icon={<WorkbenchIcon size={17} />}
+                    tag={hasConversationDraft(scope, item.id) ? t('workbench.unsentDraft') : undefined}
+                    meta={<time dateTime={item.updatedAt}>{relative(item.updatedAt)}</time>} />)}
+                </section> : null}
+                {!pickedAgent && !state.busy && !state.submission && agents.length > 0 &&
+                  <AgentShortcuts agents={agents} more={moreAgents} onPick={(next) => {
+                    setPickedAgent(next)
+                    composerRef.current?.focus()
+                  }} />}
+                {agentChoices.isError && !agentChoices.data && <div className="wb-home-error" role="alert">
+                  {t('workbench.agentsLoadFailed')}
+                  <Button size="sm" onClick={() => void agentChoices.refetch()}>{t('common.retry')}</Button>
+                </div>}
+              </div>}
               {sending || running ? <div className="wb-stream-status" data-state={running ? turn?.status : 'submitting'} role="status" aria-live="polite">
                 <span className="wb-stream-marker" aria-hidden="true"><span /><span /><span /></span>
                 <span>{!running ? t('workbench.submitting') : state.connection !== 'connected' ? t('workbench.streamPaused') : turn?.status === 'queued'
@@ -785,9 +813,9 @@ function ConversationPage({ scope, activeId, store, state }: {
               </p> : null}
             </>}
           </div>
-          <ThreadPrimitive.ScrollToBottom className="wb-scroll-to-bottom" aria-label={t('workbench.scrollToBottom')} title={t('workbench.scrollToBottom')}>
+          {showThread && <ThreadPrimitive.ScrollToBottom onClick={resumeFollow} className="wb-scroll-to-bottom" aria-label={t('workbench.scrollToBottom')} title={t('workbench.scrollToBottom')}>
             <ChevronDownIcon size={16} />
-          </ThreadPrimitive.ScrollToBottom>
+          </ThreadPrimitive.ScrollToBottom>}
         </ThreadPrimitive.Viewport>
         </div>
         <SelectionToolbarPrimitive.Root className="wb-selection-toolbar" role="toolbar" aria-label={t('workbench.quoteSelection')}>

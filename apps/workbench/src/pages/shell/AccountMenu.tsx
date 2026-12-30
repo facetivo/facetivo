@@ -32,7 +32,7 @@ export function AccountMenu() {
   }
   return <>
     <Menu label={t('layout.accountMenu')} panelWidth={232}
-      trigger={<span className="wb-account-trigger"><Avatar name={user.name} size={28} plain /></span>}
+      trigger={<span className="wb-account-trigger"><Avatar name={user.name} size={32} plain /></span>}
       header={<><p className="menu-panel-header-name">{user.name}</p><p className="menu-panel-header-meta">{user.email || `@${user.username}`}</p></>}
       items={[
         { label: t('account.preferences'), icon: <SettingsIcon size={15} />, onSelect: () => setPreferences(true) },

@@ -530,7 +530,7 @@ try {
     await go('')
     await ready('.wb-composer')
     await page.getByRole('button', { name: 'More actions', exact: true }).waitFor()
-    check('Workbench home has one task heading and no generic starters', await page.getByRole('heading', { name: 'Give your agent a task', exact: true }).count() === 1 && await page.locator('.wb-starter').count() === 0)
+    check('Workbench home has one task heading and no generic starters', await page.getByRole('heading', { name: 'What would you like to do?', exact: true }).count() === 1 && await page.locator('.wb-starter').count() === 0)
     const writing = await page.locator('.wb-rich-input').boundingBox(), toolbar = await page.locator('.wb-composer-bar').boundingBox()
     const pickers = await page.locator('.wb-composer-pickers').boundingBox()
     check('Agent and model share the toolbar below the writing area', writing.y + writing.height <= toolbar.y &&

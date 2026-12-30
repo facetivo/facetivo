@@ -165,8 +165,7 @@
 .wb-main-head [title]:is(.btn-icon, .icon-btn, .wb-pane-switch):focus-visible,
 .wb-dashboard-edit-toolbar [title]:is(.btn-icon, .icon-btn):focus-visible,
 .wb-global-head [title].wb-pane-switch:focus-visible,
-.wb-global-head .wb-people-link:focus-visible,
-.wb-rail-toggle:focus-visible {
+.wb-global-head .wb-people-link:focus-visible {
   position: relative;
   z-index: 5;
 }
@@ -174,8 +173,7 @@
 .wb-main-head [title]:is(.btn-icon, .icon-btn, .wb-pane-switch):focus-visible::after,
 .wb-dashboard-edit-toolbar [title]:is(.btn-icon, .icon-btn):focus-visible::after,
 .wb-global-head [title].wb-pane-switch:focus-visible::after,
-.wb-global-head .wb-people-link:focus-visible::after,
-.wb-rail-toggle:focus-visible::after {
+.wb-global-head .wb-people-link:focus-visible::after {
   position: absolute;
   z-index: 1;
   inset-block-start: calc(100% + 0.375rem);
@@ -195,13 +193,8 @@
 
 .wb-main-head .wb-pane-switch:focus-visible::after,
 .wb-dashboard-edit-tools [title]:is(.btn-icon, .icon-btn):focus-visible::after,
-.wb-global-head .wb-pane-switch:focus-visible::after,
-.wb-rail-toggle:focus-visible::after {
+.wb-global-head .wb-pane-switch:focus-visible::after {
   inset-inline: 0 auto;
-}
-
-.wb-rail-toggle:focus-visible::after {
-  inset-block: auto calc(100% + 0.375rem);
 }
 
 .wb-page-host .wb-main-head .wb-band-search,

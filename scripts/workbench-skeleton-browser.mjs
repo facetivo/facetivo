@@ -84,7 +84,7 @@ try {
         if (width === 390) {
           const trigger = page.getByRole('button', { name: 'Navigation', exact: true })
           await trigger.click()
-          const nav = page.getByRole('dialog', { name: 'Resources', exact: true })
+          const nav = page.getByRole('dialog', { name: 'Navigation', exact: true })
           await nav.waitFor()
           const bounds = await nav.boundingBox()
           check(`${label} navigation opens as a full-width view, not a side panel`, bounds.x === 0 && bounds.width === width, bounds)

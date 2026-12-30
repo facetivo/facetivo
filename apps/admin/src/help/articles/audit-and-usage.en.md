@@ -10,13 +10,13 @@ Use **Audit** for configuration changes, **Query log** for SQL execution records
 
 ## Investigate slow or failed SQL
 
-1. Open **Query log** and search for part of a statement. Use the funnel icon (**Filters**) to narrow by time, status, dataset, datasource, actor, minimum elapsed time, or minimum row count. Apply the filters.
+1. In **Overview**, select the failure count under **Query activity** for all failed statements in the same period. Select a target to see just its failures. You can also open **Query log** directly and search for part of a statement. Use the funnel icon (**Filters**) to narrow by time, status, dataset, datasource, actor, minimum elapsed time, or minimum row count.
 2. Open a record to review the statement, status, duration, row count, and any recorded error details. Select the copy icon in the top right to copy the full SQL statement. Use these to narrow down the query scope, datasource, or execution stage.
 3. Compare nearby records to see whether the issue recurs. To reopen results for a SQL workbench run you submitted, use **My queries** on the relevant connection.
 
 ## Review product usage
 
-1. **Overview** shows the last seven days of Workbench activity. Choose a bar to inspect a day. Select a failure count or a query target to open the matching failed statements.
+1. **Overview** shows the last seven days of Workbench activity. Under **Daily activity**, choose a metric and hover or use the arrow keys to compare a full day with the day before. A striped bar shows a partial day up to the report cutoff. Click a bar or press Enter to inspect that day. Use your browser’s Back button to return to the same date and metric.
 2. In **Insights**, choose today, the last 7, 30 or 90 days, or use the calendar to select a day. Dates use your browser’s time zone. Refresh updates the cutoff.
 3. Choose a page or an action such as **Preview analysis**. In **Paths**, switch between **Previous step** and **Next step** and select a row to follow up to eight consecutive steps. Choose an earlier step to shorten the path.
 4. Select the user or visit count beside a path to see the matching list. Choose a user for individual activity, or open a visit to see the highlighted steps in context.

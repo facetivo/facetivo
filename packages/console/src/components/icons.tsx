@@ -133,8 +133,8 @@ export const AccessIcon = (props: IconProps) => (
 
 export const WorkbenchIcon = (props: IconProps) => (
   <Svg {...props}>
-    <path d="M4 5.5h16v9a2 2 0 0 1-2 2H9l-4 3v-3H6a2 2 0 0 1-2-2z" />
-    <path d="M8 9h8M8 12h5" />
+    <path d="M6 4h12a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3H9l-6 4V7a3 3 0 0 1 3-3Z" />
+    <path d="M7.5 9h9m-9 4H13" />
   </Svg>
 )
 
@@ -316,12 +316,10 @@ export const CheckIcon = (props: IconProps) => (
 )
 
 export const BrandMark = (props: IconProps) => (
-  <Svg stroke="none" {...props}>
-    <path d="M11.6 1.0 L13.57 7.11 L13.62 7.38 L13.46 7.48 L9.42 8.92 L3.42 4.72 Z" fill="var(--brand-1)" />
-    <path d="M2.94 5.52 L8.89 9.71 L8.84 12.48 L2.94 17.63 Z" fill="var(--brand-1)" />
-    <path d="M8.84 13.7 L8.89 23.0 L3.21 18.75 L3.63 18.22 Z" fill="var(--brand-1)" />
-    <path d="M12.61 1.0 L21.06 4.77 L14.52 7.06 Z" fill="var(--brand-2)" />
-    <path d="M14.36 9.18 L18.62 11.84 L14.47 16.46 L9.95 12.8 Z" fill="var(--brand-2)" />
+  <Svg viewBox="0 0 32 32" stroke="none" {...props}>
+    <rect width="32" height="32" rx="8" fill="#3256ac" />
+    <path d="M8 11l3-4h14l-3 4zM8 14h14l-3 4H8z" fill="#fff" />
+    <path d="M8 21h6v1l-6 4z" fill="#a4bfff" />
   </Svg>
 )
 
@@ -445,6 +443,35 @@ export const BookOpenIcon = (props: IconProps) => (
   <Svg {...props}>
     <path d="M12 7a4 4 0 0 0-4-4H3v16h5a4 4 0 0 1 4 2 4 4 0 0 1 4-2h5V3h-5a4 4 0 0 0-4 4z" />
     <path d="M12 7v14" />
+  </Svg>
+)
+
+export const DocumentIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M6.5 2.5H14L19.5 8v11.5a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2Z" />
+    <path d="M14 3v4a1 1 0 0 0 1 1h4M8.5 12h7m-7 4h5" />
+  </Svg>
+)
+
+export const QueryLogIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M4 5h16M4 11h6m-6 6h5" />
+    <circle cx="16" cy="14.5" r="4" />
+    <path d="m19 17.5 3 3" />
+  </Svg>
+)
+
+export const WrenchIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M20.6 6.5a6 6 0 0 1-7.5 7.9L7 20.5a2.5 2.5 0 0 1-3.5-3.6l6.1-6.1a6 6 0 0 1 7.9-7.5l-4 4 3.1 3.2Z" />
+  </Svg>
+)
+
+export const WorkflowIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <rect x="3" y="3" width="6.5" height="6.5" rx="1.75" />
+    <rect x="14.5" y="14.5" width="6.5" height="6.5" rx="1.75" />
+    <path d="M6.25 9.5v5.25a3 3 0 0 0 3 3h5.25m-2-11.5h5.25v5.25m-2.5-2.25 2.5 2.5 2.5-2.5" />
   </Svg>
 )
 

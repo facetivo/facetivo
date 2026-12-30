@@ -6,6 +6,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { Shell, safeReturnTo, sectionFor, spaceSectionPath, useShell } from './Shell'
 import { SpaceProvider } from '../../state/space'
 import { I18nProvider } from '@console/i18n'
+import { ThemeProvider } from '@console/state/theme'
 import { ToastProvider } from '@console/state/toast'
 import { workbenchApi as api } from '@console/lib/api'
 import type { Group } from '@console/types'
@@ -40,13 +41,13 @@ function Page() {
 
 function mount(path = '/s/me') {
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-    <I18nProvider><ToastProvider><MemoryRouter initialEntries={[path]}><Routes>
+    <I18nProvider><ThemeProvider><ToastProvider><MemoryRouter initialEntries={[path]}><Routes>
       <Route path="/s/:space" element={<SpaceProvider><Shell /></SpaceProvider>}>
         <Route index element={<Page />} /><Route path="doc" element={<Page />} />
         <Route path="members" element={<Page />} /><Route path="integrations/*" element={<Page />} />
         <Route path="external-tools/*" element={<Page />} />
       </Route>
-    </Routes></MemoryRouter></ToastProvider></I18nProvider>
+    </Routes></MemoryRouter></ToastProvider></ThemeProvider></I18nProvider>
   </QueryClientProvider>)
 }
 
@@ -67,14 +68,16 @@ it('keeps the single account entry at the top right and desktop resources in the
   const primary = within(rail).getByRole('navigation', { name: 'Primary navigation' })
   expect(document.querySelector('.wb-global-head')).toContainElement(screen.getByRole('button', { name: 'Personal' }))
   expect(within(primary).getAllByRole('group').map((group) => group.getAttribute('aria-label')))
-    .toEqual(['Resources', 'Artifacts', 'Workspace tools'])
+    .toEqual(['Resources', 'Automation'])
   const resources = within(primary).getByRole('group', { name: 'Resources' })
-  const artifacts = within(primary).getByRole('group', { name: 'Artifacts' })
+  const automation = within(primary).getByRole('group', { name: 'Automation' })
   expect(within(resources).getAllByRole('link').map((link) => link.textContent)).toEqual(['Datasets', 'Handbook', 'External tools'])
   expect(within(resources).getByRole('link', { name: 'External tools' })).toHaveAttribute('href', '/s/me/external-tools')
-  expect(within(artifacts).getAllByRole('link').map((link) => link.textContent)).toEqual(['Dashboards', 'Documents'])
-  expect(within(artifacts).getByRole('link', { name: 'Documents' })).toHaveAttribute('href', '/s/me/doc')
+  expect(within(primary).getAllByRole('link').slice(0, 3).map((link) => link.textContent)).toEqual(['Conversations', 'Dashboards', 'Documents'])
+  expect(within(automation).getAllByRole('link').map((link) => link.textContent)).toEqual(['Agents', 'Integrations'])
+  expect(within(primary).getByRole('link', { name: 'Documents' })).toHaveAttribute('href', '/s/me/doc')
   expect(within(rail).getByRole('link', { name: 'Conversations' })).toHaveAttribute('href', '/s/me')
+  expect(within(rail).queryByRole('link', { name: 'Space settings' })).toBeNull()
   expect(within(rail).getByRole('link', { name: 'Integrations' })).toHaveAttribute('href', '/s/me/integrations')
 })
 
@@ -192,8 +195,8 @@ it('gives phones the full content width and opens navigation only from the globa
   expect(navigation).toHaveClass('wb-mobile-navigation')
   expect(document.querySelector('.wb-page-host')).toHaveAttribute('inert')
   expect(document.querySelector('.wb-global-head')).toHaveAttribute('inert')
-  const artifacts = within(navigation).getByRole('group', { name: 'Artifacts' })
-  expect(within(artifacts).getByRole('link', { name: 'Documents' })).toHaveAttribute('aria-current', 'page')
+  const primary = within(navigation).getByRole('navigation', { name: 'Primary navigation' })
+  expect(within(primary).getByRole('link', { name: 'Documents' })).toHaveAttribute('aria-current', 'page')
   fireEvent.keyDown(document, { key: 'Escape' })
   expect(screen.queryByRole('dialog', { name: 'Navigation' })).toBeNull()
   expect(trigger).toHaveFocus()
@@ -201,11 +204,47 @@ it('gives phones the full content width and opens navigation only from the globa
   expect(screen.getAllByRole('button', { name: 'Account menu' })).toHaveLength(1)
 })
 
+it('keeps the phone drawer open for a modified click and focuses the page on navigation or reselect', async () => {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 375 })
+  mount()
+  const trigger = await screen.findByRole('button', { name: 'Navigation' })
+  fireEvent.click(trigger)
+  const docs = screen.getByRole('link', { name: 'Documents' })
+  const close = screen.getByRole('button', { name: 'Close' })
+  expect(close).toHaveFocus()
+  // Prevent jsdom from trying to launch the new tab after React processes the click.
+  document.addEventListener('click', (event) => event.preventDefault(), { once: true })
+  fireEvent.click(docs, { metaKey: true })
+  expect(close).toHaveFocus()
+  expect(trigger).toHaveAttribute('aria-expanded', 'true')
+  fireEvent.click(docs)
+  await waitFor(() => expect(document.getElementById('wb-page-content')).toHaveFocus())
+  expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  fireEvent.click(trigger)
+  const current = screen.getByRole('link', { name: 'Documents' })
+  expect(current).toHaveAttribute('aria-current', 'page')
+  fireEvent.click(current)
+  await waitFor(() => expect(document.getElementById('wb-page-content')).toHaveFocus())
+  expect(trigger).toHaveAttribute('aria-expanded', 'false')
+})
+
+it('moves focus to the current link when widening removes the drawer close button', async () => {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 375 })
+  mount('/s/me/doc')
+  fireEvent.click(await screen.findByRole('button', { name: 'Navigation' }))
+  expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus()
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
+  fireEvent(window, new Event('resize'))
+  expect(screen.getByRole('link', { name: 'Documents' })).toHaveFocus()
+  expect(screen.queryByRole('dialog', { name: 'Navigation' })).toBeNull()
+})
+
 it('keeps external tools and integrations in the active team', async () => {
   mount('/s/team/doc')
   await screen.findByRole('button', { name: 'Design team' })
   const rail = screen.getByRole('complementary', { name: 'Navigation' })
   expect(within(rail).getByRole('link', { name: 'Documents' })).toHaveAttribute('href', '/s/team/doc')
+  expect(within(rail).getAllByRole('link').at(-1)).toHaveAttribute('href', '/s/team/settings')
   const external = within(rail).getByRole('link', { name: 'External tools' })
   expect(screen.getByRole('link', { name: 'Workbench documentation' })).toHaveAttribute('href', '/s/team/help')
   expect(external).toHaveAttribute('href', '/s/team/external-tools')
@@ -265,8 +304,13 @@ it('remembers the reader’s explicit rail width across visits', async () => {
   mount()
   const rail = await screen.findByRole('complementary', { name: 'Navigation' })
   expect(rail).toHaveClass('wb-rail-collapsed')
-  fireEvent.click(within(rail).getByRole('button', { name: 'Show section names' }))
+  const external = within(rail).getByRole('link', { name: 'External tools' })
+  expect(external).toHaveAttribute('data-icon-hint', 'External tools')
+  expect(within(rail).getByRole('link', { name: 'Conversations' })).toHaveAttribute('aria-current', 'page')
+  fireEvent.click(within(rail).getByRole('button', { name: 'Expand sidebar' }))
   expect(rail).not.toHaveClass('wb-rail-collapsed')
+  expect(external).not.toHaveAttribute('data-icon-hint')
+  expect(external).toHaveTextContent('External tools')
   expect(localStorage.getItem('wb.sidebar.collapsed')).toBe('0')
 })
 
@@ -297,4 +341,39 @@ it('resolves space-compatible resource routes and rejects unsafe login return pa
   expect(safeReturnTo('?returnTo=%2F%2Fevil.example', '/s/me')).toBe('/s/me')
   expect(safeReturnTo('?returnTo=%2Fs%2Fteam%2Fdoc%2Fid', '/s/me')).toBe('/s/team/doc/id')
   expect(safeReturnTo('?returnTo=%2Fplatform%2Fdatasets', '/s/me')).toBe('/s/me')
+})
+
+it('searches only the active space on demand and restores the opener after clearing the term', async () => {
+  const user = userEvent.setup()
+  const list = vi.spyOn(api, 'listConversations').mockResolvedValue({ items: [], nextCursor: '' })
+  mount('/s/team/doc')
+  await screen.findByRole('button', { name: 'Design team' })
+  const trigger = screen.getByRole('button', { name: 'Search conversations' })
+  expect(list).not.toHaveBeenCalled()
+  await user.click(trigger)
+  const dialog = within(screen.getByRole('dialog', { name: 'Search conversations' }))
+  expect(dialog.getByText('Design team')).toBeVisible()
+  const input = dialog.getByRole('textbox')
+  expect(input).toHaveFocus()
+  fireEvent.keyDown(input, { key: 'Escape', isComposing: true })
+  expect(input).toHaveFocus()
+  await user.type(input, 'quarter')
+  await waitFor(() => expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ group: 'team', q: 'quarter' })))
+  await user.keyboard('{Escape}')
+  expect(input).toHaveValue('')
+  await user.keyboard('{Escape}')
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(trigger).toHaveFocus()
+})
+
+it('reserves the conversation shortcut for the shell and leaves editors in control', async () => {
+  vi.spyOn(api, 'listConversations').mockResolvedValue({ items: [], nextCursor: '' })
+  mount()
+  const editor = document.createElement('textarea')
+  document.body.append(editor)
+  fireEvent.keyDown(editor, { key: 'k', metaKey: true })
+  editor.remove()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  fireEvent.keyDown(document, { key: 'k', ctrlKey: true })
+  expect(await screen.findByRole('dialog', { name: 'Search conversations' })).toBeVisible()
 })

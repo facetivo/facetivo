@@ -201,25 +201,26 @@ export function Field({ label, hideLabel, htmlFor, hint, help, error, validation
   const id = useId()
   const root = useRef<HTMLDivElement>(null)
   const [interacted, setInteracted] = useState(false)
-  const [nativeError, setNativeError] = useState<string>()
-  const check = useCallback(() => {
+  // Keep the constraint translatable when the interface language changes mid-edit.
+  const [nativeError, setNativeError] = useState<Parameters<typeof t>>()
+  const check = useCallback((): Parameters<typeof t> | undefined => {
     if (!root.current) return undefined
     for (const control of fieldControls(root.current)) {
       if (!('validity' in control) || !('willValidate' in control) || !control.willValidate) continue
       const input = control as HTMLInputElement
       const state = input.validity
-      if (state.badInput) return t('validation.format')
-      if (state.valueMissing || (input.required && input.type !== 'password' && !input.value.trim())) return t('validation.required')
-      if (state.typeMismatch && input.type === 'email') return t('drawer.emailInvalid')
-      if (state.typeMismatch && input.type === 'url') return t('validation.url')
-      if (state.patternMismatch) return t('validation.format')
-      if (input.value && input.minLength > 0 && input.value.length < input.minLength) return t('validation.minLength', { count: input.minLength })
-      if (state.rangeUnderflow) return t('validation.minimum', { value: input.min })
-      if (state.rangeOverflow) return t('validation.maximum', { value: input.max })
-      if (state.stepMismatch) return t('validation.step')
+      if (state.badInput) return ['validation.format']
+      if (state.valueMissing || (input.required && input.type !== 'password' && !input.value.trim())) return ['validation.required']
+      if (state.typeMismatch && input.type === 'email') return ['drawer.emailInvalid']
+      if (state.typeMismatch && input.type === 'url') return ['validation.url']
+      if (state.patternMismatch) return ['validation.format']
+      if (input.value && input.minLength > 0 && input.value.length < input.minLength) return ['validation.minLength', { count: input.minLength }]
+      if (state.rangeUnderflow) return ['validation.minimum', { value: input.min }]
+      if (state.rangeOverflow) return ['validation.maximum', { value: input.max }]
+      if (state.stepMismatch) return ['validation.step']
     }
     return undefined
-  }, [t])
+  }, [])
   const reveal = useCallback(() => {
     const issue = check()
     setInteracted(true)
@@ -242,7 +243,7 @@ export function Field({ label, hideLabel, htmlFor, hint, help, error, validation
       if (input.form?.querySelector('input:invalid, textarea:invalid, select:invalid') === input) input.focus()
     }
   }
-  const feedback = (interacted ? validation || nativeError : undefined) || error
+  const feedback = (interacted ? validation || (nativeError && t(...nativeError)) : undefined) || error
   const [controls, setControls] = useState<string[]>([])
   const register = useCallback((controlId: string) => {
     setControls((current) => [...current, controlId])
@@ -790,7 +791,7 @@ function syncLayers() {
 }
 
 function onLayerKeyDown(event: KeyboardEvent) {
-  if (event.defaultPrevented) return
+  if (event.defaultPrevented || event.isComposing) return
   // A customizable native select sends key events from the focused option.
   // Its picker handles Escape and Tab before the enclosing dialog does.
   if (event.target instanceof HTMLOptionElement) return
@@ -952,7 +953,7 @@ function OverlaySurface({
     <OverlayContext.Provider value={layerId}>
       <div ref={rootRef} className={cn('overlay', side && 'overlay-side', host && 'overlay-in-dialog')} role="presentation"
         onKeyDown={(event) => {
-          if (event.key !== 'Escape' || event.defaultPrevented) return
+          if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return
           event.preventDefault()
           event.stopPropagation()
           layers.at(-1)?.dismiss()

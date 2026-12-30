@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { matchPath, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { cn, Avatar, IconButton, Menu } from '@console/components/ui'
 import { PanelResize, useContainerWidth, useLayoutColumn, usePanelResize } from '@console/components/PanelResize'
+import { useNavigationDrawer } from '@console/components/useNavigationDrawer'
+import { AppearanceControls } from '@console/components/AppearanceControls'
+import { NavigationGroup } from '@console/components/NavigationGroup'
 import { IconHints } from '@console/components/IconHints'
 import { UserGuideLink } from '@console/components/UserGuideLink'
 import { RoleBadge } from '../components/RoleBadge'
@@ -11,7 +14,8 @@ import {
   BrandMark,
   ClockIcon,
   CloseIcon,
-  CodeIcon,
+  QueryLogIcon,
+  DashboardIcon,
   DatabaseIcon,
   GlobeIcon,
   KeyIcon,
@@ -23,7 +27,7 @@ import {
   ProviderIcon,
   PulseIcon,
   RolesIcon,
-  SchemaIcon,
+  TableIcon,
   SettingsIcon,
   SunIcon,
   UsersIcon,
@@ -52,35 +56,30 @@ const navigation: { label: MessageKey | null; items: NavEntry[] }[] = [
   {
     label: null,
     items: [
-      { to: '/overview', key: 'nav.overview', icon: <OverviewIcon size={16} /> },
+      { to: '/overview', key: 'nav.overview', icon: <OverviewIcon size={18} /> },
       // How the product is used is its own axis, so its own grant: whoever runs the product for its
       // users reads this without being able to change a dataset.
-      { to: '/insights', key: 'nav.insights', icon: <PulseIcon size={16} />, needs: ['analytics:read', 'analytics:people'] },
+      { to: '/insights', key: 'nav.insights', icon: <DashboardIcon size={18} />, needs: ['analytics:read', 'analytics:people'] },
     ],
   },
   {
     label: 'nav.platform',
     items: [
-      { to: '/users', key: 'nav.users', icon: <UsersIcon size={16} /> },
-      { to: '/access', key: 'nav.access', icon: <RolesIcon size={16} /> },
-      { to: '/audit', key: 'nav.audit', icon: <ClockIcon size={16} /> },
-      { to: '/settings', key: 'nav.settings', icon: <SettingsIcon size={16} />, needs: 'platform:settings:update' },
+      { to: '/users', key: 'nav.users', icon: <UsersIcon size={18} /> },
+      { to: '/access', key: 'nav.access', icon: <RolesIcon size={18} /> },
+      { to: '/audit', key: 'nav.audit', icon: <ClockIcon size={18} /> },
+      { to: '/settings', key: 'nav.settings', icon: <SettingsIcon size={18} />, needs: 'platform:settings:update' },
     ],
   },
   {
-    label: 'nav.ai',
+    label: 'nav.modelsAndData',
     items: [
-      { to: '/providers', key: 'nav.providers', icon: <ProviderIcon size={16} /> },
-    ],
-  },
-  {
-    label: 'nav.data',
-    items: [
-      { to: '/datasources', key: 'nav.datasources', icon: <DatabaseIcon size={16} /> },
-      { to: '/prometheus', key: 'nav.prometheus', icon: <PulseIcon size={16} />,
+      { to: '/providers', key: 'nav.providers', icon: <ProviderIcon size={18} /> },
+      { to: '/datasources', key: 'nav.datasources', icon: <DatabaseIcon size={18} /> },
+      { to: '/prometheus', key: 'nav.prometheus', icon: <PulseIcon size={18} />,
         needs: ['query', 'create', 'update', 'delete', 'test'].map((action) => `data:datasources:${action}`) },
-      { to: '/datasets', key: 'nav.datasets', icon: <SchemaIcon size={16} /> },
-      { to: '/query-log', key: 'nav.queryLog', icon: <CodeIcon size={16} />, needs: ['data:datasets:update', 'data:datasources:update'] },
+      { to: '/datasets', key: 'nav.datasets', icon: <TableIcon size={18} /> },
+      { to: '/query-log', key: 'nav.queryLog', icon: <QueryLogIcon size={18} />, needs: ['data:datasets:update', 'data:datasources:update'] },
     ],
   },
 ]
@@ -107,20 +106,16 @@ export function AppLayout() {
     }
   })
   const [mobile, setMobile] = useState(() => window.matchMedia(MOBILE_NAV).matches)
-  const [navigationOpen, setNavigationOpen] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
-  const navRef = useRef<HTMLElement>(null)
-  const navTrigger = useRef<HTMLButtonElement>(null)
-  const navClose = useRef<HTMLButtonElement>(null)
-  const mobileNavOpen = mobile && navigationOpen
+  const { navRef, triggerRef: navTrigger, open: mobileNavOpen, openDrawer, closeDrawer } = useNavigationDrawer(mobile, 'admin-main')
   const desktopCollapsed = !mobile && collapsed
   const shell = useContainerWidth<HTMLDivElement>()
-  // The expanded sidebar keeps its icons centred on the collapsed rail.
+  // Reserve enough room for labels at the narrowest resizable width.
   const column = useLayoutColumn()
   const railWidth = column ? Math.ceil(48 / column) * column : 48
   const navigationResize = usePanelResize({
     storageKey: 'facetivo.admin.width.navigation', availableWidth: shell.width,
-    initialWidth: 216, minWidth: railWidth + 118, maxWidth: 360, contentMinWidth: 640,
+    initialWidth: 232, minWidth: railWidth + 128, maxWidth: 360, contentMinWidth: 640,
   })
 
   const toggleSidebar = useCallback(() => setCollapsed((value) => !value), [])
@@ -135,10 +130,7 @@ export function AppLayout() {
 
   useEffect(() => {
     const media = window.matchMedia(MOBILE_NAV)
-    const resized = () => {
-      setMobile(media.matches)
-      if (!media.matches) setNavigationOpen(false)
-    }
+    const resized = () => setMobile(media.matches)
     media.addEventListener('change', resized)
     return () => media.removeEventListener('change', resized)
   }, [])
@@ -154,39 +146,6 @@ export function AppLayout() {
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [mobile, toggleSidebar])
-
-  useEffect(() => {
-    setNavigationOpen(false)
-  }, [location.pathname])
-
-  useEffect(() => {
-    if (!mobileNavOpen) return
-    const nav = navRef.current
-    const trigger = navTrigger.current
-    const close = navClose.current
-    close?.focus({ preventScroll: true })
-    const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || !nav?.contains(document.activeElement)) return
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        setNavigationOpen(false)
-      } else if (event.key === 'Tab') {
-        const links = nav.querySelectorAll<HTMLAnchorElement>('a[href]')
-        const last = links[links.length - 1] ?? close
-        const boundary = event.shiftKey ? close : last
-        if (document.activeElement === boundary) {
-          event.preventDefault()
-          const target = event.shiftKey ? last : close
-          target?.focus()
-        }
-      }
-    }
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('keydown', onKey)
-      if (trigger?.getClientRects().length) trigger.focus({ preventScroll: true })
-    }
-  }, [mobileNavOpen])
 
   if (!user) return null
 
@@ -222,6 +181,7 @@ export function AppLayout() {
         }}>{t('workbench.skipToContent')}</a>
       <aside
         id="admin-navigation"
+        data-nav-collapsed={desktopCollapsed || undefined}
         ref={navRef}
         style={mobile ? undefined : { '--sidebar-expanded': `${navigationResize.width}px` } as CSSProperties}
         data-resizing={navigationResize.resizing || undefined}
@@ -234,36 +194,31 @@ export function AppLayout() {
       >
         <div className="brand">
           <span className="brand-mark" aria-hidden="true">
-            <BrandMark size={20} />
+            <BrandMark size={30} />
           </span>
-          <span className="admin-brand sidebar-label">
+          <span className="admin-brand brand-text sidebar-label">
             <span className="brand-name">Facetivo</span>
             <span className="brand-sub">{t('app.panel')}</span>
           </span>
-          {mobile ? <IconButton ref={navClose} type="button" className="sidebar-mobile-close" label={t('common.close')}
-            onClick={() => setNavigationOpen(false)}><CloseIcon size={16} /></IconButton> : null}
+          {mobile ? <IconButton type="button" className="sidebar-mobile-close" label={t('common.close')}
+            onClick={closeDrawer}><CloseIcon size={18} /></IconButton> : null}
         </div>
 
         <nav id="admin-navigation-links" className="nav" aria-label={t('app.primaryNav')}>
           {groups.map((group) => (
-            <div className="nav-group" key={group.label ?? 'root'}
-              role={group.label ? 'group' : undefined} aria-label={group.label ? t(group.label) : undefined}>
-              {group.label ? <div className="nav-group-heading" aria-hidden="true">
-                <span className="nav-group-label sidebar-label">{t(group.label)}</span>
-              </div> : null}
+            <NavigationGroup key={group.label ?? 'root'} label={group.label ? t(group.label) : undefined}>
               {group.items.map((item) => (
                 <NavLink
                   key={item.to}
                   to={item.to}
-                  className={({ isActive }) => cn('nav-item', isActive && 'nav-item-active')}
-                  title={desktopCollapsed ? t(item.key) : undefined}
-                  onClick={() => setNavigationOpen(false)}
+                  className="nav-item"
+                  data-icon-hint={desktopCollapsed ? t(item.key) : undefined}
                 >
                   <span className="nav-icon">{item.icon}</span>
                   <span className="nav-label sidebar-label">{t(item.key)}</span>
                 </NavLink>
               ))}
-            </div>
+            </NavigationGroup>
           ))}
         </nav>
 
@@ -274,10 +229,11 @@ export function AppLayout() {
             aria-controls="admin-navigation-links"
             aria-expanded={!collapsed}
             aria-keyshortcuts="Control+B Meta+B"
-            title={t(collapsed ? 'layout.expandSidebarHint' : 'layout.collapseSidebarHint')}
+            data-icon-hint={desktopCollapsed ? t('layout.expandSidebarHint') : undefined}
+            title={desktopCollapsed ? undefined : t('layout.collapseSidebarHint')}
             onClick={toggleSidebar}
           >
-            <span className="nav-icon"><PanelLeftIcon size={16} /></span>
+            <span className="nav-icon"><PanelLeftIcon size={18} /></span>
             <span className="nav-label sidebar-label">{toggleLabel}</span>
           </button>
         </div>
@@ -290,7 +246,7 @@ export function AppLayout() {
         className={cn('sidebar-scrim', mobileNavOpen && 'sidebar-scrim-visible')}
         tabIndex={-1}
         aria-hidden="true"
-        onClick={() => setNavigationOpen(false)}
+        onClick={closeDrawer}
       />
 
       <div className="main" inert={mobileNavOpen}>
@@ -303,36 +259,30 @@ export function AppLayout() {
               label={t('app.toggleNav')}
               aria-expanded={mobileNavOpen}
               aria-controls="admin-navigation"
-              onClick={() => setNavigationOpen(true)}
+              onClick={openDrawer}
             >
               <MenuIcon size={17} />
             </IconButton>
             <h1 className="topbar-title">{title}</h1>
           </div>
           <div className="topbar-right">
-            <span className="env-pill admin-environment" title={t('app.apiStatus')} role="status" data-unhealthy={health.isError || undefined}>
+            <span className="env-pill admin-environment" data-icon-hint={t('app.apiStatus')} role="status" data-unhealthy={health.isError || undefined}>
               <span className={cn('env-dot', health.isError && 'env-dot-down', health.isPending && 'env-dot-pending')} aria-hidden="true" />
               {health.isError ? t('dashboard.unreachable') : health.data?.env ?? t('app.connecting')}
             </span>
             {!mobile ? <>
-              <RoleBadge role={user.role} />
-              <button type="button" className="locale-switch" aria-label={t('layout.language')}
-                title={t('layout.language')} onClick={() => setLocale(nextLocale)}>
-                {catalogs[nextLocale].name}
-              </button>
-              <IconButton label={theme === 'dark' ? t('layout.themeLight') : t('layout.themeDark')} onClick={toggle}>
-                {theme === 'dark' ? <SunIcon size={16} /> : <MoonIcon size={16} />}
-              </IconButton>
+              <AppearanceControls theme={theme} toggleTheme={toggle} />
               <UserGuideLink href="/help" title={t('guide.admin')} />
             </> : null}
             <Menu
               label={t('layout.accountMenu')}
-              trigger={<Avatar name={user.name} size={26} plain />}
+              panelWidth={224}
+              trigger={<Avatar name={user.name} size={32} plain />}
               header={
                 <>
                   <p className="menu-panel-header-name">{user.name}</p>
                   <p className="menu-panel-header-meta">{user.email || `@${user.username}`}</p>
-                  {mobile ? <div className="admin-account-role"><RoleBadge role={user.role} /></div> : null}
+                  <div className="admin-account-role"><RoleBadge role={user.role} /></div>
                 </>
               }
               items={[

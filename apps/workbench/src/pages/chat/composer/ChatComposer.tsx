@@ -25,7 +25,7 @@ export default function ChatComposer({
   context, choices, current, fallbackLabel, contextWindow, effort, pickerDisabled, onPickModel, onSubmit,
   agents, agent, onPickAgent, moreAgents,
   hasConversation, onAddImages, richRef, draft, descriptionId, landing = false, uploading = false, modelsLoading = false,
-  modelsError, onRetryModels,
+  modelsError, onRetryModels, targetStatus,
 }: {
   onDraft: (value: string) => void
   landing?: boolean
@@ -35,6 +35,7 @@ export default function ChatComposer({
   draft: string
   uploading?: boolean
   modelsLoading?: boolean
+  targetStatus?: string
   modelsError?: string
   onRetryModels: () => void
   pending: PendingQuestion | null
@@ -77,8 +78,8 @@ export default function ChatComposer({
 }) {
   const { t } = useI18n()
   const contentStatus = uploading ? t('workbench.uploadingPictures') : stopping || cancelRequested ? t('workbench.questionCancelling') : ''
-  const modelStatus = !running && !current && !agent ? modelsLoading ? t('workbench.loadingModels') : modelsError
-    ? t('workbench.modelsLoadFailed') : choices.length ? t('workbench.chooseModelToContinue') : t('workbench.noModels') : ''
+  const modelStatus = targetStatus ?? (!running && !current && !agent ? modelsLoading ? t('workbench.loadingModels') : modelsError
+    ? t('workbench.modelsLoadFailed') : choices.length ? t('workbench.chooseModelToContinue') : t('workbench.noModels') : '')
   const boxRef = useRef<HTMLFormElement>(null)
   const [shown, setShown] = useState<string | null>(null)
   const [height, setHeight] = useState<number | null>(null)

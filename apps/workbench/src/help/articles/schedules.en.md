@@ -4,7 +4,7 @@ A schedule starts an Agent at a chosen time in the workspace that owns the trigg
 
 ## Choose the Agent and schedule
 
-1. Open **Workspace tools → Integrations → Triggers** and select **Add trigger**. Choose the Agent from the current workspace and choose **Schedule** as the trigger type.
+1. Open **Automation → Integrations → Triggers** and select **Add trigger**. Choose the Agent from the current workspace and choose **Schedule** as the trigger type.
 2. Set the time zone, for example **Asia/Shanghai**. Choose daily, specific weekdays, a day of the month, an exact date and time, or a five-field cron expression. Check **Schedule preview** before saving.
 3. In **Agent input**, write what needs to happen. Insert the available `{{scheduledAt}}` variable if the Agent needs to know when the run was scheduled.
 4. Save the trigger and enable it when ready.

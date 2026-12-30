@@ -1,10 +1,13 @@
 import { useI18n } from '@console/i18n'
-import brandMark from '../brand-mark.svg'
+import { BrandMark } from '@console/components/icons'
 
 export function WorkbenchBrand({ full = false }: { full?: boolean }) {
   const { t } = useI18n()
   return <>
-    <img src={brandMark} width={22} height={22} alt="" />
-    <span>Facetivo{full ? ` ${t('nav.workbench')}` : ''}</span>
+    <BrandMark size={full ? 24 : 30} />
+    {full ? <span>Facetivo {t('nav.workbench')}</span> : <span className="brand-text">
+      <span className="brand-name">Facetivo</span>
+      <span className="brand-sub">{t('nav.workbench')}</span>
+    </span>}
   </>
 }

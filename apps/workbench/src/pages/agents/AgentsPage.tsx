@@ -8,7 +8,7 @@ import { localizedText } from '@console/lib/text'
 import { Button, EmptyState } from '@console/components/ui'
 import { PlusIcon } from '@console/components/icons'
 import { DiscardChangesDialog } from '../../components/DiscardChangesDialog'
-import { DirectoryResults, DirectoryToolbar, ResourceDirectoryLink } from '../../components/ResourceDirectory'
+import { DirectoryResults, DirectoryToolbar, ResourceDirectoryLink, useDirectorySearch } from '../../components/ResourceDirectory'
 import LoadMore from '../../components/LoadMore'
 import AgentEditor, { type AgentTab } from '../../components/agents/AgentEditor'
 import AgentGlyph from '../../components/agents/AgentGlyph'
@@ -46,6 +46,7 @@ export function AgentsPage() {
   // the page, because a filter over the rows that happen to have arrived is a filter that hides
   // the one you wanted until you scroll far enough to have it.
   const [search, setSearch] = useState('')
+  const { field, clearSearch } = useDirectorySearch(search, setSearch)
   const query = useDirectoryQuery(search)
 
   const agentsQuery = useInfiniteQuery({
@@ -94,12 +95,12 @@ export function AgentsPage() {
         headSlot={head}
         head={agentId ? null : <h1 className="wb-page-title">{t('agents.title')}</h1>}
         panel={<div className="resource-directory">
-          {showDirectory ? <DirectoryToolbar value={search} onChange={setSearch} placeholder={t('agents.search')}
+          {showDirectory ? <DirectoryToolbar {...field} placeholder={t('agents.search')}
             controls={!creating ? <Button className="agent-directory-create" variant={agentId ? 'secondary' : 'primary'} size="sm"
               iconLabel={t('agents.new')} icon={<PlusIcon size={16} />} onClick={openNewAgent} /> : null}
           /> : null}
           <DirectoryResults columns={agents.length ? { name: t('agents.name'), detail: t('agents.description') } : undefined}
-            pending={agentsQuery.isPending}
+            pending={agentsQuery.isPending || (!agents.length && query !== search.trim())} onClearSearch={clearSearch}
             error={agentsQuery.isError && !nextPageError ? errorText(agentsQuery.error) : undefined}
             onRetry={() => void agentsQuery.refetch()}
             empty={hasSearch && !agents.length ? t('agents.emptyFiltered') : undefined}>

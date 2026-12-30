@@ -1,11 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { Avatar, Card, EmptyState, StatusBadge } from '@console/components/ui'
+import { Avatar, EmptyState, StatusBadge } from '@console/components/ui'
 import { AdminLoadError, AdminLoading } from '../components/AdminQueryFeedback'
 import { ActivityOverview } from './observability/ActivityOverview'
 import { RoleBadge } from '../components/RoleBadge'
 import { useIconHint } from '@console/components/IconHints'
-import { ArrowUpRightIcon, UserPlusIcon } from '@console/components/icons'
+import { ArrowUpRightIcon, PlusIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { adminApi as api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
@@ -46,13 +46,17 @@ export function DashboardPage() {
       {can('analytics:read') && <ActivityOverview />}
       {overview.isError ? <AdminLoadError error={overview.error} retrying={overview.isFetching} retry={() => void overview.refetch()} /> : null}
       <div className="admin-overview-grid">
-        <Card className="panel overview-accounts">
+        <div className="overview-accounts">
           <section aria-busy={overview.isPending || undefined}>
             <h2 className="panel-title">{t('dashboard.accountStatus')}</h2>
             <dl className="overview-totals">
               <div><dt>{t('dashboard.accounts')}</dt><dd>{value(data?.totalUsers)}</dd></div>
               <div><dt>{t('nav.groups')}</dt><dd>{value(data?.groupCount)}</dd></div>
             </dl>
+            {total > 0 && <div className="overview-status-bar" aria-hidden="true">
+              {accountStates.map(state => <span key={state.key} className={`kpi-${state.tone}`}
+                style={{ width: `${(state.value ?? 0) / total * 100}%` }} />)}
+            </div>}
             <dl className="overview-account-states">
               {accountStates.map((state) => <div key={state.key} className={`kpi-${state.tone}`}>
                 <dt className="kpi-label">{t(state.key)}</dt>
@@ -77,7 +81,7 @@ export function DashboardPage() {
                     <div className="role-bar-row" key={role.key}>
                       <div className="role-bar-label">
                         <RoleBadge role={role.key} />
-                        <span className="role-bar-count">{role.memberCount}</span>
+                        <span className="role-bar-count">{numbers.format(role.memberCount)}</span>
                       </div>
                       <div className="role-bar-track">
                         <span
@@ -92,9 +96,9 @@ export function DashboardPage() {
               </div>
             ) : null}
           </section>
-        </Card>
+        </div>
 
-        <Card className="panel overview-system">
+        <div className="overview-system">
           <section>
             <div className="panel-header">
               <h2 className="panel-title">{t('dashboard.runtime')}</h2>
@@ -131,10 +135,10 @@ export function DashboardPage() {
               <div><dt>{t('dashboard.neverSignedIn')}</dt><dd>{value(data?.neverSignedIn)}</dd></div>
             </dl>
           </section>
-        </Card>
+        </div>
       </div>
 
-      <Card className="panel panel-flush">
+      <section className="overview-recent">
         <div className="panel-bar">
           <div>
             <h2 id="overview-recent" className="panel-title">{t('dashboard.recentAccounts')}</h2>
@@ -145,7 +149,7 @@ export function DashboardPage() {
               {t('dashboard.allAccounts')} <ArrowUpRightIcon size={12} />
             </Link>
             {can('platform:users:create') ? <Link className="icon-btn resource-create" to="/users?new=1" aria-label={addUser} {...hint}>
-              <UserPlusIcon size={18} />
+              <PlusIcon size={18} />
             </Link> : null}
           </div>
         </div>
@@ -168,7 +172,7 @@ export function DashboardPage() {
                   <tr key={row.id}>
                     <td>
                       <Link className="cell-user" to={`/users/${row.id}`}>
-                        <Avatar name={row.name} size={22} />
+                        <Avatar name={row.name} size={30} />
                         <span className="overview-account-identity">
                           <span className="cell-name">{row.name}</span>
                           <span className="cell-handle">@{row.username}</span>
@@ -195,7 +199,7 @@ export function DashboardPage() {
             description={t('users.emptyDescription')}
           />
         ) : null}
-      </Card>
+      </section>
     </div>
   )
 }
