@@ -2216,7 +2216,7 @@ export const zh: Record<MessageKey, string> = {
   'validation.maxLength': '最多输入 {count} 个字符。',
   'validation.roleKey': '使用 3–32 个小写字母、数字、下划线或连字符，以字母开头。',
   'validation.presetKey': '使用 1–60 个小写字母、数字、点、连字符或下划线，以字母或数字开头。',
-  'validation.slug': '使用 3–40 个小写字母、数字、点、连字符或下划线，首尾为字母或数字。',
+  'validation.slug': '使用至少 3 个小写字母、数字、点、连字符或下划线，首尾为字母或数字。',
   'validation.host': '请输入主机名或 IP 地址。',
   'validation.seconds': '请输入 0 到 {max} 之间的整数秒数。',
   'validation.port': '请输入 1 到 65535 之间的端口。',

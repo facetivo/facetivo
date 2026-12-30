@@ -2238,7 +2238,7 @@ export const en = {
   'validation.maxLength': 'Use at most {count} characters.',
   'validation.roleKey': 'Use 3–32 lowercase letters, digits, underscores or hyphens. Start with a letter.',
   'validation.presetKey': 'Use 1–60 lowercase letters, digits, dots, dashes or underscores. Start with a letter or digit.',
-  'validation.slug': 'Use 3–40 lowercase letters, digits, dots, dashes or underscores. Start and end with a letter or digit.',
+  'validation.slug': 'Use at least 3 lowercase letters, digits, dots, dashes or underscores. Start and end with a letter or digit.',
   'validation.host': 'Enter a host name or IP address.',
   'validation.seconds': 'Enter a whole number between 0 and {max} seconds.',
   'validation.port': 'Enter a port between 1 and 65535.',

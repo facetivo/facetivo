@@ -14,7 +14,7 @@ import type { DatasetColumn } from '../types'
 const NAME = /^[\p{L}_][\p{L}\p{N}_ -]{0,62}$/u
 
 /** A slug, which usually arrives from a table name. */
-export const resourceSlug = /^[a-z0-9][a-z0-9._-]{1,38}[a-z0-9]$/
+export const resourceSlug = /^[a-z0-9][a-z0-9._-]+[a-z0-9]$/
 
 export type Problem = '' | 'validation.nameRequired' | 'validation.nameShape' | 'validation.nameTaken'
   | 'validation.slugRequired' | 'validation.slugShape'

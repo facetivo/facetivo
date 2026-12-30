@@ -32,7 +32,7 @@ import (
 
 // A slug usually comes from a table name, and table names carry underscores: `orders_2024` is a
 // slug. Datasource and provider slugs stay dash-only — those are typed, not derived.
-var datasetSlugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,38}[a-z0-9]$`)
+var datasetSlugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]+[a-z0-9]$`)
 
 // DatasetService owns published declarations, workspace access and governed queries.
 type DatasetService struct {
@@ -476,7 +476,7 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetW
 	}
 	slug := strings.TrimSpace(in.Slug)
 	if !datasetSlugPattern.MatchString(slug) {
-		fields["slug"] = "Three to forty characters: lowercase letters, digits, dots, dashes and underscores."
+		fields["slug"] = "At least three characters: lowercase letters, digits, dots, dashes and underscores."
 	}
 	name := strings.TrimSpace(in.Name)
 	if name == "" {

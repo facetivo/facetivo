@@ -106,7 +106,7 @@ func datasetInput(defaultLocale string) DatasetInput {
 }
 
 // The slug a dataset is called by comes from a table name, so underscores are part of the alphabet
-// and the bound in the message is the bound the pattern enforces.
+// and a name longer than any URL segment is still a name: the slug is a unique key, not an address.
 func TestDatasetSlugPattern(t *testing.T) {
 	valid := []string{
 		"abc",
@@ -114,6 +114,7 @@ func TestDatasetSlugPattern(t *testing.T) {
 		"orders-2024",
 		"a1b",
 		strings.Repeat("a", 40),
+		"dws_odc_inner_user_retention_utc0_stats_report_sync_df",
 	}
 	for _, slug := range valid {
 		if !datasetSlugPattern.MatchString(slug) {
@@ -123,7 +124,6 @@ func TestDatasetSlugPattern(t *testing.T) {
 
 	invalid := []string{
 		"ab",
-		strings.Repeat("a", 41),
 		"_orders",
 		"orders_",
 		"Orders",
